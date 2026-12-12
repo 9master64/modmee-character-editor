@@ -51,6 +51,19 @@ static constexpr uint16_t updateWithRbx[] = {
     any, any, any, any, 0x0F, 0x85, 0x49, 0x01, 0x00, 0x00
 };
 
+// Vodka 0.6.3 uses the same vertex-copy caller and window triplet, but
+// its longer update saves r12-r15 and keeps the stream pointer in r15.
+// Match through the lock branch, as for both Larp layouts above.
+static constexpr uint16_t updateWithR15[] = {
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0x98,
+    0x00, 0x00, 0x00, 0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x45, 0x10, 0xFE,
+    0xFF, 0xFF, 0xFF, 0x48, 0x85, 0xD2, 0x0F, 0x84, 0x7F, 0x04, 0x00, 0x00, 0x4C, 0x89, 0xC6, 0x4D,
+    0x85, 0xC0, 0x0F, 0x84, 0x73, 0x04, 0x00, 0x00, 0x49, 0x89, 0xD7, 0xE8, any, any, any, any,
+    0x48, 0x8B, 0x05, any, any, any, any, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0x5B, 0x04, 0x00, 0x00,
+    0xB1, 0x01, 0x31, 0xC0, 0xF0, 0x0F, 0xB0, 0x0D, any, any, any, any, 0x0F, 0x85, 0xEC, 0x03,
+    0x00, 0x00
+};
+
 template<size_t N>
 bool matches(const uint8_t* code, const uint16_t (&layout)[N])
 {
@@ -72,6 +85,12 @@ static bool local(uintptr_t a, size_t n, bool code)
     const DWORD access = m.Protect & 0xff;
     const bool executable = access == PAGE_EXECUTE_READ || access == PAGE_EXECUTE || access == PAGE_EXECUTE_WRITECOPY || access == PAGE_EXECUTE_READWRITE;
     return executable == code && n <= m.RegionSize && a - reinterpret_cast<uintptr_t>(m.BaseAddress) <= m.RegionSize - n;
+}
+template<size_t N>
+static bool matchesUpdate(uintptr_t addr, const uint16_t (&layout)[N])
+{
+    uint8_t code[N]{};
+    return local(addr, N, true) && safe_read(addr, code, N) && matches(code, layout);
 }
 } // namespace face_display
 struct MlWindows {
@@ -123,8 +142,7 @@ bool ml_direct_ok()
     if (!local(globals, 24, false) || target(hook, v, 0x60) != globals + 8 || target(hook, v, 0x6a) != globals + 16)
         return no("renderer window layout differs");
     const uintptr_t filled = target(hook, v, 0x82);
-    uint8_t f[sizeof(updateWithRbx) / sizeof(uint16_t)]{};
-    if (!local(filled, sizeof f, true) || !safe_read(filled, f, sizeof f) || (!matches(f, update) && !matches(f, updateWithRbx)))
+    if (!matchesUpdate(filled, update) && !matchesUpdate(filled, updateWithRbx) && !matchesUpdate(filled, updateWithR15))
         return no("renderer range update has a different calling sequence");
     uint64_t wg[3] = {};
     if (!safe_read(globals, wg, sizeof wg) || wg[0] != g_base + ML_RVA_WIN_A || wg[1] != g_base + ML_RVA_WIN_SIZE || wg[2] != g_base + ML_RVA_WIN_B)
