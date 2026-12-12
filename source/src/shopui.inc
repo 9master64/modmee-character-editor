@@ -527,11 +527,11 @@ struct SuDraw {
         su_rel(f);
     }
     // words in a box; align 0 left, 1 middle, 2 right; returns nothing (one line, "..." when too long)
-    void text(SuFont f, const std::string& s, float x, float y, float w, float h, SuCol c, int align = 0)
+    void text(SuFont f, const std::string& s, float x, float y, float w, float h, SuCol c, int align = 0, bool translate=true)
     {
         if (s.empty() || w <= 1 || !g_su.fmt[f])
             return;
-        const std::wstring ws = cc_w(s);
+        const std::wstring ws = cc_w(s,translate);
         g_su.fmt[f]->SetTextAlignment(align == 1 ? DWRITE_TEXT_ALIGNMENT_CENTER : align == 2 ? DWRITE_TEXT_ALIGNMENT_TRAILING : DWRITE_TEXT_ALIGNMENT_LEADING);
         rt->DrawText(ws.c_str(), static_cast<UINT32>(ws.size()), g_su.fmt[f], D2D1::RectF(x, y, x + w, y + h), b(c), D2D1_DRAW_TEXT_OPTIONS_CLIP);
     }
@@ -543,11 +543,11 @@ struct SuDraw {
         rt->DrawText(s, static_cast<UINT32>(wcslen(s)), g_su.fmt[f], D2D1::RectF(x, y, x + w, y + h), b(c));
     }
 };
-float su_width(SuFont f, const std::string& s)
+float su_width(SuFont f, const std::string& s, bool translate=true)
 {
     if (s.empty() || !g_su.fmt[f])
         return 0;
-    const std::wstring ws = cc_w(s);
+    const std::wstring ws = cc_w(s,translate);
     IDWriteTextLayout* tl = nullptr;
     float w = 0;
     if (SUCCEEDED(g_su.dw->CreateTextLayout(ws.c_str(), static_cast<UINT32>(ws.size()), g_su.fmt[f], 4000.f, 200.f, &tl))) {
@@ -557,6 +557,23 @@ float su_width(SuFont f, const std::string& s)
     }
     su_rel(tl);
     return w;
+}
+
+// Keep the insertion point visible while a name is being typed. User text
+// must be measured verbatim, even if it happens to match a translated label.
+std::string su_name_tail(SuFont font,const std::string& text,float room)
+{
+    if (su_width(font,text,false)<=room) return text;
+    size_t lo=0,hi=text.size();
+    while (lo<hi) {
+        size_t mid=lo+(hi-lo)/2;
+        size_t start=mid;
+        while (start<text.size() && (text[start]&0xc0)==0x80) ++start;
+        if (su_width(font,"..."+text.substr(start),false)<=room) hi=mid;
+        else lo=start+1;
+    }
+    while (lo<text.size() && (text[lo]&0xc0)==0x80) ++lo;
+    return "..."+text.substr(lo);
 }
 
 // a name too long for its room that ends in a number ("Look target + look target reference 3", "Against All Odds 2"):
@@ -688,6 +705,11 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
     const bool search = std::any_of(v.rows.begin(), v.rows.end(), [](const CcRow& x) { return x.kind == 3; });
     const std::string LR = "\xE2\x86\x90 \xE2\x86\x92";
     if (r) {
+        if (r->naming) {
+            add("Enter","A","Save name",4,v.sel,102.f);
+            add("Esc","B","Cancel",4,v.sel,101.f);
+            return p;
+        }
         if (r->kind == 1) {
             add(LR + "|Drag", "DPAD_LR", "Adjust");
             if (r->changed)
@@ -706,6 +728,7 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
             const int nk = static_cast<int>(v.kinds.size());
             add(LR, "DPAD_LR", "Kind", 24, (std::max(v.kind, 0) + 1) % nk);
         }
+        if (r->copyClothes) add("Ctrl+C","","Copy clothes",4,v.sel,103.f);
         if (r->shareable && !r->naming) {
             add("F2", "", "Rename", 4, v.sel, 101.f);
             add("Ctrl+C", "", "Share", 4, v.sel, 102.f);
@@ -1921,10 +1944,18 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             const float rw = r.on ? 30 * s : 0;
             int ga = 0, gb = 0;
             std::string gbase;
-            if (r.shareable) {
+            if (r.copyClothes) {
+                const float bx=LX1-164*s;
+                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, bx - nx - 12*s, rh, fg,0,false);
+                fits(i==v.sel, r.text, bx - nx - 12*s);
+                d.round(bx,y+5*s,150*s,rh-10*s,7*s,su_a(fg,0.13f));
+                d.text(SF_SUBTAB,"Copy clothes",bx,y,150*s,rh,fg,1);
+            } else if (r.shareable) {
                 const float width = LX1 - nx - 226 * s;
-                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, width, rh, fg);
-                fits(i == v.sel, r.text, width);
+                const auto font=sel ? SF_ROW_B : SF_ROW;
+                const auto title=r.naming ? su_name_tail(font,r.text,width-4*s) : r.text;
+                d.text(font, title, nx, y, width, rh, fg,0,false);
+                if (!r.naming) fits(i == v.sel, r.text, width);
                 for (int b = 0; b < 2; ++b) {
                     const float bx = LX1 - (216 - 106*b)*s;
                     const auto label = r.naming ? (b ? "Save" : "Cancel") : (b ? "Share" : "Rename");
@@ -1971,10 +2002,10 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                     d.text(SF_VALUE, kb, dx0, y, dots_w, rh, fgd, 2);
                 }
             } else {
-                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, LX1 - nx - vw - rw - 26 * s, rh, fg);
+                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, LX1 - nx - vw - rw - 26 * s, rh, fg,0,false);
                 fits(i == v.sel, r.text, LX1 - nx - vw - rw - 26 * s);
             }
-            if (!r.shareable && !r.value.empty())
+            if (!r.shareable && !r.copyClothes && !r.value.empty())
                 d.text(SF_VALUE, shown, LX1 - vw - rw - 16 * s, y, vw, rh, (r.value == "trying on" || r.value.rfind("press again", 0) == 0) ? mark : fgd, 2);
             if (r.on) {  // worn now: a tick in a ring, as the shops mark what you have on
                 const float cxx = LX1 - 22 * s, cy = y + rh / 2;
@@ -2159,7 +2190,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             g_sua.load = v.load, g_sua.load_slot = v.load_slot, g_sua.load_ms = v.load_ms, g_sua.load_who = v.load_who, g_sua.load_how = v.load_how, g_sua.load_key = v.load_key;
         } else if (g_sua.curtain > 0) {
             g_sua.curtain = g_su_still ? 0.f : std::max(0.f, g_sua.curtain - dt / 0.22f);
-            g_sua.load = 4;  // (lifting: every step done)
+            // Keep the last confirmed step while fading. A timeout did not make a copy.
         }
         if (g_sua.curtain > 0) {
             g_sua.busy = true;  // (its spinner turns; it fades)

@@ -316,7 +316,7 @@ void cf_bind(bool say)
     for (const CfBone& b : CF_BONES) {
         float fw = 0;
         int fol = cf_follow(b.name, fw);
-        if (fol >= 0 && g_jg_v[fol / 2] <= 0)
+        if (fol >= 0 && !jg_active(fol / 2))
             fol = -1;
         if (S->off[b.grp] == 0 && fol < 0)
             continue;
@@ -377,9 +377,9 @@ void cf_tick()
     static double next_look = 0;
     CfSet* live = g_cf_live.load();
     static float jg_was[2] = {-1, -1};
-    if (jg_was[0] != g_jg_v[0] || jg_was[1] != g_jg_v[1]) {  // the bounce was switched: other bones go along with it
-        const bool edge = (jg_was[0] > 0) != (g_jg_v[0] > 0) || (jg_was[1] > 0) != (g_jg_v[1] > 0);
-        jg_was[0] = g_jg_v[0], jg_was[1] = g_jg_v[1];
+    if (jg_was[0] != g_jg_v[0] || jg_was[1] != float(jg_active(1))) {  // the bounce was switched: other bones go along with it
+        const bool edge = (jg_was[0] > 0) != (g_jg_v[0] > 0) || (jg_was[1] > 0) != jg_active(1);
+        jg_was[0] = g_jg_v[0], jg_was[1] = float(jg_active(1));
         if (edge)
             last_skel = 0;
     }

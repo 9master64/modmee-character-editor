@@ -330,6 +330,18 @@ struct F5Slider {
         return false;
     }
 };
+// Evidence from the current actor only, after the load/switch safety window.
+uintptr_t g_fs_seen_actor = 0;
+double g_fs_seen_at = -10;
+bool fs_head_visible(uintptr_t actor, uint32_t who)
+{
+    const int w = fs_mesh_who();
+    if (w < 0 || !actor || actor != g_fs_seen_actor || who != g_who_played || g_now - g_fs_seen_at > 1.5 ||
+        g_subj.on || g_load_now || bs_game_switching())
+        return false;
+    const FmHead& h = g_fmh[w];
+    return h.at && fm_head_there(h) && fm_ped_head(actor) == h.at;
+}
 void fs_mesh_tick()
 {
     static double next_check = 0, next_find = 0, next_say = 0;
@@ -352,6 +364,7 @@ void fs_mesh_tick()
         last_tick = g_now;
         const bool switching = g_load_now || bs_game_switching();
         if (switching || gap || g_who_played != who_seen) {
+            g_fs_seen_actor = 0;
             confirmed = slider.head = 0;
             absent_since = -1;
             if (g_now >= quiet_until && (g_fmh[0].at || g_fmh[1].at))
@@ -362,8 +375,15 @@ void fs_mesh_tick()
             quiet_until = g_now + 8.0;
             refind = 1;
         }
-        if (g_now < quiet_until)
+        if (g_now < quiet_until) {
+            static double next_notice = 0;
+            if (mf_editor_open() && fs_mesh_any() && g_now >= next_notice) {
+                logf("face mesh: waiting %.1f s before checking the head (load or switch %d, tick gap %d)",
+                     quiet_until - g_now, int(switching), int(gap));
+                next_notice = g_now + 8.0;
+            }
             return;
+        }
         if (refind == 1) {
             if (g_fmf.state.load() == 0) {  // an older search ends first (fm_tick takes it)
                 fm_find_start(false);
@@ -422,10 +442,14 @@ void fs_mesh_tick()
                  g_fm_blobs.size());
         }
         fm_head_route(w, at);
+        g_fs_seen_actor = at && !g_subj.on ? ped : 0;
+        g_fs_seen_at = g_now;
     }
     FmHead& h = g_fmh[w];
     if (!h.at) {
-        if (any && g_now >= next_find) {  // not found yet (or the game loaded it somewhere else): look again, at most every 10 s
+        if (any && g_now >= next_find) {
+            if (mf_editor_open())
+                logf("face mesh: no matching close-up head on %s yet (%zu listed), requesting another scan", FM_WHO[w], g_fm_blobs.size());
             next_find = g_now + 10.0;
             fm_find_start(false);
         }
@@ -478,8 +502,11 @@ void fs_mesh_tick()
         return;
     }
     if (!any) {  // all at the start: the game's own words, exactly
-        if (h.mine && fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), bytes))
+        if (h.mine) {
+            if (!fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), bytes))
+                return;  // Keep the original and the pending reset until a verified write succeeds.
             logf("face mesh: %s's face is back as the game made it", FM_WHO[w]);
+        }
         g_fm_ours.erase(h.at);
         h.mine = false;
         h.cur.clear();
@@ -571,10 +598,16 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
         o[0] = p.x, o[1] = p.y, o[2] = p.z;
         return true;
     };
+    int missing = 0;
     auto rot = [&](int b, float* q) {
         StV4 p;
-        if (b < 0 || !st_world_rot(s.obj, b, p) || !std::isfinite(p.x + p.y + p.z + p.w))
+        if (b < 0 || !st_world_rot(s.obj, b, p) || !std::isfinite(p.x + p.y + p.z + p.w) ||
+            !(p.x * p.x + p.y * p.y + p.z * p.z + p.w * p.w > 1e-8f)) {
+            // A slot can exist before its pose is readable. Count this control as
+            // missing so the partial bind retries it without a second slider edit.
+            ++missing;
             return false;
+        }
         q[0] = p.x, q[1] = p.y, q[2] = p.z, q[3] = p.w;
         return true;
     };
@@ -605,7 +638,6 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
 
     *S = {};
     S->skel = s.obj, S->slots = s.n;
-    int missing = 0;
     auto entry = [&](const char* bone) -> FsEnt* {
         const int b = idx(bone);
         int16_t slot = -1;
@@ -620,7 +652,7 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
         e.slot = slot, e.bone = b;
         if (live && live->skel == S->skel)  // keep what is known about the game's own values
             for (int i = 0; i < live->n; ++i)
-                if (live->e[i].slot == slot && live->e[i].seen) {
+                if (live->slots == s.n && live->e[i].slot == slot && live->e[i].bone == b && live->e[i].seen) {
                     memcpy(e.lt, live->e[i].lt, 12), memcpy(e.bt, live->e[i].bt, 12);
                     memcpy(e.ls, live->e[i].ls, 12), memcpy(e.bs, live->e[i].bs, 12);
                     e.seen = true;
@@ -682,7 +714,7 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
     return S->n ? 0 : 4;  // 4: none of the face bones in this skeleton (a far body's low detail): not bound yet
 }
 // (Re)binds the offsets to the played character's skeleton. Game thread.
-void fs_bind(bool say)
+void fs_bind(bool edited)
 {
     FsSet* live = g_fs_live.load();
     FsSet* S = live == &g_fs_sets[0] ? &g_fs_sets[1] : &g_fs_sets[0];
@@ -694,37 +726,40 @@ void fs_bind(bool say)
         // face shape for the whole cutscene): now fs_tick tries again each second until it binds.
         if (!g_fs_failed)
             g_fs_fail_since = g_now;
-        if ((r == 2 || r == 4) && (say || !g_fs_failed))
+        if ((r == 2 || r == 4) && (edited || !g_fs_failed))
             logf("face shape: this body has no %s yet - tried again each second", r == 2 ? "eye, head or neck bones to steer by" : "face bones in its skeleton");
         g_fs_failed = true;
         return;
     }
     const bool late = g_fs_failed;
     g_fs_failed = false;
-    const bool partial_before = g_fs_partial_since > 0;
-    if (partial_before && live && live->skel == S->skel && missing > g_fs_missing)
+    const bool partial_before = g_fs_partial_since > 0 && live && live->skel == S->skel && live->slots == S->slots;
+    if (!edited && !late && partial_before && missing > g_fs_missing)
         return;  // less of the list than the partial set already steered: that set stays (the same: taken, the values may be new)
     if (missing > 0 && !partial_before) {
         g_fs_partial_since = g_now;
         logf("face shape: only part of the face bones on this body yet (%d steered, %d of the list not on it) - tried again each second for 60 s", S->n, missing);
     } else if (partial_before && missing != g_fs_missing)
-        logf("face shape: %s (%d steered, %d of the list not on it; %.1f s after the partial bind)", missing ? "more of the face bones bound" : "all face bones bound now", S->n,
+        logf("face shape: %s (%d steered, %d of the list not on it; %.1f s after the partial bind)", missing ? "partial face binding changed" : "all face bones bound now", S->n,
              missing, g_now - g_fs_partial_since);
     if (!missing)
         g_fs_partial_since = 0;
     g_fs_missing = missing;
-    g_fs_live.store(S, std::memory_order_release);
     if (const std::string why = st_hook_install(); !why.empty()) {
-        if (say)
+        // A valid skeleton alone does not mean the pose callback is ready.
+        if (edited || !late)
             logf("face shape: cannot be applied - %s", why.c_str());
+        if (!late) g_fs_fail_since = g_now;
+        g_fs_failed = true;
         return;
     }
+    g_fs_live.store(S, std::memory_order_release);
     st_hook_attach();
-    if (say || late) {
+    if (edited || late) {
         logf("face shape: bound to skeleton %p - %d head bones steered, %d of the list not on this body%s", reinterpret_cast<void*>(S->skel), S->n, missing,
-             late ? " (on a later try: the body had no posed head before)" : "");
+             late ? " (on a later try)" : "");
         if (late)
-            logf("face shape: bound %.1f s after the first try found no head bones", g_now - g_fs_fail_since);
+            logf("face shape: bound %.1f s after the first unsuccessful try", g_now - g_fs_fail_since);
         g_fs_proof_at = g_now + 1.0;
         g_fs_proof_hits = g_fs_hits.load();
     }
@@ -889,7 +924,7 @@ void fs_tick()
             last_skel = s.obj;
             again = true;
         }
-        if (g_fs_failed && fs_any())  // the last bind found no posed head (a load, a cutscene start): once a second until it binds
+        if (g_fs_failed)  // retry a pending reset too: a live set can still carry the old values
             again = true;
         if (!g_fs_failed && g_fs_partial_since > 0 && fs_any()) {  // a partial bind: once a second for 60 s
             if (g_now - g_fs_partial_since < 60)
@@ -901,9 +936,9 @@ void fs_tick()
         }
     }
     if (again) {
-        const bool say = g_fs_dirty;
+        const bool edited = g_fs_dirty;
         g_fs_dirty = false;
-        fs_bind(say);
+        fs_bind(edited);
     }
     if (g_fs_proof_at > 0 && g_now >= g_fs_proof_at) {
         g_fs_proof_at = 0;

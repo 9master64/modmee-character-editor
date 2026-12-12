@@ -117,7 +117,7 @@ bool stripped(uint32_t who, const std::vector<Item>& items)
 }
 // An intentional look can have a head private to its model (not in the catalog). In that case
 // insist on the same private pieces as the selected source, never accept just a handful of clothes.
-bool selected(const Seen& s, const std::vector<Item>& items, const std::vector<Item>& source, bool meshes, uint32_t who)
+bool selected_parts(const Seen& s, const std::vector<Item>& items, const std::vector<Item>& source, bool meshes, uint32_t who, bool omitted_head)
 {
     // A fresh story outfit also contains shared NPC accessories. Never allow the
     // other protagonist's face, head or body, including parts hidden by a later
@@ -140,6 +140,10 @@ bool selected(const Seen& s, const std::vector<Item>& items, const std::vector<I
         ref.l = {who == PERSCHAR_LUCIA ? 0x07d27af3u : 0x25789079u, base};
     }
     if (!ref.u.h || !ref.l.h || !(s.u == ref.u && s.l == ref.l)) return false;
+    if (omitted_head)
+        return !s.h.h && !s.f.h && ref.h.h && meshes && in(zt::HEADS, ref.h.h) &&
+               !identity_piece(lucia, ref.h.h) && !identity_piece(jason, ref.h.h) &&
+               !in(zt::CHILD_ITEMS, ref.h.h);
     if (ref.h.h) return s.h == ref.h;
     int n = 0;
     for (const auto& i : source)
@@ -147,6 +151,10 @@ bool selected(const Seen& s, const std::vector<Item>& items, const std::vector<I
             std::find(items.begin(), items.end(), i) != items.end() && ++n >= 2)
             return true;
     return false;
+}
+bool selected(const Seen& s, const std::vector<Item>& items, const std::vector<Item>& source, bool meshes, uint32_t who)
+{
+    return selected_parts(s, items, source, meshes, who, false);
 }
 // Keep clothing in its original order and variant. In particular do not replace a mission outfit
 // with a default suit. Drop competing anatomy even if the game also calls that piece wearable.

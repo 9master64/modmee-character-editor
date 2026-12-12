@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.5"
+#define CORE_VERSION "0.31.6"
 // A test build ("x.y.z-testN") has its newest parts on by default; a release ("x.y.z") keeps them off until switched on.
 constexpr bool core_test_build()
 {
@@ -1054,6 +1054,7 @@ int spawn_poll(SpawnTask& t, vise::NativeHandle& out, double timeout)
         }
     }
     if (g_now - t.started > timeout) {
+        logf("preview: timed out after %.1f s (status %u, result %llx)", timeout, unsigned((q[2] >> 16) & 255), (unsigned long long)q[4]);
         t.active = false;  // never unpin a running task
         return -1;
     }

@@ -28,6 +28,17 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## New in 0.31.6
+
+- **Face edits** recover when the detailed head loads late or moves between memory regions. A new edit takes priority while the face is loading. A reset retries if the game is busy.
+- **Character switching** now checks the visible head before automatically repairing Jason's outfit when a selected look still has its matching torso and legs. The editor blocks face edits while another character is loading.
+- **F5 previews** tell you which character you are editing if a preview fails to load. In **Settings**, turn **Create preview pictures** off to keep existing cards without taking more pictures.
+- **Skin warmth** and **Butt height** have their own sliders. **Copy clothes** on Someone's look copies a supported outfit without replacing your character's face.
+- **Saved characters** support names in more writing systems. To translate menu labels, copy `plugins/modmee_language.example.tsv` to `plugins/modmee_language.tsv` and edit the text after each tab. Save as UTF-8.
+- **Watch previews** can be undone. Rapid changes to accessories cancel outdated requests.
+
+If the game cannot create a separate preview, F5 can still edit your active character directly. Switch characters in the game to edit the other protagonist. Face edits pause on a swapped body. For jaw, cheek, chin, nose and lip edits, use the close-up Face camera and allow at least eight seconds after a load or switch.
+
 ## New in 0.31.5
 
 - **Name your character** in F5 → Saved characters. Choose **Save current character**, type a name and press Enter. Use **Rename** or F2 on an existing character. Names stay on the card, in search and inside the shared file.
@@ -284,9 +295,14 @@ The view buttons at the bottom right
 (Face, Upper body, Legs, Feet, Whole body) move the camera; dragging turns the character and the wheel zooms.
 Resets ask twice: the first press shows "PRESS AGAIN" and says what would be lost, and after 4 seconds it lapses.
 
-The face is shaped through the bones of the head. The game moves nose, lips and brows with its
-expression system instead of bones, so those have no sliders. Head and eye size are limited to
-small steps.
+Use the **Face** camera to check a slider up close. Jaw, chin, cheek, nose and lip edits need the
+detailed head. After a load, pause or character switch, the editor waits eight seconds before
+checking that head again. Head size, eyes, ears, teeth and neck use the skeleton and can update
+separately. Face edits pause when Body swap shows another person's body.
+
+If a slider moves but the face stays the same, report which character and look you used, the
+slider name and whether the number changed. Include the `face slider`, `face mesh`, `fm find`
+and `face shape` lines from `modmee.log` around that edit.
 
 **No set-up needed:** the slider lists for Lucia and Jason come with the mod, so the body pages work from the first start.
 

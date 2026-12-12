@@ -198,17 +198,29 @@ int st_patch_code(uintptr_t target, const uint8_t* bytes, size_t n, size_t guard
         CloseHandle(h);
     return result == 1 ? static_cast<int>(th.size()) : result;
 }
-StHook* st_hook_find()
+// Earlier cores registered the same pose interface under a different name.
+// Only reconnect to our own installation after the previous core has detached.
+StHook* st_hook_registered(const char* key, uint64_t magic)
 {
     char v[40] = {};
-    if (!GetEnvironmentVariableA("MODMEE_POSE_HOOK", v, sizeof v))
+    const auto n = GetEnvironmentVariableA(key, v, sizeof v);
+    if (!n || n >= sizeof v)
         return nullptr;
-    const auto a = static_cast<uintptr_t>(_strtoui64(v, nullptr, 16));
+    char* end = nullptr;
+    const auto a = static_cast<uintptr_t>(_strtoui64(v, &end, 16));
     StHook probe{};
-    if (a < 0x10000 || !readable(a, sizeof(StHook)) || !safe_read(a, &probe, sizeof probe) || probe.magic != ST_HOOK_MAGIC ||
-        probe.target != g_base + S_SKEL_POSE.rva)
+    if (end != v + n || a < 0x10000 || !readable(a, sizeof probe) || !safe_read(a, &probe, sizeof probe) ||
+        probe.magic != magic || probe.target != g_base + S_SKEL_POSE.rva || probe.cb ||
+        probe.tramp != a + offsetof(StHook, tramp_code) || S_SKEL_POSE.bytes.size() != ST_PATCH_LEN ||
+        memcmp(probe.saved, S_SKEL_POSE.bytes.data(), ST_PATCH_LEN) != 0 || !site_ok(S_SKEL_UPDATE))
         return nullptr;
     return reinterpret_cast<StHook*>(a);
+}
+StHook* st_hook_find()
+{
+    if (StHook* h = st_hook_registered("MODMEE_POSE_HOOK", ST_HOOK_MAGIC))
+        return h;
+    return st_hook_registered("MOTES_STUDIO_HOOK", 0x314B485345544F4DULL);
 }
 // Puts the stub in place (once per game run). Returns "" or the reason it did not.
 std::string st_hook_install()

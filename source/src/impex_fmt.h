@@ -74,14 +74,13 @@ inline std::string clean_text(const std::string& s, size_t max)
             o += static_cast<char>(c);
     return trim(o);
 }
-// a file name: letters, digits, space - _ ( ) . only; no dots at the ends (nothing like "..\" can come of it)
+inline std::string display_name(std::string_view text, size_t limit=80);
+// Preserve UTF-8 names while excluding path separators and device aliases.
 inline std::string clean_name(const std::string& s)
 {
     std::string o;
-    for (unsigned char c : s) {
-        if (o.size() >= 60)
-            break;
-        o += std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '(' || c == ')' || c == '.' ? static_cast<char>(c) : '_';
+    for (unsigned char c : display_name(s,60)) {
+        o += c>=128 || std::isalnum(c) || c == ' ' || c == '-' || c == '_' || c == '(' || c == ')' || c == '.' ? static_cast<char>(c) : '_';
     }
     while (!o.empty() && (o.front() == '.' || o.front() == ' '))
         o.erase(o.begin());
@@ -90,20 +89,63 @@ inline std::string clean_name(const std::string& s)
     static const char* const dev[] = {"CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"};
     std::string up;
     for (char c : o)
-        up += static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        up += static_cast<char>(c>='a' && c<='z' ? c-'a'+'A' : c);
+    const auto stem=trim(up.substr(0,up.find('.')));
+    if ((stem.rfind("COM",0)==0 || stem.rfind("LPT",0)==0) &&
+        (stem.substr(3)=="\xC2\xB9" || stem.substr(3)=="\xC2\xB2" || stem.substr(3)=="\xC2\xB3"))
+        return "_"+o;
     for (const char* d : dev)
         if (trim(up.substr(0, up.find('.'))) == d)
             o = "_" + o;
     return o.empty() ? std::string("character") : o;
 }
+// Character names are UTF-8 metadata. Keep the format's keys, model names,
+// item lines and comments outside this path. Never split a multibyte character.
+inline std::string display_name(std::string_view text, size_t limit)
+{
+    std::string out;
+    for (size_t i=0;i<text.size();) {
+        const size_t start=i;
+        const unsigned char b=text[i++];
+        if (b<128) {
+            if (b>=32 && b!=127) {
+                if (out.size()>=limit) break;
+                out.push_back(static_cast<char>(b));
+            }
+            continue;
+        }
+        if (b<0xc2 || b>0xf4) continue;
+        const int count=b<0xe0 ? 1 : b<0xf0 ? 2 : 3;
+        uint32_t cp=b & (0x3f >> count);
+        int n=0;
+        while (n<count && i<text.size() && (text[i]&0xc0)==0x80) {
+            cp=(cp<<6)|(text[i++]&63);
+            ++n;
+        }
+        if (n!=count || cp<0xa0 || (n==2 && cp<0x800) || (n==3 && cp<0x10000) ||
+            (cp>=0xd800 && cp<=0xdfff) || cp>0x10ffff || cp==0x061c || cp==0xfeff ||
+            (cp>=0x200b && cp<=0x200f) || (cp>=0x2028 && cp<=0x202e) || (cp>=0x2060 && cp<=0x206f))
+            continue;
+        if (out.size()+i-start>limit) break;
+        out.append(text.data()+start,i-start);
+    }
+    return trim(out);
+}
+inline void erase_last(std::string& s)
+{
+    if (s.empty()) return;
+    size_t i=s.size()-1;
+    while (i && (s[i]&0xc0)==0x80) --i;
+    s.resize(i);
+}
 inline std::string saved_name(std::string_view line)
 {
     constexpr std::string_view prefix = "# name ";
     if (line.rfind(prefix, 0) == 0)
-        return clean_text(std::string(line.substr(prefix.size())), 80);
+        return display_name(line.substr(prefix.size()));
     constexpr std::string_view old = "# Modmee character: imported from a shared file (";
     if (line.rfind(old, 0) == 0 && line.size() > old.size() + 2 && line.substr(line.size()-2) == ").")
-        return clean_text(std::string(line.substr(old.size(), line.size()-old.size()-2)), 80);
+        return display_name(line.substr(old.size(), line.size()-old.size()-2));
     return {};
 }
 inline std::string slot_title(const std::string& custom, int n)
@@ -112,7 +154,7 @@ inline std::string slot_title(const std::string& custom, int n)
 }
 inline std::string export_title(const std::string& custom, bool jason, int n, const std::string& label)
 {
-    if (!custom.empty()) return clean_text(custom,80);
+    if (!custom.empty()) return display_name(custom);
     return clean_text(std::string(jason ? "Jason" : "Lucia") + " " + std::to_string(n) + (label.empty() ? "" : " - " + label),80);
 }
 // a key word (a person's model name, a slider's key): letters, digits and _ only
@@ -149,7 +191,7 @@ inline std::string write(const Head& h, const std::vector<std::string>& body, co
         t += "who " + h.who + "\n";
     if (!h.sex.empty())
         t += "sex " + h.sex + "\n";
-    t += "name " + clean_text(h.name, 80) + "\n";
+    t += "name " + display_name(h.name) + "\n";
     t += "model " + hex64(h.model) + "\n";
     t += "---\n";
     for (const std::string& l : body)
@@ -239,7 +281,7 @@ inline std::string for_slot(const std::string& row, bool swap)
 inline std::vector<std::string> saved_rows(const File& f, bool jason)
 {
     const bool swap = (f.h.who == "jason") != jason;
-    std::vector<std::string> rows{"# name " + clean_text(f.h.name,80)};
+    std::vector<std::string> rows{"# name " + display_name(f.h.name)};
     for (const auto& row : f.body) rows.push_back(for_slot(row,swap));
     for (const auto& [key,row] : f.history) rows.push_back("# history " + for_slot(row,swap));
     return rows;
@@ -322,7 +364,7 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
         else if (k == "sex")
             f.h.sex = val;
         else if (k == "name")
-            f.h.name = clean_text(val, 80);
+            f.h.name = display_name(val);
         else if (k == "model") {
             char* e = nullptr;
             const unsigned long long m = strtoull(val.c_str(), &e, 16);
@@ -351,7 +393,7 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
         if (l.rfind("pname ", 0) == 0 && sscanf(l.c_str() + 6, "%x %n", &h, &at) == 1 && at > 0 && f.names.size() < 2000)
             f.names[h] = clean_text(l.substr(6 + static_cast<size_t>(at)), 80);
     }
-    static const char* const SAVED[] = {"look", "headfrom", "size", "skin", "wet", "marks", "cloth", "haircol", "head", "c", "face", "jiggle", "fit", "gen"};
+    static const char* const SAVED[] = {"look", "headfrom", "size", "skin", "wet", "warmth", "marks", "cloth", "haircol", "head", "c", "face", "jiggle", "fit", "gen"};
     static const char* const PERSON[] = {"model", "label", "size", "look", "skin", "ctl"};
     const bool saved = f.h.kind == "saved";
     bool model_seen = false;
@@ -412,6 +454,11 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
         bool ok;
         if (saved && (k == "look" || k == "headfrom"))
             ok = is_key(val) || (k == "look" && val == "?");
+        else if (saved && k == "warmth") {
+            char* end = nullptr;
+            const auto value = std::strtol(val.c_str(),&end,10);
+            ok = end!=val.c_str() && !*end && value>=-100 && value<=100;
+        }
         else if (saved && k == "marks")
             ok = val.size() == 1 && val[0] >= '0' && val[0] <= '7';
         else if (saved && k == "cloth") {

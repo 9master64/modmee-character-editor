@@ -26,6 +26,7 @@ struct FmFind {
 };
 FmFind g_fmf;
 std::vector<FmBlob> g_fm_blobs;
+uint64_t g_fm_scan = 0;
 std::vector<FmPatch> g_fm_patches;
 
 const char* fm_name(uint64_t nrm8)
@@ -217,6 +218,7 @@ void fm_tick()
     for (size_t i = 0; !changed && i < g_fm_blobs.size(); ++i)
         changed = g_fm_blobs[i].at != g_fmf.found[i].at;
     g_fm_blobs = g_fmf.found;
+    ++g_fm_scan;
     if (g_fmf.say || changed) {
         logf("fm find: %zu heads of the protagonists' kind in %.1f s", g_fm_blobs.size(), g_fmf.secs);
         for (size_t i = 0; i < g_fm_blobs.size(); ++i) {
@@ -473,7 +475,8 @@ std::map<uintptr_t, FmOurs> g_fm_ours;
 bool fm_res_range(uintptr_t seed, uintptr_t& lo, uintptr_t& hi)
 {
     static uintptr_t slo = 0, shi = 0;
-    if (!(seed >= slo && seed < shi)) {
+    static uint64_t cached_scan = 0;
+    if (cached_scan != g_fm_scan || !(seed >= slo && seed < shi)) {
         MEMORY_BASIC_INFORMATION mbi{};
         if (!seed || VirtualQuery(reinterpret_cast<const void*>(seed), &mbi, sizeof mbi) != sizeof mbi || !mbi.AllocationBase)
             return false;
@@ -482,7 +485,7 @@ bool fm_res_range(uintptr_t seed, uintptr_t& lo, uintptr_t& hi)
         MEMORY_BASIC_INFORMATION m2{};
         for (int guard = 0; guard < 400000 && VirtualQuery(reinterpret_cast<const void*>(a), &m2, sizeof m2) == sizeof m2 && reinterpret_cast<uintptr_t>(m2.AllocationBase) == ab; ++guard)
             a = reinterpret_cast<uintptr_t>(m2.BaseAddress) + m2.RegionSize;
-        slo = ab, shi = a;
+        slo = ab, shi = a, cached_scan = g_fm_scan;
     }
     lo = slo, hi = shi;
     return shi > slo;
@@ -496,10 +499,24 @@ uintptr_t fm_ped_head(uintptr_t ped)
 {
     if (!ped || g_fm_blobs.empty())
         return 0;
-    uintptr_t lo = 0, hi = 0;
-    if (!fm_res_range(g_fm_blobs[0].at, lo, hi))
-        return 0;
-    const auto in_res = [&](uint64_t v) { return v >= lo && v < hi && !(v & 7); };
+    // A search can find heads in different allocations. Only follow resources in
+    // allocations containing a listed head. Never bridge the gaps between them.
+    struct Range { uintptr_t lo, hi; };
+    static std::vector<Range> ranges;
+    static uint64_t scan = 0;
+    const auto covered = [](uintptr_t v) {
+        return std::any_of(ranges.begin(), ranges.end(), [v](const Range& r) { return v >= r.lo && v < r.hi; });
+    };
+    if (scan != g_fm_scan || ranges.empty()) {
+        ranges.clear();
+        for (const FmBlob& b : g_fm_blobs) {
+            uintptr_t lo = 0, hi = 0;
+            if (!covered(b.at) && fm_res_range(b.at, lo, hi) && b.at >= lo && b.at < hi)
+                ranges.push_back({lo, hi});
+        }
+        scan = g_fm_scan;
+    }
+    const auto in_res = [&](uint64_t v) { return !(v & 7) && covered(v); };
     const auto is_head = [&](uint64_t v) { return std::any_of(g_fm_blobs.begin(), g_fm_blobs.end(), [&](const FmBlob& x) { return x.at == v; }); };
     const auto plain = [](uint64_t v) { return v >= 0x10000 && v < 0x00007FFFFFFFFFFFull && !(v & 7); };
     uint64_t handler = 0, app = 0, arr = 0;
@@ -518,12 +535,15 @@ uintptr_t fm_ped_head(uintptr_t ped)
         return len >= 8 && fm_copy(out, at, len) ? len / 8 : 0;
     };
     uint64_t a[128], b[128];
-    std::unordered_set<uint64_t> seen;
+    // A model previously read as a child was checked only for direct head
+    // pointers. As a root it still needs its own second step.
+    std::unordered_set<uint64_t> roots, seen;
     for (uint32_t e = 0; e < cnt; ++e)
         for (int l = 0; l < 3; ++l) {
             const uint64_t res = el[size_t(e) * 10 + size_t(l) * 3];
-            if (!in_res(res) || !seen.insert(res).second)
+            if (!in_res(res) || !roots.insert(res).second)
                 continue;
+            seen.insert(res);
             const size_t na = node(res, a);
             for (size_t i = 0; i < na; ++i) {
                 if (is_head(a[i]))

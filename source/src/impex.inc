@@ -29,9 +29,14 @@ std::string ix_u8(const std::wstring& w)
         WideCharToMultiByte(CP_UTF8, 0, w.c_str(), static_cast<int>(w.size()), s.data(), n, nullptr, nullptr);
     return s;
 }
-std::wstring ix_w(const std::string& s)  // (the names made here are ASCII: impex_fmt.h's clean_name)
+std::wstring ix_w(const std::string& s)
 {
-    return std::wstring(s.begin(), s.end());
+    const int bytes=static_cast<int>(s.size());
+    const int n=MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),bytes,nullptr,0);
+    if (n<=0) return {};
+    std::wstring out(static_cast<size_t>(n),L'\0');
+    if (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,s.data(),bytes,out.data(),n)!=n) return {};
+    return out;
 }
 // Documents\Modmee\Characters (made when missing); without a Documents folder: modmee_characters next to the mod
 std::filesystem::path ix_dir()
@@ -492,7 +497,7 @@ bool ix_put_file(const std::filesystem::path& to, const std::string& comment, co
     FILE* fp = _wfopen(tmp.c_str(), L"wb");
     if (!fp)
         return false;
-    fprintf(fp, "# %s\n", ix::clean_text(comment, 200).c_str());
+    fprintf(fp, "# %s\n", ix::display_name(comment, 200).c_str());
     for (const std::string& l : lines)
         fprintf(fp, "%s\n", l.c_str());
     const bool failed = ferror(fp) != 0;
@@ -504,7 +509,7 @@ bool ix_put_file(const std::filesystem::path& to, const std::string& comment, co
 }
 bool ix_rename(int n, const std::string& value)
 {
-    const auto name=ix::clean_text(value,80);
+    const auto name=ix::display_name(value);
     if (name.empty()) { g_cc_note="Type a name or press Esc to cancel."; return false; }
     if (g_slot_edit.who!=g_cc_who || n!=g_slot_edit.n || n<1 || n>40) return false;
     const auto file=cc_slot_file(n);

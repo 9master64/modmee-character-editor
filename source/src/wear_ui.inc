@@ -457,7 +457,8 @@ void wd_build(CcView& v, int page)
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
         const bool stack = !kinds.empty() && wd_stack(sel);
         const std::string pick = std::string(kinds.size() > 1 ? "Pick a kind above (Left/Right). " : "") +
-                                 (stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
+                                 (sel == 23 ? "Rest on a watch to preview. Enter keeps it or removes a worn watch." :
+                                  stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
         if (g_pe.on)  // a person of the world: nothing stays until Save
             cc_row(v, 4, pick + " Save puts it on every " + g_pe.label + " in the world.");
         else
@@ -839,6 +840,14 @@ int wd_hold_look(uint32_t who)
 }
 bool tw_wait(vise::NativeHandle h);  // twin.inc (SMOOTH-c): the editor's twin copy is still being dressed like the copy
 // one outfit asked of the game for a body: the pieces, and when they are in
+// A wardrobe request for an editor copy must keep all requested body slots.
+// An NPC can have different slots from either protagonist. Never borrow a part.
+bool wd_preview_complete(const std::vector<Item>& wanted, const std::vector<Item>& built)
+{
+    const auto a = story_body::inspect(wanted), b = story_body::inspect(built);
+    return (!a.f.h || a.f.h == b.f.h) && (!a.h.h || a.h.h == b.h.h) &&
+           (!a.u.h || a.u.h == b.u.h) && (!a.l.h || a.l.h == b.l.h);
+}
 struct WdPut {
     int st = 0;  // 1 asked of the game
     uint32_t coll = 0xFFFFFFFF;
@@ -873,14 +882,21 @@ struct WdPut {
         return true;
     }
     // 1 on, -1 failed or timed out, 0 still waiting
-    int poll(vise::NativeHandle h)
+    int poll(vise::NativeHandle h, const std::vector<Item>* preview = nullptr)
     {
         if (st != 1)
             return -1;
         if (tw_wait(h))  // (edit_twin=1: 1 s at most, so this change is covered too)
             return 0;
         if (request_loaded(req)) {
+            if (preview && !wd_preview_complete(*preview, coll_items(coll))) {
+                logf("wardrobe: skipped preview with missing or changed body pieces after %.0f ms", (g_now-at)*1000);
+                drop();
+                return -1;
+            }
             const bool ok = story_collection_ok(h, coll) && apply_request(h, req);
+            if (preview)
+                logf("wardrobe: preview request %s after %.0f ms", ok ? "applied" : "refused", (g_now-at)*1000);
             drop();
             return ok ? 1 : -1;
         }
@@ -1043,6 +1059,8 @@ std::string wd_names(const std::vector<uint32_t>& hs)
 
 // ---- The editor's copy: what is picked goes on at once (in the copy's own script)
 WdPut g_wd_copy;
+uintptr_t g_wd_request_actor = 0;
+bool g_wd_request_first_look = false;
 uint32_t g_wd_copy_gen = 0;
 double g_wd_copy_next = 0;
 std::vector<Item> g_wd_copy_last;  // a person's copy: what was last put on it
@@ -1084,8 +1102,19 @@ void wd_copy_tick(CcDoll& d)
     // works through her own model and rests on such a copy (plugin.cpp); the wardrobe dresses it as the body swap dresses
     // that body in the world - his record as read when the copy was asked for, with her set for that body laid over it.
     const bool rec = !g_pe.on && d.look && d.who == PERSCHAR_LUCIA && g_subj.on && g_subj.cross && !d.look_items.empty();
+    // A previous selection can finish loading after the cursor moves or a
+    // try-on is cancelled. Drop it before polling, even on its ready tick.
+    if (g_wd_copy.st == 1 && (g_wd_copy_gen != g_wd_gen || g_wd_request_actor != d.ptr)) {
+        logf("wardrobe: discarded superseded preview after %.0f ms", (g_now-g_wd_copy.at)*1000);
+        if (g_wd_request_actor == d.ptr && g_wd_request_first_look)
+            d.look_put = false;
+        g_wd_copy.drop();
+        g_wd_copy_check = false;
+        g_wd_copy_next = 0;
+        g_wd_copy_gen = 0;
+    }
     if (g_wd_copy.st == 1) {
-        const int r = g_wd_copy.poll(d.h);
+        const int r = g_wd_copy.poll(d.h, &g_wd_copy_last);
         if (r != 0) {
             g_wd_copy_next = g_now + (r > 0 ? 0.6 : 2.0);
             g_wd_copy_check = r > 0;
@@ -1245,6 +1274,8 @@ void wd_copy_tick(CcDoll& d)
     }
     std::string why;
     if (g_wd_copy.ask(want, &why)) {
+        g_wd_request_actor = d.ptr;
+        g_wd_request_first_look = rec && !d.look_put;
         g_wd_copy_last = want;
         if (rec && !d.look_put)
             d.look_put = true, logf("wardrobe: the copy of %s is the body of %s look's own person - their record (%zu pieces) goes on it with the set", wd_who().c_str(),

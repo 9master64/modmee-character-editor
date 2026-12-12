@@ -84,7 +84,7 @@ struct StoryFix {
     uintptr_t ptr = 0;
     vise::NativeHandle on{};
     bool armed = false, verify = false, blocked = false, returning = false;
-    double next = 0;
+    double next = 0, check_head_until = 0;
     int attempts = 0;
     std::vector<Item> observed, appearance;
     WdPut put;
@@ -125,6 +125,7 @@ void story_repair_tick()
             g_story_manual = 0;
         }
         f.arm(changed ? 1.5 : 0.65);
+        if (changed) f.check_head_until = g_now + 11.0;
         f.blocked = false;
         f.who = who, f.load = g_load_over_gen, f.ptr = ptr, f.dresses = seq, f.set = g_wd_gen;
         f.attempts = 0;
@@ -193,6 +194,20 @@ void story_repair_tick()
         f.put.drop();
         f.armed = false;
         return;
+    }
+    // The readback can omit a selected head while it is still rendered. This
+    // check may only cancel an automatic repair. Never use it to accept an
+    // incomplete collection for saving, applying, or an explicit repair.
+    if (!manual && !f.returning && !stripped && visible == 1 && alpha > 0 && !body.h.h && !body.f.h &&
+        who == PERSCHAR_JASON && g_ol.who == who && ol_on() &&
+        story_body::selected_parts(body,full,g_ol.items,g_cfg.body_meshes,who,true)) {
+        if (fs_head_visible(ptr,who)) {
+            f.put.drop();
+            f.armed = false;
+            logf("body repair: selected torso and legs with a visible head omitted from the outfit list. Kept the look.");
+            return;
+        }
+        if (g_now < f.check_head_until) return;  // includes the 8 s post-switch wait
     }
     const auto sorted = orig_sorted(cur);
     const auto sorted_app = orig_sorted(app);

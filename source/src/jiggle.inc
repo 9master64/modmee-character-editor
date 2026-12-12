@@ -14,7 +14,9 @@ const JgCtl JG_CTLS[] = {
     {"butt", "Butt bounce", 0.f, 2.f, 0.f},
     {"soft", "Bounce softness", 0.f, 1.f, 0.5f},
     {"settle", "Bounce settling", 0.f, 1.f, 0.5f},
+    {"rear_height", "Butt height", -25.f, 25.f, 0.f},
 };
+constexpr int JG_HEIGHT = 4;
 constexpr int JG_N = static_cast<int>(std::size(JG_CTLS));
 float g_jg_v[JG_N] = {0.f, 0.f, 0.5f, 0.5f};
 bool g_jg_dirty = true;
@@ -29,6 +31,7 @@ struct JgEnt {
 struct JgSet {
     uintptr_t skel = 0;
     int n = 0, slots = 0;
+    float rear_m = 0;
     float amt[2] = {}, k = 0, c = 0;
     int64_t last = 0;
     JgEnt e[4];
@@ -104,6 +107,8 @@ void jg_pose(uintptr_t skel)
                 e.x[a] += e.v[a] * h;
             }
         float off[3] = {(e.x[0] - pt[0]) * S->amt[e.grp], (e.x[1] - pt[1]) * S->amt[e.grp], (e.x[2] - pt[2]) * S->amt[e.grp]};
+        // Apply after solving the spring. The resting offset never adds momentum.
+        if (e.grp == 1) off[2] += S->rear_m;
         float len = std::sqrt(off[0] * off[0] + off[1] * off[1] + off[2] * off[2]);
         if (!std::isfinite(len)) {
             e.init = false;
@@ -1479,7 +1484,8 @@ void hl_ev_tick()
              reinterpret_cast<void*>(e.b), e.za, e.zb);
     }
 }
-bool jg_any() { return g_jg_v[0] > 0 || g_jg_v[1] > 0; }
+bool jg_active(int group) { return g_jg_v[group]>0 || (group==1 && g_jg_v[JG_HEIGHT]!=0); }
+bool jg_any() { return jg_active(0) || jg_active(1); }
 double g_jg_proof_at = 0;
 uint32_t g_jg_proof_hits = 0;
 // (Re)binds the springs to the played character's skeleton. Game thread.
@@ -1501,6 +1507,7 @@ void jg_bind(bool say)
     JgSet* S = live == &g_jg_sets[0] ? &g_jg_sets[1] : &g_jg_sets[0];
     *S = {};
     S->skel = s.obj, S->slots = s.n;
+    S->rear_m = std::clamp(g_jg_v[JG_HEIGHT],-25.f,25.f) * 0.001f;
     S->amt[0] = std::clamp(g_jg_v[0], 0.f, 2.f), S->amt[1] = std::clamp(g_jg_v[1], 0.f, 2.f);
     const float hz = 6.0f - 3.5f * std::clamp(g_jg_v[2], 0.f, 1.f);       // soft: slower swing
     const float zeta = 0.45f - 0.37f * std::clamp(g_jg_v[3], 0.f, 1.f);  // settling 0: stops at once, 1: swings on
@@ -1515,7 +1522,7 @@ void jg_bind(bool say)
     };
     for (int g = 0; g < 2; ++g)
         for (int k = 0; k < 2; ++k) {
-            if (S->amt[g] <= 0)
+            if (!jg_active(g))
                 continue;
             const int b = un_bone_idx(s.obj, st_bone_id(g_jg_bone[g][k].c_str()));
             const int sl = slot_of(b), ps = b >= 0 ? slot_of(fs_parent(s, b)) : -1;
@@ -1530,6 +1537,11 @@ void jg_bind(bool say)
                     if (live->e[i].slot == sl)
                         e = live->e[i], e.grp = g, e.side = k;
         }
+    if (S->rear_m != 0) {
+        int bound = 0;
+        for (int i=0;i<S->n;++i) if (S->e[i].grp==1) ++bound;
+        if (bound!=2) S->rear_m=0; // never change just one side
+    }
     S->last = 0;
     g_jg_live.store(S, std::memory_order_release);
     if (const std::string why = st_hook_install(); !why.empty()) {
