@@ -33,6 +33,13 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.10
+
+- **Face sliders on Vodka 0.6.3** now refresh the close-up face after an edit. This fixes a case where moving the jaw slider changed the mesh but left the screen unchanged. Existing LarpCity support stays in place.
+- **Jason's F5 preview** now carries the selected look into the game when the game supplies the clothing. Previously the editor could reapply Jason's old face and hair instead, then repeatedly try to put the selected look back.
+
+Verified in-game on Vodka with Jason wearing Noah's look. LarpCity 1.3.1-rc.4 passed the offline renderer check. Other builds and looks may behave differently.
+
 ## New in 0.31.9
 
 **Experimental. Back up your saves before using Modmee.**
@@ -47,7 +54,7 @@ If a story switch leaves a character looking wrong, play as that character in fr
 
 We reproduced the incorrect slider defaults in an offline replay. The original forced cutscene and recovery after reloading a save still need in-game verification. This update does not clear existing settings or guarantee recovery of an affected save.
 
-Some players still report that face sliders move without changing the visible face. This release does not change the face renderer. When reporting this issue, include the runner and version, the character and look, the slider name, and the `face mesh:` and `face display:` lines from `modmee.log`.
+If a face slider moves without changing the visible face, include the runner and version, the character and look, the slider name, and the `face mesh:` and `face display:` lines from `modmee.log` in your report.
 
 ## New in 0.31.8
 
