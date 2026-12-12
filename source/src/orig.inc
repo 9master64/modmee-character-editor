@@ -708,23 +708,28 @@ void orig_copy_evidence() {
         auto& e=sample.slot(who);
         const auto clothes=orig_stored(who,key);
         if (key!=orig_active_key(who) || !e.prepare(who,app,clothes)) continue;
+        // Carry only a previously observed, verified same-person outfit
+        // across a character switch. Never use a saved editor snapshot.
+        const auto choice=read_companion(who);
+        e.model=choice.model; e.selected=choice.source; e.body_meshes=g_cfg.body_meshes;
         if (who==sample.player) {
             const auto worn=capture(real_player_ped());
             if (CopyAppearance::legal(worn) && story_ok(who,worn)) e.visible=worn;
-        } else {
-            const auto& saved=wself_of(who).items;
-            if (CopyAppearance::legal(saved) && wself_selected(who,saved)) {
-                e.visible=saved;
-                e.from_saved=true;
+        } else if (sample.load==g_copy_recovery.load) {
+            const auto& prior=g_copy_recovery.slot(who);
+            if (prior.same_source(e.model,e.selected,e.body_meshes) &&
+                CopyAppearance::legal(prior.visible) && choice.valid(prior.visible)) {
+                e.visible=prior.visible;
+                e.from_switch=true;
             }
         }
-        if (!e.visible.empty() && !e.from_saved) {
+        if (!e.visible.empty()) {
             prime_portrait(e.visible);
             auto bare=e.visible;
             std::erase_if(bare,[](const Item& i){const int k=wd_kind_of(i.h); return k==17 || k==20;});
             if (bare!=e.visible && (who==sample.player ? story_ok(who,bare) : wself_selected(who,bare))) prime_portrait(bare);
         }
-        gt_say("copy repair: %08x stored appearance %zu, wardrobe %zu, %s %zu",who,e.bad.size(),e.wardrobe.size(),e.from_saved?"saved":"equipped",e.visible.size());
+        gt_say("copy repair: %08x stored appearance %zu, wardrobe %zu, %s %zu",who,e.bad.size(),e.wardrobe.size(),e.from_switch?"last equipped":"equipped",e.visible.size());
     }
     if (sample.allowed()) g_copy_recovery=std::move(sample);
 }

@@ -595,7 +595,7 @@ struct CompanionActor {
     RefusedPiece refused;
     vise::NativeHandle h{};
     uint64_t seq=0;
-    bool applied=false, pending=false, seen=false, awaiting_source=false;
+    bool applied=false, pending=false, seen=false, awaiting_source=false, queued_switch=false;
     int index=-1;
     double at=0;
     std::vector<Item> clothes,repair_row;
@@ -1156,7 +1156,12 @@ bool gt_preview_piece(const Item& i);
 // shared accessories, a haircut, or the last item in a slot.
 struct CopyAppearance {
     std::vector<Item> bad, wardrobe, visible;
-    bool from_saved=false;
+    bool from_switch=false, body_meshes=false;
+    uint64_t model=0;
+    std::vector<Item> selected;
+    bool same_source(uint64_t m,const std::vector<Item>& source,bool body) const {
+        return m && m==model && !source.empty() && selected==source && body_meshes==body;
+    }
     static bool legal(const std::vector<Item>& row) {
         if (row.empty() || row.size()>GT_MAX) return false;
         for (const auto& i:row) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
@@ -1991,7 +1996,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     auto& choice=g_companion;
     const uint64_t lucia=g_cfg.enabled && g_stage==Stage::Ready && g_src_active==g_cfg.src_model ? g_src_active:0;
     if (choice.who!=who || choice.load!=g_load_over_gen ||
-        (who==PERSCHAR_JASON ? choice.file!=g_ol_file_generation : choice.model!=lucia)) {
+        (who==PERSCHAR_JASON ? choice.file!=g_ol_file_generation : (choice.model!=lucia || (lucia && choice.source!=g_src_items)))) {
         choice=read_companion(who);
         g_companion_actors.clear();
     }
@@ -2010,6 +2015,10 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     const auto seq=g_other_dresses.last(p);
     auto& entry=g_copy_recovery.slot(who);
     const bool investigate=!cut && g_copy_recovery.allowed() && !entry.bad.empty();
+    if (investigate && entry.from_switch && !entry.same_source(choice.model,choice.source,g_cfg.body_meshes)) {
+        entry.visible.clear();
+        entry.from_switch=false;
+    }
     if (a.applied) {
         const auto shown=capture(h);
         if (shown.empty()) return true;
@@ -2023,7 +2032,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     // The damaged portrait and the healthy world copy can arrive in
     // either order. Revisit a rejection once when its evidence appears.
     const bool source_changed=investigate && !a.refused.item &&
-        (a.awaiting_source ? (!entry.visible.empty() && !entry.from_saved) : (entry.from_saved || entry.visible.empty()) && a.index<0);
+        (a.awaiting_source ? (!entry.visible.empty() && !entry.from_switch) : (entry.from_switch || entry.visible.empty()) && a.index<0);
     if (a.seen && a.seq==seq && !a.pending && !source_changed) {
         if (!a.refused.resumed(companion_available(a.refused.item, resident))) return true;
         a.seen = false;  // this tick can still have no readable body
@@ -2033,9 +2042,10 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     if (now.empty()) return true;
     a.awaiting_source=false;
     if (investigate && !a.applied && a.repair_row.empty() && choice.valid(now) && CopyAppearance::legal(now) &&
-        !a.pending && (entry.from_saved || entry.visible.empty() || !choice.valid(entry.visible))) {
+        !a.pending && (entry.from_switch || entry.visible.empty() || !choice.valid(entry.visible))) {
         entry.visible=now;
-        entry.from_saved=false;
+        entry.model=choice.model; entry.selected=choice.source; entry.body_meshes=g_cfg.body_meshes;
+        entry.from_switch=false;
         prime_portrait(entry.visible);
         auto portrait=now;
         std::erase_if(portrait,[](const Item& i){const int k=wd_kind_of(i.h);return k==17 || k==20;});
@@ -2046,24 +2056,27 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     const auto& identity=repair && choice.valid(entry.visible) ? entry.visible : choice.source;
     // Revalidate the live source even for an already queued request. The
     // pool address can survive an actor change while the clothes stay equal.
-    if (!repair && std::any_of(now.begin(),now.end(),[who](const Item& i) {
+    // A headless native appearance has no opposite head to trip the
+    // anatomy check. Never pass it through ordinary clothing composition.
+    const bool known_bad=investigate && std::search(now.begin(),now.end(),entry.bad.begin(),entry.bad.end())!=now.end();
+    if (!repair && (known_bad || std::any_of(now.begin(),now.end(),[who](const Item& i) {
         return !i.h || in(zt::CHILD_ITEMS,i.h) ||
                (story_body::essential(story_body::place(i.h)) &&
                 (who==PERSCHAR_JASON ? story_body::identity_piece(story_body::lucia,i.h)
                                      : story_body::identity_piece(story_body::jason,i.h)));
-    })) {
+    }))) {
         a.pending=false;
         a.index=-1;
         // If the script tick is still acquiring verified evidence, do
         // not pin this rejection as final for the lifetime of this actor.
-        a.awaiting_source=investigate && (entry.from_saved || entry.visible.empty());
+        a.awaiting_source=investigate && (entry.from_switch || entry.visible.empty());
         a.seen=g_copy_recovery.current() && !cut;
         a.seq=seq;
         return true;
     }
     auto clothes=repair ? entry.garments(now) : companion_clothes(now);
     if (a.pending && (clothes!=a.clothes || repair!=(!a.repair_row.empty()) ||
-        (repair && a.repair_row!=now))) { a.pending=false; a.index=-1; }
+        (repair && (a.repair_row!=now || a.queued_switch!=entry.from_switch)))) { a.pending=false; a.index=-1; }
     if (a.pending) a.seq=seq;
     if (!a.pending) {
         a.seen=true; a.seq=seq;
@@ -2088,6 +2101,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
             return true;
         }
         a.repair_row=repair ? now : std::vector<Item>{};
+        a.queued_switch=repair && entry.from_switch;
         a.clothes=std::move(clothes); a.index=idx; a.pending=true; a.at=g_now;
         return true;
     }
@@ -2111,7 +2125,7 @@ try {
     const auto& c=g_companion;
     if (!c.model || c.load!=g_load_over_gen || c.who==g_who_played || gt_who_of(ped)!=c.who ||
         g_cc.open || g_subj.on || g_pe.on || g_bs_on || g_load_screen || story_saving() ||
-        (c.who==PERSCHAR_JASON?c.file!=g_ol_file_generation:(!g_cfg.enabled || c.model!=g_src_active))) return;
+        (c.who==PERSCHAR_JASON?c.file!=g_ol_file_generation:(!g_cfg.enabled || c.model!=g_src_active || c.source!=g_src_items))) return;
     Item raw[GT_MAX]; uint32_t n=0;
     if (!gt_read_raw(reinterpret_cast<const uint8_t*>(r->rdx),raw,&n) || !n) return;
     const std::vector<Item> game(raw,raw+n);
@@ -2120,6 +2134,7 @@ try {
     const auto& evidence=g_copy_recovery.slot(c.who);
     if (!g_game_cut && g_copy_recovery.allowed() && !evidence.bad.empty() &&
         !g_editor_peds.count(ped) && !bs_is_body_ptr(ped) && ped!=g_doll_leaving &&
+        (!evidence.from_switch || evidence.same_source(c.model,c.source,g_cfg.body_meshes)) &&
         evidence.matches(game) && c.valid(evidence.visible)) {
         const auto wanted=evidence.restore(evidence.visible,game);
         const int k=gt_out_find(wanted);

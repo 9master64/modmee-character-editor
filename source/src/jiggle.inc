@@ -1131,16 +1131,32 @@ HlJobHook g_hl_jh[2] = {
     {"pose job", "MODMEE_POSEJOB_HOOK", 0x334845454D444F4DULL,
      {0x048AB3F0, {0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x48, 0x8b, 0x41, 0x40}}, &hl_posejob_cb, nullptr},
 };
-StHook* hl_jh_find(const HlJobHook& J)
+// Older combined editors left these same two job registrations available
+// after unloading. Only reuse an idle, detached instance with its original
+// interface and saved bytes intact. Never claim an active plugin's callback.
+StHook* hl_job_registered(const HlJobHook& J,const char* key,uint64_t magic)
 {
-    char v[40] = {};
-    if (!GetEnvironmentVariableA(J.env, v, sizeof v))
-        return nullptr;
-    const auto a = static_cast<uintptr_t>(_strtoui64(v, nullptr, 16));
+    char v[40]={};
+    const auto n=GetEnvironmentVariableA(key,v,sizeof v);
+    if (!n || n>=sizeof v) return nullptr;
+    char* end=nullptr;
+    const auto a=static_cast<uintptr_t>(_strtoui64(v,&end,16));
     StHook probe{};
-    if (a < 0x10000 || !readable(a, sizeof(StHook)) || !safe_read(a, &probe, sizeof probe) || probe.magic != J.magic || probe.target != g_base + J.site.rva)
+    const size_t len=J.site.bytes.size();
+    if (end!=v+n || a<0x10000 || a%alignof(StHook) || len<14 || len>sizeof probe.saved ||
+        !readable(a,sizeof probe) || !safe_read(a,&probe,sizeof probe) || probe.magic!=magic ||
+        probe.target!=g_base+J.site.rva || probe.installed!=1 || probe.cb || probe.busy ||
+        probe.tramp!=a+offsetof(StHook,tramp_code) ||
+        memcmp(probe.saved,J.site.bytes.data(),len) || memcmp(probe.tramp_code,probe.saved,len))
         return nullptr;
     return reinterpret_cast<StHook*>(a);
+}
+StHook* hl_jh_find(const HlJobHook& J)
+{
+    if (auto* current=hl_job_registered(J,J.env,J.magic)) return current;
+    const bool copy=&J==&g_hl_jh[0];
+    return hl_job_registered(J,copy?"MOTES_STUDIO_HOOK2":"MOTES_STUDIO_HOOK3",
+                              copy?0x324B485345544F4DULL:0x334B485345544F4DULL);
 }
 std::string hl_jh_install()
 {
@@ -1197,19 +1213,28 @@ bool hl_jh_ready()
         said = true;
         return false;
     }
-    for (HlJobHook& J : g_hl_jh)
-        if (J.h && J.h->installed)
-            InterlockedExchangePointer(&J.h->cb, reinterpret_cast<void*>(J.cb));
+    for (auto& J:g_hl_jh) {
+        void* const mine=reinterpret_cast<void*>(J.cb);
+        void* prior=InterlockedCompareExchangePointer(&J.h->cb,mine,nullptr);
+        if (prior && prior!=mine) {
+            for (auto& installed:g_hl_jh)
+                InterlockedCompareExchangePointer(&installed.h->cb,nullptr,reinterpret_cast<void*>(installed.cb));
+            if (!said) logf("standing height: another plugin owns the %s",J.what);
+            said=true;
+            return false;
+        }
+    }
+    static bool ready=false;
+    if (!ready) logf("standing height: copy and pose callbacks active (copy=%s, pose=%s)",
+        g_hl_jh[0].h->magic==g_hl_jh[0].magic?"current":"inherited",
+        g_hl_jh[1].h->magic==g_hl_jh[1].magic?"current":"inherited");
+    ready=true;
     return true;
 }
 void hl_jh_detach()
 {
-    for (HlJobHook& J : g_hl_jh) {
-        if (!J.h)
-            J.h = hl_jh_find(J);
-        if (J.h)
-            InterlockedExchangePointer(&J.h->cb, nullptr);
-    }
+    for (auto& J:g_hl_jh)
+        if (J.h) InterlockedCompareExchangePointer(&J.h->cb,nullptr,reinterpret_cast<void*>(J.cb));
     for (HlJobHook& J : g_hl_jh)
         if (J.h)
             for (int i = 0; i < 2000 && J.h->busy > 0; ++i)
@@ -1239,29 +1264,40 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
     }
     StSkel s;
     const uintptr_t pp = body ? of : player_ptr();
+    // A new detail level can reuse both the entity and the skeleton object.
+    // Stop using a previous mapping while the replacement is incomplete.
+    const auto unavailable = [&](std::string why) {
+        g_hl_off.store(0);
+        g_hl_skel.store(0);
+        g_hl_owner.store(0);
+        return why;
+    };
     if (!pp || !site_ok(S_BONE_ID_TO_IDX) || !st_open(pp, s))
-        return "no player skeleton";
-    const auto slot_of = [&](const char* nm) -> int {
+        return unavailable("no player skeleton");
+    const auto slot_of = [&](const char* nm, int* number = nullptr) -> int {
         const int b = un_bone_idx(s.obj, st_bone_id(nm));
         int16_t sl = -1;
         if (b < 0 || b >= static_cast<int>(s.count) || !rd(s.slot_tab() + size_t(b) * 2, sl) || sl < 0 || sl >= s.n)
             return -1;
+        if (number) *number = b;
         return sl;
     };
     const int slot = slot_of(g_hl_bone.c_str());
     const char* names[2][3] = {{"skel_l_thigh", "skel_l_calf", "skel_l_foot"}, {"skel_r_thigh", "skel_r_calf", "skel_r_foot"}};
-    int leg[2][3];
+    int leg[2][3], legb[2][3];
     for (int k = 0; k < 2; ++k)
         for (int j = 0; j < 3; ++j)
-            if ((leg[k][j] = slot_of(names[k][j])) < 0)
-                return std::string("no bone ") + names[k][j];
-    int legb[2][3];  // knee fix: the same bones by bone number (found above, so below the count)
-    for (int k = 0; k < 2; ++k)
-        for (int j = 0; j < 3; ++j)
-            legb[k][j] = un_bone_idx(s.obj, st_bone_id(names[k][j]));
+            if ((leg[k][j] = slot_of(names[k][j], &legb[k][j])) < 0)
+                return unavailable(std::string("no bone ") + names[k][j]);
     if (slot < 0)
-        return "no root bone on this body";
-    if (g_hl_skel.load() != s.obj || g_hl_slot.load() != slot) {
+        return unavailable("no root bone on this body");
+    // Compare the actual bone-to-slot mapping at the normal game-thread poll.
+    // A stable address and root slot do not imply that the leg slots are stable.
+    const bool same = g_hl_skel.load() == s.obj && g_hl_slot.load() == slot &&
+                      !memcmp(g_hl_leg, leg, sizeof leg) && !memcmp(B.legb, legb, sizeof legb);
+    if (same && g_hl_off.load() == off)
+        return {};
+    if (!same) {
         g_hl_off.store(0);
         g_hl_skel.store(0);
         g_hl_owner.store(0);
@@ -1291,11 +1327,24 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
         g_hl_slot.store(slot);
         g_hl_skel.store(s.obj, std::memory_order_release);
     }
-    g_hl_off.store(std::clamp(off, 0.f, HL_MAX));
-    if (const std::string why = st_hook_install(); !why.empty())
+    // Lashes and hair use copied frames. Only publish a standing lift when
+    // they can follow it. Leave the selected body size alone and retry on
+    // the normal scan. A fresh bind also discards stale lift history.
+    const auto pause_lift = [&] {
+        g_hl_off.store(0);
+        g_hl_skel.store(0);
+        g_hl_owner.store(0);
+    };
+    if (const std::string why = st_hook_install(); !why.empty()) {
+        pause_lift();
         return "cannot be applied - " + why;
+    }
     st_hook_attach();
-    hl_jh_ready();
+    if (!hl_jh_ready()) {
+        pause_lift();
+        return "standing lift deferred until hair and lash frames are available";
+    }
+    g_hl_off.store(std::clamp(off, 0.f, HL_MAX));
     char t[200];
     snprintf(t, sizeof t, "hip lift %.3f, root slot %d, legs %d %d %d / %d %d %d; last pass: lift asked %d mm, got %d mm, feet off by %d / %d mm", off, slot,
              leg[0][0], leg[0][1], leg[0][2], leg[1][0], leg[1][1], leg[1][2], g_hl_dbg[0].load(), g_hl_dbg[1].load(), g_hl_dbg[2].load(), g_hl_dbg[3].load());
@@ -1383,10 +1432,9 @@ void hl_others_tick()
         }
         B.seat.store(hl_in_vehicle(B.h) == 1 ? 1 : 0, std::memory_order_relaxed);  // seated in a vehicle: not raised
         ++live;
-        StSkel s;
-        if (want == g_hl_off.load() && st_open(B.ped, s) && s.obj == g_hl_skel.load())
-            continue;
         const std::string r = hl_set(want, i, B.ped);
+        if (r.empty())
+            continue;
         logf("standing height (person %p in the world, body %d): %s", reinterpret_cast<void*>(B.ped), i, r.c_str());
     }
     if (live && g_now >= say_at) {
@@ -1461,10 +1509,11 @@ void hl_tick()
             want = 0;
     }
     want = std::clamp(want, 0.f, HL_MAX);
-    StSkel s;
-    if (want == g_hl_off.load() && (want == 0 || (st_open(pp, s) && s.obj == g_hl_skel.load())))
+    if (!want && !g_hl_off.load())
         return;
     const std::string r = hl_set(want);
+    if (r.empty())
+        return;
     if (want > 0 || g_hl_said)
         logf("standing height: %s", r.c_str());
     g_hl_said = want > 0;
