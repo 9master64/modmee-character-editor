@@ -63,6 +63,25 @@ void build_search(){
 ) + r'''
 }
 struct {bool on=false;} g_pe;
+''' + part('wear.inc', 'inline bool wd_fits_sex(', '// is a worn piece') + part(
+    'wear.inc', 'bool wd_usable(', 'struct WearSet {'
+) + part('wear_ui.inc', 'const std::vector<uint16_t>& wd_kind_list(', 'const std::string& wd_label_lower(') + part(
+    'wear_ui.inc', '// the kinds of a page', '// A main character'
+) + r'''
+int tabs(int page, int kind, int sex){
+    const auto list=wd_page_kinds(page,sex);
+    return std::count(list.begin(),list.end(),kind);
+}
+enum { A_WD_JUMP, A_WD_KIND };
+bool g_hc_game_list=false, g_wd_keep_search=false;
+int g_wd_sel[WD_NPAGES]{};
+struct {int top=0;} g_cc;
+int wd_ui_sex(){return 1;}
+void choose(int act,int arg,int chip=-1){
+    switch(act){
+''' + part('wear_ui.inc', '    case A_WD_JUMP:', '    case A_WD_ALL:') + r'''
+    }
+}
 bool g_npc_browse=false;
 constexpr int CC_UNNAMED=7;
 int FS_N=36;
@@ -78,6 +97,7 @@ void pages(bool npc, int anchor){
     for(size_t i=0;i<p.size();++i) assert(cc_page_of(i)==p[i] && cc_tab_of(p[i])==int(i));
 }
 int main(){
+    assert(!tabs(3,5,1) && tabs(3,5,2)==1);
     pages(false,P_FACE);
     FS_N=0; pages(false,P_PEOPLE);
     g_npc_browse=true;
@@ -142,6 +162,29 @@ int main(){
     assert(g_wd_extra_kind[31].size()==2501 && !g_wd_mask_ids.count(11));
     assert(wd_extra(0xC69879C5u)->low.find("chase fox")!=std::string::npos);
     puts("PASS live wardrobe categories, protected slots, costume labels and large lists");
+    // No shop vest for this body, but a discovered vest has no body restriction.
+    assert(tabs(3,5,1)==1 && tabs(3,5,2)==1 && tabs(3,5,0)==1);
+    // Simulate a build with no usable shop kits. Only qualifying extras count.
+    g_wd_read=std::size(wd::PIECES);
+    assert(tabs(3,30,1)==1 && tabs(3,27,2)==1 && !tabs(3,4,0));
+    g_wd_extra.at(g_wd_extra_of.at(17)).sex=1;
+    assert(!tabs(3,5,1) && tabs(3,5,2)==1 && tabs(3,5,0)==1);
+    for(auto xi:g_wd_extra_kind[19]) g_wd_extra[xi].sex=1;
+    for(auto xi:g_wd_extra_kind[32]) g_wd_extra[xi].sex=1;
+    g_pe.on=false;
+    assert(tabs(4,19,1)==1 && tabs(0,32,1)==1);
+    const auto hair=wd_page_kinds(0,1);
+    const int colour=int(std::find(hair.begin(),hair.end(),32)-hair.begin());
+    choose(A_WD_KIND,colour);
+    assert(g_wd_sel[0]==32 && !g_hc_game_list);
+    choose(A_WD_JUMP,colour);
+    assert(g_wd_sel[0]==32 && g_wd_keep_search && g_hc_game_list);
+    g_hc_game_list=false;
+    g_pe.on=true;
+    choose(A_WD_JUMP,0);
+    assert(!g_hc_game_list);
+    assert(tabs(4,19,1)==1 && !tabs(0,32,1) && tabs(0,32,2)==1);
+    puts("PASS extra-only tabs, body filters, masks, player presets and NPCs");
 }
 '''
 

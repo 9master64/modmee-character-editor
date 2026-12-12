@@ -364,17 +364,30 @@ bool wd_look_piece(uint32_t h)
     return g_cfg.enabled && contains(g_src_items, h);
 }
 // the kinds of a page that have pieces for this body
+bool wd_extra_visible(const WdExtra& x, int sex)
+{
+    return x.kind == 19 || (x.kind == 32 && !g_pe.on) || wd_fits_sex(x.sex, sex);
+}
 std::vector<int> wd_page_kinds(int page, int sex)
 {
     std::vector<int> out;
     if (page < 0 || page >= WD_NPAGES)
         return out;
-    for (int k : WD_PAGES[page].kinds)
-        for (uint16_t i : wd_kind_list(k))
-            if ((k == 19 || wd_fits(wd::PIECES[i], sex)) && wd_usable(wd::PIECES[i])) {
-                out.push_back(k);
-                break;
-            }
+    for (int k : WD_PAGES[page].kinds) {
+        const auto& shop = wd_kind_list(k);
+        bool visible = std::any_of(shop.begin(), shop.end(), [&](uint16_t i) {
+            const auto& p = wd::PIECES[i];
+            return (k == 19 || wd_fits(p, sex)) && wd_usable(p);
+        });
+        if (!visible && static_cast<size_t>(k) < g_wd_extra_kind.size()) {
+            const auto& extras = g_wd_extra_kind[k];
+            visible = std::any_of(extras.begin(), extras.end(), [&](uint32_t i) {
+                return wd_extra_visible(g_wd_extra[i], sex);
+            });
+        }
+        if (visible)
+            out.push_back(k);
+    }
     return out;
 }
 // A main character's look machine (Jason's whole look, Lucia's look): its list with the wardrobe set laid over it, so
@@ -649,7 +662,7 @@ void wd_build(CcView& v, int page)
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
             const WdExtra& x = g_wd_extra[xi];
             // Hair pigments have no body mesh. Do not filter them by the donor's body.
-            if (&x == lucia_hair || (k != 19 && !wheel && !wd_fits_sex(x.sex, sex)) || (!q.empty() && x.low.find(q) == std::string::npos))
+            if (&x == lucia_hair || !wd_extra_visible(x, sex) || (!q.empty() && x.low.find(q) == std::string::npos))
                 continue;
             ++n, ++xn;
             xrows.push_back(xi);
@@ -706,7 +719,7 @@ void wd_build(CcView& v, int page)
     if (n == 0 && !q.empty()) {  // shop-ui: the search is not only this kind's - where else on the page it finds something
         int shown = 0;
         for (size_t c = 0; c < kinds.size() && shown < 4; ++c) {
-            if (kinds[c] == k)
+            if (kinds[c] == k || (hc_wheel_only(kinds[c]) && kinds[c] != 32))
                 continue;
             size_t m = 0;
             for (uint16_t i : wd_kind_list(kinds[c])) {
@@ -717,7 +730,7 @@ void wd_build(CcView& v, int page)
             if (static_cast<size_t>(kinds[c]) < g_wd_extra_kind.size())
                 for (uint32_t xi : g_wd_extra_kind[kinds[c]]) {
                     const WdExtra& x = g_wd_extra[xi];
-                    if ((kinds[c] == 19 || (kinds[c] == 32 && !g_pe.on) || wd_fits_sex(x.sex, sex)) && x.low.find(q) != std::string::npos)
+                    if (wd_extra_visible(x, sex) && x.low.find(q) != std::string::npos)
                         ++m;
                 }
             if (!m)
@@ -761,13 +774,16 @@ void wd_press(int act, int arg, int chip)
     const std::string who = wd_who();
     switch (act) {
     case A_WD_JUMP:  // a search's "Pants with 'cargo'": that kind, the search kept
-        g_wd_keep_search = true;
         [[fallthrough]];
     case A_WD_KIND: {
         const int page = arg / 100, c = arg % 100 + std::max(chip, 0);
         const auto kinds = wd_page_kinds(page, wd_ui_sex());
-        if (page >= 0 && page < WD_NPAGES && c >= 0 && c < static_cast<int>(kinds.size()))
+        if (page >= 0 && page < WD_NPAGES && c >= 0 && c < static_cast<int>(kinds.size())) {
+            g_wd_keep_search = act == A_WD_JUMP;
+            if (g_wd_keep_search && !g_pe.on && kinds[c] == 32)
+                g_hc_game_list = true;  // a matching preset is hidden behind the custom wheel
             g_wd_sel[page] = kinds[c], ++g_cc.top;
+        }
         return;
     }
     case A_WD_ALL:

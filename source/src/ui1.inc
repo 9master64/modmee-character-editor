@@ -265,7 +265,7 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
                 n += (k == 19 || wd_fits(wd::PIECES[i], sex)) && wd_usable(wd::PIECES[i]) ? 1 : 0;
             if (static_cast<size_t>(k) < g_wd_extra_kind.size())
                 for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)])
-                    n += k == 19 || (k == 32 && !g_pe.on) || wd_fits_sex(g_wd_extra[xi].sex, sex) ? 1 : 0;
+                    n += wd_extra_visible(g_wd_extra[xi], sex) ? 1 : 0;
             it = cache.emplace(k, n).first;
         }
         v.kind_count.push_back(it->second);
