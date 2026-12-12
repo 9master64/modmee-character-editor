@@ -9737,18 +9737,36 @@ void cc_release_tick()
     if (removed && (fz == 0 || !eligible))
         r.pending = false;
 }
-// Without the trainer page a pad is shared. Keep the shop lock for player
-// movement, and suppress overlapping actions only for this frame. Do not
-// enable actions on exit: the game may have its own reasons to disable them.
+// Both runners map keyboard keys to gameplay actions even while a window
+// in the game's process owns focus. Protect F5 at the game input layer.
+// Requests expire with the frame. Never undo another script's lock.
+constexpr uint32_t cc_input_hash(const char* name)
+{
+    uint32_t h = 0;
+    while (*name) {
+        h += static_cast<unsigned char>(*name++);
+        h += h << 10;
+        h ^= h >> 6;
+    }
+    h += h << 3;
+    h ^= h >> 11;
+    return h + (h << 15);
+}
 void cc_menu_controls()
 {
-    if (!g_cfg.pad_lock || g_cpad.page || !g_cc.open) return;
+    if (!g_cfg.pad_lock || !g_cc.open) return;
+    static_assert(cc_input_hash("input_map") == 0xE31C6A41u);
     static constexpr uint32_t actions[] = {
-        0x4D8FB4C1u, 0xFDA83190u, 0xA987235Fu, 0xD2047988u, // move and look
-        0x4CF871D0u, 0x9959A6F0u, 0xAC4BD4F1u,             // phone, look behind, wheel
-        0xF72F6DE8u, 0x970EED9Eu, 0x4CB3BBDFu, 0x972F8D1Eu, // partner switch
-        0xF84FA74Fu, 0x07CE1E61u, 0xB2F377E8u,              // aim and actions
-        0x5181713Du, 0x3B24C470u, 0x8FFC75D6u, 0xCEFD9220u // context, sprint, enter
+        cc_input_hash("input_map"), cc_input_hash("input_frontend_pause"), cc_input_hash("input_frontend_pause_alternate"),
+        cc_input_hash("input_frontend_up"), cc_input_hash("input_frontend_down"), cc_input_hash("input_frontend_left"),
+        cc_input_hash("input_frontend_right"), cc_input_hash("input_frontend_accept"), cc_input_hash("input_frontend_cancel"),
+        cc_input_hash("input_next_camera"), cc_input_hash("input_next_camera_alt"),
+        cc_input_hash("input_move_lr"), cc_input_hash("input_move_ud"), cc_input_hash("input_look_lr"), cc_input_hash("input_look_ud"),
+        cc_input_hash("input_phone"), cc_input_hash("input_look_behind"), cc_input_hash("input_open_wheel_menu"),
+        cc_input_hash("input_show_switch_character"), cc_input_hash("input_switch_character"), cc_input_hash("input_switch_character_alt"),
+        cc_input_hash("input_character_wheel"), cc_input_hash("input_aim"), cc_input_hash("input_attack"), cc_input_hash("input_melee_attack"),
+        cc_input_hash("input_context"), cc_input_hash("input_context_secondary"), cc_input_hash("input_sprint"), cc_input_hash("input_enter"),
+        cc_input_hash("input_cover"), cc_input_hash("input_reload"), cc_input_hash("input_jump"), cc_input_hash("input_duck")
     };
     bool ok = true;
     for (uint32_t action : actions) {
@@ -9756,11 +9774,11 @@ void cc_menu_controls()
         nc.push_i32(0);
         nc.push_u32(action);
         nc.push_bool(true);
-        ok = call(0xF863094301664992ULL, nc) && ok;  // PAD::DISABLE_CONTROL_ACTION
+        ok = call(0xF863094301664992ULL, nc) && ok;
     }
     static int last = -1;
     if (last != int(ok)) {
-        logf("pad: per-frame action requests accepted=%d", ok);
+        logf("pad: panel action requests accepted=%d", ok);
         last = int(ok);
     }
 }
