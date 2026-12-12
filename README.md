@@ -5,7 +5,6 @@
 <p align="center">
   <a href="https://github.com/Modmee/modmee-character-editor/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Modmee/modmee-character-editor?style=for-the-badge&color=8df3d6&labelColor=0b0c0e"></a>
   <a href="https://github.com/Modmee/modmee-character-editor/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Modmee/modmee-character-editor/total?style=for-the-badge&color=ff96d6&labelColor=0b0c0e"></a>
-  <img alt="Game version" src="https://img.shields.io/badge/GTA%20VI-1.0.2.1-8df3d6?style=for-the-badge&labelColor=0b0c0e">
   <img alt="Needs VISE" src="https://img.shields.io/badge/needs-VISE-ff96d6?style=for-the-badge&labelColor=0b0c0e">
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
@@ -28,10 +27,16 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## Compatibility
+
+Modmee tries each feature on the running game. There is no list of allowed builds.
+Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
+If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
+
 ## New in 0.31.7
 
 - **Jaw sliders now update the close-up face on screen.** This also refreshes cheek, chin, nose and lip edits and resets. In 0.31.6 the slider could move and the mesh could change in memory while the renderer kept showing an older copy.
-- Tested in-game on CNF-Larp 1.2.0 with Jason wearing Marco’s look. The refresh also recognises LarpCity 1.3.1-rc.4, which has not been tested in-game for this release. Other builds keep the previous behaviour.
+- The original jaw fix was tested in-game on Jason wearing Marco’s look.
 - Use **F5 → Face** and the close-up camera. Allow eight seconds after a load or character switch. No administrator privileges are required by the editor.
 
 ## New in 0.31.6
@@ -168,8 +173,7 @@ The full list is in the [release notes](https://github.com/Modmee/modmee-charact
 
 ## Needs
 
-- **GTA VI, game version 1.0.2.1** (the version VISE supports). On any other version the mod notices
-  that the game's code is different and switches the affected feature off before it touches anything.
+- **GTA VI** with a working VISE installation.
 - **[VISE](https://github.com/letilav0/VISE)** (VI Script Extender), already installed and working:
   <kbd>F4</kbd> opens its menu in the game. Checked with VISE 0.3.0 and 0.3.1.
 

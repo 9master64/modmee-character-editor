@@ -49,15 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.7"
-// A test build ("x.y.z-testN") has its newest parts on by default; a release ("x.y.z") keeps them off until switched on.
-constexpr bool core_test_build()
-{
-    for (const char* v = CORE_VERSION; *v; ++v)
-        if (*v == '-')
-            return true;
-    return false;
-}
+#define CORE_VERSION "0.31.8-dev"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -315,9 +307,6 @@ uintptr_t find_image()
                 pe == 0x4550 && rd(b + lfanew + 24 + 56, size) && size > S_LOCK_LEAVE.rva + 16 && pool_sites_at(b)) {
                 g_base = b;
                 g_image_how = 1;
-                if (size != IMAGE_SIZE_1021)
-                    logf("game image: its header says %u bytes, 1.0.2.1's file says %u (the runner maps it its own way); the code is 1.0.2.1's", size,
-                         IMAGE_SIZE_1021);
                 return b;
             }
         }
@@ -4534,7 +4523,7 @@ void VISE_CALL on_tick(void*, double dt)
         g_spawn_ok = site_ok(S_TASK_PIN) && site_ok(S_TASK_UNPIN) && site_ok(S_ENTITY_TO_GUID);
         logf("ped spawn %s", g_spawn_ok ? "ok" : "MISMATCH");
         logf("game image at %p (found by its %s); outfit pool %s, outfit request %s, body controls %s, handle->entity %s", reinterpret_cast<void*>(g_base),
-             g_image_how == 2 ? "code" : g_image_how == 3 ? "size: the biggest image, not 1.0.2.1's code - parts whose code differs stay off" : "header",
+             g_image_how == 2 ? "code" : g_image_how == 3 ? "largest image, each feature checks its own data" : "header",
              g_pool_ok ? "ok" : "MISMATCH", g_req_ok ? "ok" : "MISMATCH", g_shape_ok ? "ok" : "MISMATCH", site_ok(S_HANDLE_TO_ENTITY) ? "ok" : "MISMATCH");
         g_lucia_model = vise::game::model_hash64("player_lucia");
         g_copy_models = {g_lucia_model, 0x6B13B6B43F959856ull};
