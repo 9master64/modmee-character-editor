@@ -1,9 +1,9 @@
 <p align="center">
   <img src="assets/banner.png" alt="Modmee Character Editor" width="860">
 </p>
+<p align="center">***EXPERIMENTAL*** Please backup any saves before using Modmee
 
-<p align="center">
-  <a href="https://github.com/Modmee/modmee-character-editor/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Modmee/modmee-character-editor?style=for-the-badge&color=8df3d6&labelColor=0b0c0e"></a>
+  <p align="center"><a href="https://github.com/Modmee/modmee-character-editor/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Modmee/modmee-character-editor?style=for-the-badge&color=8df3d6&labelColor=0b0c0e"></a>
   <a href="https://github.com/Modmee/modmee-character-editor/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Modmee/modmee-character-editor/total?style=for-the-badge&color=ff96d6&labelColor=0b0c0e"></a>
   <img alt="Needs VISE" src="https://img.shields.io/badge/needs-VISE-ff96d6?style=for-the-badge&labelColor=0b0c0e">
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
