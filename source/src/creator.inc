@@ -1766,12 +1766,9 @@ bool cc_key(int vk, CcKey& k, bool repeat)
 // The buttons come from the trainer page when the game's input layer provides one (a page at 0x5A524F580000: Zettrox's
 // controller hold for the Z-ROX trainer, GPL-3.0): every pad the game reads (XInput pads, DualShock 4, DualSense). While
 // the editor is open we say so there, and the input layer keeps the D-pad, A, B, LB and RB from the game, so they only
-// work the editor. Without the page the buttons come from XInput, and the game gets them too.
-// The right stick always comes from XInput (the page has buttons only), read on a thread of its own: XInput can take 67 ms
+// work the editor. Without it, read the controller independently of the game.
+// The Windows controller poll runs on its own thread: XInput can take 67 ms
 // to answer about a slot with no pad, and the game's thread must never wait for that.
-// The editor only uses what cannot hurt: the buttons the input layer holds back, the right stick (the game's camera turns behind
-// ours) and R3 (the game's look-behind). Never the triggers (aim, shoot), the left stick (walks), X (jumps), Y (gets into
-// cars), Start or View.
 namespace cpad {
 constexpr uint32_t START = 0x1, VIEW = 0x2, A = 0x4, B = 0x8, X = 0x10, Y = 0x20, UP = 0x40, DOWN = 0x80, LEFT = 0x100, RIGHT = 0x200,
                    LB = 0x400, RB = 0x800, L3 = 0x1000, R3 = 0x2000;
@@ -1798,9 +1795,10 @@ struct CcPad {
     std::string combo_s = "\x01";
     uint32_t combo = 0, combo_last = 0;  // combo_last: the button that must be pressed last
     HANDLE th = nullptr;
-    std::atomic<bool> quit{false}, want{false};
+    std::atomic<bool> quit{false}, want{false}, direct{false};
     std::atomic<uint32_t> xb{0};
-    std::atomic<int> rx{0}, ry{0}, xs{0};  // xs: 0 not asked yet, 1 a pad, 2 no pad, -1 no XInput
+    enum Source { Waiting, Xbox, Missing, PlayStation };
+    std::atomic<int> rx{0}, ry{0}, xs{Waiting};
 } g_cpad;
 struct CcPadHit {
     bool up = false, dn = false, lf = false, rt = false, a = false, a_down = false, b = false, lb = false, rb = false, r3 = false, toggle = false;
@@ -1865,11 +1863,139 @@ CcPadPage* cc_pad_page()
     }
     if (!g_cpad.told_none && g_now > 60) {
         g_cpad.told_none = true;
-        logf("pad: no trainer page (the game's input layer did not open one): the editor reads XInput pads, and the game gets their presses too");
+        logf("pad: no trainer page, using Windows controllers and the game's input lock");
     }
     return nullptr;
 }
-// XInput on its own thread (an empty slot can take 67 ms to answer): the first slot with a pad, every 8 ms; the empty ones once a second
+// Standalone PlayStation input for runners without a trainer page. Read only
+// recognized gamepads, shared with the game. Never change controller mode,
+// install a window hook or replace the game's raw input registration.
+namespace cpad {
+struct Sample {
+    uint32_t buttons;
+    int rx, ry;
+};
+bool gamepad(unsigned vendor, unsigned product, unsigned page, unsigned usage)
+{
+    return page == 1 && (usage == 4 || usage == 5) && vendor == 0x054c &&
+           (product == 0x0df2 || product == 0x0ce6 || product == 0x05c4 || product == 0x09cc);
+}
+bool decode(unsigned product, const uint8_t* r, size_t n, Sample& out)
+{
+    const bool sense = product == 0x0df2 || product == 0x0ce6;
+    if (!sense && product != 0x05c4 && product != 0x09cc) return false;
+    if (!r || n < 10) return false;
+    unsigned sticks = 1, keys = 5;
+    if (sense && r[0] == 0x31 && n == 78) {        // DualSense Bluetooth, full
+        sticks = 2;
+        keys = 9;
+    } else if (!sense && r[0] == 0x11 && n == 78) { // DualShock 4 Bluetooth, full
+        sticks = 3;
+        keys = 7;
+    } else if (r[0] == 1 && (n == 64 || n == 10 || n == 78)) {
+        // USB or the short Bluetooth report (Windows can pad it to 78).
+        if (sense && n == 64) keys = 8;
+    } else return false;
+
+    constexpr uint32_t hat[] = {UP, UP|RIGHT, RIGHT, RIGHT|DOWN, DOWN, DOWN|LEFT, LEFT, LEFT|UP, 0};
+    unsigned d = r[keys] & 15;
+    if (d >= std::size(hat)) return false;
+    uint32_t b = hat[d];
+    constexpr uint32_t map[] = {X, A, B, Y, LB, RB, 0, 0, VIEW, START, L3, R3};
+    unsigned bits = (r[keys] >> 4) | (unsigned(r[keys + 1]) << 4);
+    for (unsigned i = 0; i < std::size(map); ++i)
+        if (bits & (1u << i)) b |= map[i];
+    auto axis = [](int v) { return (2 * v - 255) * 32767 / 255; };
+    out = {b, axis(r[sticks + 2]), -axis(r[sticks + 3])};
+    return true;
+}
+
+// The input thread owns the event, request and buffer for the entire read.
+// Wait in short slices so disconnects, focus changes and DLL unload stay safe.
+struct SonyReader {
+    HANDLE file = INVALID_HANDLE_VALUE;
+    OVERLAPPED io{};
+    uint8_t report[128]{};
+    unsigned product = 0;
+    bool pending = false;
+    ULONGLONG last = 0;
+
+    bool active() const { return file != INVALID_HANDLE_VALUE; }
+    void close()
+    {
+        if (!active()) return;
+        if (pending) {
+            DWORD n;
+            CancelIoEx(file, &io);
+            GetOverlappedResult(file, &io, &n, TRUE);
+            pending = false;
+        }
+        CloseHandle(file);
+        CloseHandle(io.hEvent);
+        file = INVALID_HANDLE_VALUE;
+        io = {};
+    }
+    ~SonyReader() { close(); }
+    void find()
+    {
+        UINT count = 0;
+        if (GetRawInputDeviceList(nullptr, &count, sizeof(RAWINPUTDEVICELIST)) != 0 || !count) return;
+        std::vector<RAWINPUTDEVICELIST> list(count);
+        const UINT got = GetRawInputDeviceList(list.data(), &count, sizeof(RAWINPUTDEVICELIST));
+        if (got > list.size()) return; // retry on a hotplug during enumeration
+        for (UINT i = 0; i < got; ++i) {
+            if (list[i].dwType != RIM_TYPEHID) continue;
+            HANDLE h = list[i].hDevice;
+            RID_DEVICE_INFO info{};
+            UINT size = info.cbSize = sizeof(info);
+            if (GetRawInputDeviceInfoW(h, RIDI_DEVICEINFO, &info, &size) == UINT(-1)) continue;
+            const auto& id = info.hid;
+            if (!gamepad(id.dwVendorId, id.dwProductId, id.usUsagePage, id.usUsage)) continue;
+            wchar_t path[1024]{};
+            size = UINT(std::size(path));
+            if (GetRawInputDeviceInfoW(h, RIDI_DEVICENAME, path, &size) >= std::size(path)) continue;
+            file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                               nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+            if (!active()) continue;
+            io.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+            if (!io.hEvent) {
+                CloseHandle(file);
+                file = INVALID_HANDLE_VALUE;
+                return;
+            }
+            product = id.dwProductId;
+            last = GetTickCount64();
+            return;
+        }
+    }
+    bool poll(Sample& sample)
+    {
+        DWORD n = 0;
+        if (!pending) {
+            if (!ReadFile(file, report, sizeof(report), &n, &io) && GetLastError() != ERROR_IO_PENDING) {
+                close();
+                return false;
+            }
+            pending = true;
+        }
+        if (WaitForSingleObject(io.hEvent, 10) == WAIT_TIMEOUT) {
+            if (GetTickCount64() - last >= 250) close();
+            return false;
+        }
+        if (!GetOverlappedResult(file, &io, &n, FALSE)) {
+            close();
+            return false;
+        }
+        pending = false;
+        if (!decode(product, report, n, sample)) {
+            if (GetTickCount64() - last >= 250) close();
+            return false;
+        }
+        last = GetTickCount64();
+        return true;
+    }
+};
+}  // namespace cpad
 DWORD WINAPI cc_pad_thread(LPVOID)
 {
     typedef DWORD(WINAPI * XGet)(DWORD, void*);
@@ -1879,10 +2005,6 @@ DWORD WINAPI cc_pad_thread(LPVOID)
         m = LoadLibraryExW(L"xinput1_4.dll", nullptr, 0x00000800 /* LOAD_LIBRARY_SEARCH_SYSTEM32 */);
     if (m)
         get = reinterpret_cast<XGet>(GetProcAddress(m, "XInputGetState"));
-    if (!get) {
-        g_cpad.xs.store(-1);
-        return 0;
-    }
     struct {
         DWORD packet;
         WORD buttons;
@@ -1897,33 +2019,48 @@ DWORD WINAPI cc_pad_thread(LPVOID)
                               {0x0020, cpad::VIEW}, {0x0040, cpad::L3}, {0x0080, cpad::R3}, {0x0100, cpad::LB}, {0x0200, cpad::RB},
                               {0x1000, cpad::A}, {0x2000, cpad::B}, {0x4000, cpad::X}, {0x8000, cpad::Y}};
     int slot = -1;
+    cpad::SonyReader sony;
     ULONGLONG scan = 0;
+    const auto clear = [] {
+        g_cpad.xb.store(0);
+        g_cpad.rx.store(0);
+        g_cpad.ry.store(0);
+        g_cpad.xs.store(CcPad::Missing);
+    };
     while (!g_cpad.quit.load()) {
         if (!g_cpad.want.load()) {
-            g_cpad.xb.store(0);
-            g_cpad.rx.store(0);
-            g_cpad.ry.store(0);
+            clear();
+            sony.close();
+            slot = -1;
+            scan = 0;
             Sleep(50);
             continue;
         }
-        if (slot < 0) {
-            if (GetTickCount64() >= scan) {
-                for (DWORD s = 0; s < 4 && slot < 0 && !g_cpad.quit.load(); ++s)
-                    if (get(s, &st) == ERROR_SUCCESS)
-                        slot = static_cast<int>(s);
-                scan = GetTickCount64() + 1000;
+        if (slot < 0 && !sony.active() && GetTickCount64() >= scan) {
+            for (DWORD s = 0; get && s < 4 && !g_cpad.quit.load(); ++s) {
+                if (get(s, &st) == ERROR_SUCCESS) {
+                    slot = static_cast<int>(s);
+                    break;
+                }
             }
-            if (slot < 0) {
-                g_cpad.xs.store(2);
-                g_cpad.xb.store(0);
-                g_cpad.rx.store(0);
-                g_cpad.ry.store(0);
-                Sleep(20);
-                continue;
-            }
+            if (slot < 0 && g_cpad.direct.load()) sony.find();
+            scan = GetTickCount64() + 1000;
         }
-        if (get(static_cast<DWORD>(slot), &st) != ERROR_SUCCESS) {
+        if (sony.active()) {
+            if (!g_cpad.direct.load()) sony.close();
+            cpad::Sample sample{};
+            if (sony.active() && sony.poll(sample)) {
+                g_cpad.xb.store(sample.buttons);
+                g_cpad.rx.store(sample.rx);
+                g_cpad.ry.store(sample.ry);
+                g_cpad.xs.store(CcPad::PlayStation);
+            } else if (!sony.active()) clear();
+            continue;
+        }
+        if (slot < 0 || !get || get(static_cast<DWORD>(slot), &st) != ERROR_SUCCESS) {
             slot = -1;
+            clear();
+            Sleep(20);
             continue;
         }
         uint32_t b = 0;
@@ -1933,7 +2070,7 @@ DWORD WINAPI cc_pad_thread(LPVOID)
         g_cpad.xb.store(b);
         g_cpad.rx.store(st.rx);
         g_cpad.ry.store(st.ry);
-        g_cpad.xs.store(1);
+        g_cpad.xs.store(CcPad::Xbox);
         Sleep(8);
     }
     return 0;
@@ -1967,11 +2104,20 @@ CcPadHit cc_pad_tick(bool front)
         return h;
     }
     CcPadPage* pg = cc_pad_page();
+    g_cpad.direct.store(!pg);
     if (!g_cpad.th) {
         g_cpad.quit.store(false);
         g_cpad.th = CreateThread(nullptr, 0, &cc_pad_thread, nullptr, 0, nullptr);
     }
     g_cpad.want.store(g_cc.open || !pg);  // the sticks are only wanted in the editor; the buttons too when there is no page
+    const int source = g_cpad.xs.load();
+    const char* device = source == CcPad::PlayStation ? "PlayStation HID" :
+                         source == CcPad::Xbox ? "XInput" : "none";
+    static int last_source = CcPad::Waiting;
+    if (!pg && source != last_source) {
+        logf("pad: Windows controller source = %s", device);
+        last_source = source;
+    }
     const uint32_t b = (pg ? static_cast<uint32_t>(pg->buttons) : g_cpad.xb.load()) | (g_now < g_ccfake.pad_until ? g_ccfake.pad : 0u);
     const uint32_t fresh = b & ~g_cpad.was;
     g_cpad.was = b;
@@ -1980,7 +2126,7 @@ CcPadHit cc_pad_tick(bool front)
         g_cpad.tab_btn = 0;
     if (b && !g_cpad.seen) {
         g_cpad.seen = true;
-        logf("pad: first buttons seen (%04x, from %s)", b, pg ? "the trainer page" : "XInput");
+        logf("pad: first buttons seen (%04x, from %s)", b, pg ? "the trainer page" : device);
     }
     // the hold: while the editor is open, and after it closed until the buttons that worked it are let go (or the game gets them)
     // only the buttons that were down when it closed keep the hold (12-10 review: closing with B and rolling onto A held A back too)
@@ -2051,7 +2197,7 @@ CcPadHit cc_pad_tick(bool front)
         f = std::clamp(f, -1.f, 1.f);
         return std::fabs(f) < d ? 0.f : (f - std::copysign(d, f)) / (1.f - d);
     };
-    if (g_cpad.xs.load() == 1) {
+    if (source == CcPad::Xbox || (!pg && source == CcPad::PlayStation)) {
         h.turn = dzf(g_cpad.rx.load() / 32767.f, 0.25f) * static_cast<float>(dt);
         h.zoom = dzf(g_cpad.ry.load() / 32767.f, 0.25f) * static_cast<float>(dt);
     } else if (pg && g_cpad.seen) {
@@ -9472,9 +9618,9 @@ void cc_guard(bool on)
 // of whoever added it, and the game takes no control input from the player while any is held. Ours go in under our own
 // key once at the open and come out once at the close and at the unload; a hot-load clears any of ours a crashed run
 // left. With a key of its own we never take away a reason the game put there itself: control the game had off stays off.
-// The editor's own input does not come from the game's controls (the panel window has keyboard and mouse; the pad's
-// buttons and right stick come from XInput or the input layer's trainer page), except the right stick of a pad with no
-// XInput slot (GET_CONTROL_NORMAL, see cc_pad_tick) - that one is the thing to watch in a test.
+// The panel gets keyboard and mouse input directly. Buttons come from the
+// trainer page, XInput or PlayStation HID. A trainer page with no XInput
+// slot still uses GET_CONTROL_NORMAL for the right stick (cc_pad_tick).
 // (Native names in the VISE list are GTA V's: 0xD9EE36D7A7D55161 "SET_PLAYER_CONTROL" is this game's reason ADD with the
 // shop's arguments (record, reason, key); 0xCCFB5B184D9361EA its REMOVE; 0x726FFB7950D1EB82 the local player's record.)
 constexpr uint64_t CCL_REASON_ADD = 0xD9EE36D7A7D55161ULL;     // (PlayerRecordId, int reason, HashString key)
@@ -9531,7 +9677,7 @@ bool cc_lock(bool on, const char* why)
             return false;
         }
         l.on = true, l.rec = rec;
-        logf("pad lock: on (%s) - the game takes no controls from the player while the editor is open (reasons 0, 2 under our own key, record %d)", why, rec);
+        logf("pad lock: on (%s) - requested player reasons 0 and 2, record %d", why, rec);
         return true;
     }
     const int rec = l.rec, now = ccl_record();
@@ -9590,6 +9736,33 @@ void cc_release_tick()
          static_cast<unsigned long long>(now - r.start), reinterpret_cast<void*>(r.program), r.key, fz, g_unfz_open_fz, r.rec);
     if (removed && (fz == 0 || !eligible))
         r.pending = false;
+}
+// Without the trainer page a pad is shared. Keep the shop lock for player
+// movement, and suppress overlapping actions only for this frame. Do not
+// enable actions on exit: the game may have its own reasons to disable them.
+void cc_menu_controls()
+{
+    if (!g_cfg.pad_lock || g_cpad.page || !g_cc.open) return;
+    static constexpr uint32_t actions[] = {
+        0x4D8FB4C1u, 0xFDA83190u, 0xA987235Fu, 0xD2047988u, // move and look
+        0x4CF871D0u, 0x9959A6F0u, 0xAC4BD4F1u,             // phone, look behind, wheel
+        0xF72F6DE8u, 0x970EED9Eu, 0x4CB3BBDFu, 0x972F8D1Eu, // partner switch
+        0xF84FA74Fu, 0x07CE1E61u, 0xB2F377E8u,              // aim and actions
+        0x5181713Du, 0x3B24C470u, 0x8FFC75D6u, 0xCEFD9220u // context, sprint, enter
+    };
+    bool ok = true;
+    for (uint32_t action : actions) {
+        vise::NativeCall nc{};
+        nc.push_i32(0);
+        nc.push_u32(action);
+        nc.push_bool(true);
+        ok = call(0xF863094301664992ULL, nc) && ok;  // PAD::DISABLE_CONTROL_ACTION
+    }
+    static int last = -1;
+    if (last != int(ok)) {
+        logf("pad: per-frame action requests accepted=%d", ok);
+        last = int(ok);
+    }
 }
 void cc_pad_toggle()
 {
@@ -10845,6 +11018,7 @@ void cc_tick()
     }
     if ((f5 && front) || pad_toggle)
         cc_toggle();
+    cc_menu_controls();
     std::vector<CcEv> evs;
     {
         std::lock_guard<std::mutex> lk(g_ccui.mx);
