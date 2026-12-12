@@ -34,9 +34,25 @@ struct WdOff{bool said=false,owner_in=false;double until=0;};
 std::map<uint32_t,WdOff> g_wd_extra_off;
 bool wd_extra_usable(uint32_t){return true;}
 bool wd_look_piece(uint32_t){return false;}
-int wd_kind_of(uint32_t h){const auto*p=wd_find(h);return p?p->cat:-1;}
-std::vector<uint32_t> wd_places(uint32_t h){return {h};}
-bool wd_share_place(const std::vector<uint32_t>&,const std::vector<uint32_t>&){return false;}
+int wd_kind_of(uint32_t h){
+    if(h==0xafd953d3)return 22;
+    if(h==0xfe65abc4)return 24;
+    const auto*p=wd_find(h);return p?p->cat:-1;
+}
+std::vector<uint32_t> wd_places(uint32_t h){
+    // The saved watch and this second watch use distinct places in the game.
+    if(h==0x0aad7ffb)return {0x192e2c0b};
+    const int k=wd_kind_of(h);
+    if(k==23)return {0x7fe84e9e};
+    return {k>=22 && k<=25 ? unsigned(k):h};
+}
+bool wd_share_place(const std::vector<uint32_t>& a,const std::vector<uint32_t>& b){
+    for(auto h:a)if(std::find(b.begin(),b.end(),h)!=b.end())return true;
+    return false;
+}
+bool wd_fits_sex(uint8_t x,int s){return !x||!s||x+s==3;}
+bool wd_fits(const wd::Piece&p,int sex){return wd_fits_sex(p.sex,sex);}
+bool wd_usable(const wd::Piece&){return true;}
 bool wd_in_kind(int k,uint32_t h){return wd_kind_of(h)==k;}
 bool contains(const std::vector<Item>& v,uint32_t h){
     return std::any_of(v.begin(),v.end(),[h](auto x){return x.h==h;});
@@ -123,6 +139,15 @@ struct Put {
     int poll(Handle){assert(st==1);worn=queue;++applies;++g_story_dresses;drop();return 1;}
 }g_wd_keep;
 """ + section('orig.inc','std::vector<Item> orig_sorted(','std::string orig_list(')+r"""
+int g_gt_pend=-1,g_story_manual=0,sex=1;
+bool orig_due_for(uint32_t){return false;}
+const char* bs_unsafe(Handle,bool){return "";}
+bool bs_game_switching(){return false;}
+bool story_ok(uint32_t,const Outfit&){return true;}
+int wd_hold_set(const WearSet&){return 2;}
+int wd_main_sex(uint32_t){return sex;}
+struct Dress{double at=0;};
+std::map<uint32_t,Dress> g_gt_game;
 #include "garment.inc"
 int main(){
     wardrobe_test();
@@ -155,6 +180,64 @@ int main(){
     garment::tick(true);assert(applies==1 && worn[1].v==0x4d27f6a9);
     for(int i=0;i<10;i++){g_now+=5;garment::tick(true);}
     assert(applies==1 && !garment::pending() && garment::state.settled);
+    int cases=0;
+    for(sex=1;sex<=2;++sex)for(int k=22;k<=25;k++){
+        std::vector<Item> picks;
+        for(const auto& p:wd::PIECES)if(p.cat==k&&wd_fits(p,sex))picks.push_back({p.h,WD_BASE});
+        if(picks.size()<2)continue;
+        const Item pick=picks[0],old=picks[1];
+        for(int mode=0;mode<14;++mode){
+            garment::tick(false);g_wear={};worn={{33,7},{11,9}};
+            char line[90];snprintf(line,sizeof line,"wear %d %08x:%08x",k,pick.h,pick.v);
+            assert(wd_read_line(line,g_wear));
+            if(mode==1)worn.push_back(old);
+            if(mode==2)g_wear.was[k]={pick};
+            if(mode==3){g_wear.was[k]={old};worn.push_back(old);}
+            if(mode==4)worn.push_back(pick);
+            if(mode==5)g_wear.kinds[k].clear();
+            if(mode==6)g_game_cut=true;
+            if(mode>=10){
+                g_wear.kinds[k].clear();g_wear.was[k]={old};worn.push_back(old);
+                if(mode==11)worn.back().v++;
+                if(mode==12)g_wear.kinds.erase(k);
+                if(mode==13)worn.back()=pick;
+            }
+            g_now+=10;const auto start=applies;
+            garment::tick(true);
+            if(mode==7)++g_story_dresses;
+            if(mode==8)++g_load_over_gen;
+            if(mode==9)queue.pop_back();
+            garment::tick(true);
+            assert(applies==start+(mode==0||mode==3||mode==10));
+            if(mode==0||mode==3)assert(worn==Outfit({{33,7},{11,9},pick}));
+            if(mode==10)assert(worn==Outfit({{33,7},{11,9}}));
+            g_game_cut=false; ++cases;
+        }
+    }
+    assert(cases>=40);printf("PASS %d jewellery retention and cancellation cases\n",cases);
+    // Replay a saved watch + two explicit removals from the same character file.
+    // Keep unrelated watch slots and changes made after the save.
+    for(int mode=0;mode<8;++mode){
+        garment::tick(false); g_wear={}; sex=2;
+        for(auto line:{"wear 22","wear 23 bd36eecf:44e21c90","wear 24","wear 25",
+                       "wearwas 22 afd953d3:06ab1945","wearwas 23","wearwas 24 fe65abc4:44e21c90",
+                       "wearbase 22 afd953d3:06ab1945 6b0c3d1a:44e21c90",
+                       "wearbase 24 fe65abc4:44e21c90 95955ccb:44e21c90"})
+            assert(wd_read_line(line,g_wear));
+        const Item chain{0xafd953d3,0x06ab1945},bracelet{0xfe65abc4,WD_BASE};
+        const Item otherWatch{0x0aad7ffb,WD_BASE},pick{0xbd36eecf,WD_BASE};
+        worn={{33,7},chain,bracelet,otherWatch};
+        if(mode&1)worn[1].v++;
+        if(mode&2)worn[2]={0x95955ccb,WD_BASE};
+        if(mode&4)worn.push_back({0x79eeebd3,WD_BASE});
+        auto expected=worn;
+        std::erase(expected,chain); std::erase(expected,bracelet);
+        if(!(mode&4))expected.push_back(pick);
+        auto before=applies;
+        for(int j=0;j<8;j++){g_now+=1;garment::tick(true);}
+        assert(worn==expected && applies==before+(mode!=7));
+    }
+    puts("PASS 8 saved jewellery combinations with independent watch slots");
     puts("PASS 12 cancellation paths, one same-shirt apply and no repeat");
 }
 """

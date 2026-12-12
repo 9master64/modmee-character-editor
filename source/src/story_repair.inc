@@ -170,9 +170,17 @@ void story_repair_tick()
         return;  // streaming or failed read, never turn that into an empty outfit
     }
     const auto app = story_appearance(me);
+    // A separate appearance record can legitimately supply a missing head.
+    // It cannot prove the live actor wears a body when all three meshes are gone.
+    const bool hollow = story_body::stripped(who, cur);
+    // A complete equipped look takes precedence over a stale appearance
+    // record. Never let the latter replace the donor's anatomy in this check.
+    const bool equippedLook = !manual && !f.returning && !hollow && cc_look_now()!=-1 &&
+                              !story_body::own(who,story_body::inspect(cur)) && story_ok(who,cur);
     auto full = cur;
-    for (const auto& i : app)
-        if (!contains(full, i.h)) full.push_back(i);
+    if (!hollow && !equippedLook)
+        for (const auto& i : app)
+            if (!contains(full, i.h)) full.push_back(i);
     const auto body = story_body::inspect(full);
     const bool native = story_body::own(who, body);
     const auto incoming = g_gt_game.find(who);
@@ -236,6 +244,17 @@ void story_repair_tick()
         }
     }
     if (f.dresses != g_story_dresses.load()) return;
+    // A stale, stripped base underneath a positively verified whole look
+    // is not authority to turn off that look. Never learn it as an original.
+    // Visibility was sampled before bs_vis and may be unknown. Neither
+    // tells us whether the equipped head and body belong to this look.
+    if (stripped && equippedLook) {
+        f.handled=incoming->second.gen;
+        f.put.drop();
+        f.armed=false;
+        logf("body repair: %s kept verified equipped look over incomplete game request",orig_name(who));
+        return;
+    }
     if (!manual && !f.returning && (stripped || story_body::stripped(who, full)) && cc_look_now() != -1) {
         // A whole look can be completely healthy while concealing a hollow game outfit on load.
         // Only this specific failure warrants switching it off. Use the normal own-look path.

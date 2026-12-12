@@ -33,6 +33,14 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.15
+
+- **Missing body parts in bed.** Modmee checks what the player and companion actually have equipped. If it recognises a story character missing their head, torso and legs, it restores the missing body parts while keeping the game's sleep outfit.
+- **Custom looks.** A temporary hide or an incomplete outfit record could switch a character back to their original appearance. Modmee now keeps a verified custom look, including Mandy on Lucia.
+- **Jewellery.** Saved necklaces, watches, bracelets and rings can return after a wardrobe change or reload. Modmee respects explicit removals and leaves a new item or variant in place.
+
+Back up your saves before updating. These fixes passed offline tests. The test build loaded in Vodka, and the reported bed and wardrobe transitions still need in-game confirmation.
+
 ## New in 0.31.14
 
 - **Hair and beard** now includes game hair colour presets. Choose **All hair** or a strand group, then **Full length**, **Roots**, **Upper**, **Lower** or **Tips**. The effect depends on which groups the hairstyle uses. Some cuts offer a better match for the current body or hat.
@@ -41,7 +49,7 @@ If an interface or data layout differs, the affected feature can be unavailable.
 - **Body** follows **Face**. Saving a custom character leaves other people alone. To update matching NPCs, use **Apply to all** in the NPC editor and confirm.
 - Improved phone grip for swapped characters and corrected the thumbnail status when picture creation is disabled.
 
-**Known issues** include jewellery reverting after an outfit change or reload, a report of Lucia appearing incomplete in bed, and hair floating when a cut was made for another head. Keep a separate backup of your saves before testing.
+Some cuts made for another head can still float.
 
 ## New in 0.31.13
 

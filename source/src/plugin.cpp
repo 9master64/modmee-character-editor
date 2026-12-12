@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.14"
+#define CORE_VERSION "0.31.15"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4459,6 +4459,7 @@ void menu_shutdown()
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
 #include "garment.inc"
 #include "story_repair.inc"
+#include "bed_body.inc"
 #include "cat_reset.inc"  // ui2: a category's Default card (reads orig.inc's lists)
 #include "thumbs.inc"  // ui2 build B
 #include "twin.inc"  // SMOOTH-c: the editor's twin copy (edit_twin): when the card pictures and portraits are taken (thumbcap.cpp takes them)
@@ -4720,6 +4721,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("skin");
     hc_tick();  // any colour for hair, beard and eyebrows (haircol_game.inc)
     tk_lap("hair colour");
+    bed_body::tick();
     if (!shower_active(g_who_played)) {
         orig_tick();
         story_repair_tick();
@@ -5658,6 +5660,7 @@ extern "C" __declspec(dllexport) void core_shutdown()
     fm_shutdown();  // the head meshes: the game's own positions back (the face sliders, the research tool)
     menu_shutdown();
     become_menu_shutdown();
+    bed_body::reset();
     g_story_fix.put.drop();
     ol_shutdown();
     cc_shutdown();
