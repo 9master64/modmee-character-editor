@@ -4147,7 +4147,7 @@ void people_load()
     g_people.clear();
     if (FILE* f = _wfopen((g_dir / MM_BASE L"_people.txt").c_str(), L"rb")) {
         char line[512];
-        while (fgets(line, sizeof line, f) && g_people.size() < 2000) {
+        while (fgets(line, sizeof line, f) && g_people.size() < 4096) {
             std::string l = trim(line);
             if (l.empty() || l[0] == '#' || l[0] == ';')
                 continue;

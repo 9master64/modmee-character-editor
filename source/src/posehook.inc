@@ -267,6 +267,8 @@ std::string st_hook_install()
 }
 
 
+void st_hook_attach();
+#include "editor_pose.inc"
 void fs_pose(uintptr_t skel);
 void fs_fault();
 void jg_pose(uintptr_t skel);
@@ -280,12 +282,14 @@ namespace rig { void pose(uintptr_t); void stop(); }
 void st_pose_cb(uintptr_t skel)
 {
     __try {
+        editor_pose::pose(skel);
         hl_pose(skel);
         fs_pose(skel);
         jg_pose(skel);
         cf_pose(skel);
         rig::pose(skel);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        editor_pose::stop();
         rig::stop();
         hl_fault();
         fs_fault();

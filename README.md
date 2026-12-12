@@ -33,6 +33,12 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## In development
+
+- In **F5 → Someone's look**, search for **M7 Mara**. Choose **Everyone** to see both men, the guard, the leader and the woman. You can also search by model name. These are model choices. The game still has to supply a usable adult appearance for each one.
+- On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
+- More wardrobe pieces appear as the game checks them in an empty outfit. Search by item ID, **Chase Fox** or **Apex Lioness** within the relevant category. Pieces can still depend on the outfit or body. Belt attachments are under **Clothes → Other**.
+
 ## New in 0.31.15
 
 - **Missing body parts in bed.** Modmee checks what the player and companion actually have equipped. If it recognises a story character missing their head, torso and legs, it restores the missing body parts while keeping the game's sleep outfit.

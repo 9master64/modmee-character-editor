@@ -1704,6 +1704,7 @@ constexpr int P_WHO = -30;        // ui1 (12-11): the Character page (who is in 
 constexpr int A_WHO_CARD = 900;   // ui1: a card of the Character page (arg 1 Lucia, 2 Jason, 3 any person, 4 the nearest)
 constexpr int A_HC_PRESET = 902;  // ui1: any colour's presets row (arg: hair 0 / beard 1; the chip: the preset)
 constexpr int A_HC_GROUP = 903, A_HC_PART = 904, A_HC_VIEW = 905;
+constexpr int A_FREEZE_POSE = 907;
 bool cc_is_wd(int pg) { return pg <= P_WD && pg > P_WD - WD_NPAGES; }
 int cc_wd_index(int pg) { return P_WD - pg; }
 enum CcAct {
@@ -2719,11 +2720,14 @@ const PTag* cc_tag(const std::string& model)
     return nullptr;
 }
 // 1 woman, 2 man, 0 not known: from the head part name, else from the list made by first name (people_tags.inc),
-// else from the game's own way of naming its unnamed people: ..._f_NN a woman, ..._m_NN a man
+// Ambient, gang and service models put sex before the age code. Event models end in _f_NN or _m_NN.
 int cc_sex(const std::string& model, const PTag* t)
 {
     if (t)
         return t->sex;
+    if (model.size() > 6 && (model[0] == 'a' || model[0] == 'g' || model[0] == 's') &&
+        model[1] == '_' && model[3] == '_' && model[5] == '_')
+        return model[2] == 'f' ? 1 : model[2] == 'm' ? 2 : 0;
     for (const auto& n : PEOPLE_SEX_BY_NAME)
         if (model == n.name)
             return n.sex;
@@ -2777,7 +2781,8 @@ std::vector<int> cc_face_people()
             continue;
         if (g_cc.f_sex && cc_sex(g_people[i].first, t) != g_cc.f_sex)  // only people known to be that; the rest are under "everyone"
             continue;
-        if (!find.empty() && cc_lower(g_people[i].second + " " + cc_person_tags(static_cast<int>(i))).find(find) == std::string::npos)
+        if (!find.empty() && cc_lower(g_people[i].second + " " + cc_person_tags(static_cast<int>(i)) +
+                                      " " + g_people[i].first).find(find) == std::string::npos)
             continue;
         v.push_back(static_cast<int>(i));
     }
@@ -6360,6 +6365,7 @@ void cc_doll_tick()
             }
         }
         if (!d.want || !g_cc.open || gone || !d.ptr || (d.who && !g_subj.on && !g_pe.on) || d.want_who != d.who || relook) {
+            editor_pose::stop();
             su_prev_back("the copy leaves");  // shop-ui (review): given back while its owner is still in place, before anything is saved
             if (g_pe.on) {  // Closing F5 or changing character never commits a draft to the world.
                 if (g_pe.dirty)
@@ -6480,6 +6486,16 @@ uintptr_t cc_doll_ptr()
 bool cc_doll_unseen()
 {
     return g_doll.veiled;
+}
+bool same_h(vise::NativeHandle a, vise::NativeHandle b);
+uintptr_t cc_pose_target()
+{
+    const uintptr_t p = cc_doll_ptr();
+    if (!g_cc.open || g_load_screen || !p || !g_doll.want || cc_doll_unseen() || g_pe.on ||
+        !g_subj.on || g_subj.ptr != p || !same_h(g_subj.h,g_doll.h) || g_subj.who != g_cc_who)
+        return 0;
+    const auto real = real_player_ptr();
+    return real && p != real && ped_ptr_by_handle(g_doll.h) == p ? p : 0;
 }
 // The look (or their own again) onto the person's copy, from inside its own script: their model and outfit first
 // (the game refuses a person's pieces while nobody of that model is in memory), then the pieces.
@@ -8889,6 +8905,9 @@ void cc_build(CcView& v)
         su_who_build(v);  // ui1: the Character page
     } else if (g_cc.page == P_FACE) {
         // Her own head bones, moved and scaled: nobody's look is copied.
+        const bool held = editor_pose::active.load() != 0;
+        cc_row(v, 0, held ? "Resume movement" : "Freeze pose", A_FREEZE_POSE, 0,
+               held ? "Held until you close F5 or switch characters" : "Hold the preview still while editing", held);
         cc_defaults_row(v);
         cc_row(v, 0, "Surprise me: a random face shape", A_RANDOM_FACE);
         const char* sect = "";
@@ -8961,8 +8980,9 @@ void cc_build(CcView& v)
             cc_row(v, 6, "Surprise me: just the look", A_RANDOM_PERSON, 0, "any of the " + std::to_string(ppl.size()) + " below");  // shop-ui: short enough not to be cut
         snprintf(b, sizeof b, "%zu %s%s", ppl.size(), ppl.size() == 1 ? "person" : "people", hv_on() ? ("   -   " + hv_status()).c_str() : "");
         cc_row(v, 2, b);
+        const int head_index = cc_head_now();
         for (int i : ppl) {
-            cc_row(v, 6, g_people[i].second, A_PERSON, i, look == i ? "on now" : cc_head_now() == i ? "head on now" : cc_person_tags(i), look == i || cc_head_now() == i);
+            cc_row(v, 6, g_people[i].second, A_PERSON, i, look == i ? "on now" : head_index == i ? "head on now" : cc_person_tags(i), look == i || head_index == i);
             v.rows.back().copyClothes=copyOK;
         }
         if (ppl.empty())
@@ -9519,12 +9539,12 @@ void su_prev_tick(const CcView& v)
         return;
     }
     const CcRow* r = v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) ? &v.rows[v.sel] : nullptr;
-    // Game masks use the same rack as shop pieces. NPC-owned pieces continue
+    // Ownerless game pieces use the same rack as shop pieces. NPC-owned pieces continue
     // to require an explicit choice before requesting their owner.
     const int kind = r && r->act == A_WD_PIECE && wd_arg_ok(r->arg) ? wd_arg_kind(r->arg) : -1;
     const bool watch = kind == 23;
     const bool piece = kind >= 0 && kind < WD_N && (g_pe.on || kind != 32) && (watch || !wd_stack(kind)) &&
-                       (!wd_arg_extra(r->arg) || (kind == 19 && g_wd_mask_ids.count(wd_arg_item(r->arg).h)));
+                       (!wd_arg_extra(r->arg) || !g_wd_extra[static_cast<size_t>(r->arg - WD_XARG)].model);
     if (g_sup.on && (g_sup.pe != g_pe.on || g_sup.owner != su_set_owner() || !piece || !cc_is_wd(g_cc.page) ||
                      g_cc.page != g_sup.page || (!g_pe.on && g_sup.cross != g_wear_cross) ||
                      (g_sup.piece >= 0 && (!wd_arg_ok(g_sup.piece) || wd_arg_kind(g_sup.piece) != kind)))) {
@@ -10085,6 +10105,7 @@ void cc_toggle()
     if (!g_cc.open)
         cc_unfreeze_mark_open();
     if (g_cc.open) {
+        editor_pose::stop();
         su_prev_back("the editor closed");
         g_cc.search.clear();  // shop-ui: a shop starts each visit unfiltered
         cc_cmp(false);
@@ -10661,6 +10682,16 @@ void cc_press_do(const CcRow& r, int chip)
             cc_touch();
             logf("cloth shape: piece %u (%s) is set back as made (Undo brings the shape back)", P->el, cm_kind_name(P->kind));
             g_cc_note = "That piece is back as made (Undo brings the shape back).";
+        }
+        break;
+    case A_FREEZE_POSE:
+        if (editor_pose::active.load()) {
+            editor_pose::stop();
+            g_cc_note = "Preview movement resumed.";
+        } else if (editor_pose::start(cc_pose_target())) {
+            g_cc_note = "Pose held. You can still move the camera and adjust sliders.";
+        } else {
+            g_cc_note = "Freeze needs a ready editor preview with a supported skeleton.";
         }
         break;
     case A_FS_RESET:
@@ -11297,6 +11328,12 @@ void cc_tick()
     }
     cc_who_tick();
     cc_doll_tick();
+    if (const auto sk = editor_pose::active.load()) {
+        StSkel current;
+        const auto p = cc_pose_target();
+        if (!p || p != editor_pose::actor || !st_open(p,current) || current.obj != sk)
+            editor_pose::stop();
+    }
     tk_lap("editor: the stand-in");
     tw_tick();  // SMOOTH-c: the editor's twin copy (edit_twin=1; twin.inc)
     cc_gone_tick();
@@ -11813,6 +11850,7 @@ void cc_tick()
 }
 void cc_shutdown()
 {
+    editor_pose::stop();
     cc_guard(false);  // a reload with the editor open: he can be hurt again as he could before
     cc_lock(false, "the mod unloads");  // #15
     holds_drop();

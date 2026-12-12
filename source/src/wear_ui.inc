@@ -158,10 +158,9 @@ void wd_extra_build()
         if (g_wd_extra_of.count(e.h))
             continue;
         g_wd_slot.try_emplace(e.h, e.slot);
-        const bool mask = e.slot != WD_PIGMENT;
-        if (mask)
+        if (e.kind == 19)
             g_wd_mask_ids.insert(e.h);
-        add(e.h, WD_BASE, 0, mask ? 19 : 32, 0, wd_library_label(e));
+        add(e.h, WD_BASE, 0, e.kind, 0, wd_library_label(e));
         WdExtra& x = g_wd_extra.back();
         x.featured = e.featured;
         if (e.featured)
@@ -190,7 +189,7 @@ void wd_extra_build()
         shop += p.cat == 32 && wd_usable(p);
         masks += p.cat == 19 && wd_usable(p);
     }
-    logf("mask library: %d named, %zu full masks, %zu face covers, %zu head wraps, %zu total available. Scratch accepted %zu/%zu including pigments",
+    logf("mask library: %d named, %zu full masks, %zu face covers, %zu head wraps, %zu total available. All wardrobe slots accepted %zu/%zu",
          masks, lib.counts[0], lib.counts[1], lib.counts[2], masks + g_wd_extra_kind[19].size(), lib.accepted.size(), lib.pending.size());
     logf("hair presets: %d catalog, %zu character colours, %zu extra tints, %d slots recovered, Vicki: %s", shop, g_wd_extra_kind[32].size() - lib.counts[3], lib.counts[3], recovered,
          vicki && vicki->kind == 32 ? vicki->label.c_str() : "unavailable");
@@ -637,7 +636,6 @@ void wd_build(CcView& v, int page)
     const WdExtra* lucia_hair = k == 31 ? wd_extra(WD_LUCIA_HAIR) : nullptr;
     if (lucia_hair && (!wd_fits_sex(lucia_hair->sex, sex) || (!q.empty() && lucia_hair->low.find(q) == std::string::npos)))
         lucia_hair = nullptr;
-    constexpr size_t CAP = 1200;  // 12-10 "make it nice": every list whole (the longest, tops of both sexes, has 1082); was 400
     std::vector<uint16_t> rows;
     size_t n = 0;
     for (uint16_t i : wd_kind_list(k)) {
@@ -645,8 +643,7 @@ void wd_build(CcView& v, int page)
         if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || (!q.empty() && wd_label_lower(i).find(q) == std::string::npos))
             continue;
         ++n;
-        if (rows.size() < CAP)
-            rows.push_back(i);
+        rows.push_back(i);
     }
     if (static_cast<size_t>(k) < g_wd_extra_kind.size())
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
@@ -655,12 +652,11 @@ void wd_build(CcView& v, int page)
             if (&x == lucia_hair || (k != 19 && !wheel && !wd_fits_sex(x.sex, sex)) || (!q.empty() && x.low.find(q) == std::string::npos))
                 continue;
             ++n, ++xn;
-            if (rows.size() + xrows.size() < CAP)
-                xrows.push_back(xi);
+            xrows.push_back(xi);
         }
     n += lucia_hair ? 1 : 0;
     char b[128];
-    snprintf(b, sizeof b, "%zu %s%s", n, n == 1 ? "piece" : "pieces", n > CAP ? " - the first 1200 are shown: type to find the others" : "");
+    snprintf(b, sizeof b, "%zu %s", n, n == 1 ? "piece" : "pieces");
     if (wheel) {
         v.keys = "Type to search   Enter: apply preset   Home: default   PgUp/PgDn page   Esc or F5 close";
         cc_row(v, 2, std::to_string(n) + " GAME PRESETS");
