@@ -471,6 +471,7 @@ struct FmOurs {
     std::vector<uint64_t> orig, cur;
 };
 std::map<uintptr_t, FmOurs> g_fm_ours;
+#include "face_display.inc"
 // the game's resource memory: the whole reservation a listed head lies in (found once)
 bool fm_res_range(uintptr_t seed, uintptr_t& lo, uintptr_t& hi)
 {
@@ -567,6 +568,7 @@ void fm_head_route(int w, uintptr_t at)
         return;
     const auto give_up = [](FmHead& x, const char* who) {
         if (x.at && x.mine && fm_holds(x, x.cur) && fm_write(x.at + 0x80, reinterpret_cast<const uint8_t*>(x.orig.data()), size_t(x.n) * 8)) {
+            fm_present(x, x.orig);
             g_fm_ours.erase(x.at);
             logf("face mesh: the head at %p is no longer the one %s shows - it is back as the game made it", reinterpret_cast<void*>(x.at), who);
         }
@@ -616,7 +618,8 @@ void fm_shutdown()
     }
     for (FmHead& h : g_fmh) {  // the face sliders' shapes: the game's own words back (the next copy puts them on again)
         if (h.mine && fm_holds(h, h.cur))  // only into a head that still holds exactly our words
-            fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), size_t(h.n) * 8);
+            if (fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), size_t(h.n) * 8))
+                fm_present(h, h.orig);
         h = FmHead{};
     }
 }

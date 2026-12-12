@@ -28,6 +28,12 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## New in 0.31.7
+
+- **Jaw sliders now update the close-up face on screen.** This also refreshes cheek, chin, nose and lip edits and resets. In 0.31.6 the slider could move and the mesh could change in memory while the renderer kept showing an older copy.
+- Tested in-game on CNF-Larp 1.2.0 with Jason wearing Marco’s look. The refresh also recognises LarpCity 1.3.1-rc.4, which has not been tested in-game for this release. Other builds keep the previous behaviour.
+- Use **F5 → Face** and the close-up camera. Allow eight seconds after a load or character switch. No administrator privileges are required by the editor.
+
 ## New in 0.31.6
 
 - **Face edits** recover when the detailed head loads late or moves between memory regions. A new edit takes priority while the face is loading. A reset retries if the game is busy.
@@ -302,7 +308,7 @@ separately. Face edits pause when Body swap shows another person's body.
 
 If a slider moves but the face stays the same, report which character and look you used, the
 slider name and whether the number changed. Include the `face slider`, `face mesh`, `fm find`
-and `face shape` lines from `modmee.log` around that edit.
+`face display` and `face shape` lines from `modmee.log` around that edit.
 
 **No set-up needed:** the slider lists for Lucia and Jason come with the mod, so the body pages work from the first start.
 

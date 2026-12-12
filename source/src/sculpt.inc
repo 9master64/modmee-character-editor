@@ -484,6 +484,10 @@ void fs_mesh_tick()
         logf("face mesh: the game put %s's own head back %d times (put on again each time)", FM_WHO[w], puts_back);
         puts_back = 0;
     }
+    static uintptr_t pending_display = 0;
+    if (pending_display && check && pending_display == h.at && want == h.applied && fm_ped_head(player_ptr()) == h.at &&
+        fm_present(h, h.mine ? h.cur : h.orig))
+        pending_display = 0;
     const bool editing = g_subj.on && mf_editor_open() && h.mine && !h.applied.empty() && want != h.applied;
     if (slider.wait(editing ? h.at : 0, g_subj.since, want, g_now, g_cfg.f5_slider_ms) || want == h.applied)
         return;
@@ -505,6 +509,7 @@ void fs_mesh_tick()
         if (h.mine) {
             if (!fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), bytes))
                 return;  // Keep the original and the pending reset until a verified write succeeds.
+            pending_display = fm_present(h, h.orig) ? 0 : h.at;
             logf("face mesh: %s's face is back as the game made it", FM_WHO[w]);
         }
         g_fm_ours.erase(h.at);
@@ -553,6 +558,7 @@ void fs_mesh_tick()
     h.mine = true;
     h.applied = want;
     g_fm_ours[h.at] = FmOurs{h.orig, h.cur};
+    pending_display = fm_present(h, h.cur) ? 0 : h.at;
     static double next_log = 0;
     if (g_now >= next_log) {
         next_log = g_now + 2.0;
