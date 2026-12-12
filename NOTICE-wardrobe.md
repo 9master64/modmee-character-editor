@@ -7,6 +7,11 @@ It is generated from the wardrobe catalog of **VISE** by letilav0 (`plugins/vise
 which is derived from the wardrobe catalog of **Kerosene** by ACDevkit and the Kerosene contributors
 (`src/wardrobe_catalog.inc`, https://github.com/ACDevkit/Kerosene). Both are under the MIT License; their notices follow.
 
+The extended model list in `plugins/modmee_people.txt` uses game model identifiers
+from [Kerosene's ped list](https://github.com/ACDevkit/Kerosene/blob/main/data/peds.txt)
+and was checked against [Menyoo DX12 v4.1.2](https://github.com/joeplenty/menyoo-dx12/releases/tag/v4.1.2)
+by full 64-bit model key. Modmee generates its own display labels. No game meshes or textures are included.
+
 ## VISE
 
 ```

@@ -105,7 +105,7 @@ int main(){
     tick(2);assert(!g_sup.on && !g_wd_changed_in_subj && mask(g_wear)==old);
     for(int sel:{3,4,5,-1,60}) { hover(sel);assert(!g_sup.on && mask(g_wear)==old); }
     hover(0);assert(su_prev_press(v.rows[0]) && !g_sup.on && saved(false)==m60);
-    assert(g_cc_note.starts_with("Mascot 060: kept"));
+    assert(g_cc_note.starts_with("Mascot 060 - Chase Fox: kept"));
     hover(1);assert(mask(g_wear)==m59 && saved(true)==m60);
     g_cc.open=false;tick(1);assert(!g_sup.on && mask(g_wear)==m60);
     g_cc.open=true;hover(1);assert(g_sup.on);

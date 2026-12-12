@@ -229,6 +229,26 @@ bool wd_share_place(const std::vector<uint32_t>& a, const std::vector<uint32_t>&
             return true;
     return false;
 }
+// Slots with no shop piece to teach the editor their category. Only fill gaps.
+void wd_more_places()
+{
+    auto add = [](uint32_t slot, int kind) {
+        if (g_wd_slot_kind.emplace(slot, kind).second)
+            g_wd_kind_slots[kind].push_back(slot);
+    };
+    add(0x485EE834u, 5);   // vests
+    add(0xA0D27180u, 27);  // backpacks
+    add(0x9EE0C21Au, 27);  // duffels
+    add(0xCB9390D3u, 30);  // beltattachments, kept separate from bags
+    // Additional named tattoo slots, verified by hashing their native names.
+    for (uint32_t slot : {
+             0xABB2213Bu, 0xFD51EE81u, 0x69057228u, 0x9AB1C4DEu, 0xF3A56B84u,  // arms
+             0x8EC4F0AAu, 0x78925E45u, 0xDB2820CBu, 0xE85F0996u, 0x766EF65Au,  // back, upper body
+             0x9F28E232u, 0x5969339Cu, 0x0FE62D1Bu, 0xA34E73FAu, 0xF969C61Bu,  // hip, collar, face
+             0xEB4099EEu, 0x66DFDB06u, 0xED13B364u, 0xF1BA7686u,              // head, legs, neck
+             0x1F1E163Bu, 0xFDE1C3B3u, 0xE9E4A2EBu, 0xC7950F0Fu})             // stomach, torso
+        add(slot, 38);
+}
 void wd_places_build()
 {
     if (!g_wd_kind_slots.empty() || !g_wd_slots_done || !wd_kits_ready())
@@ -250,6 +270,7 @@ void wd_places_build()
                     v.push_back(sl);
             }
         }
+    wd_more_places();
     std::string l;
     for (int k = 0; k < WD_N; ++k) {
         if (k == 38) {  // tattoos: one place each

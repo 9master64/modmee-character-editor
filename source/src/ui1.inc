@@ -532,7 +532,7 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
     col = 0;
     if (first < xrows.size())
         cc_row(v, 4, k == 19 ? "More masks and head wraps (" + std::to_string(xn - first) + "). Enter keeps the selected piece." :
-               "What the people of the game wear (" + std::to_string(xn) + "): Enter puts one on. The first time it can take a few seconds to show.");
+               "More pieces (" + std::to_string(xn) + "). Press Enter to equip. The first load can take a few seconds.");
     for (; first < xrows.size(); ++first)
         extra_card(xrows[first]);
 }

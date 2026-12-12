@@ -27,10 +27,14 @@ code = r'''
     'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
 ) + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
     'wear.inc', '#include "people_pieces.inc"', '// The game takes a put-on'
-) + part('wear.inc', 'struct WdPage {', 'const char* const WD_SHORT') + r'''
+) + part('wear.inc', 'struct WdPage {', 'static_assert(std::size(WD_SHORT)') + r'''
 std::unordered_map<uint32_t,uint32_t> g_wd_slot;
-std::unordered_set<uint32_t> g_wd_mask_ids;
-''' + part('wear.inc', 'uint32_t wd_slot(uint32_t h)', '// the catalog piece a worn') + r'''
+std::unordered_map<uint32_t,int> g_wd_slot_kind;
+std::vector<std::vector<uint32_t>> g_wd_kind_slots(WD_N);
+int appear_sub(uint32_t h){return h==19 ? 20 : -1;}
+''' + part('wear.inc', 'uint32_t wd_slot(uint32_t h)', '// the catalog piece a worn') + part(
+    'wear.inc', 'void wd_more_places()', 'void wd_places_build()'
+) + part('wear.inc', 'int wd_kind_by_page(', '// A hair style the game') + r'''
 bool busy=false, held=false, reject=false;
 size_t releases=0;
 uint32_t current=0;
@@ -98,7 +102,7 @@ int main(){
     uint32_t blocked[]={0,0x764295ABu,zt::CHILD_ITEMS[0],zt::HEADS[0],zt::BARE_LAYERS[0],zt::PUBIC[0],
                         zt::BODY_UPPER[0],zt::BODY_LOWER[0],pp::PIECES[0].h,wd::PIECES[0].h,7};
     g_wd_item_piece[7]=1;
-    for(auto h:blocked) g_wd_slot[h]=WD_MASK;
+    for(auto h:blocked) g_wd_slot[h]=WD_BAND;
     g_wd_slot[feature[0]]=WD_PIGMENT;
     g_wd_slot[feature[1]]=WD_MASK;
     for(uint32_t h=1;h<=6;h++) g_wd_slot[h]=WD_WRAP;
@@ -119,6 +123,25 @@ int main(){
     assert(kept.count(1) && kept.count(6) && lib.accepted.size()+4==lib.next);
     for(uint32_t h=2;h<=5;h++) assert(probes.count(h) && !kept.count(h));
     puts("PASS live conflicts, duplicate/owner/child/body exclusions, collection busy, partial refusal and release");
+    lib={}; probes.clear(); releases=0; g_wd_slot.clear();
+    g_wd_extra.clear(); g_wd_extra_of.clear(); g_wd_mask_ids.clear();
+    g_wd_slot_kind={{11,31},{12,15},{13,36},{14,4},{15,WD_N},{0x596DBAB8u,29}};
+    wd_more_places();
+    g_wd_slot={{11,11},{12,12},{13,13},{14,14},{15,15},{16,0xA0D27180u},
+               {17,0x485EE834u},{18,0x9AB1C4DEu},{19,13},{WD_LUCIA_HAIR,11},{0x7FE398DAu,0xCB9390D3u},
+               {zt::BODY_UPPER[0],14},{pp::PIECES[0].h,11}};
+    for(uint32_t j=0;j<2500;++j) g_wd_slot[0x100000+j]=11;
+    while(!wd_library_tick(100)) assert(lib.next%100==0 && !held);
+    build_search();
+    assert(!probes.count(WD_LUCIA_HAIR) && !probes.count(pp::PIECES[0].h));
+    assert(!probes.count(14) && !probes.count(15) && releases==lib.next);
+    assert(wd_extra(11)->kind==31 && wd_extra(12)->kind==15 && wd_extra(13)->kind==36);
+    assert(wd_extra(16)->kind==27 && wd_extra(17)->kind==5 && wd_extra(18)->kind==38);
+    assert(wd_extra(19)->kind==38 && wd_extra(0x408405AAu)->kind==29);
+    assert(wd_extra(0x7FE398DAu)->kind==30 && wd_extra(0x7FE398DAu)->low.find("fox tail")!=std::string::npos);
+    assert(g_wd_extra_kind[31].size()==2501 && !g_wd_mask_ids.count(11));
+    assert(wd_extra(0xC69879C5u)->low.find("chase fox")!=std::string::npos);
+    puts("PASS live wardrobe categories, protected slots, costume labels and large lists");
 }
 '''
 
