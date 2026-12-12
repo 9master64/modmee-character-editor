@@ -728,12 +728,15 @@ bool game_layers(uint32_t who)
     if (!g_gt_on || (who!=PERSCHAR_LUCIA && who!=PERSCHAR_JASON) ||
         g_bs_on || g_pe.on || g_gt_test || un_manual_on() || shower_active(who)) return false;
     const bool mirror=g_subj.on && g_subj.real_who==who && g_subj.who==who && !g_subj.cross;
-    if (g_subj.on && (!mirror || wardrobe_edited(who))) return false;
+    if (g_subj.on && (!mirror || wardrobe_edited(who) || full_pending(who))) return false;
     return who==g_who_played && (g_game_cut || g_game_layers.keep(who,real_player_ptr(),g_load_over_gen));
 }
+void choose_after_sleep(uint32_t who);
 void commit_outfit(uint32_t who)
 {
-    g_game_layers.commit(who,real_player_ptr(),g_load_over_gen,wardrobe_edited(who));
+    const bool clothing = wardrobe_edited(who);
+    if (clothing) choose_after_sleep(who);
+    g_game_layers.commit(who,real_player_ptr(),g_load_over_gen,clothing);
 }
 bool game_style_due(uint32_t who)
 {
@@ -754,6 +757,8 @@ void reset_layers(uint32_t who)
         g_game_open_who = who;
         g_game_open_clothes = wardrobe_clothes();
         g_game_open_set = g_wear.kinds;
+        g_game_open_full = g_full_model;
+        g_game_open_edit = g_full_edit;
         g_wd_changed_in_subj = false;
         g_wd_copy.drop();
     }
@@ -879,7 +884,8 @@ struct ShowerOutfit {
         return (before & 3u) == 3u && !(after & 3u);
     }
     void anticipate(uint32_t w, uintptr_t ped, uint32_t gen, double now) {
-        if (!active(w,ped,gen,now)) {
+        if (!active(w,ped,gen,now) && !chosen(w,ped,gen)) {
+            *this = {};
             who=w; actor=ped; load=gen; until=now+0.20;
         }
     }
@@ -896,10 +902,30 @@ struct ShowerOutfit {
     bool active(uint32_t w, uintptr_t ped, uint32_t gen, double now) const {
         return w && w == who && ped && ped == actor && load == gen && now < until;
     }
-    void observe(uint32_t w, uintptr_t ped, uint32_t gen, double now, uint32_t id) {
+    // Bed slots can stay selected in free roam. Only a deliberate clothing
+    // change supersedes one, and only on this actor in this visit to bed.
+    uint32_t slot = 0;
+    bool edited = false;
+    bool chosen(uint32_t w, uintptr_t ped, uint32_t gen) const {
+        return edited && w && w == who && ped && ped == actor && gen == load;
+    }
+    bool choose(uint32_t w, uintptr_t ped, uint32_t gen, double now, bool cut) {
+        if (cut || !active(w,ped,gen,now) || slot == key || !named(w,slot)) return false;
+        edited = true;
+        until = 0;
+        return true;
+    }
+    void observe(uint32_t w, uintptr_t ped, uint32_t gen, double now, uint32_t id, bool cut = false) {
         if (!w || !ped || (w != PERSCHAR_LUCIA && w != PERSCHAR_JASON)) { *this = {}; return; }
-        if (named(w,id)) { who=w; actor=ped; load=gen; until=now+0.4; }
-        else if (!active(w,ped,gen,now)) *this = {};
+        if (edited) {
+            if (!cut && chosen(w,ped,gen) && id == slot) return;
+            *this = {};
+        }
+        if (named(w,id)) { who=w; actor=ped; load=gen; slot=id; until=now+0.4; }
+        else {
+            slot = 0;  // grace for streaming never authorizes an override
+            if (!active(w,ped,gen,now)) *this = {};
+        }
     }
 };
 ShowerOutfit g_shower;
@@ -2479,6 +2505,23 @@ void activity_tick(uint32_t who, uintptr_t actor, uint32_t id)
     }
     logf("wardrobe: activity %08x game clothing with selected body, head %08x -> %08x already=%d applied=%d",id,shown.h.h,target.h.h,already,ok);
 }
+void choose_after_sleep(uint32_t who)
+{
+    const auto actor = real_player_ptr();
+    if (g_cc.open || g_bs_on || g_pe.on || g_game_cut || g_load_screen ||
+        !actor || played_character() != who || !story_model(who,actor) || gt_who_of(actor) != who) return;
+    if (!g_shower.choose(who,actor,g_load_over_gen,g_now,g_game_cut)) return;
+    g_activity = {};
+    logf("wardrobe: explicit outfit replaces bed slot %08x for %08x",g_shower.slot,who);
+}
+// A real activity owns the played body. The editor's separate, live copy
+// can load a new look without ever becoming the activity's target.
+bool activity_holds_target(uint32_t who)
+{
+    const bool preview = g_subj.on && g_subj.tick && g_subj.who == who &&
+                         g_subj.ptr && g_subj.ptr != real_player_ptr();
+    return !preview && shower_active(who);
+}
 void shower_tick()
 {
     vise::NativeCall movie{};
@@ -2497,27 +2540,40 @@ void shower_tick()
     g_cancel_old_layers=false;
     static uint32_t held = 0, held_load = 0;
     static uintptr_t held_actor = 0;
-    const uint32_t who = g_who_played;
+    const uint32_t who = g_subj.on ? g_subj.real_who : g_who_played;
     const auto actor = real_player_ptr();
     uint32_t id = 0;
-    if ((who == PERSCHAR_LUCIA || who == PERSCHAR_JASON) && actor && !g_subj.on && who_fresh()) {
+    // A missing sample at F5 open is not an activity exit. Never query the
+    // stand-in or trust who_fresh()'s exemption for a preview or body swap.
+    if ((who == PERSCHAR_LUCIA || who == PERSCHAR_JASON) && actor && !g_bs_on &&
+        played_character() == who && story_model(who,actor)) {
         vise::NativeCall nc{};
         nc.push_u32(who);
         nc.push_bool(false);
-        if (call(0x191BF9A5317725A0ULL, nc)) id = static_cast<uint32_t>(nc.return_u64());
+        if (!call(0x191BF9A5317725A0ULL, nc)) return;
+        id = static_cast<uint32_t>(nc.return_u64());
         static uint32_t sampled = 0, last_slot=0;
+        static uintptr_t sampled_actor = 0;
         static bool last_cut=false;
-        if ((sampled != who || last_slot!=id || last_cut!=g_game_cut) && id) {
-            sampled = who; last_slot=id; last_cut=g_game_cut;
-            logf("wardrobe: game outfit slot for %08x = %08x, cut=%d", who, id,g_game_cut);
+        if (sampled != who || sampled_actor != actor || last_slot!=id || last_cut!=g_game_cut) {
+            logf("wardrobe: game outfit slot for %08x = %08x, cut=%d model=%016llx actor_changed=%d",
+                 who,id,g_game_cut,(unsigned long long)sk_model_of(actor),sampled_actor != actor);
+            sampled = who; sampled_actor = actor; last_slot=id; last_cut=g_game_cut;
         }
     }
-    g_shower.observe(who,actor,g_load_over_gen,g_now,id);
+    g_shower.observe(who,actor,g_load_over_gen,g_now,id,g_game_cut);
+    if (g_shower.chosen(who,actor,g_load_over_gen)) {
+        // Preserve the new edit and its close request. Nothing from the
+        // retired activity may cancel it on the next script tick.
+        held = held_load = 0;
+        held_actor = 0;
+        return;
+    }
     const uint32_t current = shower_active(who) ? who : 0;
     const bool same_actor = held == who && held_actor == actor && held_load == g_load_over_gen;
     // A grace period may suppress street clothes, but never authorizes
     // applying an old request after the game has changed slots.
-    activity_tick(who,actor,id);
+    if (!g_subj.on) activity_tick(who,actor,id);
     if (held == current && (!current || same_actor)) return;
     g_gt_pend = g_gt_cur = -1;
     for (auto& cp : g_gt_copies) cp.pend = cp.cur = -1;

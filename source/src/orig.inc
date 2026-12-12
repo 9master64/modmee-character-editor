@@ -314,7 +314,20 @@ struct OrigMatch {
     int same = 0;
     std::vector<Item> last, copy_seen;
     bool again = false;  // (note 7i) the copy's list went on once more after a line that was not equal
+    WdExact receipt;  // closing snapshot, independent of the wardrobe's pending write
 } g_orig_m;
+void orig_match_close(const WdExact& e)
+{
+    // A quick pick and close can precede the next steady sample by seconds.
+    // Record the actual closing list even if the keeper finishes this frame.
+    auto& m = g_orig_m;
+    m = OrigMatch{};
+    m.st = 3;
+    m.who = e.who;
+    m.since = g_now;
+    m.next = g_now + 1.0;
+    m.receipt = e;
+}
 std::vector<Item> orig_sorted(std::vector<Item> v)
 {
     std::sort(v.begin(), v.end(), [](const Item& a, const Item& b) { return a.h != b.h ? a.h < b.h : a.v < b.v; });
@@ -342,7 +355,7 @@ bool orig_match_say(const char* when, uint32_t who, const std::vector<Item>& cop
     for (const auto& i : real)
         if (!has(copy, i))
             only_real.push_back(i);
-    const bool eq = only_copy.empty() && only_real.empty() && !copy.empty();
+    const bool eq = !copy.empty() && copy == real;  // both sorted by hash and variant
     logf("match: %s - %s: the editor's copy %zu pieces, the played one %zu pieces, equal=%d%s; only on the copy:%s; only on the played one:%s", when,
          orig_name(who), copy.size(), real.size(), eq ? 1 : 0, note, only_copy.empty() ? " none" : orig_list(only_copy).c_str(),
          only_real.empty() ? " none" : orig_list(only_real).c_str());
@@ -398,14 +411,16 @@ void orig_match_tick()
         return;
     }
     // m.st == 3: the editor closed; the played one calm (3 reads 1 s apart) after the look machines and the wardrobe are through
-    if (g_who_played != m.who || open) {
+    if (g_who_played != m.who || open || (m.receipt.who && !m.receipt.current(m.who))) {
         logf("match: at the close - %s is not the played one any more (or the editor opened again): no line", orig_name(m.who));
         m = OrigMatch{};
         return;
     }
     const auto me = real_player_ped();
     const bool late = g_now - m.since > 45.0;
-    const bool busy = !me.valid() || g_wd_keep.st == 1 || g_own_back_real || coll_valid(g_pending) || g_ol_back_real || g_ol_kick_real || g_ol_backing_real;
+    const bool pending = wd_exact_live(m.who);
+    const bool busy = !me.valid() || g_wd_keep.st == 1 || (pending && !g_wd_exact.puts) ||
+                      g_own_back_real || coll_valid(g_pending) || g_ol_back_real || g_ol_kick_real || g_ol_backing_real;
     if (busy && !late) {
         m.same = 0;
         return;
@@ -423,7 +438,7 @@ void orig_match_tick()
     else
         snprintf(note, sizeof note, " (%.1f s after the close)", g_now - m.since);
     // note 7i: the copy's list from the close is what went on her (wear_ui.inc) - compared with that
-    const bool exact = wd_exact_live(m.who);
+    const bool exact = m.receipt.who != 0;
     if (!exact && m.copy_seen.empty()) {
         // closed before the copy was ever calm (12-11 01:02 local: Jason's editor open 4 s) - "the copy 0 pieces, equal=0"
         // was a false line: there is nothing of the copy's to compare with
@@ -431,25 +446,27 @@ void orig_match_tick()
         m = OrigMatch{};
         return;
     }
-    const auto copy = exact ? orig_sorted(g_wd_exact.items) : m.copy_seen;
+    const auto copy = exact ? orig_sorted(m.receipt.items) : m.copy_seen;
     const bool eq = orig_match_say(m.again ? "at the close, once more" : "at the close", m.who, copy, cur, note);
     if (eq && !late && !busy && exact && !g_bs_on && !g_pe.on && !g_subj.on && who_fresh() &&
-        m.who==g_cc_who && m.who==g_who_played && !story_saving() && story_ok(m.who,g_wd_exact.items)) {
+        m.who==g_cc_who && m.who==g_who_played && !story_saving() && story_ok(m.who,m.receipt.items)) {
         // The closing snapshot can precede the last wardrobe application.
         // Publish the final order only after the played model agrees.
         auto& w=wself_of(m.who);
-        if (w.items!=g_wd_exact.items && CopyAppearance::legal(g_wd_exact.items)) {
-            w.items=g_wd_exact.items;
+        if (w.items!=m.receipt.items && CopyAppearance::legal(m.receipt.items)) {
+            w.items=m.receipt.items;
             ++w.gen;
             wself_save(w);
             logf("portrait: updated %08x from %zu confirmed editor pieces",m.who,w.items.size());
         }
     }
-    if (!eq && !m.again && exact && wd_exact_again(m.who)) {
+    if (!eq && !m.again && pending && wd_exact_again(m.who)) {
         logf("match: at the close - not equal: the copy's %zu pieces go on %s once more", copy.size(), orig_name(m.who));
         m.st = 3, m.since = g_now, m.same = 0, m.last.clear(), m.again = true, m.copy_seen = copy;
         return;
     }
+    if (!eq && m.again && pending)
+        g_wd_exact = WdExact{};  // two stable mismatches: resume regular look reconciliation
     m = OrigMatch{};
 }
 void orig_tick_one(OrigDue& d);

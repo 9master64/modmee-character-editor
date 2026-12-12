@@ -21,7 +21,7 @@ int su_load_step()
         return 1;
     // On: the copy stands there. Dressed: its own pieces mirrored, the wardrobe's put-on through (the gen it last put on
     // is the one picked now)
-    if (d.mir == 1 || d.mir == 2)
+    if (d.mir != 0)
         return 2;
     if (!d.ptr)
         return 2;

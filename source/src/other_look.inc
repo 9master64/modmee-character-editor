@@ -108,7 +108,6 @@ bool g_ol_backing_real = false;    // that is running now (a failure leaves the 
 // played one wears). A list read off a body in the same pass as such a put-on is still the body from before it: the
 // wardrobe keepers wait for the body after it, and a put-on of theirs asked before it is dropped, never laid over it.
 double g_ol_put_at = -1e9;
-double g_wd_copy_mirror_at = -1e9;
 std::vector<Item> g_ol_real_own;   // his own pieces, as the look machine had them for the played character
 // ... and, when that look is one of the other sex: whose clothes came with it, and his own clothes put aside then. Until
 // 12-10 these were lost when the copy got his own look back, and at the close the played one kept her clothes on his
@@ -462,6 +461,7 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
         g_ol.prev_items = g_ol.items;
         g_ol.prev_dofs = g_ol.dofs;
     }
+    full_target(OL_JASON, model);
     g_ol.model = model;
     g_ol.st = OlState::Find;
     g_ol.t0 = g_ol.at = g_now;
@@ -507,7 +507,7 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
     std::vector<Item> w;
     std::string marks;  // #6: the person's freckles and moles left off (Freckles and moles: Off on the Body page)
     for (const auto& i : g_ol.items) {
-        if (g_cc_marks && (g_cc_marks & skin_mark(i.h))) {
+        if (!full_pending(g_ol.who) && g_cc_marks && (g_cc_marks & skin_mark(i.h))) {
             char b[16];
             snprintf(b, sizeof b, "%08x ", i.h);
             marks += b;
@@ -523,8 +523,9 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
     // A look of the other sex brings its person's own clothes: his are made for his own body (12-10: a man's jacket
     // and beard on a woman's body in the editor, her chest through his shirt). His own, as he wore them when hers went
     // on, are kept and go back on with the next look of his own sex or his own look.
-    const std::vector<Item>* theirs = ol_cross() ? &person_cloth(g_ol.model) : nullptr;
-    if (theirs && !theirs->empty()) {
+    const bool full = full_pick(g_ol.who, g_ol.model);
+    const std::vector<Item>* theirs = (full || ol_cross()) ? &person_cloth(g_ol.model) : nullptr;
+    if (theirs && (!theirs->empty() || full)) {
         g_ol.cloth_model = g_ol.model;
         for (const auto& i : *theirs)
             if (!contains(w, i.h))

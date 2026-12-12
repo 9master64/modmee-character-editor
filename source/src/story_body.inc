@@ -167,6 +167,38 @@ bool selected(const Seen& s, const std::vector<Item>& items, const std::vector<I
 {
     return selected_parts(s, items, source, meshes, who, false);
 }
+// Only authorizes replacing what is already worn. Never use this proof for
+// an incoming collection, learning defaults or accepting a character switch.
+struct WornLook {
+    uintptr_t actor = 0;
+    uint32_t load = 0;
+    double visit = 0;
+    std::vector<Item> source;
+
+    bool may_replace(uintptr_t body, uint32_t generation, double preview,
+                     const std::vector<Item>& worn, const std::vector<Item>& incoming, bool meshes)
+    {
+        if (!body || worn.empty()) return false;
+        if (actor != body || load != generation || visit != preview) {
+            actor = body;
+            load = generation;
+            visit = preview;
+            source.clear();
+        }
+        const auto seen = inspect(worn);
+        if (!seen.mixed(PERSCHAR_LUCIA)) {
+            source.clear();
+            return true;
+        }
+        // Shared pieces need an exact match against a verified donor on
+        // this actor. selected also rejects hidden foreign anatomy.
+        if (selected(seen, worn, incoming, meshes, PERSCHAR_LUCIA)) {
+            if (source != incoming) source = incoming;
+            return true;
+        }
+        return !source.empty() && selected(seen, worn, source, meshes, PERSCHAR_LUCIA);
+    }
+};
 // Keep clothing in its original order and variant. In particular do not replace a mission outfit
 // with a default suit. Drop competing anatomy even if the game also calls that piece wearable.
 template<class Keep>

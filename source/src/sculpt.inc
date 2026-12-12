@@ -207,12 +207,24 @@ bool fs_landmarks(const FmHead& h, FsLm& m)
     m.mZ = mZ, m.mouthZ = m.tipZ - 0.43f * L, m.pogZ = m.tipZ - 0.80f * L, m.subZ = m.tipZ - 0.21f * L;
     return true;
 }
-// How far one vertex (model X, Y, Z; the face looks to -Y) moves for one shape at value v. Kept the same as
-// facemesh/tools/fields.py, where the shapes were checked on both heads.
+// Teeth, gums and grills follow animated bones, while jaw and chin sliders
+// reshape the skin alone. Keep the area around the teeth in place, then
+// blend into the jaw toward the sides, underside and back of the head.
+// Scale the vertical transition with this head's mouth-to-chin distance.
+float fs_jaw_weight(float side, float depth, float height, const FsLm& m)
+{
+    const float front = 1 - fs_ss(0.050f, 0.100f, depth);
+    const float center = 1 - fs_ss(0.024f, 0.070f, side);
+    const float mouth = 1 - fs_ss(0.018f, m.mouthZ - m.mZ + 0.010f, std::fabs(height - m.mouthZ));
+    return 1 - front * center * mouth;
+}
+// How far one vertex (model X, Y, Z; the face looks to -Y) moves for one shape at value v.
 void fs_field(int f, float v, const float* p, const FsLm& m, float* d)
 {
     const float X = p[0], Y = p[1], Z = p[2];
     const float ax = std::fabs(X), sx = X < 0 ? -1.f : X > 0 ? 1.f : 0.f, ry = Y - m.tipY;
+    if (f >= FM_JAW_S && f <= FM_CHIN_U)
+        v *= fs_jaw_weight(ax, ry, Z, m);
     const float jy = 1 - fs_ss(0.104f, 0.144f, ry);
     auto jz = [&] { return fs_ss(m.mZ - 0.03f, m.mZ, Z) * (1 - fs_ss(m.mouthZ - 0.005f, m.mouthZ + 0.03f, Z)); };
     auto chin = [&] {

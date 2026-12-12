@@ -333,7 +333,7 @@ std::vector<int> wd_page_kinds(int page, int sex)
 std::vector<Item> wd_on_main(std::vector<Item> w, uint32_t who, bool bare)
 {
     const uint32_t mine = g_cc_who ? g_cc_who : PERSCHAR_LUCIA;
-    if (!who || who != mine || g_wear.empty())
+    if (!who || who != mine || g_wear.empty() || full_pending(who))
         return w;
     return wd_merge(w, gt_main_set(who), bare);  // the kinds in which the game shows a new choice of its own give way
 }
@@ -1104,6 +1104,10 @@ void wd_copy_tick(CcDoll& d)
     const bool rec = !g_pe.on && d.look && d.who == PERSCHAR_LUCIA && g_subj.on && g_subj.cross && !d.look_items.empty();
     // A previous selection can finish loading after the cursor moves or a
     // try-on is cancelled. Drop it before polling, even on its ready tick.
+    if (!rec && full_pending(d.who)) {
+        if (g_wd_copy.st == 1) wd_copy_reset();
+        return;  // the incoming donor supplies the preview, including the outfit
+    }
     if (g_wd_copy.st == 1 && (g_wd_copy_gen != g_wd_gen || g_wd_request_actor != d.ptr)) {
         logf("wardrobe: discarded superseded preview after %.0f ms", (g_now-g_wd_copy.at)*1000);
         if (g_wd_request_actor == d.ptr && g_wd_request_first_look)
@@ -1143,19 +1147,6 @@ void wd_copy_tick(CcDoll& d)
         if (rec && !d.look_put)
             g_wd_copy_next = g_now + 0.1;  // a fresh copy whose pieces are still coming in: his record is waiting to go on
         return;
-    }
-    // (12-11, "outfit not matching from the menu to the character") The stand-in has just put the played one's pieces on
-    // the copy: read in the same pass, the copy still showed the fresh copy's own clothes (the game's default T-shirt,
-    // shorts and slip-ons), and the put-on built from that list took his clothes off the copy again - at every open. The
-    // wardrobe builds on the copy only once it wears what the played one wears (or after 1.5 s).
-    if (!g_pe.on && d.mir_ok && !d.mirror.empty() && g_now - g_wd_copy_mirror_at < 1.5) {
-        size_t miss = 0;
-        for (const auto& m : d.mirror)
-            miss += !contains(cur, m.h);
-        if (miss > 2) {
-            g_wd_copy_next = g_now + 0.1;
-            return;
-        }
     }
     // Lucia's fresh copy wears her own look for a moment: her look machine dresses it, with the set laid over the look.
     // Asked for before that, the copy was dressed twice within a second - first in her own look with the set, then in the
@@ -1352,17 +1343,29 @@ struct WdExact {
     std::vector<Item> items;
     double at = 0;
     uint32_t gen = 0;    // the set at the close: a change after it ends the list
+    uintptr_t actor = 0;
+    uint32_t load = 0;
     int puts = 0;        // our writes of it
     bool again = false;  // the match line was not equal: once more
+    bool current(uint32_t player) const {
+        return who && who == player && gen == g_wd_gen && load == g_load_over_gen &&
+               actor && actor == real_player_ptr() && !g_cc.open;
+    }
 };
 WdExact g_wd_exact;
+void orig_match_close(const WdExact& e);  // orig.inc: comparison only, never requests a write
+bool wd_exact_same(const std::vector<Item>& a, const std::vector<Item>& b)
+{
+    // Preserve duplicate counts and variants. The game may reorder items.
+    return std::is_permutation(a.begin(), a.end(), b.begin(), b.end());
+}
 bool wd_exact_live(uint32_t who)
 {
     WdExact& e = g_wd_exact;
     if (!e.who)
         return false;
-    if (e.who != who || e.gen != g_wd_gen || g_cc.open || g_now - e.at > 30.0) {
-        logf("wardrobe: the copy's list from the close is done with (%s)", e.who != who ? "another character is played" : e.gen != g_wd_gen ? "the set changed" : g_cc.open ? "the editor opened" : "30 s");
+    if (!e.current(who) || g_now - e.at > 30.0) {
+        logf("wardrobe: closing request expired or superseded");
         e = WdExact{};
         return false;
     }
@@ -1385,6 +1388,9 @@ void wd_exact_note(uint32_t who, std::vector<Item> items)
         return;
     }
     g_wd_exact.who = who, g_wd_exact.items = std::move(items), g_wd_exact.at = g_now, g_wd_exact.gen = g_wd_gen;
+    g_wd_exact.actor = real_player_ptr();
+    g_wd_exact.load = g_load_over_gen;
+    orig_match_close(g_wd_exact);
     g_wd_keep_kick = g_now;  // the keeper at once
     logf("wardrobe: the editor closed - the %zu pieces the copy of %s wears go on the played one as they are, in one write", g_wd_exact.items.size(), name);
 }
@@ -1456,6 +1462,7 @@ void wd_keep_tick()
     static double kick_seen = 0;
     static const char* held_said = nullptr;
     static vise::NativeHandle asked_on{};           // the body the last put-on was asked for
+    static bool asked_exact = false;
     static bool left_due = false;                   // the set changed: clothing it left on him comes off with the next put-on (wd_cross_left)
     static std::vector<uint32_t> kept;              // such pieces that stayed on through a put-on: the game's own on this body
     // nopoll N5 (12-11): what the body wore at the first look after each put-on that went through (the game's answer to
@@ -1473,7 +1480,17 @@ void wd_keep_tick()
         const uint64_t look = g_who_played == PERSCHAR_JASON && g_ol.st != OlState::Off && g_ol.who == g_who_played ? g_ol.model
                               : g_who_played == PERSCHAR_LUCIA && g_cfg.enabled                                     ? g_cfg.src_model + 1
                                                                                                                     : 0;
-        if (gen_seen != g_wd_gen || who_seen != g_who_played || look_seen != look || kick_seen != g_wd_keep_kick) {
+        const bool changed = gen_seen != g_wd_gen || who_seen != g_who_played ||
+                             look_seen != look || kick_seen != g_wd_keep_kick;
+        if (g_wd_keep.st == 1 && (changed || load_seen != g_load_over_gen ||
+            (asked_exact && !wd_exact_live(g_who_played)))) {
+            // A request may have become ready during F5. Polling it after a
+            // new selection would acknowledge the OLD outfit as the new one.
+            g_wd_keep.drop();
+            next = 0;
+            logf("wardrobe: dropped an older outfit before applying the new selection");
+        }
+        if (changed) {
             if (kick_seen != g_wd_keep_kick)
                 next = 0, held_said = nullptr;
             gen_seen = g_wd_gen, who_seen = g_who_played, look_seen = look, kick_seen = g_wd_keep_kick;
@@ -1486,6 +1503,7 @@ void wd_keep_tick()
             load_seen = g_load_over_gen, fails = 0, check = false, skip.clear(), fresh_since.clear(), kept.clear(),  // (a piece from before it is no choice)
                 answers.clear(), answer_said = false, tried_on.clear();
     }
+    if (g_wd_keep.st != 1) asked_exact = false;
     const bool rush = g_wd_keep_kick > 0 && g_now - g_wd_keep_kick < 20.0;  // the editor just closed with a changed set
     if (g_now < next)
         return;
@@ -1535,7 +1553,8 @@ void wd_keep_tick()
             return;
         }
         const int r = g_wd_keep.poll(me);
-        if (r > 0) finish_outfit(g_who_played);
+        if (r > 0 && !wd_exact_live(g_who_played)) finish_outfit(g_who_played);
+        if (r < 0 && wd_exact_live(g_who_played)) g_wd_exact = WdExact{};
         if (r != 0) {
             check = r > 0;
             logf("wardrobe: %s wears the set again=%d%s", wd_who().c_str(), r > 0, rush ? " (the set from the editor)" : "");
@@ -1585,7 +1604,7 @@ void wd_keep_tick()
             g_wd_keep_done_at = g_now;
             return;  // on her (or asked for): nothing else goes on her while it is fresh
         }
-        if (wd_same(cur, e.items) && !e.again) {
+        if (wd_exact_same(cur, e.items)) {
             finish_outfit(g_who_played);
             e.puts = 1;
             g_wd_keep_done_at = g_now;
@@ -1599,6 +1618,7 @@ void wd_keep_tick()
             return;
         }
         ++e.puts;
+        asked_exact = true;
         asked = e.items, asked_on = me;
         fails = 0;
         // the set's pieces the copy did not show are not missed on her either (else the keeper would lay the set over

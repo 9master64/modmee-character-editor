@@ -33,6 +33,14 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.11
+
+- **Someone's look** brings the selected person's face, body and outfit together by default. Use **Copy clothes** to change just the outfit. Selecting the same person again also requests their clothes again.
+- **After sleep**, an explicit outfit change can replace the bed outfit for the current character. Opening F5 alone leaves sleep and shower clothing under game control.
+- **F5 input** now covers menu controls and keeps blocking game shortcuts while the preview waits for its script. On close, held controller buttons are released individually.
+- **Body dots** start off. Click **Dots** to enable them.
+- **Jaw and chin sliders** move the skin less near the teeth. Height changes reach the clothing update sooner.
+
 ## New in 0.31.10
 
 - **Face sliders on Vodka 0.6.3** now refresh the close-up face after an edit. This fixes a case where moving the jaw slider changed the mesh but left the screen unchanged. Existing LarpCity support stays in place.
@@ -292,7 +300,7 @@ are at the bottom right.
 | Page | What is on it |
 |---|---|
 | **Character** | Who you edit (see above). |
-| **1 Someone's look** | "Back to the original" at the top puts Lucia or Jason back to how the game made them (new in 0.30.0, see below). The look of another adult of the game, for Lucia or Jason (Jason keeps his own clothes). Type to search by name, narrow the list with the buttons (women or men, age group, skin), or press "Surprise me: just the look". "Surprise me: everything" makes a whole random character from the people the buttons show. The look that is on now is marked. If the look comes with sunglasses, a row takes them off or puts them back. **Experimental, Lucia only:** with a person's look on, the row "Head from another person" puts a second person's head (face, hair, make-up) on that body: click it, then click the person. The list then shows people of the body's skin type so that head and neck match. Click the row again to take the head off. |
+| **1 Someone's look** | "Back to the original" at the top puts Lucia or Jason back to how the game made them (new in 0.30.0, see below). Pick an adult to use their face, body and outfit on either character. Choose **Copy clothes** for just their outfit. Type to search by name, narrow the list with the buttons (women or men, age group, skin), or press "Surprise me: just the look". "Surprise me: everything" makes a whole random character from the people the buttons show. The look that is on now is marked. If the look comes with sunglasses, a row takes them off or puts them back. **Experimental, Lucia only:** with a person's look on, the row "Head from another person" puts a second person's head (face, hair, make-up) on that body: click it, then click the person. The list then shows people of the body's skin type so that head and neck match. Click the row again to take the head off. |
 | **2 Face** | Head, jaw, chin, cheeks, eyes, ears, teeth and neck, in sections (jaw, chin, cheeks, nose and lips reshape the face itself), plus "Surprise me: a random face shape" and a reset. |
 | **3 Hair and beard** | Hair styles, hair colour, beards, beard colour, eyebrows and chest hair. Hair colour and beard colour are a colour wheel; eyebrows have their shapes with the same wheel above for their colour (see below). |
 | **4 Makeup and nails** | Makeup and nails (they stack). |
@@ -419,7 +427,7 @@ arms and legs. Hover a dot to see what it changes, then drag it:
 - Hold <kbd>Shift</kbd> while you grab a dot for its second pair of sliders.
 - Right-click a dot to reset everything it controls.
 
-The button "Dots" at the top right turns the dots off and on. It starts on.
+Dots start off. Use the **Dots** button at the top right to turn them on or off.
 
 <details>
 <summary><b>Body sliders in detail</b></summary>
@@ -440,9 +448,9 @@ What you set while playing Lucia stays hers (`modmee_character.txt`). Jason gets
 (`modmee_character_072b3ff4.txt`) and his own slider list (`modmee_controls_072b3ff4.txt`).
 Switching character loads the right ones. Delete a character's file to go back to their base look.
 
-"Pick a person" works for Lucia and Jason. Jason gets the person's head, skin and body and
-keeps his own clothes; "Jason's own look" on the same page puts him back. The list starts on women
-for Lucia and on men for Jason. The menu page "Modmee: Become someone" is for Lucia only.
+"Pick a person" works for Lucia and Jason. A direct selection includes the person's outfit by default.
+Choose "Back to the original" to restore the character. The list starts on women for Lucia and on men
+for Jason. The separate "Modmee: Become someone" menu is for Lucia only.
 
 The mod takes a look only from a person the game's own data marks as an adult: the game names every
 head with an age letter, and a look is taken when the person's head carries one of the adult letters.
@@ -608,7 +616,7 @@ always agree.
 | `hair_hit` | 1 (the default; new in 0.30.0): the shapes the game's hair collides with grow with the played character's size, so long hair stays on the shoulders and back of a tall character. 0 leaves the game's own hair collision. On another game version it checks the game's code first and stays off when it differs (one log line: `hair hit: off - ...`). |
 | `pad_lock` | The default value of 1 asks the game to pause player controls while F5 is open. Set it to 0 to disable Modmee's game input lock and per-frame action requests. |
 | `close_hold` | New in 0.31.0: after the editor closes, the played character stays hidden at most this many seconds (default 1.5; up to 4 after "Back to the original") until what the close puts on is on, so they show already dressed. 0: shown at once. |
-| `look_clothes` | 1 (the default; new in 0.31.0): a person's look picked on their page brings their clothes once, as wardrobe picks. |
+| `look_clothes` | Set to 1 (default) to include the person's outfit when picking their look. Set to 0 to keep your wardrobe on compatible bodies. |
 | `view_cover` | With `f5_clean_cards=0`, 1 (the default; new in 0.31.0): while Surprise me or a person's look is put on, the view holds still until the whole change is on. 0: as before. |
 | `edit_twin` | 0 (the default). Experimental, new in 0.31.0: 1 = a second, unseen copy shows the look before while the copy changes; 2 = the still view holds during a try-on. |
 | `pad` | 1 (the default): the editor works with a controller (see [With a controller](#with-a-controller)). 0 switches that off. |

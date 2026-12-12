@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.10"
+#define CORE_VERSION "0.31.11"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1376,7 +1376,7 @@ struct Config {
     bool dress_gate = true;       // dressgate.inc: the game's own outfits for the played one get the look and the set first
     bool look_unknown = false;    // lookfilter (wear_ui.inc look_off): 1 = a whole look carries every piece of its person, also those no table knows (as before 12-11)
     std::unordered_set<uint32_t> look_keep, look_drop;  // lookfilter: pieces or places (hex) that always / never go on with a look (look_keep=, look_drop=)
-    bool look_clothes = true;     // the editor's "Their clothes too": a person's look picked on its page brings their clothes, once, as wardrobe picks (look_clothes=)
+    bool look_clothes = true;     // A direct Look pick starts with the person's own body and outfit.
     bool f5_thread_release = true;  // FIX3 GUESS A: service the release on the opening thread
     bool f5_session_yield = true;   // FIX3 GUESS B: retain confirmed animation conflicts by model
     bool close_unfreeze = true;    // only if the same player was free at open
@@ -1437,6 +1437,11 @@ bool src_cross()
         model = m, sex = wd_sex_of_model(m), at = g_now;
     return g_cfg.enabled && sex == 2;
 }
+// A full pick is scoped to a validated source and to the character in
+// the editor. The wardrobe remains free to change after the outfit lands.
+bool full_pick(uint32_t who, uint64_t source);
+bool full_pending(uint32_t who);
+void full_target(uint32_t who, uint64_t source);
 bool src_clothes() { return (g_cfg.source_clothes || src_cross()) && !src_default(); }
 bool ol_clothing(uint32_t h);  // other_look.inc: clothing, also pieces that are in no table
 // A person's clothing piece that stays off her: her clothes are the game wardrobe's, as with any played character.
@@ -2323,6 +2328,23 @@ bool src_cloth_back(std::vector<Item>& list, const std::vector<Item>* look)
 std::vector<Item> want_from_plain(const std::vector<Item>& lucia_in)
 {
     // a man's look: nothing she wears of her own goes with it (see below); after one: his pieces off, her own back
+    if (full_pick(PERSCHAR_LUCIA, g_cfg.src_model)) {
+        g_custom_text.clear();
+        // Start with the source, never the previous body's unknown pieces.
+        // No reverse lookup into Lucia's shop catalog is needed here.
+        std::vector<Item> out;
+        for (const auto& i : g_src_items) {
+            if (in(zt::CHILD_ITEMS, i.h) || src_never(i.h) || g_cfg.skip.count(i.h)) continue;
+            if ((g_cfg.skip_noise && i.h == SRC_NOISE_LAYER) || (!g_cfg.glasses && i.h == SRC_GLASSES)) continue;
+            if (!full_pending(PERSCHAR_LUCIA) && (g_cc_marks & skin_mark(i.h))) continue;
+            if (!g_cfg.body_meshes && is_body_mesh(i.h)) continue;
+            if (!contains(out, i.h)) out.push_back(i);
+        }
+        if (!g_cfg.body_meshes)
+            for (const auto& i : lucia_in)
+                if (is_body_mesh(i.h) && !contains(out, i.h)) out.push_back(i);
+        return out;
+    }
     const bool cross = src_cross() && !src_default();
     std::vector<Item> lucia_fixed;
     if (cross)
@@ -2661,7 +2683,7 @@ void noshow_note(uint64_t model, int body, const std::vector<Item>& missing)
 bool converged(const std::vector<Item>& now, const std::vector<Item>& want, std::vector<Item>* missing = nullptr, std::vector<Item>* extra = nullptr,
                bool keeper = false)
 {
-    const bool own = !src_clothes();
+    const bool own = !src_clothes() && !full_pending(PERSCHAR_LUCIA);
     const auto cloth = [&](uint32_t h) { return own && is_wearable(h); };                                                     // clothing the tables know
     const auto cloth2 = [&](uint32_t h) { return own && keeper && !src_default() && !is_wearable(h) && ol_clothing(h); };  // the game's own word
     bool ok = true;
@@ -3038,7 +3060,10 @@ void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUC
     if (copy && copy_who != PERSCHAR_LUCIA && copy_who != g_who_played) return;
     const bool foreign = copy && copy_who == PERSCHAR_LUCIA && g_who_played && g_who_played != copy_who;
     const std::vector<std::pair<uint32_t, float>>* const base = foreign ? &g_src_dofs : g_shape_base;
-    const std::unordered_map<uint32_t, float>& over = foreign ? lucia_over() : g_cc_over;
+    // Until the readback commits a full pick, the sliders belong to the
+    // outgoing actor. Retain them for Undo without writing them to the donor.
+    static const std::unordered_map<uint32_t, float> no_edits;
+    const auto& over = foreign ? lucia_over() : full_pending(g_who_played) ? no_edits : g_cc_over;
     if (!g_shape_ok || g_cc_busy || (base->empty() && over.empty()))
         return;
     // the base look's values with the character creator's own on top
@@ -4290,6 +4315,7 @@ void become_tick()
             g_cc_note = "The nearest person is refused (adults only): the look stays as it was.";
             return;
         }
+        full_target(PERSCHAR_LUCIA, m);
         const uint32_t kit = equipped_outfit(g);
         logf("become: the person %.1f m away, model %016llx, outfit %08x, %zu items worn", d, (unsigned long long)m, kit, worn.size());
         g_pick = g;
@@ -4310,6 +4336,7 @@ void become_tick()
             logf("become: '%s' is not a person model this game knows", g_people[w].first.c_str());
             return;
         }
+        full_target(PERSCHAR_LUCIA, m);
         logf("become: '%s' (%s), model %016llx", g_people[w].second.c_str(), g_people[w].first.c_str(), (unsigned long long)m);
         g_pick = {};
         g_src_force = true;
@@ -4473,6 +4500,8 @@ bool lucia_defaults(uintptr_t actor)
 
 // A preview has an explicit owner. Only resolve the real player here.
 // Do not bind a new set of controls until the live model confirms the ID.
+// The preview and real player can wear different looks until F5 closes.
+story_body::WornLook g_played_look, g_preview_look;
 bool sync_story_actor()
 {
     const uint32_t who = played_character();
@@ -4496,6 +4525,8 @@ bool sync_story_actor()
             g_pending = 0xffffffff;
         }
         g_pending_reset.clear();
+        g_played_look = {};
+        g_preview_look = {};
         g_gt_pend = g_gt_cur = -1;
         g_wd_keep.drop();
         g_wd_exact = WdExact{};
@@ -4539,6 +4570,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
     prog_note();
     cc_release_tick();  // FIX3: the pad owner can tick outside the stand-in's program / twin thread
+    cc_menu_controls();  // frame-scoped input protection also runs outside the preview script
     vn::tick();  // vn.inc: ViceNet, when it runs in the same game
     tk_lap("start + ViceNet");
     if (g_subj.on) {
@@ -4665,7 +4697,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("become");
     cc_tick();
     tk_lap("editor: the rest");
-    if (!shower_active(g_who_played)) ol_tick();  // Jason: a person's whole look
+    if (!activity_holds_target(g_who_played)) ol_tick();  // Jason: a person's whole look
     tk_lap("whole look");
     sk_tick();  // skin tone: the played character's and the saved people's
     tk_lap("skin");
@@ -4703,7 +4735,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (hp && hp == g_frame_ped)
             frame_apply(hp);
     }
-    if (shower_active(g_who_played)) return;  // no whole-look or copy re-dress during the activity
+    if (activity_holds_target(g_who_played)) return;  // no street outfit on an active sleep or shower body
     // (12-10) Copies of Lucia - a cutscene's, a mirror's, her own body while Jason is played - are looked at four times a
     // second between the rounds as well (once a round before: a new copy showed her own head for a second or two, and
     // its look, asked for in one round, went on in the next)
@@ -4749,7 +4781,9 @@ void VISE_CALL on_tick(void*, double dt)
         } else if (request_loaded(g_pending_id)) {
             const bool current = g_pending_reset.empty() || gt_same_clothes(g_pending_reset, capture(ped));
             const bool ok = current && story_collection_ok(ped, g_pending) && apply_request(ped, g_pending_id);
+            if (!ok && full_reselect(PERSCHAR_LUCIA)) g_lc.submitted = 0;
             if (!current && !g_cfg.enabled && !g_subj.on) g_own_back_real = true;
+            if (ok && g_subj.on) g_next = g_now;  // verify the preview on the next pass
             g_pending_reset.clear();
             logf("request loaded after %.1fs, apply=%d", g_now - g_pending_at, ok);
             coll_release(g_pending);
@@ -5349,7 +5383,9 @@ void VISE_CALL on_tick(void*, double dt)
     if (now.empty())
         return;
     // Never learn the outgoing player's pieces as part of the incoming player's look.
-    if (story_body::inspect(now).mixed(PERSCHAR_LUCIA) && !story_ok(PERSCHAR_LUCIA,now))
+    auto& current = g_subj.on ? g_preview_look : g_played_look;
+    if (!current.may_replace(pptr, g_load_over_gen, g_subj.on ? g_subj.since : 0,
+                             now, g_src_items, g_cfg.body_meshes))
         return;
     // A game outfit with teeth but no head or meshes must reach the repair tick unchanged.
     // Learning it as Lucia's original or dressing a whole look over it hides the damage.
@@ -5385,7 +5421,19 @@ void VISE_CALL on_tick(void*, double dt)
         own_learn(now);
         glasses_watch(now, pptr);
     }
-    const auto want = want_from(now);
+    // The wardrobe owns the entire close, from waiting for the model through
+    // confirmation on the played body. A successful request may take another
+    // frame to appear. Never start a second dressing request in that interval.
+    const bool exact = !g_subj.on && !g_cc.open && wd_exact_live(who) &&
+                       !game_layers(who) && story_ok(who, g_wd_exact.items);
+    if (exact) {
+        if (g_wd_keep.st == 1 || !g_wd_exact.puts || !wd_exact_same(now, g_wd_exact.items)) {
+            g_next = g_now + 0.05;
+            return;
+        }
+        finish_outfit(who);
+    }
+    const auto want = exact ? g_wd_exact.items : want_from(now);
     {
         static std::string said;
         if (g_custom_text != said) {
@@ -5412,7 +5460,11 @@ void VISE_CALL on_tick(void*, double dt)
     noshow_seed(look_model, look_body, now);  // what this look never shows on her is not missed (modmee_noshow.txt)
     if (g_subj.on && pptr == g_subj.ptr)
         g_subj.look_in = false;  // the editor's copy: until this step finds the look in place on it
-    if (!converged(now, want, &missing, &extra, true)) {
+    // The usual keeper compares hashes and can miss an explicit request
+    // for another variant of the same garment. Submit that selection once.
+    const bool reselect = full_reselect(PERSCHAR_LUCIA);
+    const bool redress = reselect && g_lc.submitted != pptr && !gt_same_clothes(now, want);
+    if (!converged(now, want, &missing, &extra, true) || redress) {
         const std::string d = dump(want);
         if (d != g_last_want_dump) {
             bool again = false;
@@ -5465,7 +5517,8 @@ void VISE_CALL on_tick(void*, double dt)
             g_next = g_now + 0.1;
             return;
         }
-        dress(ped, want, "swap");
+        if (dress(ped, want, "swap") && reselect)
+            g_lc.submitted = pptr;
         if (g_dress_waited) {
             g_next = g_now + (src_lost_fresh() ? 0.1 : 1.0);
             return;

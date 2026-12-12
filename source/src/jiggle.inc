@@ -1302,8 +1302,13 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
                       !memcmp(g_hl_leg, leg, sizeof leg) && !memcmp(B.legb, legb, sizeof legb);
     if (g_hl_transition && !same)
         return unavailable({});
-    if (same && g_hl_off.load() == off)
+    if (same && g_hl_off.load() > 0) {
+        // A slider changes the target on an already bound skeleton. Keep
+        // smoothing and the installed callbacks while that binding is live.
+        if (!g_hl_transition && g_hl_off.load() != off)
+            g_hl_off.store(std::clamp(off, 0.f, HL_MAX));
         return {};
+    }
     if (!same) {
         g_hl_off.store(0);
         g_hl_skel.store(0);
@@ -1311,9 +1316,6 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
         g_hl_state.store(0);
         g_hl_work_n.store(0);
         g_hl_seen = false;
-        B.now.store(0);
-        B.filtered.store(0);
-        B.last_qpc.store(0);
         memcpy(g_hl_leg, leg, sizeof leg);
         memcpy(B.legb, legb, sizeof legb);
         const auto parent_of = [&](int b) { return b >= 0 && b < int(s.count) ? fs_parent(s, b) : -1; };
@@ -1334,6 +1336,11 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
         g_hl_slot.store(slot);
         g_hl_skel.store(s.obj, std::memory_order_release);
     }
+    // An inactive skeleton can survive a change of look. Its next pose
+    // starts with the new height, never the previous person's filtered lift.
+    B.now.store(0);
+    B.filtered.store(0);
+    B.last_qpc.store(0);
     // Lashes and hair use copied frames. Only publish a standing lift when
     // they can follow it. Leave the selected body size alone and retry on
     // the normal scan. A fresh bind also discards stale lift history.
@@ -1526,31 +1533,28 @@ void hl_tick()
         seat_next = g_now + 0.25;
         B.seat.store(current && hl_in_vehicle(player_ped()) == 1 ? 1 : 0, std::memory_order_relaxed);
     }
-    // A preview and its player have independent size holds. On reset the
-    // old matrix can remain visible for a pass and must not re-arm the lift.
-    const bool custom = player_height_override();
-    if (!custom && g_hl_manual < 0 && g_hl_off.load() > 0) next = 0;
-    if (g_now < next && (!g_hl_off.load() || hl_slots_current(B, current)))
+    // A look can lose its size while loading and regain it within a single
+    // poll. React to the requested size immediately in both directions.
+    static float requested = 0;
+    float want = 0;
+    if (g_hl_manual >= 0)
+        want = g_hl_manual;
+    else if (current && g_cfg.stand && player_height_override()) {
+        const float own = cc_other() ? (g_other_size > 0 ? g_other_size : 1.f) : CC_MIN_SIZE;
+        want = cc_size_now() / own - 1.f;
+        if (want < 0.01f)
+            want = 0;
+    }
+    want = std::clamp(want, 0.f, HL_MAX);
+    if (want == requested && g_now < next && (!g_hl_off.load() || hl_slots_current(B, current)))
         return;
     if (!g_subj.on && (!current || !g_cc_who || g_cc_who != g_who_played || !who_fresh())) {
         if (g_hl_off.load() > 0) hl_set(0);
         next = 0;
         return;
     }
+    requested = want;
     next = g_now + 1.0;
-    float want = 0;
-    const uintptr_t pp = current;
-    if (g_hl_manual >= 0)
-        want = g_hl_manual;
-    // (Not on a stand-in that is the body of the look's own person, g_subj.cross: she stands at her own size, and his
-    // own size is no measure for her legs - the lift goes off.)
-    else if (custom && g_cfg.stand && pp) {
-        const float own = cc_other() ? (g_other_size > 0 ? g_other_size : 1.f) : 0.942f;
-        want = cc_size_now() / own - 1.f;
-        if (want < 0.01f)
-            want = 0;
-    }
-    want = std::clamp(want, 0.f, HL_MAX);
     if (!want && !g_hl_off.load())
         return;
     const std::string r = hl_set(want);
