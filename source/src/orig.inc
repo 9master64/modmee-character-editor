@@ -423,6 +423,18 @@ void orig_match_tick()
     }
     const auto copy = exact ? orig_sorted(g_wd_exact.items) : m.copy_seen;
     const bool eq = orig_match_say(m.again ? "at the close, once more" : "at the close", m.who, copy, cur, note);
+    if (eq && !late && !busy && exact && !g_bs_on && !g_pe.on && !g_subj.on && who_fresh() &&
+        m.who==g_cc_who && m.who==g_who_played && !story_saving() && story_ok(m.who,g_wd_exact.items)) {
+        // The closing snapshot can precede the last wardrobe application.
+        // Publish the final order only after the played model agrees.
+        auto& w=wself_of(m.who);
+        if (w.items!=g_wd_exact.items && CopyAppearance::legal(g_wd_exact.items)) {
+            w.items=g_wd_exact.items;
+            ++w.gen;
+            wself_save(w);
+            logf("portrait: updated %08x from %zu confirmed editor pieces",m.who,w.items.size());
+        }
+    }
     if (!eq && !m.again && exact && wd_exact_again(m.who)) {
         logf("match: at the close - not equal: the copy's %zu pieces go on %s once more", copy.size(), orig_name(m.who));
         m.st = 3, m.since = g_now, m.same = 0, m.last.clear(), m.again = true, m.copy_seen = copy;
@@ -673,8 +685,52 @@ void orig_check_tick()
     c.readback(g_story_dresses.load(),g_now,orig_sorted(worn) == orig_sorted(c.requested));
     if (before != c.state) logf("original check: %08x %s",who,orig_evidence(who));
 }
+// Script tick only. Cache read-only evidence once per stable player outfit.
+// No writes to the wardrobe, the stored appearance, or the player's body.
+void orig_copy_evidence() {
+    if (!g_gt_on || !g_pool_ok || g_copy_recovery.current() || g_wd_kind_slots.empty() ||
+        !orig_slot(g_who_played) || !who_fresh() || g_cc_who!=g_who_played ||
+        g_cc.open || g_subj.on || g_bs_on || g_pe.on || g_load_screen || g_story_manual ||
+        g_gt_pend>=0 || g_wd_keep.st==1 || *gt_why_not(g_who_played)) return;
+    static double next=0;
+    if (g_now<next) return;
+    next=g_now+0.5;
+    if (orig_busy()) return;
+    CopyRecovery sample;
+    sample.actor=real_player_ptr(); sample.player=g_who_played; sample.load=g_load_over_gen;
+    sample.revision=g_wd_gen; sample.dresses=g_story_dresses.load(); sample.epoch=g_outfit_epoch.load();
+    if (!sample.allowed()) return;
+    for (const auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) {
+        const auto key=orig_active_key(who);
+        if (key!=0x9d26590d && key!=0xebb951c3) continue;
+        const auto app=orig_stored(who,ORIG_APPEARANCE);
+        if (!CopyAppearance::damaged(who,app)) continue;
+        auto& e=sample.slot(who);
+        const auto clothes=orig_stored(who,key);
+        if (key!=orig_active_key(who) || !e.prepare(who,app,clothes)) continue;
+        if (who==sample.player) {
+            const auto worn=capture(real_player_ped());
+            if (CopyAppearance::legal(worn) && story_ok(who,worn)) e.visible=worn;
+        } else {
+            const auto& saved=wself_of(who).items;
+            if (CopyAppearance::legal(saved) && wself_selected(who,saved)) {
+                e.visible=saved;
+                e.from_saved=true;
+            }
+        }
+        if (!e.visible.empty() && !e.from_saved) {
+            prime_portrait(e.visible);
+            auto bare=e.visible;
+            std::erase_if(bare,[](const Item& i){const int k=wd_kind_of(i.h); return k==17 || k==20;});
+            if (bare!=e.visible && (who==sample.player ? story_ok(who,bare) : wself_selected(who,bare))) prime_portrait(bare);
+        }
+        gt_say("copy repair: %08x stored appearance %zu, wardrobe %zu, %s %zu",who,e.bad.size(),e.wardrobe.size(),e.from_saved?"saved":"equipped",e.visible.size());
+    }
+    if (sample.allowed()) g_copy_recovery=std::move(sample);
+}
 void orig_tick()
 {
+    orig_copy_evidence();
     orig_store_tick();
     orig_check_tick();
     orig_watch();

@@ -517,6 +517,7 @@ std::vector<Item> g_gt_test_last;
 // gives the copy. Keep the selected identity, including hair and cosmetics, but use the complete native clothing list.
 struct GtCopy {
     bool await_catalog = false;
+    std::vector<Item> repair_row;
     uint32_t who = 0, load = 0;
     bool shaped = false;
     uintptr_t ptr = 0;
@@ -594,10 +595,10 @@ struct CompanionActor {
     RefusedPiece refused;
     vise::NativeHandle h{};
     uint64_t seq=0;
-    bool applied=false, pending=false, seen=false;
+    bool applied=false, pending=false, seen=false, awaiting_source=false;
     int index=-1;
     double at=0;
-    std::vector<Item> clothes;
+    std::vector<Item> clothes,repair_row;
 };
 std::unordered_map<uintptr_t,CompanionActor> g_companion_actors;
 // an outfit of ours that is on someone now or waiting for its files: never given back
@@ -1149,6 +1150,151 @@ void gt_hand(GtRegs* r, const uint8_t* look12)  // the game's dress call gets th
     r->rdx = reinterpret_cast<uint64_t>(slot);
 }
 // Keep the verified activity outfit available to later game requests.
+bool gt_preview_piece(const Item& i);
+// Only repair a copy when it repeats the exact broken appearance of that
+// character's own stored outfit. Never infer damage from a piece count,
+// shared accessories, a haircut, or the last item in a slot.
+struct CopyAppearance {
+    std::vector<Item> bad, wardrobe, visible;
+    bool from_saved=false;
+    static bool legal(const std::vector<Item>& row) {
+        if (row.empty() || row.size()>GT_MAX) return false;
+        for (const auto& i:row) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
+        return true;
+    }
+    static bool damaged(uint32_t who,const std::vector<Item>& app) {
+        if ((who!=PERSCHAR_JASON && who!=PERSCHAR_LUCIA) || !legal(app)) return false;
+        const auto s=story_body::inspect(app);
+        const auto other=who==PERSCHAR_JASON ? PERSCHAR_LUCIA : PERSCHAR_JASON;
+        // A complete opposite story body, or a stored appearance with
+        // story markers from both people and no body geometry at all.
+        return story_body::own(other,s) ||
+               (!s.f.h && !s.h.h && !s.u.h && !s.l.h && s.has_lucia && s.has_jason);
+    }
+    bool prepare(uint32_t who,const std::vector<Item>& app,const std::vector<Item>& clothes) {
+        *this={};
+        if (!damaged(who,app) || !legal(clothes) || app.size()+clothes.size()>GT_MAX) return false;
+        for (const auto& i:clothes) {
+            if (story_body::essential(story_body::place(i.h)) ||
+                story_body::identity_piece(story_body::jason,i.h) || story_body::identity_piece(story_body::lucia,i.h) ||
+                contains(app,i.h) || (!gt_preview_piece(i) && wd_kind_of(i.h)!=39)) return false;
+        }
+        bad=app; wardrobe=clothes;
+        return true;
+    }
+    // When a mission changes the outfit, the portrait may wrap the stored
+    // body in pieces from the active outfit. Verify the entire stored body
+    // in order and every external item and variant against that same actor.
+    bool live_layers(const std::vector<Item>& row, std::vector<Item>& layers) const {
+        if (bad.empty() || !legal(visible) || !legal(row) || row.size()<=bad.size()) return false;
+        auto body=std::search(row.begin(),row.end(),bad.begin(),bad.end());
+        if (body==row.end()) return false;
+        auto pos=visible.begin();
+        bool garment=false;
+        for (auto it=row.begin();it!=row.end();) {
+            if (it==body) {it+=bad.size(); continue;}
+            if (story_body::essential(story_body::place(it->h)) || contains(bad,it->h)) return false;
+            auto hit=std::find(pos,visible.end(),*it);
+            // Some portraits prepend the outfit's clothing underlayer when
+            // the worn list omits it. Never accept anatomy or a new variant.
+            const bool underlayer=it==row.begin() && body==it+1 && it->v==story_body::base && wd_kind_of(it->h)==13 && !contains(visible,it->h);
+            if (hit==visible.end() && !underlayer) return false;
+            if (contains(wardrobe,it->h) && std::find(wardrobe.begin(),wardrobe.end(),*it)==wardrobe.end()) return false;
+            garment=garment || gt_preview_piece(*it) || wd_kind_of(it->h)==39;
+            if (!underlayer) pos=hit+1;
+            layers.push_back(*it++);
+        }
+        return garment;
+    }
+    bool matches(const std::vector<Item>& row) const { return !garments(row).empty(); }
+    std::vector<Item> garments(const std::vector<Item>& row) const {
+        if (bad.empty() || wardrobe.empty() || !legal(row) || row.size()<=bad.size()) return {};
+        std::vector<Item> live;
+        if (live_layers(row,live)) return live;
+        if (!std::equal(bad.begin(),bad.end(),row.begin())) return {};
+        auto next=wardrobe.begin();
+        bool garment=false;
+        for (auto it=row.begin()+bad.size(); it!=row.end(); ++it) {
+            const auto found=std::find(next,wardrobe.end(),*it);
+            if (found!=wardrobe.end()) { next=found+1; garment=true; continue; }
+            if (contains(wardrobe,it->h) || story_body::essential(story_body::place(it->h)) ||
+                std::find(visible.begin(),visible.end(),*it)==visible.end()) return {};
+        }
+        if (!garment) return {};
+        return {row.begin()+bad.size(),row.end()};
+    }
+    static bool keeps(const std::vector<Item>& now, const std::vector<Item>& layers) {
+        if (layers.empty() || now.size()<layers.size()) return false;
+        return std::all_of(layers.begin(),layers.end(),[&](const auto& i) {
+            return std::find(now.begin(),now.end(),i)!=now.end();
+        });
+    }
+    std::vector<Item> restore(const std::vector<Item>& source,const std::vector<Item>& row) const {
+        const auto requested=garments(row);
+        if (!legal(source) || requested.empty()) return {};
+        const auto included=[&](const Item& i) { return std::find(requested.begin(),requested.end(),i)!=requested.end(); };
+        const bool extra=source==visible && requested.front()==row.front() && wd_kind_of(row.front().h)==13 &&
+                         !contains(source,row.front().h) && row.size()>bad.size() && std::equal(bad.begin(),bad.end(),row.begin()+1);
+        if (source==visible && std::all_of(requested.begin()+(extra?1:0),requested.end(),[&](const Item& i) {
+                return std::find(source.begin(),source.end(),i)!=source.end();
+            })) {
+            // The portrait can intentionally omit glasses or a cap.
+            std::vector<Item> same;
+            if (extra) same.push_back(row.front());
+            for (const auto& i:source) {
+                const int kind=wd_kind_of(i.h);
+                if (!included(i) && (kind==17 || kind==20 || contains(wardrobe,i.h))) continue;
+                same.push_back(i);
+            }
+            return legal(same) ? same : std::vector<Item>{};
+        }
+        const auto first=requested.begin();
+        const auto layer=[](const Item& i) { return gt_preview_piece(i) || wd_kind_of(i.h)==39; };
+        if (std::all_of(first,requested.end(),[&](const auto& i) {return std::find(source.begin(),source.end(),i)!=source.end();}) &&
+            std::none_of(source.begin(),source.end(),[&](const auto& i) {return layer(i) && std::find(first,requested.end(),i)==requested.end();}))
+            return source; // preserve the exact, verified equipped order
+        std::vector<Item> out;
+        for (const auto& i:source)
+            if (!layer(i) && std::find(first,requested.end(),i)==requested.end()) out.push_back(i);
+        out.insert(out.end(),first,requested.end());
+        if (!legal(out)) return {};
+        return out;
+    }
+};
+// Only prepare known-good inputs on the script tick. A failed speculative
+// request must never mark a wardrobe item unavailable to the user.
+void prime_portrait(const std::vector<Item>& row) {
+    if (!CopyAppearance::legal(row)) return;
+    int i=gt_out_find(row);
+    uint32_t ignored=0;
+    if (i<0 && g_gt_outs.size()<6) i=gt_out_make(row,nullptr,&ignored);
+    if (i>=0) g_gt_outs[static_cast<size_t>(i)].used=g_now;
+}
+struct CopyRecovery {
+    uintptr_t actor=0;
+    uint32_t player=0,load=0,revision=0,dresses=0,epoch=0;
+    CopyAppearance jason, lucia;
+    CopyAppearance& slot(uint32_t who) { return who==PERSCHAR_JASON?jason:lucia; }
+    bool current() const {
+        return actor && actor==real_player_ptr() && player==g_who_played && player==g_cc_who &&
+               gt_who_of(actor)==player && load==g_load_over_gen && revision==g_wd_gen &&
+               dresses==g_story_dresses.load() && epoch==g_outfit_epoch.load();
+    }
+    bool allowed() const {
+        return current() && g_gt_on && !g_gt_test && !g_subj.on && !g_bs_on && !g_pe.on &&
+            !g_cc.open && !g_load_screen && !g_story_manual && !g_story_editor_hide &&
+            !story_saving() && !shower_active(player) && !un_manual_on() && g_gt_pend<0;
+    }
+} g_copy_recovery;
+std::vector<Item> gt_recover_display(uint32_t who,const std::vector<Item>& game) {
+    if (who!=g_who_played || !g_copy_recovery.allowed()) return {};
+    const auto& entry=g_copy_recovery.slot(who);
+    if (entry.visible.empty() || !entry.matches(game) || !story_ok(who,entry.visible)) return {};
+    auto want=entry.restore(entry.visible,game);
+    if (want.empty() || !story_ok(who,want)) return {};
+    gt_say("copy repair: %08x stored body matched, using verified player identity with %zu game pieces",who,game.size()-entry.bad.size());
+    return want;
+}
 struct ActivityPlan {
     uintptr_t actor = 0;
     uint32_t who = 0, load = 0, slot = 0, set = 0, seq = 0;
@@ -1501,6 +1647,7 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
             return;
         }
         prior->await_catalog = false;
+        prior->repair_row.clear();
         prior->pend = -1;
     }
     Item raw[GT_MAX];
@@ -1530,7 +1677,9 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
         }
         return;
     }
-    const auto want = gt_copy_want(who,game);
+    auto want = gt_copy_want(who,game);
+    const bool recovering=want.empty();
+    if (recovering) want=gt_recover_display(who,game);
     if (!want.empty()) {
         // Log a bounded sample of exact variants for comparing the wardrobe to a screenshot.
         static unsigned samples = 0;
@@ -1554,8 +1703,8 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
     if (want.empty() || want.size() > GT_MAX || want == game || !story_ok(who, want)) {
         ++g_gt_left;
         c->cur = gt_out_find(want);
-        gt_say("the game dresses a copy of %s (ped %p, %u pieces, asked from game+%llx) - as the mod would: left as it is", name, reinterpret_cast<void*>(ped), n,
-               static_cast<unsigned long long>(caller));
+        gt_say("the game dresses a copy of %s (ped %p, %u pieces, asked from game+%llx) - %s",name,reinterpret_cast<void*>(ped),n,
+               static_cast<unsigned long long>(caller),want.empty()?"no verified replacement":want==game?"already matches":"replacement failed identity checks");
         return;
     }
     int hit = gt_out_find(want);
@@ -1598,6 +1747,7 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
     // Only an outfit with the requested clothes can cover a healthy copy while it streams.
     c->pend = hit;
     c->pend_at = g_now;
+    if (recovering) c->repair_row=game;
     int hold = story_body::stripped(who, game) ? gt_body_hold(who, hit, token) : -1;
     for (int candidate : {c->cur, g_gt_cur}) {
         if (hold >= 0) break;
@@ -1858,25 +2008,45 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
         return true;
     }
     const auto seq=g_other_dresses.last(p);
+    auto& entry=g_copy_recovery.slot(who);
+    const bool investigate=!cut && g_copy_recovery.allowed() && !entry.bad.empty();
     if (a.applied) {
         const auto shown=capture(h);
         if (shown.empty()) return true;
         const bool identity=choice.valid(shown);
-        const bool garments=companion_clothes(shown)==a.clothes;
+        const bool garments=a.repair_row.empty() ? companion_clothes(shown)==a.clothes :
+            CopyAppearance::keeps(shown,a.clothes);
         logf("companion: %08x %p model %016llx equipped=%d garments=%d pieces=%zu",who,reinterpret_cast<void*>(p),
              (unsigned long long)choice.model,identity,garments,shown.size());
         a.applied=false;
     }
-    if (a.seen && a.seq==seq && !a.pending) {
+    // The damaged portrait and the healthy world copy can arrive in
+    // either order. Revisit a rejection once when its evidence appears.
+    const bool source_changed=investigate && !a.refused.item &&
+        (a.awaiting_source ? (!entry.visible.empty() && !entry.from_saved) : (entry.from_saved || entry.visible.empty()) && a.index<0);
+    if (a.seen && a.seq==seq && !a.pending && !source_changed) {
         if (!a.refused.resumed(companion_available(a.refused.item, resident))) return true;
         a.seen = false;  // this tick can still have no readable body
     }
     a.refused = {};
     auto now=capture(h);
     if (now.empty()) return true;
+    a.awaiting_source=false;
+    if (investigate && !a.applied && a.repair_row.empty() && choice.valid(now) && CopyAppearance::legal(now) &&
+        !a.pending && (entry.from_saved || entry.visible.empty() || !choice.valid(entry.visible))) {
+        entry.visible=now;
+        entry.from_saved=false;
+        prime_portrait(entry.visible);
+        auto portrait=now;
+        std::erase_if(portrait,[](const Item& i){const int k=wd_kind_of(i.h);return k==17 || k==20;});
+        if (portrait!=now && choice.valid(portrait)) prime_portrait(portrait);
+        gt_say("portrait: %08x verified %zu equipped companion pieces, %zu for the portrait",who,now.size(),portrait.size());
+    }
+    const bool repair=investigate && entry.matches(now);
+    const auto& identity=repair && choice.valid(entry.visible) ? entry.visible : choice.source;
     // Revalidate the live source even for an already queued request. The
     // pool address can survive an actor change while the clothes stay equal.
-    if (std::any_of(now.begin(),now.end(),[who](const Item& i) {
+    if (!repair && std::any_of(now.begin(),now.end(),[who](const Item& i) {
         return !i.h || in(zt::CHILD_ITEMS,i.h) ||
                (story_body::essential(story_body::place(i.h)) &&
                 (who==PERSCHAR_JASON ? story_body::identity_piece(story_body::lucia,i.h)
@@ -1884,12 +2054,16 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     })) {
         a.pending=false;
         a.index=-1;
-        a.seen=true;
+        // If the script tick is still acquiring verified evidence, do
+        // not pin this rejection as final for the lifetime of this actor.
+        a.awaiting_source=investigate && (entry.from_saved || entry.visible.empty());
+        a.seen=g_copy_recovery.current() && !cut;
         a.seq=seq;
         return true;
     }
-    auto clothes=companion_clothes(now);
-    if (a.pending && clothes!=a.clothes) a.pending=false;
+    auto clothes=repair ? entry.garments(now) : companion_clothes(now);
+    if (a.pending && (clothes!=a.clothes || repair!=(!a.repair_row.empty()) ||
+        (repair && a.repair_row!=now))) { a.pending=false; a.index=-1; }
     if (a.pending) a.seq=seq;
     if (!a.pending) {
         a.seen=true; a.seq=seq;
@@ -1897,8 +2071,10 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
             if (a.clothes!=clothes) a.index=-1;
             return true;
         }
-        auto want=ShowerOutfit::combine(choice.source,now,gt_preview_piece);
-        if (want.size()>GT_MAX || !choice.valid(want) || companion_clothes(want)!=clothes) {
+        auto want=repair ? entry.restore(identity,now) : ShowerOutfit::combine(choice.source,now,gt_preview_piece);
+        if (repair) gt_say("copy repair: %08x stored body matched on companion, using selected appearance and %zu wardrobe pieces",who,now.size()-entry.bad.size());
+        const bool same=repair ? CopyAppearance::keeps(want,clothes) : companion_clothes(want)==clothes;
+        if (want.size()>GT_MAX || !choice.valid(want) || !same) {
             logf("companion: %08x selected identity incomplete, keeping game outfit",who);
             return true;
         }
@@ -1911,6 +2087,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
             logf("companion: %08x outfit unavailable: %s, ready=%d",who,why.c_str(),a.refused.ready);
             return true;
         }
+        a.repair_row=repair ? now : std::vector<Item>{};
         a.clothes=std::move(clothes); a.index=idx; a.pending=true; a.at=g_now;
         return true;
     }
@@ -1920,6 +2097,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     if (gt_fits_raw(o.look,0,&token)!=1 || seq!=g_other_dresses.last(p)) return true;
     a.pending=false;
     if (choice.valid(now)) return true;
+    if (repair && (!choice.valid(o.want) || !CopyAppearance::keeps(o.want,clothes) ||
+        entry.restore(identity,now)!=o.want)) return true;
     std::pair<uint64_t,uint64_t> req{};
     memcpy(&req.first,o.look,8); memcpy(&req.second,o.look+8,4);
     a.applied=apply_request(h,req);
@@ -1933,13 +2112,29 @@ try {
     if (!c.model || c.load!=g_load_over_gen || c.who==g_who_played || gt_who_of(ped)!=c.who ||
         g_cc.open || g_subj.on || g_pe.on || g_bs_on || g_load_screen || story_saving() ||
         (c.who==PERSCHAR_JASON?c.file!=g_ol_file_generation:(!g_cfg.enabled || c.model!=g_src_active))) return;
-    auto it=g_companion_actors.find(ped);
-    if (it==g_companion_actors.end() || it->second.index<0) return;
-    auto& a=it->second;
-    const auto& o=g_gt_outs[static_cast<size_t>(a.index)];
     Item raw[GT_MAX]; uint32_t n=0;
     if (!gt_read_raw(reinterpret_cast<const uint8_t*>(r->rdx),raw,&n) || !n) return;
     const std::vector<Item> game(raw,raw+n);
+    // A portrait may be captured before the first companion tick. Only
+    // substitute a ready, exact match. Never compose a collection here.
+    const auto& evidence=g_copy_recovery.slot(c.who);
+    if (!g_game_cut && g_copy_recovery.allowed() && !evidence.bad.empty() &&
+        !g_editor_peds.count(ped) && !bs_is_body_ptr(ped) && ped!=g_doll_leaving &&
+        evidence.matches(game) && c.valid(evidence.visible)) {
+        const auto wanted=evidence.restore(evidence.visible,game);
+        const int k=gt_out_find(wanted);
+        uint64_t t=0,rec=0;
+        if (k>=0 && c.valid(wanted) && rd(reinterpret_cast<uintptr_t>(r)+sizeof(GtRegs)+0x28,t) &&
+            gt_fits_raw(g_gt_outs[size_t(k)].look,t,&rec)==1) {
+            gt_hand(r,g_gt_outs[size_t(k)].look);
+            gt_say("portrait: %08x supplied %zu verified pieces on first request",c.who,wanted.size());
+            return;
+        }
+    }
+    auto it=g_companion_actors.find(ped);
+    if (it==g_companion_actors.end() || it->second.index<0 || !it->second.repair_row.empty()) return;
+    auto& a=it->second;
+    const auto& o=g_gt_outs[static_cast<size_t>(a.index)];
     if (!story_body::own(c.who,story_body::inspect(game)) || companion_clothes(game)!=a.clothes) return;
     uint64_t token=0,rec=0;
     if (!rd(reinterpret_cast<uintptr_t>(r)+sizeof(GtRegs)+0x28,token) || gt_fits_raw(o.look,token,&rec)!=1) return;
@@ -2461,7 +2656,7 @@ void gt_tick()
         const char* name = who == PERSCHAR_JASON ? "Jason" : "Lucia";
         const uintptr_t me_ptr = real_player_ptr();
         const uintptr_t missed = g_gt_copy_missed.exchange(0);
-        if (missed && who && missed != me_ptr && gt_ped_live(missed) && gt_who_of(missed) == who && (gt_active(who) || gt_copy_activity(who)) && !gt_copy_skip(missed))
+        if (missed && who && missed != me_ptr && gt_ped_live(missed) && gt_who_of(missed) == who && (gt_active(who) || gt_copy_activity(who) || (g_copy_recovery.allowed() && !g_copy_recovery.slot(who).visible.empty())) && !gt_copy_skip(missed))
             gt_copy_of(missed, true);  // known from now on (looked at below)
         for (size_t i = 0; i < g_gt_copies.size();) {
             // still there? Asked with memory reads and its handle only: the pointer of a copy the game has let go of is
@@ -2520,19 +2715,23 @@ void gt_tick()
             const char* why_not = gt_why_not(who,gt_copy_activity(who));
             if (cp.ptr == missed) {
                 cp.pend = -1;
+                cp.repair_row.clear();
                 cp.await_catalog = true;
             }
             if (cp.await_catalog && !g_wd_kind_slots.empty() && !*why_not && !gt_copy_skip(cp.ptr)) {
                 const auto shown = capture(cp.h);
                 if (!shown.empty()) {
                     cp.await_catalog = false;
-                    const auto want = gt_copy_want(who,shown);
+                    auto want = gt_copy_want(who,shown);
+                    const bool recovering=want.empty();
+                    if (recovering) want=gt_recover_display(who,shown);
                     if (!want.empty() && want != shown) {
                         int k = gt_out_find(want);
                         std::string why;
                         if (k < 0)
                             k = gt_out_make(want, &why);  // never touches g_gt_copies
                         if (k >= 0) {
+                            if (recovering) cp.repair_row=shown;
                             g_gt_copies[i].pend = k;
                             g_gt_copies[i].pend_at = g_now;
                             g_gt_outs[static_cast<size_t>(k)].used = g_now;
@@ -2566,6 +2765,15 @@ void gt_tick()
                     const size_t pieces = o.want.size();
                     const vise::NativeHandle h = g_gt_copies[i].h;
                     g_gt_copies[i].pend = -1;
+                    if (!cp.repair_row.empty()) {
+                        auto requested=std::move(cp.repair_row);
+                        cp.repair_row.clear();
+                        if (gt_copy_skip(cp.ptr) || !g_copy_recovery.allowed() ||
+                            capture(h)!=requested || gt_recover_display(who,requested)!=o.want) {
+                            ++i;
+                            continue;
+                        }
+                    }
                     const bool ok = apply_request(h, req);  // the gate sees it as the mod's own (nothing is added to the copies)
                     if (ok) {
                         g_gt_copies[i].cur = pend;
