@@ -23,7 +23,7 @@ static const uint8_t ML_SIG_FILLED_RC4[0x59] = {
     0xE8, 0xA9, 0xFD, 0xFF, 0xFF, 0x48, 0x8B, 0x05, 0xB2, 0xE9, 0xD9, 0x00, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0x95, 0x01, 0x00, 0x00, 0xB1, 0x01, 0x31, 0xC0,
     0xF0, 0x0F, 0xB0, 0x0D, 0xFD, 0xA9, 0xD5, 0x00, 0x0F, 0x85, 0x29, 0x01, 0x00, 0x00};
 // CNF-Larp v1.2.0 (github gamingwithhomie/larp, commit 05e5f00; CNF-Larp\bin\larp.exe 17273344 B, sha256 8750A433...51DE =
-// its BUILD.txt): read 12-11 from larp-running-6b15d2a4.exe (meshlive-xfer/re). Found by the hook install code (it stores
+// its BUILD.txt): read 12-11 from larp-running-6b15d2a4.exe. Found by the hook install code (it stores
 // base+0x9E1DAC0/AC8/AD0 into WINDOW_GLOBALS at +0x100C390/398/3A0, then detours base+0x9B1CC0 to +0x9B1F0) and by
 // vertex_copy_filled_0's call (+0x81 -> +0x431890). streamed.rs and pieces.rs are the same source in 05e5f00 and 68ab8ca
 // (git diff empty); the compiled filled saves rbx too (entry 0x5A bytes up to the lock's jne). Its note_windows
@@ -154,7 +154,7 @@ int ml_direct_refresh(uintptr_t mem, size_t len)
     if (r < 0) {  // (review 12-11) a fault inside Larp may leave its table lock held or its panic count up: never called
         g_ml_direct = -2;  // again this session - not by a switch, not by the give-back, not by a command
         g_ml_direct_why = "it FAULTED once - never called again until the game restarts (if the game hangs now, Larp's lock was held: restart it)";
-        logf("ml route c direct: streamed::filled FAULTED over %p (+%zu) - never called again this session", reinterpret_cast<void*>(mem), len);
+        logf("face display: renderer refresh failed over %p (+%zu) - never called again this session", reinterpret_cast<void*>(mem), len);
     }
     return r;
 }
