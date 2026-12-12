@@ -33,6 +33,16 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.8
+
+- **Small switch portraits** now request a fresh picture from the game after an edit or character switch, once the outfit settles. If a picture is already current, Modmee reuses it.
+- **Jason & Lucia** in the pause menu now uses the equipped looks to correct mixed or outdated character appearances.
+- **Height** updates when the detailed character loads after a switch. You no longer need to open and close F5. Hair and lashes follow the standing adjustment.
+- **Character switching** avoids applying Jason's default shape before his selected look and waits for the switch camera before binding a new height adjustment.
+- **Face sliders** now try the renderer's refresh interface on any build. The editor has no build allowlist or administrator requirement. Individual sliders can still depend on renderer support.
+
+After a switch, allow a few seconds for the character and picture to load. If jaw or other face edits still fail, include the `face mesh:` and `face display:` lines from `modmee.log` when reporting it.
+
 ## New in 0.31.7
 
 - **Jaw sliders now update the close-up face on screen.** This also refreshes cheek, chin, nose and lip edits and resets. In 0.31.6 the slider could move and the mesh could change in memory while the renderer kept showing an older copy.

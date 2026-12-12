@@ -10741,6 +10741,7 @@ void ch_tick()
         logf("close: dressed hidden in %.2f s, %d apply, equal=%s (%s)", t, puts, eq, g.what);
     g = CloseHold{};
 }
+bool bs_native_switching();  // bodyswap.inc
 void cc_tick()
 {
     cc_who_sync();
@@ -10782,6 +10783,8 @@ void cc_tick()
     npc_world_tick();
     tk_lap("people of the world");
     wd_keep_tick();  // the played one wears their wardrobe set, in every look
+    const bool story_player = !g_bs_on && !g_subj.on;
+    hl_switch_tick(story_player, story_player && bs_native_switching());
     if (!g_bs_on) hl_tick();
     wself_tick();
     wself_follow_tick();

@@ -733,8 +733,109 @@ void orig_copy_evidence() {
     }
     if (sample.allowed()) g_copy_recovery=std::move(sample);
 }
+// The switch HUD reads a cached texture, separately from the two menu models.
+// Refresh only an existing story key, from the actual player after the outfit
+// settles. Leave the shared studio preset alone and coalesce repeated edits.
+namespace hud_portrait {
+uint64_t texture(uint32_t key)
+{
+    vise::NativeCall q{};
+    q.push_u32(key);
+    return call(0x85F32F00ECA27047ULL,q) ? q.return_u64() : 0;
+}
+struct Request {
+    uint32_t who=0, load=0, key=0;
+    uintptr_t actor=0;
+    double due=0, deadline=0, poll=0;
+    uint64_t old=0;
+    int attempts=0;
+    bool editor=false, waiting=false;
+    std::vector<Item> last;
+};
+struct Confirmed {
+    uint32_t load=0;
+    uint64_t texture=0;
+    std::vector<Item> worn;
+};
+void tick()
+{
+    static Request r;
+    static Confirmed cache[2];
+    if (g_cc.open) { r.editor=true; return; }
+    if (g_subj.on || g_bs_on || g_pe.on || g_load_screen) { r={}; return; }
+    const auto who=g_who_played;
+    if ((who!=PERSCHAR_JASON && who!=PERSCHAR_LUCIA) || g_cc_who!=who) return;
+    const auto actor=real_player_ptr();
+    if (!actor) return;
+    auto& known=cache[who==PERSCHAR_JASON ? 0 : 1];
+    if (r.editor || r.who!=who || r.actor!=actor || r.load!=g_load_over_gen) {
+        if (r.editor) known={}; // Face sliders can change without changing a single item.
+        r={};
+        r.who=who; r.actor=actor; r.load=g_load_over_gen;
+        r.due=g_now+1.0;
+        r.deadline=g_now+32.;
+    }
+    if (!r.deadline || g_now<r.due || g_now<r.poll) return;
+    r.poll=g_now+0.25;
+    if (g_now>r.deadline) {
+        logf("switch portrait: %08x %s",who,r.key?"no new texture returned":"no ready portrait or settled player");
+        r.deadline=0;
+        return;
+    }
+    if (r.key) {
+        const auto tx=texture(r.key);
+        if (tx && tx!=r.old) {
+            known={r.load,tx,r.last};
+            logf("switch portrait: %08x key %08x fresh texture",who,r.key);
+            r.deadline=0;
+        }
+        return;
+    }
+    if (g_game_cut || g_story_manual || g_story_editor_hide || g_gt_pend>=0 || g_wd_keep.st==1 ||
+        g_own_back_real || g_ol_back_real || g_ol_kick_real || g_ol_backing_real || coll_valid(g_pending) ||
+        !who_fresh() || gt_who_of(actor)!=who || story_saving() || bs_game_switching()) {
+        r.last.clear();
+        return;
+    }
+    const auto ped=real_player_ped();
+    if (!ped.valid() || !exists(ped)) return;
+    auto worn=capture(ped);
+    if (!CopyAppearance::legal(worn) || !story_ok(who,worn)) { r.last.clear(); return; }
+    if (worn!=r.last) { r.last=std::move(worn); r.due=g_now+0.7; return; }
+    vise::NativeCall mode{}, preset{}, name{}, ready{}, shot{};
+    preset.push_u32(0xE5D3FEB6u);
+    name.push_u32(who);
+    if (!call(0xE77C20FCE7C8AA9FULL,mode) || mode.return_u64() ||
+        !call(0xECEBA71714785DB6ULL,preset) || !preset.return_bool() ||
+        !call(0x45651669594B90BAULL,name)) return;
+    const auto key=static_cast<uint32_t>(name.return_u64());
+    if (!key || key==0xffffffffu) return;
+    const auto before=texture(key);
+    if (before && before==known.texture && r.load==known.load && r.last==known.worn) {
+        r.deadline=0;
+        return;
+    }
+    if (!before || !call(0xD63B41849A1396D8ULL,ready) || !ready.return_bool()) {
+        if (!r.waiting) logf("switch portrait: %08x key %08x waiting for %s",who,key,before?"studio":"original texture");
+        r.waiting=true;
+        r.due=g_now+1.;
+        return;
+    }
+    if (real_player_ptr()!=actor || !who_fresh()) return;
+    shot.push_u32(key); shot.push_handle(ped); shot.push_u32(0);
+    if (!call(0x07F7AC553636FE1FULL,shot) || !shot.return_bool()) {
+        ++r.attempts;
+        r.due=g_now+1.;
+        if (r.attempts>=3) { logf("switch portrait: %08x request declined",who); r.deadline=0; }
+        return;
+    }
+    r.key=key; r.old=before; r.deadline=g_now+8.;
+    logf("switch portrait: %08x key %08x queued from %zu equipped pieces",who,key,r.last.size());
+}
+}
 void orig_tick()
 {
+    hud_portrait::tick();
     orig_copy_evidence();
     orig_store_tick();
     orig_check_tick();

@@ -183,12 +183,18 @@ bool bs_ask(uint64_t hash)
     vise::NativeCall nc{};
     return call(hash, nc) && nc.return_bool();
 }
+// The switch camera and the game's own protagonist handoff, independent
+// of the optional image-specific busy byte.
+bool bs_native_switching()
+{
+    return bs_ask(bsn::CHARACTER_SWAP_ACTIVE) || bs_ask(bsn::IS_PLAYER_SWITCH_IN_PROGRESS);
+}
 // The game switches who is played now (its switch camera, the swap flag or its own busy byte; unreadable = busy).
 // Script thread only. sculpt.inc: no face-mesh writes meanwhile.
 bool bs_game_switching()
 {
     uint8_t busy = 1;
-    return bs_ask(bsn::CHARACTER_SWAP_ACTIVE) || bs_ask(bsn::IS_PLAYER_SWITCH_IN_PROGRESS) || !safe_read(g_base + bsn::RVA_SWITCH_BUSY, &busy, 1) || busy;
+    return bs_native_switching() || !safe_read(g_base + bsn::RVA_SWITCH_BUSY, &busy, 1) || busy;
 }
 void bs_vis(vise::NativeHandle h, bool on)
 {

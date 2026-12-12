@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.8-dev"
+#define CORE_VERSION "0.31.8"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -5106,6 +5106,14 @@ void VISE_CALL on_tick(void*, double dt)
                 swprintf(fn, 48, L"modmee_shape_%08x.txt", who);
                 other_who = who;
                 logf("shape: character %08x - %zu of his own body-control values are the base for the sliders (%ls)", who, other.size(), fn);
+            }
+            // ol_tick ran before this pass learned who is played. Resolve the
+            // saved look before the first shape write, or an already edited
+            // body briefly gets its stock values until the next full pass.
+            if (who == OL_JASON && (!g_ol.loaded || g_ol.who != who)) {
+                if (shower_active(who) || !who_fresh() || !ol_copy_delete("the played character changed"))
+                    return;
+                ol_load(who);
             }
             g_shape_base = ol_shape(other);
             if (g_subj.on && op == g_subj.ptr)  // the editor's copy: his look (if he wears one) is on it and at rest

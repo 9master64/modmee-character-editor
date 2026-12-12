@@ -1251,6 +1251,9 @@ void hl_fault()
 // off: share of the hip height (0.15 = hips 15 % higher, legs straightened to keep the feet where they are); 0 = off
 constexpr float HL_MAX = 0.45f;  // above the largest size the sliders give over the smallest own size (1.25 / 0.942)
 std::string g_hl_bone = "skel_root";
+// Game thread only. Keep an existing valid lift through the outgoing shot.
+// No new bindings while the switch camera is replacing the two rigs.
+bool g_hl_transition = false;
 std::string hl_set(float off, int body = 0, uintptr_t of = 0)
 {
     HlBody& B = g_hlb[std::clamp(body, 0, HL_N - 1)];
@@ -1262,6 +1265,8 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
         B.staged = {};
         return "hip lift off";
     }
+    if (g_hl_transition && !g_hl_off.load())
+        return {};
     StSkel s;
     const uintptr_t pp = body ? of : player_ptr();
     // A new detail level can reuse both the entity and the skeleton object.
@@ -1295,6 +1300,8 @@ std::string hl_set(float off, int body = 0, uintptr_t of = 0)
     // A stable address and root slot do not imply that the leg slots are stable.
     const bool same = g_hl_skel.load() == s.obj && g_hl_slot.load() == slot &&
                       !memcmp(g_hl_leg, leg, sizeof leg) && !memcmp(B.legb, legb, sizeof legb);
+    if (g_hl_transition && !same)
+        return unavailable({});
     if (same && g_hl_off.load() == off)
         return {};
     if (!same) {
@@ -1360,6 +1367,18 @@ bool g_hl_said = false;
 // world): the same lift, on their bodies. hl_want is called for each of them on every scan; one that is no longer
 // asked for is let go. Game thread.
 double g_hl_next_other = 0;
+void hl_switch_tick(bool playing, bool signal)
+{
+    static bool last_signal = false;
+    // Require two consecutive clear samples after a handoff. A preview or
+    // body swap has its own lifetime and never waits on the story camera.
+    const bool hold = playing && (signal || last_signal);
+    last_signal = playing && signal;
+    if (hold != g_hl_transition) {
+        g_hl_transition = hold;
+        g_hl_next_other = 0;
+    }
+}
 void hl_drop(uintptr_t ped);
 void hl_want(uintptr_t ped, float own, vise::NativeHandle h = {})
 {
@@ -1460,6 +1479,24 @@ bool player_height_override()
     const bool requested = g_cc_size > 0 || (!other && g_cfg.enabled && g_src_frame > 0);
     return g_cfg.frame && !(g_subj.on && g_subj.cross) && height_override(cc_size_now(), own, requested);
 }
+// A streamed pose table can change in place between normal polls. Check
+// the six cached indices on the game thread and refresh on the first
+// mismatch. No bone name lookups or callback changes on a stable pass.
+bool hl_slots_current(const HlBody& B, uintptr_t ped)
+{
+    StSkel s;
+    if (!ped || !st_open(ped, s) || B.skel.load() != s.obj)
+        return false;
+    for (int k = 0; k < 2; ++k)
+        for (int j = 0; j < 3; ++j) {
+            const int b = B.legb[k][j];
+            int16_t sl = -1;
+            if (b < 0 || b >= int(s.count) || !rd(s.slot_tab() + size_t(b) * 2, sl) ||
+                sl < 0 || sl >= s.n || sl != B.leg[k][j])
+                return false;
+        }
+    return true;
+}
 extern uint32_t g_cc_who;
 void hl_tick()
 {
@@ -1467,6 +1504,11 @@ void hl_tick()
     static uintptr_t played = 0, subject = 0;
     static uint32_t file = 0;
     static double next = 0, seat_next = 0;
+    static bool last_transition = false;
+    if (g_hl_transition != last_transition) {
+        next = seat_next = 0;
+        last_transition = g_hl_transition;
+    }
     const uintptr_t main_ped = real_player_ptr(), current = player_ptr();
     // The game changes bodies before the editor necessarily sees the new file.
     // Retire both old roles before the world scan can bind the outgoing player.
@@ -1488,7 +1530,7 @@ void hl_tick()
     // old matrix can remain visible for a pass and must not re-arm the lift.
     const bool custom = player_height_override();
     if (!custom && g_hl_manual < 0 && g_hl_off.load() > 0) next = 0;
-    if (g_now < next)
+    if (g_now < next && (!g_hl_off.load() || hl_slots_current(B, current)))
         return;
     if (!g_subj.on && (!current || !g_cc_who || g_cc_who != g_who_played || !who_fresh())) {
         if (g_hl_off.load() > 0) hl_set(0);
