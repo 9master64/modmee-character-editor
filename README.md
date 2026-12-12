@@ -37,8 +37,9 @@ If an interface or data layout differs, the affected feature can be unavailable.
 
 - **Face sliders on Vodka 0.6.3** now refresh the close-up face after an edit. This fixes a case where moving the jaw slider changed the mesh but left the screen unchanged. Existing LarpCity support stays in place.
 - **Jason's F5 preview** now carries the selected look into the game when the game supplies the clothing. Previously the editor could reapply Jason's old face and hair instead, then repeatedly try to put the selected look back.
+- **Controllers on Vodka** can now open and navigate F5 with a PlayStation controller. Modmee also asks the game to ignore overlapping actions while the editor is open.
 
-Verified in-game on Vodka with Jason wearing Noah's look. LarpCity 1.3.1-rc.4 passed the offline renderer check. Other builds and looks may behave differently.
+We tested the jaw slider, Jason wearing Noah's look and a Bluetooth DualSense Edge in-game on Vodka 0.6.3. LarpCity 1.3.1-rc.4 passed the offline renderer check. Other builds and looks may behave differently.
 
 ## New in 0.31.9
 
@@ -380,12 +381,16 @@ Still on the keyboard or mouse: typing in the search box, Undo and Redo (<kbd>Ct
 <kbd>Ctrl</kbd>+<kbd>Y</kbd> or the buttons at the top), "Hold: before", the dots on the body, and deleting a
 saved character or outfit (kept off the controller on purpose, so a slipped button cannot delete one).
 
-The editor leaves <kbd>X</kbd>, <kbd>Y</kbd>, the triggers, the left stick, Start and View to the game. While
-it is open, the D-pad, <kbd>A</kbd>, <kbd>B</kbd>, <kbd>LB</kbd> and <kbd>RB</kbd> work only the editor, so
-your character does not act on them, when the game's input layer offers the trainer controller hold (the log
-says `pad: the trainer page is there`). Without it (`pad: no trainer page` in the log), only XInput
-controllers (the usual PC controllers, and pads that a driver or Steam presents as one) work the editor, and the
-game gets their presses too.
+**PlayStation controllers** use <kbd>R1</kbd> + D-pad <kbd>Right</kbd> to open and close F5.
+Cross selects, Circle goes back, and L1 and R1 switch pages.
+
+Modmee uses the runner's trainer page when available. Otherwise it checks XInput and then reads
+DualSense, DualSense Edge and DualShock 4 controllers through Windows HID. Check `modmee.log`
+for `pad: Windows controller source` or `pad: the trainer page is there` to see which path is active.
+
+With the default `pad_lock=1`, Modmee asks the game to pause player controls while F5 is open.
+Without a trainer page it also suppresses common actions such as moving, looking around and opening
+the phone each frame. These extra requests stop when you close F5.
 
 **Another button combination:** set `pad_open` in `modmee.ini`, for example `pad_open=LB+RIGHT` or
 `pad_open=L3+R3`: hold the first buttons, then press the last one (at least two buttons; names: A B X Y LB
@@ -601,7 +606,7 @@ always agree.
 | `dress_gate` | 1 (the default): when the game dresses the played character, the look and the picks go into its outfit before it shows. 0 switches that off: the look is put back after the game's change, as before 0.24.0. |
 | `body_swap` | 1: a whole look of the other sex plays on that person's own body (see Whole looks; new in 0.25.0). 0, the default, keeps it on your character's own body. |
 | `hair_hit` | 1 (the default; new in 0.30.0): the shapes the game's hair collides with grow with the played character's size, so long hair stays on the shoulders and back of a tall character. 0 leaves the game's own hair collision. On another game version it checks the game's code first and stays off when it differs (one log line: `hair hit: off - ...`). |
-| `pad_lock` | 1 (the default; new in 0.31.0): while the editor is open the game takes no controls from the player (the lock the game's shops use). 0: as before. |
+| `pad_lock` | The default value of 1 asks the game to pause player controls while F5 is open. Set it to 0 to disable Modmee's game input lock and per-frame action requests. |
 | `close_hold` | New in 0.31.0: after the editor closes, the played character stays hidden at most this many seconds (default 1.5; up to 4 after "Back to the original") until what the close puts on is on, so they show already dressed. 0: shown at once. |
 | `look_clothes` | 1 (the default; new in 0.31.0): a person's look picked on their page brings their clothes once, as wardrobe picks. |
 | `view_cover` | With `f5_clean_cards=0`, 1 (the default; new in 0.31.0): while Surprise me or a person's look is put on, the view holds still until the whole change is on. 0: as before. |
@@ -755,9 +760,9 @@ always agree.
 - After the game's wardrobe changes the clothes, the F5 editor's picture can show other clothes than the character
   wears in the world. Closing the editor leaves the world's clothes as they are.
 - The face sliders change the close-up head only; at a distance the game draws a simpler head without the change.
-- With a controller, the D-pad, A, B, LB and RB work only the editor while it is open when the game's input layer
-  offers the trainer controller hold (the log says "the trainer page is there"); otherwise the game gets those
-  presses too (see [With a controller](#with-a-controller)).
+- If the game responds to a controller while F5 is open, check `pad_lock=1` and include the `pad:` and
+  `pad lock:` lines from `modmee.log` in your report. See [With a controller](#with-a-controller).
+- Clothing can occasionally twitch while standing still outside F5. The cause is still under investigation.
 - A hair style that a story mission gives Lucia counts as a choice of yours and replaces the person's
   hair. Put its id (the log names it: "learned as her own (Hair styles)") into `remove=` in
   `modmee.ini`, or set `custom_looks=0`.
