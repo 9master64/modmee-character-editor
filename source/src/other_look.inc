@@ -1101,8 +1101,12 @@ void ol_tick()
         // (Nothing of his own is read off a stand-in that is the body of the look's own person, g_subj.cross: what she
         // wears is hers.)
         const bool hers = g_subj.on && g_subj.cross;
-        if (!hers && story_body::inspect(cur).mixed(o.who) &&
-            !(o.was_on && !o.own.empty() && story_body::selected(story_body::inspect(cur),cur,o.items,g_cfg.body_meshes,o.who))) {
+        // A new pick has already replaced o.items, but the body still wears the
+        // previous look. A reapply has no previous model and uses its own items.
+        const auto& worn_source = o.prev_model ? o.prev_items : o.items;
+        const auto seen = story_body::inspect(cur);
+        if (!hers && seen.mixed(o.who) &&
+            !(o.was_on && !o.own.empty() && story_body::selected(seen,cur,worn_source,g_cfg.body_meshes,o.who))) {
             ol_fail("Character switch in progress. Try the look again once the outfit is ready.");
             return;
         }

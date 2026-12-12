@@ -35,6 +35,7 @@ If an interface or data layout differs, the affected feature can be unavailable.
 
 ## New in 0.31.8
 
+- **Surprise Me and manual picks on Jason** now check the look he is wearing before replacing it. This fixes a false character-switch warning when changing from Marco and other looks with shared accessories.
 - **Small switch portraits** now request a fresh picture from the game after an edit or character switch, once the outfit settles. If a picture is already current, Modmee reuses it.
 - **Jason & Lucia** in the pause menu now uses the equipped looks to correct mixed or outdated character appearances.
 - **Height** updates when the detailed character loads after a switch. You no longer need to open and close F5. Hair and lashes follow the standing adjustment.
@@ -42,6 +43,10 @@ If an interface or data layout differs, the affected feature can be unavailable.
 - **Face sliders** now try the renderer's refresh interface on any build. The editor has no build allowlist or administrator requirement. Individual sliders can still depend on renderer support.
 
 After a switch, allow a few seconds for the character and picture to load. If jaw or other face edits still fail, include the `face mesh:` and `face display:` lines from `modmee.log` when reporting it.
+
+**Known issues**
+
+The small portrait can still lag behind and a look may retry briefly when F5 closes. A player reported that Lucia appeared with Jason's body after a forced story switch and that reverting failed. Keep a separate save before story missions. If this happens, keep the earlier save and include the Modmee version and the relevant part of `modmee.log` in your report.
 
 ## New in 0.31.7
 
