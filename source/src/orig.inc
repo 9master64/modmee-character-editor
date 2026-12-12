@@ -195,6 +195,8 @@ void orig_fresh(uint32_t who, const std::vector<Item>& fresh)
 // them) and onto them in the world (when they are played), each once, after their look machine has taken the look off.
 struct OrigDue {
     uint32_t who = 0;
+    uint32_t requested_load = 0;
+    bool preview_only = false;
     double since = 0, next = 0;
     bool copy_done = false, size_done = false;
     std::vector<Item> list;
@@ -277,18 +279,26 @@ void orig_cancel(uint32_t who)
 }
 std::string orig_what(uint32_t who)
 {
+    if (g_subj.on && g_subj.real_who != who && orig_slot(who))
+        return std::string("Reset editor choices only. Play ") + orig_name(who) + " in free roam to repair the stored body.";
     return orig_slot(who) ? "restore their appearance and keep their current clothes" : "";
 }
 void orig_ask(uint32_t who)
 {
     if (!orig_slot(who)) return;
-    original_check(who).begin();
-    if (g_who_played == who && (!g_subj.on || g_subj.real_who == who))
-        g_orig_guard.request(who,g_load_over_gen);
     auto& d = orig_due_of(who);
     d.put.drop();
     d = OrigDue{};
     d.who = who;
+    d.requested_load = g_load_over_gen;
+    d.preview_only = g_who_played != who || (g_subj.on && g_subj.real_who != who);
+    if (d.preview_only) {
+        original_check(who) = {};
+        logf("back to the original: %s preview only, stored body needs this character in free roam", orig_name(who));
+    } else {
+        original_check(who).begin();
+        g_orig_guard.request(who,g_load_over_gen);
+    }
     d.since = g_now;
     reset_layers(who);
     logf("back to the original: %s appearance only, keep current game clothing", orig_name(who));
@@ -848,6 +858,12 @@ void orig_tick_one(OrigDue& d)
 {
     if (!d.who)
         return;
+    // A preview reset is never a delayed request to dress a future player.
+    if (d.requested_load != g_load_over_gen || (!g_subj.on && (d.preview_only || g_who_played != d.who))) {
+        logf("back to the original: %s request ended on preview close or story change", orig_name(d.who));
+        orig_cancel(d.who);
+        return;
+    }
     if (!g_subj.on && !d.world) {  // the editor closed (or was not open): the 90 s count from here, not from the press
         d.world = true;
         d.since = g_now;
@@ -864,14 +880,6 @@ void orig_tick_one(OrigDue& d)
     const bool copy = g_subj.on;
     if (copy && (g_subj.who != d.who || g_subj.cross || d.copy_done))
         return;  // the copy of the other one (or already done): theirs at the close
-    if (!copy && g_who_played != d.who) {
-        if (d.copy_done) {  // not played: the one in the world follows the editor's record of them (world copy)
-            logf("back to the original: %s is not played - the one in the world follows the editor", orig_name(d.who));
-            d.put.drop();
-            d = OrigDue{};
-        }
-        return;
-    }
     if (!copy && !who_fresh())
         return;
     const auto me = player_ped();

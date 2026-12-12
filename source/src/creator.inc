@@ -4438,6 +4438,8 @@ void wself_snapshot(uint32_t who, uintptr_t doll, vise::NativeHandle dh, bool to
 {
     if ((who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) || !doll)
         return;
+    if (g_subj.on && doll == g_subj.ptr && g_shape_base == &g_subj.preview_defaults)
+        own_body = false;
     std::vector<std::pair<uint32_t, float>> body;
     if (own_body) {
         body = read_body(doll);
@@ -5395,6 +5397,7 @@ struct CcDoll {
     int mir = 0;  // 1 to ask, 2 waiting for the game
     double mir_at = 0;
     bool mir_ok = false;  // the copy really wears what the played character wore: only then is it a model for him
+    bool crossed = false;
 } g_doll;
 // the played one's pieces are still on their way onto the editor's copy (plugin.cpp: Lucia's look step waits for them)
 bool cc_doll_mirroring() { return g_subj.on && g_doll.mir != 0 && g_doll.st == CcDoll::On; }
@@ -5837,6 +5840,7 @@ void cc_doll_tick()
         }
         d.mirror.clear();
         d.mir_ok = false;
+        d.crossed = false;
         if (d.who && d.who == g_npc.who)
             d.mirror = g_npc.worn;  // the person as they looked when picked
         else if (d.who && d.who == g_who_played && !g_subj.on && !d.look) {
@@ -5845,8 +5849,13 @@ void cc_doll_tick()
             // set over them, while the played Lucia wears the clothes the game's save holds under the same set. Her look
             // step waits until the copy wears what she wears (cc_doll_mirroring), then puts her look on it as on her.
             d.mirror = capture(player_ped());
+            if (story_body::foreign_anatomy(d.who, d.mirror)) {
+                d.crossed = true;
+                d.mirror.clear();
+                logf("stand-in: skipped cross-character outfit for %08x; keeping preview separate", d.who);
+            }
             const size_t read = d.mirror.size();
-            if (d.who != PERSCHAR_LUCIA && ol_naked_fill(d.mirror) && !d.said)  // a look is on: reading him back leaves some of its pieces out (the head among them)
+            if (!d.crossed && d.who != PERSCHAR_LUCIA && ol_naked_fill(d.mirror) && !d.said)  // a look is on: reading him back leaves some of its pieces out (the head among them)
                 d.said = true,  // once a visit: this step runs again each tick while the game's scripts are busy (12-10: 4 lines at one open)
                 logf("stand-in: he wears a whole look - %zu pieces read from him, %zu with the look's own list", read, d.mirror.size());
         }
@@ -5947,16 +5956,23 @@ void cc_doll_tick()
             g_cc.page = P_BODY, g_cc.sel = 0, g_cc.top = 0;
             g_cc_note = g_pe.label + ": change the body here, then press Save - every " + g_pe.label + " in the world gets it.";
         } else if (d.ptr && d.who) {
-            if ((d.who == PERSCHAR_JASON || d.who == PERSCHAR_LUCIA) && !d.model && !d.look)  // what the game gives a fresh body of theirs: the default outfit for "Back to the original" (orig.inc)
-                orig_fresh(d.who, capture(d.h));
-            if (d.who == PERSCHAR_JASON && !d.model && !d.look) {  // what the game gives a fresh body of his (before anything of ours): his own head
+            // F5 can open before the player has a verified base. Keep this
+            // untouched copy's defaults local to this preview, before mirroring.
+            std::vector<std::pair<uint32_t, float>> preview;
+            if ((d.who == PERSCHAR_JASON || d.who == PERSCHAR_LUCIA) && !d.model && !d.look) {
                 const auto fresh = capture(d.h);
-                ol_base_take(fresh);
+                orig_fresh(d.who, fresh);
+                if (d.who == PERSCHAR_JASON) ol_base_take(fresh);
+                if (g_cfg.shape && g_shape_ok && story_body::own(d.who, story_body::inspect(fresh))) {
+                    preview = read_body(d.ptr);
+                    if (!valid_story_controls(preview)) preview.clear();
+                }
             }
             if (g_cc_dirty)
                 cc_save();  // the played character's choices, to their own file
             const uint32_t real = g_subj.real_who ? g_subj.real_who : g_who_played;
             g_subj = Subj{};
+            g_subj.preview_defaults = std::move(preview);
             g_subj.on = true, g_subj.tick = true, g_subj.ptr = d.ptr, g_subj.owner = d.owner, g_subj.h = d.h, g_subj.who = d.who, g_subj.real_who = real, g_subj.seen = g_now;
             g_subj.since = g_now;
             g_subj.cross = d.look != 0;  // the body of the look's own person: nothing of his own body goes onto it
@@ -6106,7 +6122,8 @@ void cc_doll_tick()
                     if (!body && !g_subj.cross)
                         logf("world copy: the copy of %s leaves %.1f s after it came, before their body was on it - the body kept for the one in the world stays as it was",
                              g_subj.who == PERSCHAR_JASON ? "Jason" : "Lucia", g_now - g_subj.since);
-                    wself_snapshot(g_subj.who, d.ptr, g_subj.who == real || relook || !subj_pieces_ready() ? vise::NativeHandle{} : d.h, true, body);
+                    if (!d.crossed)
+                        wself_snapshot(g_subj.who, d.ptr, g_subj.who == real || relook || !subj_pieces_ready() ? vise::NativeHandle{} : d.h, true, body);
                 }
                 if (relook && g_ol.who == d.who) {  // the copy is made again and the editor stays open: nothing closes
                     if (look_to) {
@@ -6147,7 +6164,7 @@ void cc_doll_tick()
                 // the very pieces her copy wears at the close - the list read off the copy now, in one write
                 // (wd_keep_tick), and the dress gate gives that list for the game's re-dress that follows (gt_body).
                 if (!relook && !gone && !g_cc.open && d.ptr && real == PERSCHAR_LUCIA && g_subj.who == real && g_cc_who == real && !g_subj.cross && !g_pe.on && !game_layers(real))
-                    wd_exact_note(real, wd_close_list(d));  // (what the copy settled in: not a try-on on its way back)
+                    wd_exact_note(real, d.crossed ? std::vector<Item>{} : wd_close_list(d));
                 if (!relook)  // (made again for another look: what was picked and changed still counts at the close)
                     g_wd_changed_in_subj = false, g_ol_picked_in_subj = false;
                 g_subj = Subj{};
@@ -10605,6 +10622,11 @@ void cc_who_sync()
         su_prev_back("another character");  // shop-ui: a try-on is given back to the set it was made on, before that set goes
         if (g_cc_dirty)
             cc_save();  // still to the file of the one played before
+        // No reads or writes using the previous character's slider base
+        // between this settings change and the next full shape pass.
+        static const std::vector<std::pair<uint32_t, float>> empty_base;
+        g_shape_base = &empty_base;
+        g_shape_hold = 0;
         cc_cmp(false);
         g_cc_undo.clear();
         g_cc_redo.clear();

@@ -103,6 +103,15 @@ int story_alpha(vise::NativeHandle h)
     nc.push_handle(h);
     return call(0xB050D415E44AFE9DULL, nc) ? nc.return_i32() : -1;
 }
+std::vector<Item> story_appearance(vise::NativeHandle me)
+{
+    std::vector<Item> app;
+    if (const auto c = coll_new(); coll_valid(c)) {
+        if (coll_capture_appearance(c, me)) app = coll_items(c);
+        coll_release(c);
+    }
+    return app;
+}
 void story_repair_tick()
 {
     auto& f = g_story_fix;
@@ -160,11 +169,7 @@ void story_repair_tick()
         if (f.put.st) f.arm(0.75);
         return;  // streaming or failed read, never turn that into an empty outfit
     }
-    std::vector<Item> app;
-    if (const auto c = coll_new(); coll_valid(c)) {
-        if (coll_capture_appearance(c, me)) app = coll_items(c);
-        coll_release(c);
-    }
+    const auto app = story_appearance(me);
     auto full = cur;
     for (const auto& i : app)
         if (!contains(full, i.h)) full.push_back(i);

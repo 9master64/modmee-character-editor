@@ -33,6 +33,22 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.9
+
+**Experimental. Back up your saves before using Modmee.**
+
+- Jason and Lucia now keep separate slider reset histories. The editor checks the active character, model and equipped body parts before learning new slider defaults.
+- F5 skips a preview outfit if it contains the other protagonist’s head, face, torso or legs. Shared accessories still work with Surprise Me and manual picks.
+- Resetting an unplayed character in F5 clears their editor choices. It no longer queues a body repair for a later switch.
+
+If a story switch leaves a character looking wrong, play as that character in free roam, open F5, choose **Repair body** for that character and close F5. Keep your earlier save. Check the result before saving in a new slot.
+
+**Known issues**
+
+We reproduced the incorrect slider defaults in an offline replay. The original forced cutscene and recovery after reloading a save still need in-game verification. This update does not clear existing settings or guarantee recovery of an affected save.
+
+Some players still report that face sliders move without changing the visible face. This release does not change the face renderer. When reporting this issue, include the runner and version, the character and look, the slider name, and the `face mesh:` and `face display:` lines from `modmee.log`.
+
 ## New in 0.31.8
 
 - **Surprise Me and manual picks on Jason** now check the look he is wearing before replacing it. This fixes a false character-switch warning when changing from Marco and other looks with shared accessories.

@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.8"
+#define CORE_VERSION "0.31.9"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -446,7 +446,7 @@ struct Subj {
     bool look_in = false, shaped = false, settled_once = false;
     double calm_since = 0, pass_at = 0;
     int present = -1;
-    std::vector<std::pair<uint32_t, float>> held;
+    std::vector<std::pair<uint32_t, float>> held, preview_defaults;
     std::vector<uint32_t> let;
 } g_subj;
 vise::NativeHandle real_player_ped();
@@ -1952,6 +1952,10 @@ void save_shape()
 // Lucia's own body controls, read on a start where she did not yet wear the mod's look, and kept in a file:
 // after a live reload the values on her are the look's, not hers.
 const std::vector<std::pair<uint32_t, float>>* g_shape_base = &g_src_dofs;  // what do_shape holds: the look's, or Lucia's own
+bool valid_story_controls(const std::vector<std::pair<uint32_t, float>>& values)
+{
+    return values.size() >= 20 && std::all_of(values.begin(), values.end(), [](auto const& x) { return std::isfinite(x.second); });
+}
 std::filesystem::path lucia_shape_file() { return g_dir / L"modmee_lucia_shape.txt"; }
 void lucia_shape_save()
 {
@@ -1971,7 +1975,7 @@ bool lucia_shape_load()
             r.emplace_back(id, v);
         fclose(f);
     }
-    if (r.empty())
+    if (!valid_story_controls(r))
         return false;
     g_lucia_dofs = std::move(r);
     logf("loaded %zu of Lucia's own body-control values from modmee_lucia_shape.txt", g_lucia_dofs.size());
@@ -2695,19 +2699,21 @@ uintptr_t g_other_frame_ped = 0;  // his ped while the creator's size is held on
 float g_other_want = 0;
 uint32_t g_who_played = 0;  // the story character played now (0: not known yet); the creator keeps one file per character
 bool g_bs_on = false;  // bodyswap.inc: the played one is on the body of their look's person now (the parts that work on the played character hold still)
-// g_who_played is what the last full step saw, and that step does not run on every tick. True while the game still plays
-// that character on the played body (asked of the game now). False right after a switch of the game's, until the next
-// full step has seen it: whatever dresses or shapes "the played character" holds still meanwhile - the body is already
-// the other one's (12-10, from the log of 12-09 23:23: Jason's look and wardrobe set, his body hair with them, were put
-// on the played Lucia, and her look kept part of it). The editor's copy is the character it stands for, and on the body
-// of a look's person (bodyswap.inc) nothing is switched without the controls going back first: nothing to ask there.
+// A story handoff can change the player ID and the body on different frames.
+// Read both before any editor code switches settings or writes to the player.
+bool story_model(uint32_t who, uintptr_t p);
+uint32_t played_character()
+{
+    vise::NativeCall nc{};
+    nc.push_i32(0);
+    return call(nat::GET_PLAYER_CHARACTER_HASH,nc) ? static_cast<uint32_t>(nc.return_u64()) : 0;
+}
+// A preview and an explicit body swap have their own targeting rules.
 bool who_fresh()
 {
     if (g_subj.on || g_bs_on)
         return true;
-    vise::NativeCall nc{};
-    nc.push_i32(0);
-    return call(nat::GET_PLAYER_CHARACTER_HASH, nc) && static_cast<uint32_t>(nc.return_u64()) == g_who_played;
+    return played_character() == g_who_played && story_model(g_who_played,real_player_ptr());
 }
 float cc_frame(float base) { return g_cc_size > 0 ? std::clamp(g_cc_size, CC_MIN_SIZE, CC_MAX_SIZE) : base; }
 double g_frame_check_at = 0;
@@ -3049,8 +3055,9 @@ void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUC
                 eff.emplace_back(id, v);
     }
     // a slider put back on a control the base does not list: back to 0, not left where the slider had it
-    static std::unordered_set<uint32_t> touched;
+    static std::unordered_map<uint32_t, std::unordered_set<uint32_t>> touched_by_owner;
     if (!foreign) {
+        auto& touched = touched_by_owner[g_who_played];
         for (auto& [id, v] : over)
             touched.insert(id);
         for (uint32_t id : touched)
@@ -3309,6 +3316,11 @@ int ctl_put(CtlHold& H, uintptr_t st, uint32_t id, float v, bool has, float gv, 
 }
 void restore_shape(uintptr_t ped)
 {
+    // Only Lucia owns these two sets of controls. A source change can run
+    // before the tick resolves the new player.
+    if (g_lucia_dofs.empty() || g_who_played != PERSCHAR_LUCIA || !ped || g_bs_on ||
+        (g_subj.on ? (g_subj.cross || g_subj.who != PERSCHAR_LUCIA || ped != g_subj.ptr)
+                   : (ped != real_player_ptr() || !who_fresh()))) return;
     const uintptr_t s = store_of(ped);
     if (!s)
         return;
@@ -4421,6 +4433,81 @@ void menu_shutdown()
 #include "twin.inc"  // SMOOTH-c: the editor's twin copy (edit_twin): when the card pictures and portraits are taken (thumbcap.cpp takes them)
 #include "impex.inc"  // 12-11: share characters - export / import of saved characters and people of the world
 #include "vn.inc"
+// The actor and model may already say Lucia while all four equipped parts
+// are still Jason's. Only a verified native body can define slider defaults.
+// Never promote an edited look or the F5 mirror into a character's base.
+using StoryControls = std::vector<std::pair<uint32_t, float>>;
+StoryControls read_story_defaults(uint32_t who, uintptr_t actor)
+{
+    const auto& f = g_story_fix;
+    if (!actor || !orig_slot(who) || g_subj.on || g_bs_on || g_pe.on ||
+        g_cc_who != who || g_who_played != who || !who_fresh() || actor != real_player_ptr() ||
+        f.who != who || f.ptr != actor || f.load != g_load_over_gen || f.blocked ||
+        f.verify || f.returning || f.put.st || (f.armed && !f.observed.empty()) || g_story_manual ||
+        orig_due_for(who) || coll_valid(g_pending)) return {};
+    const auto me = real_player_ped();
+    if (!me.valid() || !exists(me) || *bs_unsafe(me, false) || bs_is_body(me) ||
+        bs_q(bsn::IS_ENTITY_VISIBLE, me) != 1 || story_alpha(me) <= 0) return {};
+    const auto seq = g_story_dresses.load();
+    auto worn = capture(me);
+    if (!story_body::own(who, story_body::inspect(worn))) return {};
+    for (const auto& i : story_appearance(me))
+        if (!contains(worn, i.h)) worn.push_back(i);
+    if (!story_body::own(who, story_body::inspect(worn))) return {};
+    auto values = read_body(actor);
+    if (!valid_story_controls(values) ||
+        !who_fresh() || real_player_ptr() != actor || !bs_same(me, real_player_ped()) ||
+        g_story_dresses.load() != seq || f.load != g_load_over_gen) return {};
+    logf("shape: verified %zu native controls for %08x on %p", values.size(), who, reinterpret_cast<void*>(actor));
+    return values;
+}
+
+bool lucia_defaults(uintptr_t actor)
+{
+    if (!g_lucia_dofs.empty()) return true;
+    static const bool from_disk = lucia_shape_load();
+    if (!from_disk) g_lucia_dofs = read_story_defaults(PERSCHAR_LUCIA, actor);
+    return !g_lucia_dofs.empty();
+}
+
+// A preview has an explicit owner. Only resolve the real player here.
+// Do not bind a new set of controls until the live model confirms the ID.
+bool sync_story_actor()
+{
+    const uint32_t who = played_character();
+    const uintptr_t actor = real_player_ptr();
+    static uintptr_t last_actor = 0;
+    static uint32_t last_load = 0;
+    static bool waiting = false;
+    const bool ready = story_model(who,actor);
+    if (!ready && !waiting)
+        logf("story handoff: waiting for matching ID and body (%08x, %016llx)", who, (unsigned long long)sk_model_of(actor));
+    if (ready && (waiting || who != g_who_played))
+        logf("story handoff: confirmed %08x on %p", who, reinterpret_cast<void*>(actor));
+    const bool changed = who != g_who_played || actor != last_actor ||
+                         (last_load != g_load_over_gen && g_load_had_screen);
+    if ((!ready && !waiting) || (ready && (waiting || changed))) {
+        g_shape_hold = g_frame_ped = g_other_frame_ped = 0;
+        g_cap = Cap::None;
+        g_cap_saved.clear();
+        if (coll_valid(g_pending)) {
+            coll_release(g_pending);
+            g_pending = 0xffffffff;
+        }
+        g_pending_reset.clear();
+        g_gt_pend = g_gt_cur = -1;
+        g_wd_keep.drop();
+        g_wd_exact = WdExact{};
+        g_next = g_now;
+    }
+    waiting = !ready;
+    if (!ready) return false;
+    last_actor = actor;
+    last_load = g_load_over_gen;
+    g_subj.real_who = g_who_played = who;
+    if (g_cc_who != who) cc_who_sync();
+    return true;
+}
 void VISE_CALL on_tick(void*, double dt)
 {
     // dressgate.inc: the tick holds the dress gate's lock while it runs - the gate never reads the mod's state while a
@@ -4563,6 +4650,7 @@ void VISE_CALL on_tick(void*, double dt)
         return;
     }
 
+    if (!bs_hold && !g_bs_on && !g_subj.on && !sync_story_actor()) return;
     shower_tick();
     gt_tick();       // the dress gate: the game's own outfits for the played one get the look and the set first
     tk_lap("dress gate");
@@ -4597,14 +4685,7 @@ void VISE_CALL on_tick(void*, double dt)
         if (hp && hp == g_shape_hold) {
             // only while the same character is played: the story characters share the ped, and the values held
             // here are those of the one played at the last full step
-            uint32_t who_now = 0;
-            vise::NativeCall nc{};
-            nc.push_i32(0);
-            if (call(nat::GET_PLAYER_CHARACTER_HASH, nc))
-                who_now = static_cast<uint32_t>(nc.return_u64());
-            if (g_subj.on)
-                who_now = g_subj.who;
-            if (who_now == g_who_played)
+            if (who_fresh())
                 do_shape(hp);
             else
                 g_shape_hold = 0;
@@ -4645,18 +4726,8 @@ void VISE_CALL on_tick(void*, double dt)
         logf("player model now %016llx (equipped outfit %08x, ped %p)", (unsigned long long)model, equipped_outfit(ped), reinterpret_cast<void*>(player_ptr()));
         g_last_model = model;
     }
-    uint32_t who = 0;
-    {
-        vise::NativeCall nc{};
-        nc.push_i32(0);
-        if (call(nat::GET_PLAYER_CHARACTER_HASH, nc))
-            who = static_cast<uint32_t>(nc.return_u64());
-    }
-    if (g_subj.on)
-        who = g_subj.who;
-    else
-        g_subj.real_who = who;
-    g_who_played = who;
+    const uint32_t who = g_who_played;
+    if (!who_fresh()) return;
     static uint32_t last_who = 1;
     if (who != last_who) {
         logf("character played now %08x%s", who, who == PERSCHAR_LUCIA ? " (Lucia)" : "");
@@ -4664,7 +4735,9 @@ void VISE_CALL on_tick(void*, double dt)
         g_cc_lost_at = g_now + 2.0, g_cc_lost_until = g_now + 40.0;  // creator.inc: the new one's vehicle, once in sight
     }
     cc_who_sync();  // creator.inc: this character's own sliders, size and wardrobe set, before anything below uses them
-    const bool is_lucia = g_cfg.player_model ? model == g_cfg.player_model : (who == g_cfg.character || model == g_lucia_model);
+    const bool is_lucia = who == PERSCHAR_LUCIA;
+    if (is_lucia && !g_subj.on && (g_cfg.player_model ? model != g_cfg.player_model :
+        who != g_cfg.character && model != g_lucia_model)) return;
 
     // request-mode apply finishing
     if (coll_valid(g_pending)) {
@@ -5055,17 +5128,9 @@ void VISE_CALL on_tick(void*, double dt)
         // (Never on a stand-in that is the body of the look's own person, g_subj.cross: his sliders and his size are not
         // hers, and nothing read from her body is his base or his own size.)
         if (op && who && g_cc_who == who && g_cfg.shape && g_shape_ok && !(g_subj.on && g_subj.cross)) {
-            if (other_who != who && g_subj.on && (who == PERSCHAR_LUCIA || who == 0x072B3FF4u)) {
-                // the editor's stand-in of a main character: only with their own base already on file (never measured from
-                // a copy). A person from the world is measured on their fresh copy: that is their base.
-                wchar_t fn[48];
-                swprintf(fn, 48, L"modmee_shape_%08x.txt", who);
-                std::error_code ec;
-                if (!std::filesystem::exists(g_dir / fn, ec))
-                    return;
-            }
             if (other_who != who) {
                 other.clear();
+                g_shape_base = &other;
                 wchar_t fn[48];
                 swprintf(fn, 48, L"modmee_shape_%08x.txt", who);
                 if (FILE* f = _wfopen((g_dir / fn).c_str(), L"rb")) {
@@ -5075,14 +5140,7 @@ void VISE_CALL on_tick(void*, double dt)
                         other.emplace_back(id, v);
                     fclose(f);
                 }
-                if (other.empty()) {  // first time: his body as the game has it now is the base, kept for later starts
-                    other = read_body(op);
-                    if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wb")) {
-                        for (auto& [id, v] : other)
-                            fprintf(f, "%08x %.6f\n", id, v);
-                        fclose(f);
-                    }
-                }
+                if (who == PERSCHAR_JASON && !valid_story_controls(other)) other.clear();
                 // his own size, read before anything of ours is written on him, kept for later starts
                 g_other_size = 0;
                 swprintf(fn, 48, L"modmee_size_%08x.txt", who);
@@ -5092,20 +5150,40 @@ void VISE_CALL on_tick(void*, double dt)
                         g_other_size = v;
                     fclose(f);
                 }
-                if (g_other_size <= 0) {
+                other_who = who;
+            }
+            // Native defaults, a selected look and a preview are distinct.
+            // Only the first can be cached, and a failed read is retryable.
+            const bool measured_now = other.empty();
+            if (measured_now) {
+                other = who == PERSCHAR_JASON ? read_story_defaults(who, op) : read_body(op);
+                if (!other.empty()) {
+                    wchar_t fn[48];
+                    swprintf(fn, 48, L"modmee_shape_%08x.txt", who);
+                    if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wbx")) {
+                        for (auto& [id, v] : other)
+                            fprintf(f, "%08x %.6f\n", id, v);
+                        fclose(f);
+                    }
+                }
+            }
+            // A preview or a selected look may have no native size on
+            // file. Use Jason's normal scale until he can be measured.
+            if (g_other_size <= 0) {
+                if (who == PERSCHAR_JASON && (g_subj.on || other.empty() || (!measured_now && read_story_defaults(who, op).empty())))
+                    g_other_size = 1.f;
+                else {
                     float pm[16];
                     if (safe_read(op + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && std::fabs(pm[7]) < 0.3f && std::fabs(pm[7] - pm[11]) < 1e-5f) {
                         g_other_size = 1.f + pm[7];
-                        if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wb")) {
+                        wchar_t fn[48];
+                        swprintf(fn, 48, L"modmee_size_%08x.txt", who);
+                        if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wbx")) {
                             fprintf(f, "%.5f\n", g_other_size);
                             fclose(f);
                         }
                     }
                 }
-                logf("size: character %08x - his own size is %.3f", who, g_other_size);
-                swprintf(fn, 48, L"modmee_shape_%08x.txt", who);
-                other_who = who;
-                logf("shape: character %08x - %zu of his own body-control values are the base for the sliders (%ls)", who, other.size(), fn);
             }
             // ol_tick ran before this pass learned who is played. Resolve the
             // saved look before the first shape write, or an already edited
@@ -5115,7 +5193,16 @@ void VISE_CALL on_tick(void*, double dt)
                     return;
                 ol_load(who);
             }
-            g_shape_base = ol_shape(other);
+            if (!other.empty())
+                g_shape_base = ol_shape(other);
+            else if (who == OL_JASON && g_ol.who == who && ol_on() && !g_ol.dofs.empty())
+                g_shape_base = &g_ol.dofs;
+            else if (g_subj.on && op == g_subj.ptr && g_subj.who == who && !g_subj.preview_defaults.empty())
+                g_shape_base = &g_subj.preview_defaults;
+            else {
+                g_shape_base = &other;
+                return;
+            }
             if (g_subj.on && op == g_subj.ptr)  // the editor's copy: his look (if he wears one) is on it and at rest
                 g_subj.look_in = !g_ol_kick && (g_ol.who != who || !ol_busy());
             do_shape(op);
@@ -5160,11 +5247,10 @@ void VISE_CALL on_tick(void*, double dt)
     if (g_cap != Cap::None || (g_cfg.capture_shape != g_capture_done && g_shape_ok) || (g_src_dofs.empty() && g_shape_ok && g_cfg.shape && !g_shape_tried)) {
         switch (g_cap) {
         case Cap::None: {
+            if (!lucia_defaults(pptr)) return;
             g_capture_done = g_cfg.capture_shape;
             g_shape_tried = true;
             g_cap_saved = capture(ped);
-            if (g_lucia_dofs.empty())
-                g_lucia_dofs = read_body(pptr);
             logf("shape capture: Lucia body controls (%zu): %s", g_lucia_dofs.size(), dofs_text(g_lucia_dofs).c_str());
             std::vector<Item> kit = g_src_items;
             if (g_cfg.skip_noise)
@@ -5223,9 +5309,7 @@ void VISE_CALL on_tick(void*, double dt)
                 if (dress(ped, back, "Lucia body, current clothes") && coll_valid(g_pending))
                     g_pending_reset = back;
             }
-            if (g_lucia_dofs.empty())
-                lucia_shape_load();
-            restore_shape(pptr);
+            if (lucia_defaults(pptr)) restore_shape(pptr);
             frame_restore();
             // The editor copy has its own size hold. Releasing it cannot
             // restore the real actor's matrices after the copy has gone.
@@ -5239,17 +5323,9 @@ void VISE_CALL on_tick(void*, double dt)
         g_shape_base = &g_lucia_dofs;
         if (g_subj.on && pptr == g_subj.ptr)
             g_subj.look_in = true;  // the editor's copy: no look to wait for
-        if (g_lucia_dofs.empty()) {  // loaded with "Lucia" chosen and nothing to repair: her values were never read (0.11.0: sliders did nothing)
-            static bool tried = false;
-            if (!tried) {
-                tried = true;
-                if (!lucia_shape_load()) {
-                    g_lucia_dofs = read_body(pptr);
-                    logf("shape: no modmee_lucia_shape.txt - her body as it is now (%zu controls) is the base for the sliders", g_lucia_dofs.size());
-                }
-            }
-        }
-        if (g_cfg.shape && (!g_lucia_dofs.empty() || !g_cc_over.empty())) {
+        if (g_cfg.shape && !lucia_defaults(pptr) && on_copy)
+            g_shape_base = &g_subj.preview_defaults;
+        if (g_cfg.shape && !g_shape_base->empty()) {
             do_shape(pptr);
             g_shape_hold = pptr;
         }
@@ -5299,13 +5375,8 @@ void VISE_CALL on_tick(void*, double dt)
         }
         if (g_lucia_dofs.empty()) {
             const bool own = std::none_of(now.begin(), now.end(), [](const Item& i) { return contains(g_src_items, i.h) && !is_wearable(i.h); });
-            if (own && g_cc_over.empty() && !g_subj.on) {  // never from the editor's stand-in
-                g_lucia_dofs = read_body(pptr);
+            if (own && g_cc_over.empty() && !g_subj.on && lucia_defaults(pptr))
                 lucia_shape_save();
-            } else if (!lucia_shape_load()) {
-                g_lucia_dofs = read_body(pptr);
-                logf("shape: Lucia's own body values are not known (she already wore the look, no modmee_lucia_shape.txt) - 'Lucia' keeps the look's body until a start without it");
-            }
         }
         logf("Lucia wears %zu items: %s", now.size(), dump(now).c_str());
     }

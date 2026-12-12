@@ -43,6 +43,17 @@ uint32_t place(uint32_t h)
     return 0;
 }
 bool essential(uint32_t sl) { return sl == face || sl == head || sl == upper || sl == lower; }
+// A mirror may contain shared accessories or a selected look. Only the
+// other protagonist's actual anatomy is disqualifying, even under a later item.
+bool foreign_anatomy(uint32_t who, const std::vector<Item>& items)
+{
+    const auto includes = [&](const auto& parts) {
+        for (const auto& p : parts)
+            if (essential(p.place) && contains(items, p.h)) return true;
+        return false;
+    };
+    return who == PERSCHAR_LUCIA ? includes(jason) : who == 0x072b3ff4 && includes(lucia);
+}
 struct Seen {
     Item f{}, h{}, u{}, l{};
     bool has_lucia = false, has_jason = false;

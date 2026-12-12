@@ -63,6 +63,13 @@ struct OlState {
     uint64_t prev_model = 0, prev_cloth_model = 0;
     std::string prev_label;
     std::vector<Item> prev_items;
+    // The F5 preview can change several times before the player changes once.
+    // Keep the source for that player until close, never the preview's last pick.
+    struct PlayedLook {
+        uintptr_t actor = 0;
+        uint32_t load = 0;
+        std::vector<Item> source;
+    } played;
     std::vector<std::pair<uint32_t, float>> prev_dofs;
     bool cached = false;      // the pieces come from an earlier read of this person: no hidden copy
     bool read_only = false;   // "Read everyone": the person is read and kept in a file, nothing is put on anyone
@@ -255,8 +262,10 @@ void ol_load(uint32_t who)
     ol_hold_make();
     g_ol.st = OlState::On;
     g_ol.next = g_now + 3.0;
-    if (!g_subj.on)
+    if (!g_subj.on) {
+        g_ol.played = {real_player_ptr(),g_load_over_gen,g_ol.items};
         g_ol_real_model = g_ol.model;  // what the file says he wears: the played character wears it
+    }
     logf("whole look: %08x wears the look of %s since an earlier start (%zu pieces, %zu of his own put aside)", who, g_ol.label.c_str(), g_ol.items.size(), g_ol.own.size());
 }
 bool g_ol_bare = false;
@@ -1101,14 +1110,20 @@ void ol_tick()
         // (Nothing of his own is read off a stand-in that is the body of the look's own person, g_subj.cross: what she
         // wears is hers.)
         const bool hers = g_subj.on && g_subj.cross;
-        // A new pick has already replaced o.items, but the body still wears the
-        // previous look. A reapply has no previous model and uses its own items.
-        const auto& worn_source = o.prev_model ? o.prev_items : o.items;
         const auto seen = story_body::inspect(cur);
-        if (!hers && seen.mixed(o.who) &&
-            !(o.was_on && !o.own.empty() && story_body::selected(seen,cur,worn_source,g_cfg.body_meshes,o.who))) {
-            ol_fail("Character switch in progress. Try the look again once the outfit is ready.");
-            return;
+        if (!hers && seen.mixed(o.who)) {
+            const auto matches = [&](const auto& source) {
+                return story_body::selected(seen,cur,source,g_cfg.body_meshes,o.who);
+            };
+            const auto same_player = [&] {
+                return !g_subj.on && o.played.actor && o.played.actor == real_player_ptr() &&
+                       o.played.load == g_load_over_gen && matches(o.played.source);
+            };
+            if (!o.was_on || o.own.empty() ||
+                !(o.prev_model ? matches(o.prev_items) : matches(o.items) || same_player())) {
+                ol_fail("The current outfit doesn't match the active character. Wait for the outfit to finish loading.");
+                return;
+            }
         }
         if ((!o.was_on || o.own.empty()) && !hers) {  // his own pieces, put aside once: never those of a look he already wears
             o.own.clear();
@@ -1257,8 +1272,10 @@ void ol_tick()
         o.next = g_now + 2.0;
         ol_save();
         g_cc_note = "He now wears the look of " + o.label + ".";
-        if (!g_subj.on)
+        if (!g_subj.on) {
+            o.played = {real_player_ptr(),g_load_over_gen,o.items};
             g_ol_real_model = o.model, g_ol_real_own = o.own, g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
+        }
         return;
     }
     case OlState::On: {
