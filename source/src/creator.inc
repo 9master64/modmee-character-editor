@@ -5566,7 +5566,8 @@ struct CcDoll {
     uint32_t who = 0;    // the character it stands for
     uint32_t want_who = 0;
     bool want = false, said = false;
-    std::vector<Item> mirror;  // the played character's pieces, for their own stand-in
+    std::vector<Item> mirror;  // the request sent to the stand-in
+    std::vector<Item> worn;    // the played body's readback, if it differs from that request
     uint32_t coll = 0xFFFFFFFF;
     std::pair<uint64_t, uint64_t> req{};
     int mir = 0;  // 1 to ask, 2 loading, 3 waiting for the copy to wear the result
@@ -6036,6 +6037,7 @@ void cc_doll_tick()
             pos.z -= 1.f;  // a copy is set down a metre above the place asked for (log 12-09: asked 2.9, stood at 3.9)
         }
         d.mirror.clear();
+        d.worn.clear();
         d.mir_ok = false;
         d.crossed = false;
         if (d.who && d.who == g_npc.who)
@@ -6058,10 +6060,18 @@ void cc_doll_tick()
                     std::find(d.mirror_owners.begin(), d.mirror_owners.end(), owner) == d.mirror_owners.end())
                     d.mirror_owners.push_back(owner);
             mirror_loading(d);  // overlap streaming with spawning the preview
-            const size_t read = d.mirror.size();
-            if (!d.crossed && d.who != PERSCHAR_LUCIA && ol_naked_fill(d.mirror) && !d.said)  // a look is on: reading him back leaves some of its pieces out (the head among them)
-                d.said = true,  // once a visit: this step runs again each tick while the game's scripts are busy (12-10: 4 lines at one open)
-                logf("stand-in: he wears a whole look - %zu pieces read from him, %zu with the look's own list", read, d.mirror.size());
+            if (!d.crossed && d.who == PERSCHAR_JASON) {
+                // The game adds or hides some pieces on a dressed body. Compare
+                // readback to readback as well as to the reconstructed request.
+                auto request = d.mirror;
+                if (ol_naked_fill(request)) {
+                    d.worn = std::move(d.mirror);
+                    d.mirror = std::move(request);
+                    if (!d.said)
+                        logf("stand-in: Jason wears %zu pieces, requesting %zu from his look", d.worn.size(), d.mirror.size());
+                    d.said = true;
+                }
+            }
         }
         const uint64_t model = d.made_of();
         const std::string why = (prog_frequent() || g_now - d.at > 2.0) ? spawn_ped(model, pos, 0.f, d.task) : std::string("waiting for a busy script");
@@ -6253,7 +6263,9 @@ void cc_doll_tick()
             // the look and the wardrobe must wait before learning a base.
             const bool superseded = !g_cc.open || !d.want;
             const double elapsed = g_now - d.mir_at;
-            const bool seen = !superseded && wd_exact_same(capture(d.h), d.mirror);
+            const auto copy = superseded ? std::vector<Item>{} : capture(d.h);
+            const bool seen = !copy.empty() && (wd_exact_same(copy, d.mirror) ||
+                                                (!d.worn.empty() && wd_exact_same(copy, d.worn)));
             if (seen || superseded || elapsed >= 1.5) {
                 d.mir_ok = seen;
                 d.mir = 0;
@@ -11059,6 +11071,8 @@ struct CloseHold {
     double cap = 0;  // rel31 (f): the cap chosen when the copy left - kept, not recomputed (orig_due_for drops once it is on)
     uint32_t who = 0;
     vise::NativeHandle me{};
+    uintptr_t report_actor = 0;
+    uint32_t report_load = 0, report_gen = 0;
     std::vector<Item> copy;  // what the copy wore at the close (the list it settled in; empty: not known)
     const char* what = nullptr;
 } g_ch;
@@ -11072,6 +11086,11 @@ void ch_begin()  // the close was asked for (cc_toggle), the editor is still ope
     if (g_subj.who != g_subj.real_who || (g_subj.who != PERSCHAR_LUCIA && g_subj.who != PERSCHAR_JASON))
         return;  // the copy of the one not played: the close puts nothing on the played one
     g_ch.st = 1, g_ch.t0 = g_now, g_ch.who = g_subj.who, g_ch.me = real_player_ped();
+    if (g_ch.who == PERSCHAR_JASON) {
+        g_ch.report_actor = real_player_ptr();
+        g_ch.report_load = g_load_over_gen;
+        g_ch.report_gen = g_wd_gen;
+    }
 }
 void ch_left(const CcDoll& d, bool relook, bool gone)  // the copy leaves (cc_doll_tick), the close's own kicks are set
 {
@@ -11088,6 +11107,20 @@ void ch_left(const CcDoll& d, bool relook, bool gone)  // the copy leaves (cc_do
         g.copy = g_wd_exact.items;
     else if (!g_subj.cross && g_wd_copy.st != 1 && g_wd_copy_gen == g_wd_gen && exists(d.h))
         g.copy = capture(d.h);
+    // The last stable preview sample can still be the previous donor. Use the
+    // close hold's actual list for Jason's log, never as a wardrobe request.
+    if (g.who == PERSCHAR_JASON && d.who == g.who && !exact && !g.copy.empty() &&
+        !d.mir && !d.veiled && !full_pending(g.who) && !g_pe.on && !g_bs_on) {
+        WdExact report;
+        report.who = g.who;
+        report.actor = g.report_actor;
+        report.load = g.report_load;
+        report.gen = g.report_gen;
+        if (report.current(g_who_played)) {
+            report.items = g.copy;
+            orig_match_close(report);
+        }
+    }
     const char* what = g_ol_kick_real || g_ol_kick_force                  ? "the look picked in the editor goes on"
                        : g_ol_back_real || g_ol_backing_real                ? "his own look goes back on"
                        : g_own_back_real || coll_valid(g_pending)           ? "her look is on its way"

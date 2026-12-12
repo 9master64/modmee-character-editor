@@ -379,6 +379,12 @@ void orig_match_tick()
     }
     if (m.st == 1 || m.st == 2) {
         if (!open) {  // closed: the played one next
+            // Jason's comparison comes only from ch_left. A missing or stale
+            // close sample cannot be replaced by an earlier donor.
+            if (m.who == PERSCHAR_JASON) {
+                m = OrigMatch{};
+                return;
+            }
             m.st = 3, m.since = g_now, m.same = 0, m.last.clear();
             return;
         }
@@ -418,7 +424,8 @@ void orig_match_tick()
     }
     const auto me = real_player_ped();
     const bool late = g_now - m.since > 45.0;
-    const bool pending = wd_exact_live(m.who);
+    const bool report_only = m.who == PERSCHAR_JASON;
+    const bool pending = !report_only && wd_exact_live(m.who);
     const bool busy = !me.valid() || g_wd_keep.st == 1 || (pending && !g_wd_exact.puts) ||
                       g_own_back_real || coll_valid(g_pending) || g_ol_back_real || g_ol_kick_real || g_ol_backing_real;
     if (busy && !late) {
@@ -448,6 +455,10 @@ void orig_match_tick()
     }
     const auto copy = exact ? orig_sorted(m.receipt.items) : m.copy_seen;
     const bool eq = orig_match_say(m.again ? "at the close, once more" : "at the close", m.who, copy, cur, note);
+    if (report_only) {
+        m = OrigMatch{};
+        return;
+    }
     if (eq && !late && !busy && exact && !g_bs_on && !g_pe.on && !g_subj.on && who_fresh() &&
         m.who==g_cc_who && m.who==g_who_played && !story_saving() && story_ok(m.who,m.receipt.items)) {
         // The closing snapshot can precede the last wardrobe application.
