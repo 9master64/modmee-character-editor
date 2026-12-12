@@ -948,7 +948,7 @@ std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, con
 std::vector<Item> gt_compose(uint32_t who, const std::vector<Item>& game)
 {
     if (who == PERSCHAR_JASON && ol_on() && g_ol.who == who && !g_ol.items.empty())
-        return ol_want(game, g_ol.items);
+        return ol_want(game);
     if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty())
         return want_from(game);
     return retain_layers(who,wd_on_main(game, who, false),game);
@@ -1396,12 +1396,22 @@ bool gt_same_clothes(const std::vector<Item>& a,const std::vector<Item>& b)
 }
 // Keep the selected face/body. Every garment and variant, including an
 // omitted layer, comes from the request, even if the cut has not started.
-std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std::vector<Item>& game)
+std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std::vector<Item>& game,
+                                const std::vector<Item>* pending)
 {
     if (!game_layers(who) || game.empty() || wd_main_sex(who)!=(who==PERSCHAR_JASON?2:1) ||
         story_body::stripped(who,game)) return look;
-    if (g_wd_kind_slots.empty()) return game;
+    if (g_wd_kind_slots.empty()) return pending ? std::vector<Item>{} : game;
     auto merged=ShowerOutfit::combine(look,game,gt_preview_piece);
+    // Hold builds the request before Apply. The selected body is not active
+    // yet, so story_ok would discard it and reapply the old outfit as success.
+    // Check the exact source here only. Apply still validates the actual collection.
+    if (pending) {
+        if (who != PERSCHAR_JASON || merged.size() > GT_MAX ||
+            !story_body::selected(story_body::inspect(merged), merged, *pending, g_cfg.body_meshes, who))
+            return {};
+        return merged;
+    }
     if (merged.size()<=GT_MAX && story_ok(who,merged)) return merged;
     return story_ok(who,game) ? game : look;
 }

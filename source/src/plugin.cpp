@@ -2227,7 +2227,8 @@ std::vector<Item> wd_on_main(std::vector<Item> w, uint32_t who, bool bare);
 bool game_layers(uint32_t who);
 bool game_style_due(uint32_t who);
 void finish_outfit(uint32_t who);
-std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std::vector<Item>& game);
+std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std::vector<Item>& game,
+                                const std::vector<Item>* pending = nullptr);
 bool wd_main_set_piece(uint32_t h, uint32_t who);  // wear_ui.inc: a piece of the wardrobe set wd_on_main lays over the look
 bool wd_main_set_kind(uint32_t h, uint32_t who);   // wear_ui.inc: a worn piece in one of the kinds that set picks or takes off
 bool un_manual_on();  // naked.inc: Naked is on for the played one

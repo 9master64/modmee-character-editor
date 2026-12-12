@@ -704,7 +704,7 @@ std::vector<Item> wd_main_base(uint32_t who, const std::vector<Item>& cur)
 {
     if (who == PERSCHAR_JASON && ol_on() && g_ol.who == who && !g_ol.items.empty()) {
         wd_cross_was_fix(who);  // (a look of the other sex: nothing of another body's clothes is "given back" onto this one)
-        return ol_want(cur, g_ol.items);
+        return ol_want(cur);
     }
     if ((who == PERSCHAR_LUCIA || !who) && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && contains(cur, g_src_head))
         return want_from(cur);  // the look is on her (the person's head is): what her look machine keeps her in
