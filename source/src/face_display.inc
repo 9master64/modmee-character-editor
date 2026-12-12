@@ -64,6 +64,39 @@ static constexpr uint16_t updateWithR15[] = {
     0x00, 0x00
 };
 
+// Some builds inline streamed::filled in the vertex-copy callback. After
+// both null checks they call note_windows(&windows), then pieces::filled
+// (memory in RCX, length in RDX). Never call the latter with the combined ABI.
+static constexpr uint16_t splitCopy[] = {
+    0x55, 0x56, 0x57, 0x53, 0x48, 0x83, 0xEC, 0x48, 0x48, 0x8D, 0x6C, 0x24, 0x40, 0x48, 0xC7, 0x45,
+    0x00, 0xFE, 0xFF, 0xFF, 0xFF, 0x48, 0x89, 0xCF, 0x48, 0x8B, 0x05, any, any, any, any, 0xFF,
+    0xD0, 0x48, 0x89, 0xC6, 0x48, 0x8B, 0x47, 0x20, 0x48, 0x85, 0xC0, 0x74, 0x20, 0x48, 0x8B, 0x40,
+    0x20, 0x48, 0x85, 0xC0, 0x74, 0x17, 0x8B, 0x48, 0x08, 0x0F, 0xB7, 0x78, 0x0C, 0x81, 0xE7, 0xFF,
+    0x0F, 0x00, 0x00, 0x48, 0x0F, 0xAF, 0xF9, 0x48, 0x8B, 0x58, 0x18, 0xEB, 0x04, 0x31, 0xFF, 0x31,
+    0xDB, 0x48, 0x8B, 0x05, any, any, any, any, 0x48, 0x8B, 0x00, 0x48, 0x8B, 0x0D, any, any,
+    any, any, 0x48, 0x8B, 0x09, 0x48, 0x8B, 0x15, any, any, any, any, 0x48, 0x8B, 0x12, 0x48,
+    0x89, 0x45, 0xE8, 0x48, 0x89, 0x4D, 0xF0, 0x48, 0x89, 0x55, 0xF8, 0x48, 0x85, 0xFF, 0x74, 0x1B,
+    0x48, 0x85, 0xDB, 0x74, 0x16, 0x48, 0x8D, 0x4D, 0xE8, 0xE8, any, any, any, any, 0x90, 0x48,
+    0x89, 0xD9, 0x48, 0x89, 0xFA, 0xE8, any, any, any, any, 0x90, 0x48, 0x89, 0xF0, 0x48, 0x83,
+    0xC4, 0x48, 0x5B, 0x5F, 0x5E, 0x5D, 0xC3
+};
+static constexpr uint16_t noteWindows[] = {
+    0x56, 0x48, 0x81, 0xEC, 0x10, 0x01, 0x00, 0x00, 0x4C, 0x8B, 0x05, any, any, any, any, 0x48,
+    0x8B, 0x11, 0x48, 0x8B, 0x41, 0x08, 0x49, 0x39, 0xC0, 0x75, 0x1D, 0x4C, 0x8B, 0x05, any, any,
+    any, any, 0x49, 0x39, 0xD0, 0x75, 0x11, 0x4C, 0x8B, 0x05, any, any, any, any, 0x4C, 0x3B,
+    0x41, 0x10, 0x0F, 0x84, 0xB3, 0x01, 0x00, 0x00
+};
+static constexpr uint16_t updatePieces[] = {
+    0x55, 0x56, 0x57, 0x48, 0x81, 0xEC, 0xC0, 0x00, 0x00, 0x00, 0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00,
+    0x00, 0x00, 0x48, 0xC7, 0x45, 0x38, 0xFE, 0xFF, 0xFF, 0xFF, 0x48, 0x8B, 0x05, any, any, any,
+    any, 0x48, 0x85, 0xD2, 0x0F, 0x84, 0xC2, 0x01, 0x00, 0x00, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0xB9,
+    0x01, 0x00, 0x00, 0x41, 0xB0, 0x01, 0x31, 0xC0, 0xF0, 0x44, 0x0F, 0xB0, 0x05, any, any, any,
+    any, 0x0F, 0x85, 0x2F, 0x01, 0x00, 0x00, 0x48, 0x8B, 0x05, any, any, any, any, 0x48, 0xD1,
+    0xE0, 0x48, 0x85, 0xC0, 0x0F, 0x85, 0x4A, 0x01, 0x00, 0x00, 0x31, 0xC0, 0x44, 0x0F, 0xB6, 0x05,
+    any, any, any, any, 0x48, 0x83, 0x3D, any, any, any, any, 0xFF, 0x0F, 0x84, 0x5B, 0x01,
+    0x00, 0x00, 0x89, 0x45, 0x30, 0x48, 0x01, 0xCA, 0x48, 0x89, 0x4D, 0x20, 0x48, 0x89, 0x55, 0x18
+};
+
 template<size_t N>
 bool matches(const uint8_t* code, const uint16_t (&layout)[N])
 {
@@ -99,6 +132,7 @@ struct MlWindows {
 int g_ml_direct = 0;  // 0 not checked (or looked at again later), 1 usable, -1 not this Larp, -2 it faulted once: never again
 std::string g_ml_direct_why;
 uintptr_t g_ml_direct_fn = 0;
+uintptr_t g_ml_note_fn = 0;  // nonzero only for the split ABI
 double g_ml_direct_again = 0;  // a check that failed for a reason that may pass later (the detour / window globals not in place yet)
 bool ml_direct_ok()
 {
@@ -135,28 +169,46 @@ bool ml_direct_ok()
             return later("waiting for the renderer callback");
         memcpy(&hook, r + 6, 8);
     }
-    uint8_t v[sizeof(vertexCopy) / sizeof(uint16_t)]{};
-    if (!local(hook, sizeof v, true) || !safe_read(hook, v, sizeof v) || !matches(v, vertexCopy))
+    uint8_t v[std::size(splitCopy)]{};
+    const bool combined = local(hook, std::size(vertexCopy), true) &&
+                          safe_read(hook, v, std::size(vertexCopy)) && matches(v, vertexCopy);
+    if (!combined && (!local(hook, sizeof v, true) || !safe_read(hook, v, sizeof v) || !matches(v, splitCopy)))
         return no("renderer has no compatible vertex-copy callback or refresh API");
-    const uintptr_t globals = target(hook, v, 0x56);
-    if (!local(globals, 24, false) || target(hook, v, 0x60) != globals + 8 || target(hook, v, 0x6a) != globals + 16)
+    const size_t first = combined ? 0x56 : 0x54;
+    const uintptr_t globals = target(hook, v, first);
+    if (!local(globals, 24, false) || target(hook, v, first + 10) != globals + 8 || target(hook, v, first + 20) != globals + 16)
         return no("renderer window layout differs");
-    const uintptr_t filled = target(hook, v, 0x82);
-    if (!matchesUpdate(filled, update) && !matchesUpdate(filled, updateWithRbx) && !matchesUpdate(filled, updateWithR15))
-        return no("renderer range update has a different calling sequence");
+    const uintptr_t filled = target(hook, v, combined ? 0x82 : 0x96);
+    uintptr_t note = 0;
+    if (combined) {
+        if (!matchesUpdate(filled, update) && !matchesUpdate(filled, updateWithRbx) && !matchesUpdate(filled, updateWithR15))
+            return no("renderer range update has a different calling sequence");
+    } else {
+        note = target(hook, v, 0x8a);
+        if (!matchesUpdate(note, noteWindows) || !matchesUpdate(filled, updatePieces))
+            return no("renderer split window/range update has a different calling sequence");
+    }
     uint64_t wg[3] = {};
     if (!safe_read(globals, wg, sizeof wg) || wg[0] != g_base + ML_RVA_WIN_A || wg[1] != g_base + ML_RVA_WIN_SIZE || wg[2] != g_base + ML_RVA_WIN_B)
         return later("Larp's window globals do not name the title's window globals");
+    g_ml_note_fn = note;
     g_ml_direct_fn = filled;
     g_ml_direct = 1;
     g_ml_direct_why.clear();
     return true;
 }
-int ml_call_filled(uintptr_t fn, const MlWindows* w, uintptr_t mem, size_t len)
+int ml_call_filled(uintptr_t note, uintptr_t fn, const MlWindows* w, uintptr_t mem, size_t len)
 {
     using Filled = void(__fastcall*)(const void*, uint64_t, uint64_t);
+    using Note = void(__fastcall*)(const MlWindows*);
+    using Pieces = void(__fastcall*)(uintptr_t, size_t);
     __try {
-        reinterpret_cast<Filled>(fn)(w, mem, len);
+        if (note) {
+            reinterpret_cast<Note>(note)(w);
+            reinterpret_cast<Pieces>(fn)(mem, len);
+        } else {
+            reinterpret_cast<Filled>(fn)(w, mem, len);
+        }
         return 1;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return -1;
@@ -191,22 +243,50 @@ int ml_direct_refresh(uintptr_t mem, size_t len)
             g_ml_direct = -2;
             g_ml_direct_why = "renderer API failed";
         }
+        if (!result) g_ml_direct_why = "renderer API declined the range, retry pending";
         return result;
     }
     if (!ml_direct_ok()) return 0;
     MlWindows w{};
-    if (!safe_read(g_base + ML_RVA_WIN_A, &w.cpu, 8) || !safe_read(g_base + ML_RVA_WIN_SIZE, &w.size, 8) || !safe_read(g_base + ML_RVA_WIN_B, &w.gpu, 8))
+    if (!safe_read(g_base + ML_RVA_WIN_A, &w.cpu, 8) || !safe_read(g_base + ML_RVA_WIN_SIZE, &w.size, 8) || !safe_read(g_base + ML_RVA_WIN_B, &w.gpu, 8) || !w.size) {
+        g_ml_direct_why = "waiting for the renderer memory window";
         return 0;
-    if (!w.size)
-        return 0;  // the pager is not open yet: Larp's own calls would pass the same nothing
-    const int r = ml_call_filled(g_ml_direct_fn, &w, mem, len);
+    }
+    const int r = ml_call_filled(g_ml_note_fn, g_ml_direct_fn, &w, mem, len);
     if (r < 0) {  // (review 12-11) a fault inside Larp may leave its table lock held or its panic count up: never called
+        fault = true;
         g_ml_direct = -2;  // again this session - not by a switch, not by the give-back, not by a command
-        g_ml_direct_why = "it FAULTED once - never called again until the game restarts (if the game hangs now, Larp's lock was held: restart it)";
-        logf("face display: renderer refresh failed over %p (+%zu) - never called again this session", reinterpret_cast<void*>(mem), len);
+        g_ml_direct_why = "renderer callback faulted, disabled until restart";
     }
     return r;
 }
+
+namespace face_display {
+// Identify the executable in support logs without logging a player's directory.
+// This identity never selects or enables an ABI.
+static std::string hostName()
+{
+    char path[MAX_PATH]{};
+    const DWORD n = GetModuleFileNameA(nullptr, path, MAX_PATH);
+    const char* name = n && n < MAX_PATH ? path : "unknown";
+    if (const char* slash = strrchr(name, '\\')) name = slash + 1;
+    const auto base = reinterpret_cast<uintptr_t>(GetModuleHandleW(nullptr));
+    uint32_t offset = 0, stamp = 0;
+    if (safe_read(base + 0x3c, &offset, sizeof offset) && offset <= 0x10000)
+        safe_read(base + offset + 8, &stamp, sizeof stamp);
+    char id[32]{};
+    snprintf(id, sizeof id, " PE=%08X", stamp);
+    return std::string(name) + id;
+}
+static void report(const std::string& detail, bool mesh = true)
+{
+    static const std::string host = hostName();
+    const std::string line = "face display: " + detail + " | host=" + host +
+        (mesh ? " | 17 mesh sliders (jaw/chin/cheeks/nose/lips)" : " | 19 pose sliders (head/eyes/ears/teeth/neck)");
+    logf("%s", line.c_str());
+    g_host.log(VISE_LOG_INFO, "[modmee] " + line);
+}
+} // namespace face_display
 
 // Forward only the position stream just written by the face editor. The
 // renderer may hold a separate copy. Never replay bytes from an old actor.
@@ -214,11 +294,17 @@ bool fm_present(const FmHead& h, const std::vector<uint64_t>& words)
 {
     if (!fm_holds(h, words)) return false;
     const int r = ml_direct_refresh(h.at, 0x80 + sizeof(uint64_t) * h.n);
-    static int reported = -100;
-    if (r != reported) {
-        reported = r;
-        logf("face display: refresh %d (%s)", r, r == 1 ? (face_display::api ? "renderer API" : "renderer callback") :
-            g_ml_direct_why.empty() ? "waiting for renderer" : g_ml_direct_why.c_str());
+    // A temporary wait and permanent rejection can both return zero.
+    // Include the reason in the transition key. A void callback only
+    // confirms submission, not that the renderer drew a matching piece.
+    static std::string reported;
+    const std::string status = r == 1 ?
+        (face_display::api ? "refresh 1 (renderer API)" : g_ml_note_fn ? "refresh 1 (split renderer callback)" : "refresh 1 (renderer callback)") :
+        std::string(g_ml_direct < 0 ? "refresh disabled: " : "refresh pending: ") +
+        (g_ml_direct_why.empty() ? "waiting for renderer" : g_ml_direct_why);
+    if (status != reported) {
+        face_display::report(status);
+        reported = status;
     }
     return r == 1 || g_ml_direct < 0;
 }

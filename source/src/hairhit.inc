@@ -13,8 +13,8 @@
 // routine's start calls this core: for the played character (and the editor's copy) the shared capsule is swapped for
 // a copy of ours with the radii (and the bounding box) times the character's size. Nobody else changes, and the shared
 // data is never written.
-// The copies are made on the mod's tick from the capsules the stub has seen for the played character; a capsule that
-// is not a capsule (spheres, boxes) or whose memory changed is left alone.
+// Each hair worker uses its own temporary input. Headwear changes the axial length of
+// the two known head capsules only. No re-dress or per-frame writes to the shared bounds.
 // ------------------------------------------------------------------------------------------------
 const Site S_HAIR_CAP{0x04EE4640, {0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x68, 0xc5, 0xf8, 0x29, 0x7c, 0x24, 0x50}};
 constexpr size_t HH_PATCH_LEN = 14;  // 4 pushes, sub rsp,68h, vmovaps [rsp+50h],xmm7: whole instructions, nothing position-dependent
@@ -133,58 +133,41 @@ std::string hh_hook_install(HhHook*& hk, const Site& site, size_t len, const cha
     return "";
 }
 
-// ---- the table: shared capsule -> our copy (the stub's threads read it, the tick fills it)
-constexpr int HH_N = 256;
-constexpr uint64_t HH_DEAD = 1;  // a slot whose capsule went away (never matches)
-struct HhSlot {
-    std::atomic<uint64_t> from{0};
-    std::atomic<uint64_t> to{0};
-    float made_for = 0;     // the size the copy was made for (tick only)
-    uint8_t sig[0x20] = {};  // the shared capsule's first bytes when it was copied (tick only)
-};
-HhSlot g_hh_tab[HH_N];
-std::atomic<uint64_t> g_hh_ped{0}, g_hh_ped2{0};
-std::atomic<bool> g_hh_live{false};  // copies are used (off: the stub only notes the capsules)
-std::atomic<uint32_t> g_hh_calls{0}, g_hh_mine{0}, g_hh_swaps{0}, g_hh_full{0};
-bool g_hh_on = true;
-float g_hh_scale_set = 0.f;
-uint8_t* g_hh_pool = nullptr;  // our copies, 0xA0 apart
-int g_hh_pool_used = 0;
-constexpr int HH_POOL_N = 400;
-inline unsigned hh_hash(uint64_t a) { return static_cast<unsigned>(((a >> 4) * 0x9E3779B97F4A7C15ull) >> 56); }
+#include "hairbound.inc"
+hairbound::Target g_hh_player, g_hh_copy;
+std::atomic<uint32_t> g_hh_calls{0}, g_hh_mine{0}, g_hh_swaps{0}, g_hh_hats{0}, g_hh_helmets{0};
+bool g_hh_walk = false;
+
+// The game reads rdx synchronously (0x4EE4640 / 0x4EE49C0) after our stub
+// releases busy. Keep scratch in process memory like the old clone pool, so
+// a core reload cannot free a worker's input between those two instructions.
+// One aligned slot per worker, allocated once outside the callback. Neither
+// routine retains the input or re-enters this hook before its last read.
+constexpr unsigned HH_WORKERS = 400;
+uint8_t* g_hh_pool = nullptr;
+std::atomic<unsigned> g_hh_workers{0};
 void hh_cb(HhRegs* r)
 {
     g_hh_calls.fetch_add(1, std::memory_order_relaxed);
-    if ((r->ret != g_base + HH_RET && r->ret != g_base + HH_RET2) || r->rbx < 0x10000)
-        return;
-    const uint64_t me = g_hh_ped.load(std::memory_order_relaxed), me2 = g_hh_ped2.load(std::memory_order_relaxed);
-    if (!me && !me2)
-        return;
-    const uint64_t ped = *reinterpret_cast<const uint64_t*>(r->rbx + 0x48);
-    if (!ped || (ped != me && ped != me2))
-        return;
+    const int kind = r->ret == g_base + HH_RET ? 2 : r->ret == g_base + HH_RET2 ? 1 : 0;
+    if (!kind || r->rbx < 0x10000 || !g_hh_pool) return;
+    uintptr_t ped = 0, h = 0;
+    if (!rd(r->rbx + 0x48, ped) || !ped) return;
+    const bool player = ped == g_hh_player.ped.load();
+    if ((!player && ped != g_hh_copy.ped.load()) || !rd(ped + 0x28, h)) return;
+    if (player && ped != real_player_ptr()) return;
+    const float size = (player ? g_hh_player : g_hh_copy).get(ped, h);
+    if (!size) return;
     g_hh_mine.fetch_add(1, std::memory_order_relaxed);
-    const uint64_t cap = r->rdx;
-    if (cap < 0x10000)
-        return;
-    const unsigned h = hh_hash(cap);
-    for (int i = 0; i < HH_N; ++i) {
-        HhSlot& S = g_hh_tab[(h + i) & (HH_N - 1)];
-        uint64_t f = S.from.load(std::memory_order_acquire);
-        if (f == 0) {  // not seen before: note it for the tick
-            if (S.from.compare_exchange_strong(f, cap, std::memory_order_acq_rel))
-                return;
-        }
-        if (f == cap) {
-            if (g_hh_live.load(std::memory_order_relaxed))
-                if (const uint64_t to = S.to.load(std::memory_order_acquire)) {
-                    r->rdx = to;
-                    g_hh_swaps.fetch_add(1, std::memory_order_relaxed);
-                }
-            return;
-        }
-    }
-    g_hh_full.fetch_add(1, std::memory_order_relaxed);
+    thread_local const unsigned worker = g_hh_workers.fetch_add(1, std::memory_order_relaxed);
+    if (worker >= HH_WORKERS) return;
+    uint8_t* out = g_hh_pool + worker * hairbound::bytes;
+    uint32_t worn = 0;
+    if (!hairbound::make(out, r->rdx, kind, size, g_hh_walk ? h : 0, worn)) return;
+    r->rdx = reinterpret_cast<uintptr_t>(out);
+    g_hh_swaps.fetch_add(1, std::memory_order_relaxed);
+    if (worn == hairbound::hats) g_hh_hats.fetch_add(1, std::memory_order_relaxed);
+    if (worn == hairbound::helmets) g_hh_helmets.fetch_add(1, std::memory_order_relaxed);
 }
 void hh_hook_attach()
 {
@@ -205,59 +188,8 @@ void hh_hook_detach()
         for (int i = 0; h && i < 2000 && h->busy > 0; ++i)
             Sleep(1);
 }
-// the factor for the copies: the played character's size (1: nothing to do)
-float hh_factor()
-{
-    if (g_hh_scale_set > 0)
-        return g_hh_scale_set;
-    if (!player_height_override()) return 0.f;
-    const float s = cc_size_now();
-    return s > 0.5f && s < 2.f ? s : 1.f;
-}
-// one shared capsule copied with radii and box times f; false: not a capsule we know (left alone)
-bool hh_make(HhSlot& S, uint64_t cap, float f)
-{
-    uint8_t src[0x90];
-    if (!safe_read(cap, src, sizeof src) || (src[0x10] != 2 && src[0x10] != 1))  // kind 2 = tapered capsule, 1 = round piece (boxes: later)
-        return false;
-    const int kind = src[0x10];
-    float rp, rn;
-    memcpy(&rp, src + (kind == 2 ? 0x70 : 0x2C), 4);
-    memcpy(&rn, src + (kind == 2 ? 0x74 : 0x2C), 4);
-    if (!(rp > 0.005f && rp < 0.5f && rn > 0.005f && rn < 0.5f))
-        return false;
-    uint8_t* c = reinterpret_cast<uint8_t*>(S.to.load());
-    if (!c) {
-        if (!g_hh_pool)
-            g_hh_pool = static_cast<uint8_t*>(VirtualAlloc(nullptr, HH_POOL_N * 0xA0, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
-        if (!g_hh_pool || g_hh_pool_used >= HH_POOL_N)
-            return false;
-        c = g_hh_pool + 0xA0 * g_hh_pool_used++;
-    }
-    uint8_t out[0x90];
-    memcpy(out, src, sizeof out);
-    auto mul = [&](int off) {
-        float v;
-        memcpy(&v, src + off, 4);
-        v *= f;
-        memcpy(out + off, &v, 4);
-    };
-    mul(0x14);  // bounding sphere
-    for (int k = 0; k < 3; ++k)
-        mul(0x20 + 4 * k), mul(0x30 + 4 * k);  // box
-    if (kind == 2)
-        mul(0x70), mul(0x74);
-    else
-        mul(0x2C);  // the round piece's radius (its margin)
-    memcpy(c, out, sizeof out);  // (a hair thread may read a half-new copy for one test: harmless)
-    memcpy(S.sig, src, sizeof S.sig);
-    S.made_for = f;
-    S.to.store(reinterpret_cast<uint64_t>(c), std::memory_order_release);
-    return true;
-}
 bool g_hh_tried = false;
-double g_hh_next = 0, g_hh_said = -1e9;
-int g_hh_copies = 0;
+double g_hh_said = -1e9;
 void hh_tick()
 {
     if (!g_hh_tried && g_base) {
@@ -273,62 +205,56 @@ void hh_tick()
             logf("hair hit: capsules not in place - %s", why.c_str());
         if (const std::string why = hh_hook_install(g_hh_hook2, S_HAIR_SPH, HH_PATCH_LEN2, "MODMEE_HAIR_HOOK2"); !why.empty())
             logf("hair hit: round pieces not in place - %s", why.c_str());
+        g_hh_pool = static_cast<uint8_t*>(VirtualAlloc(nullptr, HH_WORKERS * hairbound::bytes,
+                                                        MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE));
+        if (!g_hh_pool) {
+            logf("hair hit: off - could not allocate collision scratch");
+            return;
+        }
+        g_hh_walk = site_ok(S_HC_LOOK_GET) && site_ok(S_HC_WALK_A) && site_ok(S_HC_WALK_B);
+        if (!g_hh_walk) logf("hair hit: unknown appearance layout - headwear correction disabled");
         hh_hook_attach();
         logf("hair hit: on - hair collides with the played character's own size (capsules %s, round pieces %s)",
              g_hh_hook && g_hh_hook->installed ? "yes" : "no", g_hh_hook2 && g_hh_hook2->installed ? "yes" : "no");
     }
-    // Disable substitution immediately, even within the capsule refresh interval.
-    if (g_hh_scale_set <= 0 && !player_height_override()) {
-        if (g_hh_live.exchange(false)) logf("hair hit: native size, game hair collision restored");
-        g_hh_ped.store(0);
-        g_hh_ped2.store(0);
-        return;
-    }
-    if (!g_hh_hook || !g_hh_hook->installed || g_now < g_hh_next)
-        return;
-    static double t0 = -1;  // the first seconds after a core load: the editor has not read the character's size yet (0.942 was used)
-    if (t0 < 0)
-        t0 = g_now;
-    if (g_now - t0 < 3.0)
-        return;
-    g_hh_next = g_now + 0.25;
-    const float f = hh_factor();
-    const bool want = g_hh_on && g_cfg.hair_hit && f > 0 && std::fabs(f - 1.f) > 0.004f;
-    g_hh_ped.store(want ? player_ptr() : 0);
-    g_hh_ped2.store(want ? cc_doll_ptr() : 0);  // the editor's copy (what the editor shows), 0 when none
-    if (!want) {
-        g_hh_live.store(false);
-        return;
-    }
-    int copies = 0;
-    for (auto& S : g_hh_tab) {
-        const uint64_t cap = S.from.load(std::memory_order_acquire);
-        if (cap <= HH_DEAD)
-            continue;
-        uint8_t now[0x20];
-        if (S.to.load() && (!safe_read(cap, now, sizeof now) || memcmp(now, S.sig, sizeof now) != 0)) {  // the shared capsule went away
-            S.to.store(0);
-            S.from.store(HH_DEAD);
-            continue;
+    if (!g_hh_pool) return;
+    // Publish only the editor's intended scale. Live W lanes briefly contain
+    // the game's stock value during movement. The player and the person
+    // editor can have unrelated sizes even when they share a model.
+    uintptr_t player = 0, copy = 0;
+    float ps = 0, cs = 0;
+    if (g_cfg.hair_hit && g_cc.loaded && !g_load_now) {
+        const uintptr_t doll = cc_doll_ptr();
+        if (g_cc_who && player_height_override()) {
+            if (!g_subj.on && !g_bs_on && !g_hl_transition && g_cc_who == g_who_played && who_fresh()) {
+                player = real_player_ptr();
+                ps = cc_size_now();
+            } else if (g_subj.on && !g_pe.on && g_cc.open && doll && doll == g_subj.ptr && g_subj.who == g_cc_who) {
+                copy = doll;
+                cs = cc_size_now();
+            }
         }
-        if (!S.to.load() || std::fabs(S.made_for - f) > 0.001f) {
-            if (!hh_make(S, cap, f))
-                S.from.store(HH_DEAD);  // not one of ours (the stub skips it from now on)
+        if (g_pe.on && g_cc.open && doll && doll != real_player_ptr() && g_pe.base_ok &&
+            g_pe.own > 0.5f && g_pe.own <= CC_MAX_SIZE && g_pe.size > g_pe.own + 0.002f) {
+            copy = doll;
+            cs = std::clamp(g_pe.size, std::max(g_pe.own, CC_MIN_SIZE), CC_MAX_SIZE);
         }
-        copies += S.to.load() != 0;
     }
-    g_hh_copies = copies;
-    g_hh_live.store(true);
-    if (g_now - g_hh_said > 30) {
+    g_hh_player.set(player, ps);
+    g_hh_copy.set(copy, cs);
+    if ((player || copy) && g_now - g_hh_said > 30) {
         g_hh_said = g_now;
-        logf("hair hit: size %.3f - %d capsules of the played character's hair copied; capsule tests %u, the played character's %u, swapped %u, table full %u",
-             f, copies, g_hh_calls.load(), g_hh_mine.load(), g_hh_swaps.load(), g_hh_full.load());
+        logf("hair hit: player %.3f copy %.3f - tests %u targeted %u swapped %u head hats %u helmets %u workers %u",
+             ps, cs, g_hh_calls.load(), g_hh_mine.load(), g_hh_swaps.load(), g_hh_hats.load(), g_hh_helmets.load(), g_hh_workers.load());
     }
+}
+void hh_clear_targets()
+{
+    g_hh_player.set(0, 0);
+    g_hh_copy.set(0, 0);
 }
 void hh_shutdown()
 {
-    g_hh_live.store(false);
-    g_hh_ped.store(0);
-    g_hh_ped2.store(0);
+    hh_clear_targets();
     hh_hook_detach();  // no game thread may be in our callback when this DLL goes; our copies stay in memory
 }

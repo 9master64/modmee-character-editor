@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.12"
+#define CORE_VERSION "0.31.13"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4594,6 +4594,7 @@ void VISE_CALL on_tick(void*, double dt)
             g_subj.seen = g_now;
         } else if (g_now - g_subj.seen > 10.0) {  // its script stopped: back to the played character; the copy cannot be deleted from here
             logf("stand-in: its script has not run for 10 s - the editor is back on the played character");
+            hh_clear_targets();
             g_subj = Subj{};
             wait_said = false, waited = 0;
         } else {
@@ -4623,8 +4624,10 @@ void VISE_CALL on_tick(void*, double dt)
         else if ((g_cfg.src_model != g_src_active || g_cfg.head_model != g_head_active || g_src_force) && !in_load())
             source_reset();
     }
-    if (g_stage == Stage::Broken)
+    if (g_stage == Stage::Broken) {
+        hh_clear_targets();
         return;
+    }
 
     if (g_stage == Stage::Init) {
         if (!find_image()) {
@@ -4675,6 +4678,7 @@ void VISE_CALL on_tick(void*, double dt)
     // While the game loads (black screen, loading screen) it takes the world and Lucia apart: touch nothing then.
     // 12-07/08: two of three loads that never ended had a body-shape write as the mod's last act.
     if (in_load()) {
+        hh_clear_targets();  // A recycled ped must not inherit the outgoing character's collision size.
         static double next_req = 0;
         if (g_stage == Stage::WaitModel && g_now >= next_req) {  // requests only, no ped is touched
             next_req = g_now + 0.5;
@@ -4683,20 +4687,25 @@ void VISE_CALL on_tick(void*, double dt)
         return;
     }
 
-    if (!bs_hold && !g_bs_on && !g_subj.on && !sync_story_actor()) return;
+    if (!bs_hold && !g_bs_on && !g_subj.on && !sync_story_actor()) {
+        hh_clear_targets();
+        return;
+    }
     shower_tick();
     gt_tick();       // the dress gate: the game's own outfits for the played one get the look and the set first
     tk_lap("dress gate");
-    hh_tick();       // hair collides with the played character's own size (hairhit.inc)
-    tk_lap("hair hit");
     if (bs_hold) {
         cc_tick();  // the editor's keys (the story body takes the controls back first) and the people of the world; its parts for the played one hold still
+        if (g_subj.on || g_pe.on) hh_tick();
+        else hh_clear_targets();
         return;
     }
     become_tick();
     tk_lap("become");
     cc_tick();
     tk_lap("editor: the rest");
+    hh_tick();  // after the editor has resolved the current preview, actor and file
+    tk_lap("hair hit");
     if (!activity_holds_target(g_who_played)) ol_tick();  // Jason: a person's whole look
     tk_lap("whole look");
     sk_tick();  // skin tone: the played character's and the saved people's

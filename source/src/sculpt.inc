@@ -450,6 +450,7 @@ void fs_mesh_tick()
         static uintptr_t said_none = 1;
         if (!at && any && said_none != player_ptr()) {
             said_none = player_ptr();
+            face_display::report("waiting for a compatible close-up head");
             logf("face mesh: the body %s shows wears no head of the kind the jaw, chin, cheek, nose and lip sliders can shape (%zu such heads in memory) - those sliders rest", FM_WHO[w],
                  g_fm_blobs.size());
         }
@@ -532,6 +533,8 @@ void fs_mesh_tick()
     }
     FsLm m;
     if (!fs_landmarks(h, m)) {
+        if (want != h.applied)
+            face_display::report("unsupported head landmarks, mesh unchanged");
         if (h.applied.empty() || h.applied.size() != want.size())
             logf("face mesh: %s's head does not have the expected face shape - nothing changed", FM_WHO[w]);
         h.applied = want;
@@ -561,7 +564,11 @@ void fs_mesh_tick()
         h.applied = want;  // same quantized vertices, no refresh
         return;
     }
+    // The drawable or stream may have changed while computing the new positions.
+    if (fm_ped_head(player_ptr()) != h.at || !fm_holds(h, h.mine ? h.cur : h.orig))
+        return;
     if (!fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(out.data()), bytes)) {
+        face_display::report("could not write the face positions");
         logf("face mesh: writing %s's head faulted - left alone", FM_WHO[w]);
         h = FmHead{};
         return;
@@ -744,8 +751,11 @@ void fs_bind(bool edited)
         // face shape for the whole cutscene): now fs_tick tries again each second until it binds.
         if (!g_fs_failed)
             g_fs_fail_since = g_now;
-        if ((r == 2 || r == 4) && (edited || !g_fs_failed))
-            logf("face shape: this body has no %s yet - tried again each second", r == 2 ? "eye, head or neck bones to steer by" : "face bones in its skeleton");
+        if (!g_fs_failed) {
+            const char* reason = r == 1 ? "skeleton unavailable" : r == 2 ? "missing eye, head or neck bones" :
+                                 r == 3 ? "head orientation unavailable" : "missing face bones";
+            face_display::report(std::string("pose pending: ") + reason, false);
+        }
         g_fs_failed = true;
         return;
     }
@@ -765,8 +775,11 @@ void fs_bind(bool edited)
     g_fs_missing = missing;
     if (const std::string why = st_hook_install(); !why.empty()) {
         // A valid skeleton alone does not mean the pose callback is ready.
-        if (edited || !late)
-            logf("face shape: cannot be applied - %s", why.c_str());
+        static std::string last_error;
+        if (!late || last_error != why) {
+            face_display::report("pose unavailable: " + why, false);
+            last_error = why;
+        }
         if (!late) g_fs_fail_since = g_now;
         g_fs_failed = true;
         return;

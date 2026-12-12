@@ -33,6 +33,14 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.13
+
+- **Face sliders on LarpCity.** Some renderers upload the edited face in two steps. Modmee now handles both upload paths for the 17 jaw, chin, cheek, nose and lip controls. It checks that the current character still wears the same head immediately before writing. The other 19 controls use the skeleton.
+- **Hair under hats and helmets.** The head collision shape now scales along its length as well as its width. Gameplay and F5 use separate collision sizes. The standing height adjustment now follows changing animation buffers and waits when the skeleton and animation disagree.
+- **Keep the F5 startup fix.** Close the game and merge the release's `plugins` folder beside `vise_core.dll`. Replace both `modmee.asi` and `modmee_core/modmee_core.dll`. Keep your settings and saved characters.
+
+Offline checks covered all 36 controls and eight Windows renderer variants, including LarpCity 1.3.0 and 1.3.1, CNF-Larp 1.2.0 and Vodka 0.6.3. Visible results still need in-game checks on each build. If the face stays unchanged, include the `face display:` lines from either log and your launcher and VISE versions. For hair or hat alignment, include `height sync:` and `hair hit:` lines from `plugins/modmee.log` and the outfit and height used.
+
 ## New in 0.31.12
 
 **F5 startup fix for Vodka and LarpCity.** Some ZIP tools give the extracted DLL a local time in the future. Earlier loaders could then wait hours before starting the editor. The plugin log stopped at `loader started` and a fresh install never created `modmee.ini`.

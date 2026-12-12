@@ -13,10 +13,6 @@ struct FmBlob {
     float base[3] = {}, step[3] = {};
     uint64_t nrm8 = 0;  // first 8 bytes of the normal stream (names the head)
 };
-struct FmPatch {
-    uintptr_t at;
-    std::vector<uint8_t> old;
-};
 struct FmFind {
     std::atomic<int> state{0};  // 0 idle, 1 running, 2 done
     HANDLE th = nullptr;
@@ -27,7 +23,6 @@ struct FmFind {
 FmFind g_fmf;
 std::vector<FmBlob> g_fm_blobs;
 uint64_t g_fm_scan = 0;
-std::vector<FmPatch> g_fm_patches;
 
 const char* fm_name(uint64_t nrm8)
 {
@@ -611,11 +606,6 @@ void fm_shutdown()
         g_fmf.th = nullptr;
     }
     // A reload keeps the game running: the shapes written stay until the game reloads the head. Undo first.
-    while (!g_fm_patches.empty()) {
-        const FmPatch& p = g_fm_patches.back();
-        fm_write(p.at, p.old.data(), p.old.size());
-        g_fm_patches.pop_back();
-    }
     for (FmHead& h : g_fmh) {  // the face sliders' shapes: the game's own words back (the next copy puts them on again)
         if (h.mine && fm_holds(h, h.cur))  // only into a head that still holds exactly our words
             if (fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), size_t(h.n) * 8))
