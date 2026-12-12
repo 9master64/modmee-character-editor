@@ -33,7 +33,18 @@ HMODULE g_core = nullptr;
 std::filesystem::path g_core_copy;
 tick_fn g_core_tick = nullptr;
 shutdown_fn g_core_shutdown = nullptr;
-FILETIME g_core_time{};
+// ZIP timestamps can be localized on extraction and even land hours in
+// the future. They identify changes, never how long a copy has settled.
+struct CoreStamp {
+    FILETIME modified{};
+    DWORD high = 0, low = 0;
+    bool operator==(const CoreStamp& b) const {
+        return high == b.high && low == b.low && CompareFileTime(&modified, &b.modified) == 0;
+    }
+};
+CoreStamp g_loaded{}, g_candidate{};
+bool g_observing = false, g_missing = false;
+ULONGLONG g_stable_since = 0, g_retry_after = 0;
 double g_now = 0, g_next_check = 0;
 int g_failures = 0;
 
@@ -125,35 +136,61 @@ void unload_core()
 }
 
 // Loads the current core build from a copy (the build itself stays free to overwrite).
-void load_core(const FILETIME& t)
+bool load_core(const CoreStamp& expected)
 {
-    unload_core();
-    g_core_time = t;
+    // A paused copy can have the same size and timestamp for several polls.
+    // Hold a read handle which excludes writers and replacements through the
+    // copy. Keep an already running core intact if the source is still busy.
+    HANDLE file = CreateFileW(g_core_src.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) {
+        logf("core not readable yet (error %lu)", GetLastError());
+        return false;
+    }
+    BY_HANDLE_FILE_INFORMATION info{};
+    if (!GetFileInformationByHandle(file, &info) ||
+        CoreStamp{info.ftLastWriteTime, info.nFileSizeHigh, info.nFileSizeLow} != expected) {
+        CloseHandle(file);
+        return false;
+    }
     wchar_t name[64];
     swprintf(name, 64, L"live_%llu.dll", static_cast<unsigned long long>(GetTickCount64()));
-    g_core_copy = g_core_dir / name;
-    if (!CopyFileW(g_core_src.c_str(), g_core_copy.c_str(), FALSE)) {
-        logf("could not copy the core (error %lu)", GetLastError());
-        return;
+    const auto copy = g_core_dir / name;
+    const bool copied = CopyFileW(g_core_src.c_str(), copy.c_str(), TRUE) != 0;
+    const DWORD err = copied ? ERROR_SUCCESS : GetLastError();
+    CloseHandle(file);
+    if (!copied) {
+        logf("could not copy the core (error %lu)", err);
+        return false;
     }
-    g_core = LoadLibraryW(g_core_copy.c_str());
-    if (!g_core) {
+    HMODULE next = LoadLibraryW(copy.c_str());
+    if (!next) {
         logf("could not load the core (error %lu)", GetLastError());
-        return;
+        DeleteFileW(copy.c_str());
+        return false;
     }
-    auto init = reinterpret_cast<init_fn>(GetProcAddress(g_core, "core_init"));
-    g_core_tick = reinterpret_cast<tick_fn>(GetProcAddress(g_core, "core_tick"));
-    g_core_shutdown = reinterpret_cast<shutdown_fn>(GetProcAddress(g_core, "core_shutdown"));
-    if (!init || !g_core_tick || !g_core_shutdown) {
+    auto init = reinterpret_cast<init_fn>(GetProcAddress(next, "core_init"));
+    const auto tick = reinterpret_cast<tick_fn>(GetProcAddress(next, "core_tick"));
+    const auto shutdown = reinterpret_cast<shutdown_fn>(GetProcAddress(next, "core_shutdown"));
+    if (!init || !tick || !shutdown) {
         logf("the core lacks its entry points");
-        g_core_shutdown = nullptr;
-        unload_core();
-        return;
+        FreeLibrary(next);
+        DeleteFileW(copy.c_str());
+        return false;
     }
+    unload_core();
+    g_core = next;
+    g_core_copy = copy;
+    g_core_tick = tick;
+    g_core_shutdown = shutdown;
     const int st = init(g_api, g_dir.c_str());
     logf("core loaded (%ls), init=%d", g_core_copy.filename().c_str(), st);
-    if (st != 0)
+    if (st != 0) {
         unload_core();
+        return false;
+    }
+    g_loaded = expected;
+    vise::Host(g_api).log(VISE_LOG_INFO, "[modmee] core loaded, init=0");
+    return true;
 }
 
 // Versions before 0.20.0 were called lucia_mandy.asi, with the core in lucia_mandy_core. Two loaders
@@ -206,21 +243,40 @@ void VISE_CALL on_tick(void*, double dt)
         }
         WIN32_FILE_ATTRIBUTE_DATA fa{};
         const bool have = GetFileAttributesExW(g_core_src.c_str(), GetFileExInfoStandard, &fa) != 0;
-        if (have && CompareFileTime(&fa.ftLastWriteTime, &g_core_time) != 0) {
-            // Wait until the file has not changed for a second (a copy may still be writing it).
-            FILETIME now_ft;
-            GetSystemTimeAsFileTime(&now_ft);
-            ULARGE_INTEGER a{}, b{};
-            a.LowPart = now_ft.dwLowDateTime;
-            a.HighPart = now_ft.dwHighDateTime;
-            b.LowPart = fa.ftLastWriteTime.dwLowDateTime;
-            b.HighPart = fa.ftLastWriteTime.dwHighDateTime;
-            if (a.QuadPart > b.QuadPart + 10000000ull)
-                load_core(fa.ftLastWriteTime);
-        } else if (!have && g_core) {
-            logf("core file removed - unloading");
-            unload_core();
-            g_core_time = {};
+        if (!have) {
+            const DWORD error = GetLastError();
+            g_observing = false;
+            if (!g_missing) {
+                logf("core file unavailable (error %lu) at %ls", error, g_core_src.c_str());
+                vise::Host(g_api).log(VISE_LOG_WARN, "[modmee] cannot read the core. Check plugins/modmee_core/modmee_core.dll");
+                g_missing = true;
+            }
+            if (g_core && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+                logf("core file removed - unloading");
+                unload_core();
+            }
+        } else {
+            g_missing = false;
+            const CoreStamp current{fa.ftLastWriteTime, fa.nFileSizeHigh, fa.nFileSizeLow};
+            const ULONGLONG now = GetTickCount64();
+            if ((g_core && current == g_loaded) || (!current.high && !current.low) || (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
+                g_observing = false;
+            } else if (!g_observing || g_candidate != current) {
+                g_candidate = current;
+                g_observing = true;
+                g_stable_since = now;
+                g_retry_after = 0;
+                g_failures = 0;
+            } else if (now - g_stable_since >= 1000 && now >= g_retry_after) {
+                if (load_core(current)) {
+                    g_observing = false;
+                } else {
+                    ++g_failures;
+                    g_retry_after = now + (g_failures < 3 ? 2000 : 30000);
+                    if (g_failures == 1)
+                        vise::Host(g_api).log(VISE_LOG_WARN, "[modmee] core load failed, retrying. See plugins/modmee.log");
+                }
+            }
         }
     }
     if (g_core_tick)
@@ -251,7 +307,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         api.log(VISE_LOG_WARN, tick ? "[modmee] not started: VISE has no natives" : "[modmee] not started: VISE has no script_tick");
         return VISE_ERR_NOT_SUPPORTED;
     }
-    if (const auto st = vise::fill_info(info, "Modmee Character Editor", "0.4.0", "Modmee (built on KLVS and Z-ROX research)"); st != VISE_OK) {
+    if (const auto st = vise::fill_info(info, "Modmee Character Editor", "0.4.2", "Modmee (built on KLVS and Z-ROX research)"); st != VISE_OK) {
         logf("NOT STARTED: VISE refused the plugin's name (status %d) - %s", int(st), vise_text(host).c_str());
         return st;
     }
@@ -265,7 +321,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (e.path().filename().wstring().rfind(L"live_", 0) == 0)
             std::filesystem::remove(e.path(), ec);
     g_api = host;
-    logf("---- loader 0.4.0 started; core at %ls%s", g_core_src.c_str(), g_hot ? " (VISE runs this .asi from its plugins\\.vise-hot copy: the files stay here)" : "");
+    logf("---- loader 0.4.2 started; core at %ls%s", g_core_src.c_str(), g_hot ? " (VISE runs this .asi from its plugins\\.vise-hot copy: the files stay here)" : "");
     logf("%s; this .asi: %ls", vise_text(host).c_str(), path);
     retire_old();
     if (const auto st = api.register_tick(on_tick, nullptr, &g_tick); st != VISE_OK) {

@@ -33,6 +33,16 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.12
+
+**F5 startup fix for Vodka and LarpCity.** Some ZIP tools give the extracted DLL a local time in the future. Earlier loaders could then wait hours before starting the editor. The plugin log stopped at `loader started` and a fresh install never created `modmee.ini`.
+
+The loader now checks that the file has finished copying using elapsed time. It retries a busy file and reports missing files in the log.
+
+Close the game before updating. Merge the release's **plugins** folder into the folder containing `vise_core.dll`. Replace **both** `plugins\modmee.asi` and `plugins\modmee_core\modmee_core.dll`. Keep your settings and saved characters. After launching, look for `core loaded, init=0` in `vise.log` or `init=0` in `plugins\modmee.log`.
+
+This update changes startup only. We are investigating reports about face morphs on LarpCity 1.3.0.
+
 ## New in 0.31.11
 
 - **Someone's look** brings the selected person's face, body and outfit together by default. Use **Copy clothes** to change just the outfit. Selecting the same person again also requests their clothes again.
