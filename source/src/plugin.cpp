@@ -49,7 +49,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.13"
+#define CORE_VERSION "0.31.14"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4454,7 +4454,10 @@ void menu_shutdown()
 #include "dressgate.inc"
 #include "hairhit.inc"
 #include "bodyswap.inc"
+#include "rig_actor.inc"
+#include "rigcheck.inc"
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
+#include "garment.inc"
 #include "story_repair.inc"
 #include "cat_reset.inc"  // ui2: a category's Default card (reads orig.inc's lists)
 #include "thumbs.inc"  // ui2 build B
@@ -4678,6 +4681,7 @@ void VISE_CALL on_tick(void*, double dt)
     // While the game loads (black screen, loading screen) it takes the world and Lucia apart: touch nothing then.
     // 12-07/08: two of three loads that never ended had a body-shape write as the mod's last act.
     if (in_load()) {
+        rig::stop();
         hh_clear_targets();  // A recycled ped must not inherit the outgoing character's collision size.
         static double next_req = 0;
         if (g_stage == Stage::WaitModel && g_now >= next_req) {  // requests only, no ped is touched
@@ -4688,6 +4692,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     if (!bs_hold && !g_bs_on && !g_subj.on && !sync_story_actor()) {
+        rig::stop();
         hh_clear_targets();
         return;
     }
@@ -4695,6 +4700,7 @@ void VISE_CALL on_tick(void*, double dt)
     gt_tick();       // the dress gate: the game's own outfits for the played one get the look and the set first
     tk_lap("dress gate");
     if (bs_hold) {
+        rig::stop();
         cc_tick();  // the editor's keys (the story body takes the controls back first) and the people of the world; its parts for the played one hold still
         if (g_subj.on || g_pe.on) hh_tick();
         else hh_clear_targets();
@@ -4705,6 +4711,8 @@ void VISE_CALL on_tick(void*, double dt)
     cc_tick();
     tk_lap("editor: the rest");
     hh_tick();  // after the editor has resolved the current preview, actor and file
+    rigcheck::tick();
+    rig::tick();
     tk_lap("hair hit");
     if (!activity_holds_target(g_who_played)) ol_tick();  // Jason: a person's whole look
     tk_lap("whole look");
@@ -5639,6 +5647,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 
 extern "C" __declspec(dllexport) void core_shutdown()
 {
+    rig::stop();
     gt_shutdown();  // first: no game thread may be in the dress gate's callback when this DLL goes
     hh_shutdown();  // nor in the hair hook's
     sk_shutdown();  // and none in our sorter callback

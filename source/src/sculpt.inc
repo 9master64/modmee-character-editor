@@ -74,7 +74,30 @@ struct FsSet {
     uintptr_t skel = 0;
     int n = 0, slots = 0;
     FsEnt e[FS_MAX_ENT];
+    int count = 0;
 };
+// The face can be streamed into an existing skeleton without changing the
+// slot count. Never steer a slot after it has become another facial joint.
+bool fs_mapping(const FsSet& s, int n, int count, const int16_t* map)
+{
+    if (!map || n!=s.slots || count!=s.count || count<=0 || count>4096 || n<=0 || n>2048)
+        return false;
+    for (int i=0;i<s.n;++i) {
+        const FsEnt& e=s.e[i];
+        if(e.bone<0 || e.bone>=count || e.slot<0 || e.slot>=n || map[e.bone]!=e.slot) return false;
+    }
+    return true;
+}
+bool fs_current(const FsSet& v, const StSkel& s)
+{
+    if(v.skel!=s.obj || v.slots!=s.n || v.count!=int(s.count)) return false;
+    for(int i=0;i<v.n;++i){
+        int16_t slot=-1;
+        const auto& e=v.e[i];
+        if(e.bone<0 || e.bone>=v.count || !rd(s.slot_tab()+size_t(e.bone)*2,slot) || slot!=e.slot) return false;
+    }
+    return true;
+}
 FsSet g_fs_sets[2];
 std::atomic<FsSet*> g_fs_live{nullptr};
 std::atomic<uint32_t> g_fs_hits{0};
@@ -161,7 +184,8 @@ void fs_pose(uintptr_t skel)
     }
     const uintptr_t buf = *reinterpret_cast<uintptr_t*>(skel);
     const int n = *reinterpret_cast<int32_t*>(skel + 0x1D8);
-    if (!buf || n != S->slots)
+    if (!buf || n != S->slots || !fs_mapping(*S,n,*reinterpret_cast<int32_t*>(skel+0x1D4),
+            reinterpret_cast<const int16_t*>(buf+size_t(2*n+1)*48)))
         return;
     for (int i = 0; i < S->n; ++i) {
         FsEnt& e = S->e[i];
@@ -354,7 +378,8 @@ bool fs_head_visible(uintptr_t actor, uint32_t who)
     const FmHead& h = g_fmh[w];
     return h.at && fm_head_there(h) && fm_ped_head(actor) == h.at;
 }
-void fs_mesh_tick()
+using FsSharedHead = bool (*)(uintptr_t);
+void fs_mesh_tick(FsSharedHead shared = nullptr)
 {
     static double next_check = 0, next_find = 0, next_say = 0;
     static F5Slider slider;
@@ -453,6 +478,13 @@ void fs_mesh_tick()
             face_display::report("waiting for a compatible close-up head");
             logf("face mesh: the body %s shows wears no head of the kind the jaw, chin, cheek, nose and lip sliders can shape (%zu such heads in memory) - those sliders rest", FM_WHO[w],
                  g_fm_blobs.size());
+        }
+        // A borrowed head may still be the donor's live resource. Release our
+        // deformation if they now share it. Per-skeleton controls remain local.
+        if (at && (any || held.mine) && shared && shared(at)) {
+            fm_head_route(w, 0);
+            g_fs_seen_actor = 0;
+            return;
         }
         fm_head_route(w, at);
         g_fs_seen_actor = at && !g_subj.on ? ped : 0;
@@ -662,7 +694,7 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
     const float* DIR[3] = {side, up, fwd};
 
     *S = {};
-    S->skel = s.obj, S->slots = s.n;
+    S->skel = s.obj, S->slots = s.n, S->count=int(s.count);
     auto entry = [&](const char* bone) -> FsEnt* {
         const int b = idx(bone);
         int16_t slot = -1;
@@ -863,7 +895,7 @@ void fs_x_tick()
             continue;
         // (a partial bind - part of the list not on the body yet: once a second for 60 s, as for the played body)
         const bool partial = live && live->skel == s.obj && x.partial_since > 0 && g_now - x.partial_since < 60;
-        const bool need = x.dirty || !live || live->skel != s.obj || live->slots != s.n || partial;
+        const bool need = x.dirty || !live || !fs_current(*live,s) || partial;
         // (bound only to a body seen in the last look (each 0.5 s): a new person made in a deleted one's place is not it)
         if (need && g_now >= x.next_bind && g_now - x.want_at < 0.75) {
             x.next_bind = g_now + 1.0;
@@ -930,7 +962,7 @@ void fs_x_off()  // all other bodies back at the game's own values (before this 
         x.ped = 0;
     }
 }
-void fs_tick()
+void fs_tick(FsSharedHead shared = nullptr)
 {
     if (g_bs_on)
         return;  // bodyswap.inc: the played one is on another body
@@ -941,7 +973,7 @@ void fs_tick()
         }
         return;
     }
-    fs_mesh_tick();
+    fs_mesh_tick(shared);
     static uintptr_t last_skel = 0;
     static double next_look = 0;
     FsSet* live = g_fs_live.load();
@@ -951,7 +983,7 @@ void fs_tick()
     if (g_now >= next_look) {  // another body (a look change, a load): bind again
         next_look = g_now + 1.0;
         StSkel s;
-        if (st_open(player_ptr(), s) && (s.obj != last_skel || (live && live->slots != s.n))) {
+        if (st_open(player_ptr(), s) && (s.obj != last_skel || (live && !fs_current(*live,s)))) {
             last_skel = s.obj;
             again = true;
         }

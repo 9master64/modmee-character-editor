@@ -208,15 +208,35 @@ void su_who_pick(int a)
 }
 // any colour's presets (the swatch row): one press sets the colour, strength and brightness, any colour on
 void su_hc_recent_push(int t, int h, int s, int v);  // (below)
+bool su_hc_paint(int t, int h, int s, int v, int action)
+{
+    const HcPick pick = t ? HcPick{} : g_hc_pick;
+    HcCol next = g_cc_hair.t[t];
+    if (t == 0 && !next.on && pick != HcPick{}) {
+        if (!hc_from_preview(next.colours)) {
+            g_cc_note = "Strand colours unavailable. Set All hair / Full length first.";
+            return false;
+        }
+        next.mapped = true;
+    }
+    if (!t)
+        hc_paint(next, pick, h, s, v);
+    else
+        next.on = true, next.h = h, next.s = s, next.v = v;
+    if (next != g_cc_hair.t[t]) {
+        cc_mark(action * 4096 + 100 + t * 25 + 5 * pick.group + pick.part);
+        g_cc_hair.t[t] = next;
+        cc_touch();
+    }
+    return true;
+}
 void su_hc_preset(int t, int chip)
 {
     if (t < 0 || t >= HC_N || g_pe.on || chip < 0 || chip >= SU_HC_NPRESET)
         return;
-    cc_mark(A_HC_PRESET * 4096 + t + 1);
-    HcCol& x = g_cc_hair.t[t];
     const SuHcPreset& p = SU_HC_PRESETS[chip];
-    x.on = true, x.h = p.h, x.s = p.s, x.v = p.v;
-    cc_touch();
+    if (!su_hc_paint(t, p.h, p.s, p.v, A_HC_PRESET))
+        return;
     su_hc_recent_push(t, p.h, p.s, p.v);
     g_cc_note = std::string(t ? "Beard and eyebrows" : "The hair") + ": " + p.name + " (Undo goes back).";
     logf("creator: any colour - %s preset %s", t ? "beard and eyebrows" : "hair", p.name);
@@ -234,7 +254,7 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
 {
     static std::map<int, int> cache;
     static int cache_key = -1;
-    const int key = sex * 4 + (wd_kits_ready() ? 1 : 0) + (static_cast<int>(g_wd_extra.size()) << 3);
+    const int key = sex * 4 + (wd_kits_ready() ? 1 : 0) + (g_pe.on ? 2 : 0) + (static_cast<int>(g_wd_extra.size()) << 4);
     if (key != cache_key)
         cache.clear(), cache_key = key;
     for (int k : kinds) {
@@ -242,10 +262,10 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
         if (it == cache.end()) {
             int n = 0;
             for (uint16_t i : wd_kind_list(k))
-                n += wd_fits(wd::PIECES[i], sex) && wd_usable(wd::PIECES[i]) ? 1 : 0;
+                n += (k == 19 || wd_fits(wd::PIECES[i], sex)) && wd_usable(wd::PIECES[i]) ? 1 : 0;
             if (static_cast<size_t>(k) < g_wd_extra_kind.size())
                 for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)])
-                    n += wd_fits_sex(g_wd_extra[xi].sex, sex) ? 1 : 0;
+                    n += k == 19 || (k == 32 && !g_pe.on) || wd_fits_sex(g_wd_extra[xi].sex, sex) ? 1 : 0;
             it = cache.emplace(k, n).first;
         }
         v.kind_count.push_back(it->second);
@@ -453,6 +473,18 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
     uint32_t cur_place = ~0u;
     int place_no = 0;
     int col = std::clamp(g_su_col0, 0, SU_GRID_COLS - 1);  // ui1 snap 2b: the cards stand in a grid of SU_GRID_COLS; the first of a line carries the line's height (ui2: after the None / Default cards)
+    auto extra_card = [&](uint32_t xi) {
+        const WdExtra& x = g_wd_extra[xi];
+        const bool on = on_now(x.h);
+        cc_row(v, 6, x.label, A_WD_PIECE, WD_XARG + static_cast<int>(xi), on ? "on now" : "", on);
+        CcRow& r = v.rows.back();
+        r.pic = col == 0 ? 50 : 52, r.gx = col, r.key = x.h, r.wk = k;
+        r.sub = replaces(x.h, on);
+        col = (col + 1) % SU_GRID_COLS;
+    };
+    size_t first = 0;
+    while (first < xrows.size() && g_wd_extra[xrows[first]].featured)
+        extra_card(xrows[first++]);
     for (size_t a = 0; a < es.size();) {
         size_t b = a;
         while (b + 1 < es.size() && es[b + 1].base == es[a].base && es[b + 1].place == es[a].place && b + 1 - a < 24)
@@ -498,17 +530,11 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
         a = b + 1;
     }
     col = 0;
-    if (!xrows.empty())
-        cc_row(v, 4, "What the people of the game wear (" + std::to_string(xn) + "): Enter puts one on. The first time it can take a few seconds to show.");
-    for (uint32_t xi : xrows) {
-        const WdExtra& x = g_wd_extra[xi];
-        const bool on = on_now(x.h);
-        cc_row(v, 6, x.label, A_WD_PIECE, WD_XARG + static_cast<int>(xi), on ? "on now" : "", on);
-        CcRow& r = v.rows.back();
-        r.pic = col == 0 ? 50 : 52, r.gx = col, r.key = x.h, r.wk = k;
-        r.sub = replaces(x.h, on);
-        col = (col + 1) % SU_GRID_COLS;
-    }
+    if (first < xrows.size())
+        cc_row(v, 4, k == 19 ? "More masks and head wraps (" + std::to_string(xn - first) + "). Enter keeps the selected piece." :
+               "What the people of the game wear (" + std::to_string(xn) + "): Enter puts one on. The first time it can take a few seconds to show.");
+    for (; first < xrows.size(); ++first)
+        extra_card(xrows[first]);
 }
 
 // The any-colour wheel (hc_rows): a hue ring, a strength / brightness square, the colour now and the last ones used.
@@ -545,12 +571,8 @@ void su_hc_wheel(int a, bool fin)
     const int t = (a >> 24) & 0xff, h = (a >> 14) & 0x3ff, sv = (a >> 7) & 0x7f, vv = a & 0x7f;
     if (t >= HC_N || g_pe.on || h > 359 || sv > 100 || vv > 100)
         return;
-    HcCol& x = g_cc_hair.t[t];
-    if (x.on && x.h == h && x.s == sv && x.v == vv && !fin)
+    if (!su_hc_paint(t, h, sv, vv, A_HC))
         return;
-    cc_mark(A_HC * 4096 + t * 16 + 7);  // (one drag: one Undo step - the marks of one key a second apart merge)
-    x.on = true, x.h = h, x.s = sv, x.v = vv;
-    cc_touch();
     if (fin) {
         su_hc_recent_push(t, h, sv, vv);
         g_cc_note = std::string(t ? "Beard and eyebrows" : "The hair") + ": " + hc_words(h, sv, vv) + " (Undo goes back).";

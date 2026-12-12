@@ -193,7 +193,7 @@ const char* hc_enter(const HcMap& m, const uint8_t* img)
     return "the game's colour table kept changing";
 }
 // the record of a ramp of ours for these four stops; avg: its average colour
-void hc_ramp_image(uint8_t* rec, uint32_t name, const float stops[4][3], uint32_t& avg)
+void hc_ramp_image(uint8_t* rec, uint32_t name, const float stops[4][3], uint32_t& avg, const uint32_t* exact = nullptr)
 {
     memset(rec, 0, 0xF0);
     memcpy(rec, &name, 4);
@@ -201,7 +201,23 @@ void hc_ramp_image(uint8_t* rec, uint32_t name, const float stops[4][3], uint32_
         memcpy(rec + HC_R_STOPS + size_t(s) * 0x10, stops[s], 12);
     memcpy(rec + HC_R_CURVE, g_hc_curve, sizeof g_hc_curve);
     uint32_t px[16];
-    hc_bake_ramp(stops, px, avg);
+    if (!exact) {
+        hc_bake_ramp(stops, px, avg);
+    } else {
+        memcpy(px, exact, sizeof px);
+        float a[3] = {};
+        for (int j = 0; j < 16; ++j) {
+            float rgb[3];
+            hc_unpack(px[j], rgb);
+            if (j % 5 == 0)
+                memcpy(rec + HC_R_STOPS + (j / 5) * 0x10, rgb, sizeof rgb);
+            for (int ch = 0; ch < 3; ++ch)
+                a[ch] += std::pow(rgb[ch], 2.4f);
+        }
+        for (float& val : a)
+            val = std::pow(val / 16.f, 1.f / 2.4f);
+        avg = hc_pack(a);
+    }
     memcpy(rec + HC_R_AVG, &avg, 4);
     memcpy(rec + HC_R_PX, px, sizeof px);
 }
@@ -226,7 +242,7 @@ const char* hc_make(int s, int t, const HcCol& c)
     for (int r = 0; r < 4; ++r) {
         alignas(16) uint8_t img[0x110] = {};
         memcpy(img, &g_hc_h[s][t][r], 4);
-        hc_ramp_image(img + HC_RAMP_MAP.rec, g_hc_h[s][t][r], st[r], avg[r]);
+        hc_ramp_image(img + HC_RAMP_MAP.rec, g_hc_h[s][t][r], st[r], avg[r], c.mapped ? c.colours.px[r] : nullptr);
         if (const char* e = hc_enter(HC_RAMP_MAP, img))
             return e;
     }
@@ -252,7 +268,7 @@ bool hc_bake(int s, int t, const HcCol& c)
         if (hc_find(HC_RAMP_MAP, g_hc_h[s][t][r], node) != 1)
             return false;
         uint8_t rec[0xF0];
-        hc_ramp_image(rec, g_hc_h[s][t][r], st[r], avg[r]);
+        hc_ramp_image(rec, g_hc_h[s][t][r], st[r], avg[r], c.mapped ? c.colours.px[r] : nullptr);
         const uintptr_t at = node + HC_RAMP_MAP.rec;
         if (!hc_poke(at + HC_R_PX, rec + HC_R_PX, 64) || !hc_poke(at + HC_R_AVG, rec + HC_R_AVG, 4) || !hc_poke(at + HC_R_STOPS, rec + HC_R_STOPS, 0x40))
             return false;
@@ -456,6 +472,83 @@ bool hc_walk(uintptr_t ped, std::vector<HcHair>& out, std::vector<HcHair>* bare 
     }
     return true;
 }
+// Start local edits from the actual preview, including the selected NPC colour.
+// Never seed one character from another, or use a half-loaded set.
+bool hc_read_palette(uintptr_t ped, HcMapColours& out)
+{
+    if (!ped || g_hc_state != 1 || in_load() || g_now < g_hc_pause_until)
+        return false;
+    std::vector<HcHair> hair;
+    if (!hc_walk(ped, hair))
+        return false;
+    uint32_t key = 0;
+    for (const auto& x : hair) {
+        if (x.target != 0)
+            continue;
+        uint32_t name = 0;
+        if (!rd(x.inst + 0x1F0, name) || hc_is_ours(name) || !name)
+            return false;
+        if (x.place == 0x864B03AEu || !key)
+            key = name;
+        if (x.place == 0x864B03AEu)
+            break;
+    }
+    uintptr_t node = 0;
+    uint32_t names[4];
+    if (!key || hc_find(HC_SET_MAP, key, node) != 1 || !safe_read(node + HC_SET_MAP.rec + 4, names, sizeof names))
+        return false;
+    HcMapColours fresh;
+    for (int i = 0; i < 4; ++i) {
+        if (hc_find(HC_RAMP_MAP, names[i], node) != 1 ||
+            !safe_read(node + HC_RAMP_MAP.rec + HC_R_PX, fresh.px[i], sizeof fresh.px[i]))
+            return false;
+    }
+    out = fresh;
+    return true;
+}
+bool hc_from_preview(HcMapColours& out)
+{
+    if (g_pe.on || !g_cc.open || !g_subj.on || g_subj.who != g_cc_who || g_wd_copy.st == 1 ||
+        (wd_cur().has(32) && g_wd_copy_gen != g_wd_gen))
+        return false;
+    return hc_read_palette(cc_doll_ptr(), out);
+}
+// Private build check. Run the edit against a local snapshot only.
+void hc_check_snapshot()
+{
+    static int attempts = 0;
+    static double next = 0;
+    if (attempts >= 3 || g_now < next || g_cc.open || !g_cc.loaded || !g_who_played || in_load())
+        return;
+    ++attempts;
+    next = g_now + 5;
+    HcCol test;
+    if (!hc_read_palette(real_player_ptr(), test.colours)) {
+        logf("hair presets: no readable strand palette on the played body this pass");
+        return;
+    }
+    attempts = 3;
+    test.mapped = true;
+    const HcMapColours base = test.colours;
+    int distinct = 0, passed = 0;
+    for (int r = 0; r < 4; ++r) {
+        bool unique = true;
+        for (int k = 0; k < r; ++k)
+            unique = unique && memcmp(base.px[r], base.px[k], sizeof base.px[r]) != 0;
+        distinct += unique;
+        for (int i = 0; i < 4; ++i) {
+            test.colours = base;
+            hc_paint(test, {r + 1, i + 1}, 300, 100, 100);
+            bool ok = test.colours.px[r][i*5] == 0xffff00ffu;
+            for (int k = 0; k < 4; ++k)
+                for (int j = 0; j < 16; ++j)
+                    if (k != r || std::abs(j - i*5) >= 5)
+                        ok = ok && base.px[k][j] == test.colours.px[k][j];
+            passed += ok;
+        }
+    }
+    logf("hair presets: live palette, %d distinct ramps, %d/16 isolated edits on local copy (no writes)", distinct, passed);
+}
 HcMem* hc_mem(uint32_t who)
 {
     if (!who)
@@ -492,7 +585,7 @@ int hc_slot_for(uintptr_t p, uint64_t m)
 // A model a story character is played or copied with. The body of a look's own person (bodyswap.inc: the played one on
 // that person's body) is none of them: other people of the world have that model too, and a colour by model would be
 // on all of them.
-bool hc_own_model(uint64_t m) { return m && (m == CC_DOLL_JASON || m == CC_DOLL_MODEL || m == g_lucia_model || (g_cfg.player_model && m == g_cfg.player_model)); }
+bool hc_own_model(uint64_t m) { return sk_story_model(m); }
 // Once: Lucia's and Jason's choices from their files and the models the game plays them with - so the one who is not
 // played has their colour from the start, and the played one before the editor's file is loaded.
 void hc_mem_files()
@@ -605,7 +698,9 @@ bool hc_slot_ready(int s, int t)
         float rgb[3], tip[3];
         hc_rgb(c.h, c.s, c.v, rgb);
         hc_rgb(c.th, c.ts, c.tv, tip);
-        if (c.tip)
+        if (c.mapped)
+            logf("hair colour: group %d, part %d, hsv %d %d %d - set %08X", c.last.group, c.last.part, c.h, c.s, c.v, g_hc_h[s][t][4]);
+        else if (c.tip)
             logf("hair colour: %s is %s (%d %d %d), tips %s (%d %d %d), streaks %d - set %08X", t ? "beard and eyebrows" : "the hair", hc_words(c.h, c.s, c.v).c_str(),
                  int(rgb[0] * 255 + .5f), int(rgb[1] * 255 + .5f), int(rgb[2] * 255 + .5f), hc_words(c.th, c.ts, c.tv).c_str(), int(tip[0] * 255 + .5f), int(tip[1] * 255 + .5f),
                  int(tip[2] * 255 + .5f), c.streak, g_hc_h[s][t][4]);
@@ -732,6 +827,8 @@ void hc_tick()
         return;
     hc_wants();
     const int st = hc_init();  // until it is ready: a read-only look at the game's code and tables every 2 s
+    if (st == 1)
+        hc_check_snapshot();
     bool any = false;
     for (const auto& s : g_hc_slot)
         any = any || s.live;

@@ -4,12 +4,26 @@
 // hair of the head and one for beard, eyebrows and chest hair. Nothing here touches the game: haircol_game.inc enters
 // the sets in the game's tables and names them on the character's hair (how the game does it: HANDOVER-feat-b.md).
 constexpr int HC_N = 2;  // 0: the hair of the head; 1: beard, eyebrows and chest hair
+// A snapshot of the rendered palette. Preserve even non-linear game gradients on
+// untouched strands. Zero in either selector means all groups or the full length.
+struct HcMapColours {
+    uint32_t px[4][16] = {};
+    bool operator==(const HcMapColours&) const = default;
+};
+struct HcPick {
+    int group = 0, part = 0;
+    bool operator==(const HcPick&) const = default;
+};
+HcPick g_hc_pick;
 struct HcCol {
     bool on = false;
     int h = 0, s = 85, v = 65;      // the colour: hue 0..359, strength 0..100, brightness 0..100
     bool tip = false;               // the tips have a colour of their own
     int th = 45, ts = 70, tv = 85;  // (a blond tip on a red root until the sliders say otherwise)
     int streak = 0;                 // 0..100: how far strands are lighter and darker than each other
+    bool mapped = false;
+    HcMapColours colours;
+    HcPick last;
     bool operator==(const HcCol&) const = default;
 };
 struct HcSpec {
@@ -73,10 +87,36 @@ void hc_write(FILE* f)
         const HcCol& c = g_cc_hair.t[t];
         if (!(c == HcCol{}))
             fprintf(f, "haircol %d %d %d %d %d %d %d %d %d %d\n", t, c.on ? 1 : 0, c.h, c.s, c.v, c.tip ? 1 : 0, c.th, c.ts, c.tv, c.streak);
+        if (t == 0 && c.mapped && c.on) {
+            fprintf(f, "hairmap1 %d %d ", c.last.group, c.last.part);
+            for (const auto& row : c.colours.px)
+                for (uint32_t p : row)
+                    fprintf(f, "%06x", p & 0xffffffu);
+            fputc('\n', f);
+        }
     }
 }
 bool hc_read_line(const char* line, HcSpec& into = g_cc_hair)
 {
+    if (!strncmp(line, "hairmap1 ", 9)) {
+        HcCol& c = into.t[0];
+        if (!c.on || strlen(line) < 13 || line[9] < '0' || line[9] > '4' || line[10] != ' ' ||
+            line[11] < '0' || line[11] > '4' || line[12] != ' ')
+            return true;
+        const char* hex = line + 13;
+        if (strspn(hex, "0123456789abcdefABCDEF") != 384 || (hex[384] && hex[384] != '\r' && hex[384] != '\n'))
+            return true;
+        for (auto& row : c.colours.px)
+            for (uint32_t& p : row) {
+                unsigned x = 0;
+                sscanf(hex, "%6x", &x);
+                p = 0xff000000u | x;
+                hex += 6;
+            }
+        c.last = {line[9] - '0', line[11] - '0'};
+        c.mapped = true;
+        return true;
+    }
     if (strncmp(line, "haircol ", 8))
         return false;
     int t = -1, on = 0;
@@ -152,4 +192,70 @@ void hc_bake_ramp(const float stops[4][3], uint32_t px[16], uint32_t& avg)
     for (int ch = 0; ch < 3; ++ch)
         a[ch] = std::pow(sum[ch] / 16.f, 1.f / 2.4f);
     avg = hc_pack(a);
+}
+
+void hc_palette(const HcCol& c, HcMapColours& out)
+{
+    if (c.mapped) {
+        out = c.colours;
+        return;
+    }
+    float stops[4][4][3];
+    hc_stops(c, stops);
+    uint32_t avg = 0;
+    for (int r = 0; r < 4; ++r)
+        hc_bake_ramp(stops[r], out.px[r], avg);
+}
+void hc_unpack(uint32_t p, float out[3])
+{
+    for (int ch = 0; ch < 3; ++ch)
+        out[ch] = ((p >> (8 * ch)) & 255) / 255.f;
+}
+// Anchor samples are 0, 5, 10, 15. Only reblend the intervals touching
+// the edited anchor. Changing another group must never rebake the first.
+void hc_paint(HcCol& c, HcPick pick, int h, int s, int v)
+{
+    if (pick.group < 0 || pick.group > 4 || pick.part < 0 || pick.part > 4)
+        return;
+    if (pick == HcPick{}) {
+        c = HcCol{};
+    } else {
+        if (!c.mapped)
+            hc_palette(c, c.colours);
+        c.mapped = true;
+        float rgb[3];
+        hc_rgb(h, s, v, rgb);
+        for (int r = 0; r < 4; ++r) {
+            if (pick.group && pick.group != r + 1)
+                continue;
+            auto& row = c.colours.px[r];
+            if (!pick.part) {
+                std::fill_n(row, 16, hc_pack(rgb));
+                continue;
+            }
+            const int i = pick.part - 1;
+            float st[4][3];
+            for (int a = 0; a < 4; ++a)
+                hc_unpack(row[5 * a], st[a]);
+            memcpy(st[i], rgb, sizeof rgb);
+            uint32_t baked[16], avg = 0;
+            hc_bake_ramp(st, baked, avg);
+            for (int j = std::max(0, 5*i - 4); j <= std::min(15, 5*i + 4); ++j)
+                row[j] = baked[j];
+            row[5*i] = hc_pack(rgb);
+        }
+    }
+    c.on = true;
+    c.h = h, c.s = s, c.v = v;
+    c.last = pick;
+}
+void hc_selected(const HcCol& c, HcPick pick, int& h, int& s, int& v)
+{
+    h = c.h, s = c.s, v = c.v;
+    if (pick == c.last || !c.on)
+        return;
+    HcMapColours m;
+    hc_palette(c, m);
+    const uint32_t p = m.px[std::max(0, pick.group - 1)][5 * std::max(0, pick.part - 1)];
+    hc_hsv(p & 255, (p >> 8) & 255, (p >> 16) & 255, h, s, v);
 }

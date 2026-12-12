@@ -257,6 +257,10 @@ uint32_t tb_look_sig()  // the editor's copy's own script only (its pieces are r
     for (int t = 0; t < 2; ++t) {
         const HcCol& c = g_cc_hair.t[t];
         mix(c.on ? 1u + static_cast<uint64_t>(c.h / 10) * 10000u + static_cast<uint64_t>(c.s / 10) * 100u + static_cast<uint64_t>(c.v / 10) : 0u);
+        if (c.on && c.mapped)
+            for (const auto& row : c.colours.px)
+                for (int j : {0, 5, 10, 15})
+                    mix(row[j]);
     }
     return h < 16 ? h + 16 : h;
 }
@@ -1569,7 +1573,7 @@ void tb_kind_items(int k, int sex, double band, std::vector<TbItem>& out, size_t
         if (out.size() >= cap)
             return;
         const wd::Piece& p = wd::PIECES[i];
-        if (wd_fits(p, sex) && wd_usable(p))
+        if ((k == 19 || wd_fits(p, sex)) && wd_usable(p))
             add(static_cast<int>(i), p.h);
     }
     if (static_cast<size_t>(k) < g_wd_extra_kind.size())
@@ -1577,12 +1581,17 @@ void tb_kind_items(int k, int sex, double band, std::vector<TbItem>& out, size_t
             if (out.size() >= cap)
                 return;
             const WdExtra& x = g_wd_extra[xi];
-            if (wd_fits_sex(x.sex, sex))
+            if (k == 19 || wd_fits_sex(x.sex, sex))
                 add(WD_XARG + static_cast<int>(xi), x.h);
         }
 }
 void tb_queue(const CcView& v)
 {
+    if(tb_capture_blocked()){
+        g_tbq.clear();
+        g_tbq_k={}; // re-enabling pictures must reconsider the visible page immediately
+        return;
+    }
     const std::string pid = tb_page_id();
     const int vg = g_su_vis.gen.load(std::memory_order_relaxed);
     const bool idle = tb_idle() >= g_tbt.retake_idle;
@@ -2243,6 +2252,15 @@ bool tb_esc()
     tb_stop("Esc");
     return true;
 }
+// A queue entry is only a candidate. The game can sit on this page indefinitely
+// with pictures off, the camera busy, or a different piece being captured.
+int tb_card_status(int body,int look,uint32_t key)
+{
+    if(body==1 || look==1)return 0;
+    if(tb_capture_blocked())return 0;
+    if(body==3 || look==3)return 2;
+    return tb_in_flight_ticket(key) ? 1 : 0;
+}
 // the view's picture fields: keys of the Character page's cards, the portraits, each card's state, the curtain
 void tb_fill(CcView& v)
 {
@@ -2253,9 +2271,7 @@ void tb_fill(CcView& v)
     v.who_key = tb_who_key();
     v.load_key = g_sul.on ? (g_sul.slot == 2 ? TB_PK_JASON : g_sul.slot == 1 ? TB_PK_LUCIA : g_pe.who) : 0;
     const bool jason = g_cc_who == PERSCHAR_JASON;
-    std::unordered_set<uint32_t> todo;
-    for (const TbItem& it : g_tbq)
-        todo.insert(it.key);
+    bool missing=false;
     for (CcRow& r : v.rows) {
         if (r.kind == 8) {  // the Character page
             if (r.act == A_WHO_CARD)
@@ -2267,8 +2283,11 @@ void tb_fill(CcView& v)
         if (r.act != A_WD_PIECE || !r.key)
             continue;
         const int bh = tb_have(static_cast<uint32_t>(body), r.key), lh = g_tbl.cur ? tb_have(g_tbl.cur, r.key) : 2;
-        r.ps = (bh == 1 || lh == 1) ? 0 : (bh == 3 || lh == 3) ? 2 : (todo.count(r.key) || tb_in_flight(r.key)) ? 1 : 2;
+        r.ps=tb_card_status(bh,lh,r.key);
+        missing|=bh!=1 && lh!=1;
     }
+    if(missing && tb_capture_blocked() && cc_is_wd(g_cc.page))
+        v.keys="New pictures off   Settings > Pictures > Create preview pictures   Enter keeps a piece   Esc or F5 close";
     if (g_tb.on) {
         const int left = static_cast<int>(std::count_if(g_tbq.begin(), g_tbq.end(), [](const TbItem& i) { return !i.retake; }));
         v.bake_n = std::max(1, g_tb.done + left + static_cast<int>(g_tb.pre.size()) + (g_tb.one.key ? 1 : 0));

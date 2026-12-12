@@ -1916,6 +1916,16 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 }
                 d.round(bx, y + 8 * s, cw, ch, 3 * s, bg);
                 d.text(SF_SUBTAB, su_upper(chips[c]), bx + 2 * s, y + 8 * s, cw - 4 * s, ch, tc, 1);
+                if (r.pic == 21 && c >= 1 && c <= 4 && r.var.size() == 64 * sizeof(uint32_t)) {
+                    const float step = (cw - 8 * s) / 16;
+                    for (int j = 0; j < 16; ++j) {
+                        uint32_t p;
+                        memcpy(&p, r.var.data() + ((c - 1) * 16 + j) * sizeof p, sizeof p);
+                        float rgb[3];
+                        hc_unpack(p, rgb);
+                        d.rect(bx + 4*s + j*step, y + 8*s + ch - 5*s, step + 0.5f, 4*s, SuCol{rgb[0], rgb[1], rgb[2], 1.f});
+                    }
+                }
             }
         } else if (r.kind == 7) {  // an option: its name, and its choice with arrows (as a shop's option rows)
             bar();
@@ -2369,7 +2379,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             std::string label, key;
             bool can, hero;
         };
-        const Bb bbs[5] = {{7, L"\xE74E", v.npc.empty() ? "SAVE LOOK" : "SAVE", "", v.can_save, true},
+        const Bb bbs[5] = {{7, L"\xE74E", v.npc_session ? "APPLY TO ALL" : "SAVE LOOK", "", v.can_save, true},
                            {6, L"\xE8FB", "WEAR", "Enter", wear_row >= 0, false},
                            {5, L"\xE72C", armed ? "PRESS AGAIN" : "RESET", "", v.can_reset, false},
                            {2, L"\xE7A6", "REDO", "Ctrl+Y", v.can_redo, false},

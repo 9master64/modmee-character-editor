@@ -5,8 +5,7 @@
 // Copied local files use the same checks as a file selected from Documents.
 // Import: the same page lists that folder's files as cards. Enter on one:
 //   - Lucia's or Jason's page: a saved character becomes a new saved character of the one in the editor (40 at most);
-//     a person of the world goes back on everyone of that model in the world (their old file is kept in
-//     modmee_saved\removed first).
+//     a world character must be opened as a preview in the NPC editor.
 //   - a person's page: either kind goes onto the person in the editor (pe_put_saved: the same rules as a saved
 //     character - a woman's goes on women, a man's on men; Save keeps it).
 // A file is never trusted: impex_fmt.h reads only the lines the editor writes (numbers, names of people and sliders),
@@ -288,7 +287,7 @@ bool ix_export_person(uint64_t model, std::filesystem::path* out_path = nullptr,
     const std::filesystem::path src = npc_file(model);
     std::error_code ec;
     if (!model || !std::filesystem::exists(src, ec)) {
-        g_cc_note = "Nothing saved for this person yet: press Save first - the file is made from what is saved.";
+        g_cc_note = "Export uses an applied NPC record. Save as a character for a private copy.";
         return false;
     }
     const std::vector<std::string> body = ix_lines_of(src);
@@ -605,86 +604,6 @@ bool ix_rec_ensure(const ix::File& f, uint64_t look, std::string& why)
     logf("impex: the record of model %016llx came with the file (adult check passed)", static_cast<unsigned long long>(look));
     return true;
 }
-// a person of the world from a file: the lines their file gets (the look left out when its person cannot be used)
-std::vector<std::string> ix_npc_lines(const ix::File& f, bool check_look, std::string& look_why)
-{
-    std::vector<std::string> v;
-    for (const std::string& l : f.body) {
-        unsigned long long m = 0;
-        if (sscanf(l.c_str(), "look %llx", &m) == 1 && check_look && !ix_rec_ensure(f, m, look_why))
-            continue;
-        v.push_back(l);
-    }
-    return v;
-}
-// that model's saved change read again (as npc_load_all reads each one): everyone of it in the world gets it
-void ix_npc_reload(uint64_t model)
-{
-    if (!g_npc_loaded) {
-        npc_load_all();
-        return;
-    }
-    g_npc_edits.erase(std::remove_if(g_npc_edits.begin(), g_npc_edits.end(), [&](const NpcEdit& x) { return x.model == model; }), g_npc_edits.end());
-    NpcEdit e;
-    if (!npc_read(npc_file(model), e) || e.model != model || model_child(e.model))
-        return;
-    if (e.look) {
-        PersonRead r;
-        std::string why;
-        if (model_child(e.look) || !person_load(e.look, r, &why) || !r.sure || r.items.size() < 3) {
-            logf("impex: model %016llx - the look of model %016llx is not used (%s)", static_cast<unsigned long long>(model), static_cast<unsigned long long>(e.look),
-                 why.empty() ? "their record is missing" : why.c_str());
-            e.look = 0;
-        } else {
-            e.look_items = r.items, e.look_dofs = r.dofs;
-            npc_look_split(e);
-        }
-    }
-    if (!e.ctl.empty() || e.size > 0 || e.look || !e.wear.empty()) {
-        e.gen = ++g_npc_gen;
-        g_npc_edits.push_back(e);
-    }
-}
-void ix_restore_npc(const ix::File& f, const std::wstring& name)
-{
-    const uint64_t model = f.h.model;
-    if (model_child(model)) {
-        g_cc_note = "That file is of a person who cannot be edited: adults only.";
-        return;
-    }
-    std::string look_why;
-    const std::vector<std::string> lines = ix_npc_lines(f, true, look_why);
-    if (!look_why.empty())
-        logf("impex: %ls - the look they wore is left out (%s)", name.c_str(), look_why.c_str());
-    std::error_code ec;
-    const std::filesystem::path file = npc_file(model);
-    if (std::filesystem::exists(file, ec)) {  // their change as it was: kept, as a removed saved character is
-        const std::filesystem::path bin = g_dir / L"modmee_saved" / L"removed";
-        std::filesystem::create_directories(bin, ec);
-        SYSTEMTIME t{};
-        GetLocalTime(&t);
-        wchar_t stamp[40];
-        swprintf(stamp, 40, L"%04u%02u%02u-%02u%02u%02u-", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
-        ec.clear();
-        std::filesystem::copy_file(file, bin / (std::wstring(stamp) + file.filename().wstring()), std::filesystem::copy_options::overwrite_existing, ec);
-        if (ec) {
-            g_cc_note = "Their change now could not be kept aside: nothing imported.";
-            return;
-        }
-    }
-    if (!ix_put_file(file, "Modmee person edit: imported from a shared file (" + f.h.name + ").", lines, true)) {
-        g_cc_note = "The file for " + f.h.name + " could not be written: nothing imported.";
-        return;
-    }
-    ix_npc_reload(model);
-    std::string label = f.h.name;
-    for (const std::string& l : lines)
-        if (l.rfind("label ", 0) == 0)
-            label = l.substr(6);
-    g_cc_note = label + ": every " + label + " in the world gets it." + (look_why.empty() ? "" : " (The look they wore is not used: " + look_why + ".)") + ix_read_note(f);
-    logf("impex: %ls - %s back on model %016llx (%zu lines; a change they had before is kept in modmee_saved\\removed)", name.c_str(), label.c_str(),
-         static_cast<unsigned long long>(model), lines.size());
-}
 // either kind onto the person in the editor, through the saved characters' own way (pe_put_saved)
 void ix_put_on_person(const ix::File& f, const std::wstring& name)
 {
@@ -768,7 +687,7 @@ void ix_import(int idx, const std::string& text)
         return;
     }
     if (f.h.kind == "person") {
-        ix_restore_npc(f, name);
+        g_cc_note = "Open Any person and choose the NPC first. Import previews the file on their copy.";
         return;
     }
     if (const int n = ix_add_slot(f)) {
@@ -805,7 +724,7 @@ void ix_paste()
         return;
     }
     if (f.h.kind!="saved") {
-        g_cc_note="For a world character, use the shared folder and select the file there.";
+        g_cc_note="Open Any person and choose the NPC, then preview the file from the shared folder.";
         return;
     }
     ix_log_read(file.filename().wstring(),f);
@@ -837,7 +756,7 @@ void ix_rows(CcView& v)
     }
     if (g_pe.on && !g_ix_last.empty()) cc_row(v,0,"Show last export",A_IX_REVEAL);
     if (g_pe.on || !g_ix_last.empty()) cc_row(v, 0, "Open shared folder", A_IX_OPEN, 0, "Documents\\Modmee\\Characters");
-    cc_row(v, 4, g_pe.on ? "Choose a file to apply it to this person." : "Choose a file to import. World characters update everyone of that model.");
+    cc_row(v, 4, g_pe.on ? "Choose a file to preview. Apply to all updates matching NPCs." : "Choose a saved character. Open world characters in Any person.");
     for (size_t i = 0; i < g_ix_cards.size(); ++i) {
         const IxCard& c = g_ix_cards[i];
         std::string what;
@@ -861,7 +780,7 @@ bool ix_press(const CcRow& r, int chip)
         if (!g_pe.on)
             return true;
         if (!g_pe.saved || g_pe.dirty)
-            g_cc_note = "Press Save first: the file is made from what is saved of " + g_pe.label + ".";
+            g_cc_note = "Export uses an applied NPC record. Save as a character for a private copy.";
         else
             ix_export_person(g_pe.model);
         return true;

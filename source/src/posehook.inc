@@ -276,6 +276,7 @@ void cf_pose(uintptr_t skel);
 void cf_fault();
 void hl_pose(uintptr_t skel);
 void hl_fault();
+namespace rig { void pose(uintptr_t); void stop(); }
 void st_pose_cb(uintptr_t skel)
 {
     __try {
@@ -283,7 +284,9 @@ void st_pose_cb(uintptr_t skel)
         fs_pose(skel);
         jg_pose(skel);
         cf_pose(skel);
+        rig::pose(skel);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
+        rig::stop();
         hl_fault();
         fs_fault();
         jg_fault();

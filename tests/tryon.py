@@ -1,0 +1,137 @@
+"""Replay real editor hover, save and keep logic for unlisted masks, offline."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+src = Path(__file__).resolve().parents[1] / "source/src"
+
+
+def part(file, start, end):
+    text = (src / file).read_text()
+    a = text.index(start)
+    return text[a:text.index(end, a)]
+
+
+code = r'''
+#include <algorithm>
+#include <cassert>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
+    'wear.inc', '#include "wardrobe.inc"', 'struct WdKit {'
+) + part('wear.inc', 'struct WdExtra {', '// The game takes a put-on') + part(
+    'wear.inc', 'constexpr int WD_XARG', '// fits the body:'
+) + part('wear.inc', 'struct WearSet {', '// What a body wears with the set') + part(
+    'wear.inc', 'void wd_write(FILE*', 'WearSet g_wear;'
+) + part('wear.inc', 'struct WdPage {', 'static_assert(std::size(WD_SHORT)') + part(
+    'wardrobe_more.inc', 'struct WdLibraryEntry {', 'int wd_library_group('
+) + part('creator.inc', 'enum CcPage {', 'constexpr int A_WHO_CARD') + part(
+    'creator.inc', 'bool cc_is_wd(int pg)', 'enum CcAct {'
+) + r'''
+enum { A_WD_PIECE=1 };
+struct CcRow { int act,arg; bool on=false; };
+struct CcView { int sel; std::vector<CcRow> rows; };
+struct { bool open=true,cmp=false; int page=P_WD-4; } g_cc;
+struct { bool on=false,dirty=false; uint32_t who=3; WearSet wear; void changed(){dirty=true;} } g_pe;
+struct { double used=0,kb=0; } g_cpad;
+std::string g_cc_note;
+double g_now=1;
+bool g_wear_cross=false, g_wd_changed_in_subj=false, g_su_reselect=false;
+uint32_t g_cc_who=1, g_wd_gen=0;
+std::unordered_set<uint32_t> g_wd_mask_ids;
+WearSet g_wear;
+std::vector<Item> g_wd_seen;
+void cc_touch(){}
+void tb_stop(const char*){}
+const WearSet* tb_file_set(){return nullptr;}
+void logf(const char*,...){}
+int wd_kind_of(uint32_t){return 19;}
+bool wd_in_kind(int k,uint32_t h){return wd_kind_of(h)==k;}
+std::vector<Item> wd_worn_in(const std::vector<Item>&,int){return {};}
+''' + part('wear_ui.inc','WearSet& wd_cur()', 'std::string wd_who()') + part(
+    'wear_ui.inc','std::string wd_lower(', '// the body in the editor'
+) + part('wear_ui.inc','void wd_changed(', '// Lucia and Jason: what they wore') + r'''
+void wd_press(int act,int arg,int chip){
+    assert(act==A_WD_PIECE && chip==-1 && wd_arg_ok(arg) && wd_arg_extra(arg));
+    assert(wd_arg_kind(arg)==19 && g_wd_mask_ids.count(wd_arg_item(arg).h));
+    wd_cur().kinds[19]={wd_arg_item(arg)};
+    wd_changed(wd_arg_label(arg));
+}
+''' + part('wear_ui.inc','uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + part(
+    'creator.inc', 'bool g_su_preview = true;', '// shop logic: a wardrobe page') + r'''
+uint32_t mask(const WearSet& w) {
+    if(!w.has(19)) return 0;
+    assert(w.kinds.at(19).size()==1);
+    return w.kinds.at(19).front().h;
+}
+uint32_t saved(bool swapping){
+    FILE* f=tmpfile(); assert(f);
+    assert(su_wear_for_file(true)==swapping);
+    wd_write(f,g_wear);
+    su_wear_for_file(false);
+    rewind(f);
+    WearSet read; char line[512];
+    while(fgets(line,sizeof line,f)) assert(wd_read_line(line,read));
+    fclose(f);
+    return mask(read);
+}
+int main(){
+    constexpr uint32_t m60=0xC69879C5u,m59=0xF253EF95u,old=0x1234,other=0x5678;
+    for(uint32_t h:{m60,m59}){
+        auto it=std::find_if(std::begin(WD_LIBRARY),std::end(WD_LIBRARY),[&](auto e){return e.h==h;});
+        assert(it!=std::end(WD_LIBRARY) && it->slot==WD_MASK);
+        g_wd_extra.push_back({h,WD_BASE,19,0,0,it->name});
+        g_wd_mask_ids.insert(h);
+    }
+    g_wd_extra.push_back({0x777,WD_BASE,19,0,111,"NPC owned"});
+    CcView v{0,{{A_WD_PIECE,WD_XARG},{A_WD_PIECE,WD_XARG+1},{0,0},
+                {A_WD_PIECE,WD_XARG+2},{A_WD_PIECE,WD_XARG+3},{A_WD_PIECE,-1}}};
+    auto tick=[&](int sel,double dt=0.0){v.sel=sel;g_now+=dt;su_prev_tick(v);};
+    auto hover=[&](int sel){tick(sel);tick(sel,.31);};
+    g_wear.kinds[19]={{old,WD_BASE}};
+    tick(0);tick(0,.29);assert(!g_sup.on && mask(g_wear)==old);
+    tick(0,.02);assert(g_sup.on && mask(g_wear)==m60 && g_cc_note.starts_with("Trying on Mascot 060"));
+    assert(saved(true)==old && mask(g_wear)==m60);
+    hover(1);assert(g_sup.on && mask(g_wear)==m59 && g_cc_note.starts_with("Trying on Mascot 059"));
+    assert(saved(true)==old && mask(g_wear)==m59);
+    tick(2);assert(!g_sup.on && !g_wd_changed_in_subj && mask(g_wear)==old);
+    for(int sel:{3,4,5,-1,60}) { hover(sel);assert(!g_sup.on && mask(g_wear)==old); }
+    hover(0);assert(su_prev_press(v.rows[0]) && !g_sup.on && saved(false)==m60);
+    assert(g_cc_note.starts_with("Mascot 060: kept"));
+    hover(1);assert(mask(g_wear)==m59 && saved(true)==m60);
+    g_cc.open=false;tick(1);assert(!g_sup.on && mask(g_wear)==m60);
+    g_cc.open=true;hover(1);assert(g_sup.on);
+    g_cc_who=2;g_wear.kinds[19]={{other,WD_BASE}};tick(1,.5);
+    assert(!g_sup.on && saved(false)==other && mask(g_wear)==other);
+    hover(1);assert(mask(g_wear)==m59);
+    g_cc_who=1;g_wear.kinds[19]={{m60,WD_BASE}};
+    assert(!su_prev_press(v.rows[1]) && !g_sup.on && mask(g_wear)==m60);
+    g_pe.on=true;hover(1);
+    assert(g_sup.on && g_pe.dirty && mask(g_pe.wear)==m59 && saved(false)==m60);
+    su_prev_back("discard NPC preview");
+    assert(!g_pe.dirty && mask(g_pe.wear)==0 && mask(g_wear)==m60);
+    // Leaving after only 290 ms must not donate the dwell period to another owner.
+    g_pe.on=false;
+    tick(1);tick(1,.29);assert(!g_sup.on);
+    g_cc_who=2;g_wear.kinds[19]={{other,WD_BASE}};
+    tick(1,.02);assert(!g_sup.on && mask(g_wear)==other);
+    tick(1,.31);assert(g_sup.on && mask(g_wear)==m59 && saved(true)==other);
+    tick(2);assert(!g_sup.on && mask(g_wear)==other);
+    puts("PASS Mascot 060/059 preview, leaving, keeping, autosave isolation, stale owner, NPC draft and invalid extra rows");
+}
+'''
+with tempfile.TemporaryDirectory() as root:
+    test = Path(root) / 'tryon.cpp'
+    test.write_text(code)
+    exe = Path(root) / 'tryon'
+    subprocess.run(['clang++', '-std=c++20', '-O1', '-fsanitize=address,undefined',
+                    '-I', src, test, '-o', exe], check=True)
+    subprocess.run([exe], cwd=root, check=True)

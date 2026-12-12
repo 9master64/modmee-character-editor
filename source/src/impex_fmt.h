@@ -393,7 +393,7 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
         if (l.rfind("pname ", 0) == 0 && sscanf(l.c_str() + 6, "%x %n", &h, &at) == 1 && at > 0 && f.names.size() < 2000)
             f.names[h] = clean_text(l.substr(6 + static_cast<size_t>(at)), 80);
     }
-    static const char* const SAVED[] = {"look", "headfrom", "size", "skin", "wet", "warmth", "marks", "cloth", "haircol", "head", "c", "face", "jiggle", "fit", "gen"};
+    static const char* const SAVED[] = {"look", "headfrom", "size", "skin", "wet", "warmth", "marks", "cloth", "haircol", "hairmap1", "head", "c", "face", "jiggle", "fit", "gen"};
     static const char* const PERSON[] = {"model", "label", "size", "look", "skin", "ctl"};
     const bool saved = f.h.kind == "saved";
     bool model_seen = false;
@@ -459,6 +459,10 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
             const auto value = std::strtol(val.c_str(),&end,10);
             ok = end!=val.c_str() && !*end && value>=-100 && value<=100;
         }
+        else if (saved && k == "hairmap1")
+            ok = val.size() == 388 && val[0] >= '0' && val[0] <= '4' && val[1] == ' ' &&
+                 val[2] >= '0' && val[2] <= '4' && val[3] == ' ' &&
+                 val.find_first_not_of("0123456789abcdefABCDEF", 4) == std::string::npos;
         else if (saved && k == "marks")
             ok = val.size() == 1 && val[0] >= '0' && val[0] <= '7';
         else if (saved && k == "cloth") {

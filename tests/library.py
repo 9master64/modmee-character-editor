@@ -1,0 +1,131 @@
+"""Compile Modmee's wardrobe discovery, search and sidebar code with an offline outfit API."""
+import subprocess
+import tempfile
+from pathlib import Path
+
+src = Path(__file__).resolve().parents[1] / "source/src"
+
+
+def part(file, start, end):
+    text = (src / file).read_text()
+    a = text.index(start)
+    return text[a:text.index(end, a)]
+
+
+code = r'''
+#include <algorithm>
+#include <cassert>
+#include <cctype>
+#include <cstdint>
+#include <cstdio>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+#include "zrox_tables.hpp"
+''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
+    'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
+) + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
+    'wear.inc', '#include "people_pieces.inc"', '// The game takes a put-on'
+) + part('wear.inc', 'struct WdPage {', 'const char* const WD_SHORT') + r'''
+std::unordered_map<uint32_t,uint32_t> g_wd_slot;
+std::unordered_set<uint32_t> g_wd_mask_ids;
+''' + part('wear.inc', 'uint32_t wd_slot(uint32_t h)', '// the catalog piece a worn') + r'''
+bool busy=false, held=false, reject=false;
+size_t releases=0;
+uint32_t current=0;
+std::unordered_set<uint32_t> probes;
+uint32_t coll_new(){assert(!held); held=!busy; return held?1:0;}
+bool coll_valid(uint32_t c){return c==1;}
+bool coll_insert(uint32_t c,uint32_t h,uint32_t v){
+    assert(held && c==1 && v==WD_BASE && probes.insert(h).second);
+    current=h;
+    return !reject || h!=2;
+}
+std::vector<Item> coll_items(uint32_t c){
+    assert(held && c==1);
+    if(reject && current==3) return {};
+    if(reject && current==4) return {{5,WD_BASE}};
+    if(reject && current==5) return {{5,WD_BASE},{6,WD_BASE}};
+    return {{current,WD_BASE}};
+}
+void coll_release(uint32_t c){assert(c==1 && held); held=false; ++releases;}
+void logf(const char*,...){}
+#include "wardrobe_more.inc"
+''' + part('wear_ui.inc', 'std::string wd_lower(', '// the body in the editor') + r'''
+void build_search(){
+''' + part('wear_ui.inc', '    auto add = [&](uint32_t h, uint32_t v,', '    // Lucia\'s own hair:') + part(
+    'wear_ui.inc', '    const auto& lib = g_wd_library;', '    std::string l;'
+) + r'''
+}
+struct {bool on=false;} g_pe;
+bool g_npc_browse=false;
+constexpr int CC_UNNAMED=7;
+int FS_N=36;
+std::vector<int> g_cc_groups={2,CC_UNNAMED,5};
+''' + part('creator.inc', 'enum CcPage {', 'constexpr int A_WHO_CARD') + part(
+    'creator.inc', 'constexpr int P_SETTINGS =', 'bool cc_fs_scale('
+) + r'''
+void pages(bool npc, int anchor){
+    g_pe.on=npc;
+    const auto p=cc_pages();
+    assert(std::count(p.begin(),p.end(),P_BODY)==1 && cc_tab_of(P_BODY)==cc_tab_of(anchor)+1);
+    assert((std::find(p.begin(),p.end(),P_FACE)!=p.end())==(!npc && FS_N>0));
+    for(size_t i=0;i<p.size();++i) assert(cc_page_of(i)==p[i] && cc_tab_of(p[i])==int(i));
+}
+int main(){
+    pages(false,P_FACE);
+    FS_N=0; pages(false,P_PEOPLE);
+    g_npc_browse=true;
+    assert((cc_pages()==std::vector<int>{P_WHO,P_PEOPLE}));
+    pages(true,P_PELOOK);
+    const uint32_t feature[]={0xC69879C5,0xF253EF95,0xB6F2DA7A,0x73A62CB1,0xE97FE5F6,0xEF7EB545,0x86D1EAAD};
+    auto& lib=g_wd_library;
+    while(!wd_library_tick(25)) assert(lib.next && lib.next%25==0);
+    assert(lib.accepted.size()==lib.pending.size() && releases==lib.next && !held);
+    build_search();
+    for(const char* query:{"Mascot","FURRY","fox","animal"}){
+        std::vector<uint32_t> results;
+        for(auto i:g_wd_extra_kind[19]){
+            const auto& x=g_wd_extra.at(i);
+            if(x.low.find(wd_lower(query))!=std::string::npos) results.push_back(x.h);
+        }
+        assert(results==std::vector<uint32_t>(std::begin(feature),std::end(feature)));
+    }
+    printf("PASS seven featured searches in order, player and NPC pages. Offline pool accepted %zu full masks, %zu face covers, %zu head wraps, %zu pigments\n",
+           lib.counts[0],lib.counts[1],lib.counts[2],lib.counts[3]);
+    lib={}; probes.clear(); releases=0; g_wd_slot.clear();
+    uint32_t blocked[]={0,0x764295ABu,zt::CHILD_ITEMS[0],zt::HEADS[0],zt::BARE_LAYERS[0],zt::PUBIC[0],
+                        zt::BODY_UPPER[0],zt::BODY_LOWER[0],pp::PIECES[0].h,wd::PIECES[0].h,7};
+    g_wd_item_piece[7]=1;
+    for(auto h:blocked) g_wd_slot[h]=WD_MASK;
+    g_wd_slot[feature[0]]=WD_PIGMENT;
+    g_wd_slot[feature[1]]=WD_MASK;
+    for(uint32_t h=1;h<=6;h++) g_wd_slot[h]=WD_WRAP;
+    g_wd_slot[8]=0xDEAD;
+    busy=true;
+    assert(!wd_library_tick(2) && lib.next==0 && !held && !releases);
+    busy=false; reject=true;
+    assert(!wd_library_tick(2) && lib.next==2 && releases==2);
+    busy=true;
+    assert(!wd_library_tick(2) && lib.next==2 && !held && releases==2);
+    busy=false;
+    assert(wd_library_tick(10000) && wd_library_tick(5));
+    assert(releases==lib.next && probes.size()==lib.next && !held);
+    for(auto h:blocked) assert(!probes.count(h));
+    assert(!probes.count(8) && !probes.count(feature[0]) && probes.count(feature[1]));
+    std::unordered_set<uint32_t> kept;
+    for(const auto& e: lib.accepted) assert(kept.insert(e.h).second);
+    assert(kept.count(1) && kept.count(6) && lib.accepted.size()+4==lib.next);
+    for(uint32_t h=2;h<=5;h++) assert(probes.count(h) && !kept.count(h));
+    puts("PASS live conflicts, duplicate/owner/child/body exclusions, collection busy, partial refusal and release");
+}
+'''
+
+with tempfile.TemporaryDirectory() as tmp:
+    test = Path(tmp) / 'library.cpp'
+    test.write_text(code)
+    exe = Path(tmp) / 'library'
+    subprocess.run(['clang++', '-std=c++20', '-O1', '-fsanitize=address,undefined',
+                    '-I', src, test, '-o', exe], check=True)
+    subprocess.run([exe], check=True, cwd=tmp)

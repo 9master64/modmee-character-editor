@@ -42,7 +42,7 @@ struct Actor {
         put(app.data(), 0x1C, 64u);
         put(app.data(), 0x20, addr(pieces));
     }
-    void wear(uint32_t slot, uint32_t item = 0)
+    void wear(uint32_t slot, uint32_t item = 0xe7cf39d5)
     {
         put(pieces.data(), 0x110*63 + 0x1C, slot);
         put(pieces.data(), 0x110*63 + 0x10, item);
@@ -121,8 +121,15 @@ int main(int argc, char** argv)
     b.wear(helmets);
     assert(headwear(addr(a.draw))==hats && headwear(addr(b.draw))==helmets);
     put(a.app.data(), 0x388, 0u);
-    assert(!headwear(addr(a.draw))); // unequipped but still in memory
-    a.wear(0xb8f8d0ae);
+    assert(headwear(addr(a.draw))==hats); // non-strand cap
+    put(a.app.data(), 0x1C, 63u);
+    assert(!headwear(addr(a.draw))); // removed from count, stale data at prior index
+    put(a.app.data(), 0x1C, 64u);
+    a.wear(hats,0);
+    assert(!headwear(addr(a.draw)));
+    a.wear(helmets,0xffffffffu);
+    assert(!headwear(addr(a.draw)));
+    a.wear(0xb8f8d0ae,0xbabeface);
     assert(!headwear(addr(a.draw)));
     for (const auto& p : wd::PIECES) {
         if (p.cat != 17 && p.cat != 19) continue;

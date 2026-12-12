@@ -983,6 +983,10 @@ uint64_t sk_model_of(uintptr_t ent)
     uint64_t m = 0;
     return ent && rd(ent + 0x20, arch) && arch > 0x10000 && rd(arch + 0x60, m) ? m : 0;
 }
+bool sk_story_model(uint64_t m)
+{
+    return m && (m == CC_DOLL_JASON || m == CC_DOLL_MODEL || m == g_lucia_model);
+}
 void sk_chars_tick()
 {
     static uint32_t who_seen = 0;
@@ -1001,7 +1005,7 @@ void sk_chars_tick()
     const uint64_t m = who_fresh() ? sk_model_of(g_subj.on ? g_subj.ptr : real_player_ptr()) : 0;
     if (who != who_seen || m != model_seen)
         who_seen = who, model_seen = m, since = g_now;
-    if (!who || !m || g_now - since < 2.0 || !g_cc.loaded)
+    if (!who || !sk_story_model(m) || g_now - since < 2.0 || !g_cc.loaded)
         return;
     SkChar* e = nullptr;
     for (auto& c : g_sk_chars)
@@ -1038,13 +1042,12 @@ void sk_wants(std::vector<SkWant>& w)
         w.push_back({m, pct});
     };
     for (const auto& c : g_sk_chars)
-        add(c.model, c.pct);
-    // people of the world: their saved records (adults only); the one in the editor shows what the slider says now
+        if (sk_story_model(c.model))
+            add(c.model, c.pct);
+    // Unsaved skin edits belong only to the editor copy. Never publish them by model.
     for (const NpcEdit& e : g_npc_edits)
-        if (e.skin && !model_child(e.model) && !(g_pe.on && g_pe.model == e.model))
+        if (e.skin && !model_child(e.model))
             add(e.model, e.skin);
-    if (g_pe.on && !model_child(g_pe.model))
-        add(g_pe.model, g_pe.skin);
     for (const auto& [m, p] : g_sk_test)
         add(m, p);
 }
@@ -1126,7 +1129,8 @@ SkTally g_sk_tally;
 double g_sk_tally_at = 0;
 bool sk_pass()
 {
-    if (g_sk_wants.empty() && g_sk_clear.empty())
+    const uintptr_t draft = g_pe.on && g_cc.open && g_pe.base_ok ? cc_doll_ptr() : 0;
+    if (!draft && g_sk_wants.empty() && g_sk_clear.empty())
         return false;
     SkTally t;
     sk_each_ped([&](uintptr_t p, uint64_t m) {
@@ -1137,6 +1141,8 @@ bool sk_pass()
                 want = x.pct, hit = true;
                 break;
             }
+        if (draft && p == draft && m == g_pe.model && !model_child(m))
+            want = g_pe.skin, hit = true;
         if (!hit && !g_sk_clear.count(m))
             return;
         ++t.seen;
@@ -1208,7 +1214,7 @@ void sk_tick()
     sk_chars_tick();
     static std::vector<SkWant> w;
     sk_wants(w);
-    if ((!w.empty() || (g_skb && g_skb->placed)) && !g_sk_on.load() && g_now >= g_sk_ready_at) {
+    if ((!w.empty() || (g_pe.on && g_pe.skin) || (g_skb && g_skb->placed)) && !g_sk_on.load() && g_now >= g_sk_ready_at) {
         // first: our presets in the game's table and the stub in place
         g_sk_ready_at = g_now + 2.0;
         std::string why = sk_register();

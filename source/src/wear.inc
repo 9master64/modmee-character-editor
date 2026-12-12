@@ -4,7 +4,7 @@
 // character creator with full story use ... no matter what form we take").
 //
 // Every piece the editor offers is one of the game's own wardrobe pieces (wardrobe.inc: 6311 named pieces in 43 kinds,
-// from VISE / Kerosene, MIT). A catalog piece is a piece of the game's outfits itself, worn in its "base" variant
+// from VISE / Kerosene, MIT). A catalog piece normally uses its "base" variant
 // (read on Jason 12-09: his hair, beard, shirt, trousers and shoes are catalog pieces by their own names), and each
 // of the game's pieces takes one place on a body (its slot, read from the game's own list of loaded pieces).
 // What was picked is kept per kind (a WearSet): a piece picked replaces what is worn in its place - a person's own
@@ -66,7 +66,32 @@ const std::string& wd_label(const wd::Piece& p)
 // ---- What a catalog piece is in an outfit. A wardrobe piece is a kit: put into an outfit it becomes one or more of the
 // game's own pieces (a hair mesh with its colour, a shirt with its parts), and what a body is read to wear are those.
 // Each catalog piece is put once into an empty outfit that nobody wears and read back (a few hundred a tick).
-constexpr uint32_t WD_BASE = 0x44E21C90u;  // the variant every catalog piece is worn in: "base" (read on Jason 12-09: 33 of his 36 pieces)
+constexpr uint32_t WD_BASE = 0x44E21C90u;
+// Character kit 028f536d (shirtcrop_fr1_008) defines 4d27f6a9 and
+// 823a5278, but no base state. A base request is accepted and hides the
+// midriff. Resolve only the six catalogue colours of this kit. Preserve
+// explicit states, including the game's second valid version.
+inline bool wd_needs_state(Item i)
+{
+    if(i.v && i.v!=WD_BASE)return false;
+    switch(i.h){
+    case 0xe044705eu: case 0x051239f9u: case 0xcf6e4eb2u:
+    case 0xfb4e2551u: case 0x250779e3u: case 0x16d3dd7cu: return true;
+    default: return false;
+    }
+}
+inline Item wd_catalog_item(uint32_t h,uint32_t state=WD_BASE)
+{
+    return Item{h,wd_needs_state({h,state}) ? 0x4d27f6a9u : state};
+}
+bool wd_repair_present(std::vector<Item>& outfit,Item selected)
+{
+    auto it=std::find_if(outfit.begin(),outfit.end(),[&](Item i){return i.h==selected.h;});
+    if(it==outfit.end() || !wd_needs_state(*it) ||
+       std::count_if(outfit.begin(),outfit.end(),[&](Item i){return i.h==selected.h;})!=1)return false;
+    it->v=selected.v==0x823a5278u ? selected.v : wd_catalog_item(it->h).v;
+    return true;
+}
 struct WdKit {
     std::vector<uint32_t> items;  // the game's pieces it becomes (empty: the game does not know it)
 };
@@ -94,7 +119,8 @@ void wd_kits_tick(int budget)
             return;  // no free outfit just now: next tick
         const size_t i = g_wd_read++;
         WdKit& k = g_wd_kits[i];
-        if (coll_insert(c, wd::PIECES[i].h, WD_BASE) || coll_insert(c, wd::PIECES[i].h, 0))
+        const auto choice=wd_catalog_item(wd::PIECES[i].h);
+        if (coll_insert(c, choice.h, choice.v) || coll_insert(c, choice.h, 0))
             for (const auto& it : coll_items(c))
                 if (it.h && std::find(k.items.begin(), k.items.end(), it.h) == k.items.end())
                     k.items.push_back(it.h);
@@ -280,10 +306,13 @@ int wd_kind_by_page(uint32_t h)
 // theirs can be shared - a person's tattoo whose place a makeup piece took first was filed as makeup (and offered on
 // the Makeup page, and taken off with "None" there). Between those three kinds the appearance page, where it knows the
 // piece, wins over the place.
+std::unordered_set<uint32_t> g_wd_mask_ids;  // unlisted wraps can share a slot with named hats
 int wd_kind_of(uint32_t h)
 {
     if (const wd::Piece* p = wd_find(h))
         return p->cat;
+    if (g_wd_mask_ids.count(h))
+        return 19;
     if (const uint32_t sl = wd_slot(h)) {
         const auto it = g_wd_slot_kind.find(sl);
         if (it != g_wd_slot_kind.end()) {
@@ -319,6 +348,7 @@ struct WdExtra {
     uint8_t sex = 0;     // the catalog's way: 1 men, 2 women, 0 anyone
     uint64_t model = 0;  // whose it is
     std::string label, low;
+    uint8_t featured = 0;  // zero for ordinary items
 };
 std::vector<WdExtra> g_wd_extra;                       // made once the places are known (wd_extra_build, wear_ui.inc)
 std::unordered_map<uint32_t, uint32_t> g_wd_extra_of;  // piece -> its entry
@@ -404,7 +434,7 @@ inline Item wd_arg_item(int a)
 {
     if (wd_arg_extra(a))
         return Item{g_wd_extra[static_cast<size_t>(a - WD_XARG)].h, g_wd_extra[static_cast<size_t>(a - WD_XARG)].v};
-    return Item{wd::PIECES[a].h, WD_BASE};
+    return wd_catalog_item(wd::PIECES[a].h);
 }
 inline const std::string& wd_arg_label(int a) { return wd_arg_extra(a) ? g_wd_extra[static_cast<size_t>(a - WD_XARG)].label : wd_label(wd::PIECES[a]); }
 // fits the body: sex 1 a woman's body, 2 a man's, 0 not known; the piece's 1 men, 2 women, 0 anyone
@@ -425,7 +455,8 @@ bool wd_usable(const wd::Piece& p)
     return !wd_kits_ready() || (i < g_wd_kits.size() && !g_wd_kits[i].items.empty());
 }
 // fits the body: sex 1 a woman's body, 2 a man's (cc_sex), 0 not known; the catalog's 1 men, 2 women, 0 anyone
-bool wd_fits(const wd::Piece& p, int sex) { return p.sex == 0 || sex == 0 || (sex == 2 && p.sex == 1) || (sex == 1 && p.sex == 2); }
+#include "hairfit.inc"
+bool wd_fits(const wd::Piece& p, int sex) { return hairfit::fits(p,sex); }
 
 struct WearSet {
     std::map<int, std::vector<Item>> kinds;  // kind -> its pieces (empty: that kind taken off)
@@ -512,7 +543,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         if (bare && wd_cloth(k))
             continue;
         for (const auto& x : v) {
-            picked.push_back(x);
+            picked.push_back(wd_catalog_item(x.h,x.v));
             for (uint32_t sl : wd_places(x.h))
                 filled.push_back(sl);
         }
@@ -522,8 +553,9 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     std::vector<Item> out;
     out.reserve(cur.size() + picked.size() + 4);
     for (const auto& i : cur) {
-        if (wd_item_in(picked, i.h)) {
-            out.push_back(i);
+        auto pick=std::find_if(picked.begin(),picked.end(),[&](const Item& p){return p.h==i.h;});
+        if (pick!=picked.end()) {
+            out.push_back(wd_needs_state(i) ? *pick : i);
             continue;
         }
         const int k = wd_kind_of(i.h);
@@ -557,13 +589,16 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
                     out.push_back(x);
     return out;
 }
-// the same pieces, in any order
+// Ignore normal state changes made by the game, but distinguish a missing
+// state from a supported one. Otherwise the keeper skips a same-shirt repair.
 bool wd_same(const std::vector<Item>& a, const std::vector<Item>& b)
 {
     if (a.size() != b.size())
         return false;
     for (const auto& i : a)
-        if (!contains(b, i.h))
+        if (std::none_of(b.begin(),b.end(),[&](const Item& j){
+                return i.h==j.h && wd_needs_state(i)==wd_needs_state(j);
+            }))
             return false;
     return true;
 }

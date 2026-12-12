@@ -5,25 +5,25 @@ namespace hairbound {
 constexpr size_t bytes = 0x90;
 constexpr uint32_t hats = 0x9925c067, helmets = 0x119f1244; // joaat("hats"), joaat("helmets")
 
-// The appearance walk in hc_walk (game +0x35E1EE5). Use the active pieces of
-// this draw handler, including shop, story and preview changes. A saved outfit
-// can be several dress calls ahead of the one actually on screen.
+// Use the draw handler's equipped array. The mask at appearance +0x384
+// selects strand-bearing pieces in hc_walk. The MID Modern Cap has no
+// strands and its bit stays clear even while the cap is being drawn.
 uint32_t headwear(uintptr_t handler)
 {
     uintptr_t app = 0, pieces = 0;
-    uint32_t n = 0, bits[7] = {};
+    uint32_t n = 0;
     if (handler < 0x10000 || !rd(handler + 0x150, app) || app < 0x10000 ||
-        !rd(app + 0x1C, n) || !n || n > 224 || !rd(app + 0x20, pieces) || pieces < 0x10000 ||
-        !safe_read(app + 0x384, bits, sizeof bits))
+        !rd(app + 0x1C, n) || !n || n > 224 || !rd(app + 0x20, pieces) || pieces < 0x10000)
         return 0;
     for (uint32_t i = 0; i < n; ++i) {
-        if (!(bits[i >> 5] & (1u << (i & 31)))) continue;
         const uintptr_t piece = pieces + size_t(i) * 0x110;
-        uint32_t place = 0;
-        if (!rd(piece + 0x1C, place)) return 0;
+        uint32_t slot = 0, item = 0;
+        if (!rd(piece + 0x1C, slot)) return 0;
+        if (slot != hats && slot != helmets && slot != 0xb8f8d0ae) continue;
+        if (!rd(piece + 0x10, item)) return 0;
+        if (!item || item == 0xffffffffu) continue;
+        uint32_t place = slot;
         if (place == 0xb8f8d0ae) { // shared with masks. Require a known hat in this slot.
-            uint32_t item = 0;
-            if (!rd(piece + 0x10, item)) return 0;
             for (const auto& p : wd::PIECES)
                 if (p.h == item && p.cat == 17) {
                     place = hats;
@@ -32,9 +32,10 @@ uint32_t headwear(uintptr_t handler)
         }
         if (place != hats && place != helmets) continue;
         uintptr_t live = 0, array = 0;
-        uint32_t active = 0;
+        uint32_t count = 0, liveSlot = 0, liveItem = 0;
         if (rd(handler + 0x150, live) && live == app && rd(app + 0x20, array) && array == pieces &&
-            rd(app + 0x384 + (i >> 5) * 4, active) && (active & (1u << (i & 31))))
+            rd(app + 0x1C, count) && count == n && rd(piece + 0x1C, liveSlot) && liveSlot == slot &&
+            rd(piece + 0x10, liveItem) && liveItem == item)
             return place;
         return 0;
     }

@@ -33,6 +33,16 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.14
+
+- **Hair and beard** now includes game hair colour presets. Choose **All hair** or a strand group, then **Full length**, **Roots**, **Upper**, **Lower** or **Tips**. The effect depends on which groups the hairstyle uses. Some cuts offer a better match for the current body or hat.
+- In **Clothes**, pick a piece and open **Colours & patterns** to browse the game's variants. This also fixes the missing waist on the Worn Casual Shirt when its default state was invalid.
+- Search **Masks** for **Mascot** to try the extra mask entries. Some pieces only fit particular heads or outfits.
+- **Body** follows **Face**. Saving a custom character leaves other people alone. To update matching NPCs, use **Apply to all** in the NPC editor and confirm.
+- Improved phone grip for swapped characters and corrected the thumbnail status when picture creation is disabled.
+
+**Known issues** include jewellery reverting after an outfit change or reload, a report of Lucia appearing incomplete in bed, and hair floating when a cut was made for another head. Keep a separate backup of your saves before testing.
+
 ## New in 0.31.13
 
 - **Face sliders on LarpCity.** Some renderers upload the edited face in two steps. Modmee now handles both upload paths for the 17 jaw, chin, cheek, nose and lip controls. It checks that the current character still wears the same head immediately before writing. The other 19 controls use the skeleton.
@@ -206,7 +216,7 @@ The full list is in the [release notes](https://github.com/Modmee/modmee-charact
 | **Back to the original** | Restore Lucia or Jason’s own appearance while keeping their current clothes. Undo brings your choices back. |
 | **Hair collision by size** | New in 0.30.0: the shapes the game's hair pushes out of grow with the character's size, so long hair stays on the shoulders of a tall character instead of sinking in. `hair_hit=0` switches it off. |
 | **The other sex on their own body** | Off by default (`body_swap=1` in `modmee.ini` turns it on): a woman's whole look on Jason, or a man's on Lucia, plays on that person's own body, so hair, nails and clothes sit as made. The game still counts you as your character (money, phone, story). Weapons stay with your own body: open the weapon wheel and it takes over with them. |
-| **People of the world** | "Any person" puts an adult of the game into the editor: their body, size, another person's look and their own wardrobe. Press Save and everyone of that person in the world gets it. |
+| **People of the world** | "Any person" puts an adult of the game into the editor: their body, size, another person's look and their own wardrobe. Confirm **Apply to all** to update everyone who uses that model. |
 | **Appearance and clothes** | Your selected appearance follows the character you play. The game can change clothes for wardrobe previews, showers and sleep. When it dresses the other protagonist, that outfit takes priority. |
 | **Every character their own** | Lucia and Jason each keep their own settings and files. Switching character in the game loads the right one. |
 | **Surprise me** | One click for a random pick on every page: a hairstyle with its colours, tattoos, a whole outfit that goes together, accessories, a body part's sliders. "Surprise me: everything" (or the SURPRISE ME button at the top) makes a whole random character: another person's look, face, body, size, skin tone and clothes. One Undo takes it back. |
@@ -310,8 +320,8 @@ The first page, **Character**, chooses who you edit: cards for **Lucia**, **Jaso
 the world, see below), **The nearest person** and your saved characters; type to search, and a click or
 <kbd>Enter</kbd> switches. A curtain shows the steps while the new one is made and dressed. The pages sit in a
 rail of icons down the panel's left edge (<kbd>PgUp</kbd>/<kbd>PgDn</kbd>, <kbd>LB</kbd>/<kbd>RB</kbd>, a click,
-or the mouse wheel over the rail), in the order you build a character: a person, the face, the wardrobe, the
-body, fit, saving. The top bar holds Undo, Redo, **RESET** (press twice: everything back to the character's own
+or the mouse wheel over the rail), in the order you build a character: a person, the face, the body, the
+wardrobe, fit, saving. The top bar holds Undo, Redo, **RESET** (press twice: everything back to the character's own
 or original look), **WEAR** (keeps the piece you are trying on) and **SAVE LOOK**. The keys for what you can do
 are at the bottom right.
 
@@ -320,13 +330,13 @@ are at the bottom right.
 | **Character** | Who you edit (see above). |
 | **1 Someone's look** | "Back to the original" at the top puts Lucia or Jason back to how the game made them (new in 0.30.0, see below). Pick an adult to use their face, body and outfit on either character. Choose **Copy clothes** for just their outfit. Type to search by name, narrow the list with the buttons (women or men, age group, skin), or press "Surprise me: just the look". "Surprise me: everything" makes a whole random character from the people the buttons show. The look that is on now is marked. If the look comes with sunglasses, a row takes them off or puts them back. **Experimental, Lucia only:** with a person's look on, the row "Head from another person" puts a second person's head (face, hair, make-up) on that body: click it, then click the person. The list then shows people of the body's skin type so that head and neck match. Click the row again to take the head off. |
 | **2 Face** | Head, jaw, chin, cheeks, eyes, ears, teeth and neck, in sections (jaw, chin, cheeks, nose and lips reshape the face itself), plus "Surprise me: a random face shape" and a reset. |
-| **3 Hair and beard** | Hair styles, hair colour, beards, beard colour, eyebrows and chest hair. Hair colour and beard colour are a colour wheel; eyebrows have their shapes with the same wheel above for their colour (see below). |
-| **4 Makeup and nails** | Makeup and nails (they stack). |
-| **5 Tattoos** | Tattoos (they stack). |
-| **6 Clothes** | Tops, shirts, hoodies, jackets, dresses, trousers, shorts, skirts, swimwear, shoes, socks, gloves, bags and more. |
-| **7 Jewellery and accessories** | Necklaces, watches, bracelets, rings, piercings, grills, hats, helmets, masks, glasses and headphones. |
-| **8 Outfits** | Save what is worn now (the Clothes and Jewellery pages) as an outfit, put a saved one on again with <kbd>Enter</kbd>, remove one with <kbd>Del</kbd> (it asks twice and moves the file into `modmee_saved\removed`), or "Surprise me" for a random outfit. Only outfits for the kind of body you edit are listed. They are kept as `modmee_saved\outfit_1.txt` and so on. |
-| **9 Body** | "Body fat" and "Muscle" for the whole body at once, body size, skin tone, wet skin, a random body and a reset. Under it one page per part: Chest, Belly and waist, Hips and butt, Legs, Arms and shoulders, Back, Neck and head. |
+| **3 Body** | "Body fat" and "Muscle" for the whole body at once, body size, skin tone, wet skin, a random body and a reset. Under it one page per part: Chest, Belly and waist, Hips and butt, Legs, Arms and shoulders, Back, Neck and head. |
+| **4 Hair and beard** | Hairstyles, hair colour presets, strand groups and lengths, beards, eyebrows and chest hair. |
+| **5 Makeup and nails** | Makeup and nails (they stack). |
+| **6 Tattoos** | Tattoos (they stack). |
+| **7 Clothes** | Tops, shirts, hoodies, jackets, dresses, trousers, shorts, skirts, swimwear, shoes, socks, gloves, bags and more. |
+| **8 Jewellery and accessories** | Necklaces, watches, bracelets, rings, piercings, grills, hats, helmets, masks, glasses and headphones. |
+| **9 Outfits** | Save what is worn now (the Clothes and Jewellery pages) as an outfit, put a saved one on again with <kbd>Enter</kbd>, remove one with <kbd>Del</kbd> (it asks twice and moves the file into `modmee_saved\removed`), or "Surprise me" for a random outfit. Only outfits for the kind of body you edit are listed. They are kept as `modmee_saved\outfit_1.txt` and so on. |
 | **10 Fit, naked and motion** | The naked switch, bounce, clothes fit and build. |
 | **11 Saved characters** | Save what is on now as a character (person, body and face together), put a saved one back on, or remove it (it asks twice and moves the file into `modmee_saved\removed`). Lucia and Jason each have their own list. |
 | **More sliders** | Body controls the game has no public name for yet. Their names are guessed from the bones they moved when the list was measured, so expect some wrong ones. |
@@ -355,13 +365,7 @@ back to its start (the small mark on the bar); <kbd>Ctrl</kbd>+<kbd>Z</kbd> and
 <kbd>Ctrl</kbd>+<kbd>Y</kbd> undo and redo, sliders and wardrobe picks alike (also buttons at the top); hold "Hold: before" to see the
 character without your changes; <kbd>F5</kbd> or <kbd>Esc</kbd> closes.
 
-**The colour wheel** (Hair colour, Beard colour, and above Eyebrows): any colour, with strength and brightness,
-kept with the character; it works on strand hair too. Drag on the ring for the colour and on the square for
-strength and brightness, or click the Default chip for the game's own colour. Keys: <kbd>Left</kbd>/<kbd>Right</kbd>
-colour, <kbd>Up</kbd>/<kbd>Down</kbd> brightness, <kbd>Shift</kbd>+<kbd>Up</kbd>/<kbd>Down</kbd> strength,
-<kbd>Shift</kbd>+<kbd>Left</kbd>/<kbd>Right</kbd> the page's kinds, <kbd>Home</kbd> the game's own colour. On a
-controller the same, with <kbd>A</kbd> held as Shift; hold <kbd>A</kbd> for 0.6 s without moving for the game's own
-colour. On Eyebrows, <kbd>Enter</kbd> on the wheel goes on to the shapes.
+**The colour wheel** works with hair, beards and eyebrows. Drag the ring to set the colour and the square to set strength and brightness. With the wheel selected, use Left/Right for colour, Shift+Up/Down for brightness and Shift+Left/Right for strength. Home returns to the game preset.
 
 **Back to the original** and RESET restore the character's own head, body, size and hair colour.
 Lucia and Jason keep their current clothes, including outfits the game gives them during missions.
@@ -535,9 +539,7 @@ restart the character is dressed. It works on the played adult character only.
 
 Click **Any person** at the top of the panel, then pick someone from the list (or the adult standing
 nearest to you). They are edited on a copy of them: **Their look** (another adult's whole look),
-the five wardrobe pages, the body sliders and the skin tone. **Save** puts it on every one of that person standing in
-the world, whenever they are there; their own look again takes it back. Only adults are offered, and
-everyone is checked before anything is changed.
+the five wardrobe pages, the body sliders and the skin tone. Save a private copy under **Saved characters**. To change all NPCs of the same model, choose **Apply to all** and confirm. Closing the preview discards unconfirmed edits.
 
 When the game dresses them anew (a cutscene, a mission, a change of clothes), they keep the chosen person's
 face, hair, skin and body in the clothes the game gave them, with your wardrobe picks on top. The mod tells a
@@ -590,7 +592,7 @@ Open **F5 → Saved characters**.
 2. Click **Share** on a card or highlight it and press Ctrl+C. Paste into chat with Ctrl+V. You can also choose **Show last export** and drag the selected file into chat. Nothing is sent automatically.
 3. To import, download the attachment and copy the single local .txt file in Explorer. Click **Import copied file** or press Ctrl+V in Saved characters. Press Enter on the new card to wear it. The name travels inside the file even when the filename changes.
 
-**Open shared folder** opens Documents\Modmee\Characters. You can also put files there and choose them under **Shared characters**. A world character applies to everyone of that model. To share one, open the person in the editor, save and choose **Export**. On a person's page, selecting a shared file applies it to that person.
+**Open shared folder** opens Documents\Modmee\Characters. You can also put files there and choose them under **Shared characters**. Open a shared world character in the NPC editor to preview it. To update everyone who uses the model, confirm **Apply to all**. Use **Export** to share an applied NPC record.
 
 The editor checks imported data before use. It skips unavailable pieces and lists them in modmee.log. Previous outfit references can be retained as comments for re-export. Only verified pieces are applied.
 

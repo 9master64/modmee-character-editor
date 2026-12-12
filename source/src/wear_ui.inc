@@ -74,11 +74,30 @@ const char* const WD_ONE[] = {"top", "shirt", "sweatshirt", "hoodie", "jacket", 
                               "piece", "hair", "hair colour", "beard", "beard colour", "eyebrows", "makeup", "nails", "tattoo", "piercing",
                               "grills", "chest hair", "piece"};
 static_assert(std::size(WD_ONE) == std::size(wd::CATS), "a name for one of every kind");
+#include "wardrobe_more.inc"
 void wd_extra_build()
 {
-    if (g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty())
+    if (g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() || !wd_library_tick(100))
         return;
     g_wd_extra_done = true;
+    // An NPC's item may only be resident when their model is loaded. These 70 adult
+    // people_pieces entries were measured in the hair-colour slot in the full index.
+    // Fill missing locations only. Live records and all owner/body checks win.
+    constexpr uint32_t hair_colours[] = {
+        0x027FD085u, 0x0A3F3267u, 0x0E9AABBEu, 0x0F5A6F23u, 0x1589D1B8u, 0x1849AC10u, 0x1A3985C4u,
+        0x1DA64227u, 0x213712D7u, 0x223E94E7u, 0x2A47DE63u, 0x2AD6CF0Du, 0x2DF8576Du, 0x308D35FEu,
+        0x31726CD6u, 0x33B76C1Au, 0x37DEF9B8u, 0x38667AA0u, 0x38E0F1CDu, 0x391FC25Fu, 0x45225F28u,
+        0x4A6641BFu, 0x4AD582BCu, 0x4B81ED1Du, 0x4E3472A2u, 0x51D3C597u, 0x52E0FAA5u, 0x55404439u,
+        0x5D43DCD8u, 0x5D788B10u, 0x5F9C6128u, 0x5FA32A4Du, 0x60093346u, 0x62CF44C4u, 0x6450EF5Du,
+        0x663D49E2u, 0x6701F054u, 0x673D53A3u, 0x6FB62F8Bu, 0x74AA0218u, 0x7D421A7Bu, 0x7F1708D2u,
+        0x87642D5Eu, 0x88D51887u, 0x8975FFFCu, 0x8D081316u, 0x94F06DB8u, 0x981ACECBu, 0x9A4EBB7Au,
+        0x9C2908BDu, 0x9D70208Cu, 0xA0230ADCu, 0xA8F64E35u, 0xAB69479Fu, 0xB0BB1A7Cu, 0xB5256ED9u,
+        0xB607CBC5u, 0xB894D7ADu, 0xBF66E44Au, 0xC439A869u, 0xC45D0502u, 0xC658913Fu, 0xDC928F64u,
+        0xDCA48B1Au, 0xE6FD66BDu, 0xE763A3A8u, 0xE9CB5824u, 0xEB762D2Bu, 0xF125372Fu, 0xF747AEADu,
+    };
+    int recovered = 0;
+    for (const auto h : hair_colours)
+        recovered += g_wd_slot.try_emplace(h, 0x83BC550Au).second;
     const double t0 = wd_ms();
     std::unordered_map<uint64_t, int> person;  // the people of the list, by model
     for (size_t i = 0; i < g_people.size(); ++i)
@@ -134,15 +153,47 @@ void wd_extra_build()
         const int sx = cc_sex(name, cc_tag(name));  // 1 woman, 2 man
         add(p.h, p.v, m, k, sx == 1 ? 2 : sx == 2 ? 1 : 0, g_people[static_cast<size_t>(it->second)].second + "'s " + WD_ONE[k]);
     }
+    const auto& lib = g_wd_library;
+    for (const auto& e : lib.accepted) {
+        if (g_wd_extra_of.count(e.h))
+            continue;
+        g_wd_slot.try_emplace(e.h, e.slot);
+        const bool mask = e.slot != WD_PIGMENT;
+        if (mask)
+            g_wd_mask_ids.insert(e.h);
+        add(e.h, WD_BASE, 0, mask ? 19 : 32, 0, wd_library_label(e));
+        WdExtra& x = g_wd_extra.back();
+        x.featured = e.featured;
+        if (e.featured)
+            x.low += " furry animal novelty costume fox cat";
+    }
     g_wd_extra_kind.assign(WD_N, {});
     for (size_t i = 0; i < g_wd_extra.size(); ++i)
         g_wd_extra_kind[static_cast<size_t>(g_wd_extra[i].kind)].push_back(static_cast<uint32_t>(i));
     for (auto& v : g_wd_extra_kind)
-        std::stable_sort(v.begin(), v.end(), [](uint32_t a, uint32_t b) { return g_wd_extra[a].label < g_wd_extra[b].label; });
+        std::stable_sort(v.begin(), v.end(), [](uint32_t a, uint32_t b) {
+            const auto& x = g_wd_extra[a];
+            const auto& y = g_wd_extra[b];
+            if (x.featured != y.featured)
+                return x.featured && (!y.featured || x.featured < y.featured);
+            if (bool(x.model) != bool(y.model))
+                return x.model != 0;
+            return x.label < y.label;
+        });
     std::string l;
     for (int k = 0; k < WD_N; ++k)
         if (!g_wd_extra_kind[static_cast<size_t>(k)].empty())
             l += std::string(" ") + WD_SHORT[k] + " " + std::to_string(g_wd_extra_kind[static_cast<size_t>(k)].size()) + ",";
+    const WdExtra* vicki = wd_extra(0x2AD6CF0Du);
+    int shop = 0, masks = 0;
+    for (const auto& p : wd::PIECES) {
+        shop += p.cat == 32 && wd_usable(p);
+        masks += p.cat == 19 && wd_usable(p);
+    }
+    logf("mask library: %d named, %zu full masks, %zu face covers, %zu head wraps, %zu total available. Scratch accepted %zu/%zu including pigments",
+         masks, lib.counts[0], lib.counts[1], lib.counts[2], masks + g_wd_extra_kind[19].size(), lib.accepted.size(), lib.pending.size());
+    logf("hair presets: %d catalog, %zu character colours, %zu extra tints, %d slots recovered, Vicki: %s", shop, g_wd_extra_kind[32].size() - lib.counts[3], lib.counts[3], recovered,
+         vicki && vicki->kind == 32 ? vicki->label.c_str() : "unavailable");
     logf("wardrobe: %zu of people's own pieces offered besides the catalog (%zu of the %zu read have no kind of the wardrobe's, %zu are of people not on the list, %zu sit in a head's or body's place; %.0f ms) -%s",
          g_wd_extra.size(), no_kind, std::size(pp::PIECES), not_listed, body, wd_ms() - t0, l.c_str());
 }
@@ -321,7 +372,7 @@ std::vector<int> wd_page_kinds(int page, int sex)
         return out;
     for (int k : WD_PAGES[page].kinds)
         for (uint16_t i : wd_kind_list(k))
-            if (wd_fits(wd::PIECES[i], sex) && wd_usable(wd::PIECES[i])) {
+            if ((k == 19 || wd_fits(wd::PIECES[i], sex)) && wd_usable(wd::PIECES[i])) {
                 out.push_back(k);
                 break;
             }
@@ -373,10 +424,10 @@ bool wd_main_set_piece(uint32_t h, uint32_t who)
 std::string su_hc_recent_text(int t);  // ui1.inc
 int hc_kind_target(int k) { return k == 32 ? 0 : k == 34 || k == 35 ? 1 : -1; }
 bool hc_kind_on(int k) { return !g_pe.on && hc_kind_target(k) >= 0 && g_cc_hair.t[hc_kind_target(k)].on; }
-// B2 (owner 12-11 06:48, "for hair and beard color I only want the color wheel"): the hair colour and the beard colour
-// pages are the colour wheel and nothing else - no list switch (the wheel turns any colour on by itself), no colour cards,
-// no search, no presets, sliders or tips (their code stays, they are not shown). The eyebrows keep their shapes; their
-// colour is the same wheel. One way back: Home (the pad: A held), or the wheel's Default - any colour off, the game's own.
+bool g_hc_game_list = false;
+bool hc_from_preview(HcMapColours& out);
+int su_hc_preset_now(const HcCol& c);
+// The colour pages have their own rows and never run the thumbnail rack.
 extern int g_hc_state;  // haircol_game.inc (below in the build)
 bool hc_wheel_only(int k) { return !g_pe.on && (k == 32 || k == 34); }
 void hc_rows(CcView& v, int k)
@@ -384,11 +435,35 @@ void hc_rows(CcView& v, int k)
     const int t = hc_kind_target(k);
     if (t < 0 || g_pe.on)
         return;
-    const HcCol& c = g_cc_hair.t[t];
+    if (!t) {
+        cc_row(v, 5, "Custom|Game presets", A_HC_VIEW, 0, cc_flags(2, g_hc_game_list ? 1 : 0));
+        if (g_hc_game_list)
+            return;
+    }
+    HcCol c = g_cc_hair.t[t];
     if (const char* note = hc_note(t)) {  // not on this game, or resting: said here
         cc_row(v, 4, note);
         if (g_hc_state < 0)
             return;  // (no wheel that does nothing)
+    }
+    if (!t) {
+        // Panel thread sees only the completed swatches. Never retain the preview's address.
+        const bool native = !c.on && hc_from_preview(c.colours);
+        if (native)
+            c.mapped = c.on = true, c.last = {-1, -1};
+        hc_selected(c, g_hc_pick, c.h, c.s, c.v);
+        cc_row(v, 5, "All hair|Group 1|Group 2|Group 3|Group 4", A_HC_GROUP, 0, cc_flags(5, g_hc_pick.group));
+        if (c.on) {
+            HcMapColours m;
+            hc_palette(c, m);
+            v.rows.back().pic = 21;
+            v.rows.back().var.assign(reinterpret_cast<const char*>(m.px), sizeof m.px);
+        }
+        cc_row(v, 5, "Full length|Roots|Upper|Lower|Tips", A_HC_PART, 0, cc_flags(5, g_hc_pick.part));
+        cc_row(v, 5, su_hc_preset_text(), A_HC_PRESET, 0, cc_flags(SU_HC_NPRESET, c.on ? su_hc_preset_now(c) : -1));
+        v.rows.back().pic = 20;
+        if (!c.on && g_hc_pick != HcPick{})
+            cc_row(v, 4, "Waiting for strand colours. Choose a game preset or set a base with All hair and Full length.");
     }
     cc_row(v, 4, std::string(t ? "Beard and eyebrow colour" : "Hair colour") + " - drag on the ring and the square", A_NONE, t, su_hc_recent_text(t));
     CcRow& r = v.rows.back();
@@ -399,11 +474,11 @@ void hc_rows(CcView& v, int k)
     if (g_cc.sel == static_cast<int>(v.rows.size()) - 1)  // while the wheel is chosen (12-11 15:05: a row like any other)
         v.keys = std::string("Left/Right: colour   Shift+Up/Down: brightness   Shift+Left/Right: strength   Home: the game's own colour   Up/Down or Tab: next row") +
                  (hc_wheel_only(k) ? "" : "   Enter: on to the shapes") + "   PgUp/PgDn page   Esc or F5 close";
-    else if (hc_wheel_only(k))  // the page's other rows (Return to Defaults): no search, no list here
-        v.keys = "Up/Down or Tab: choose   Left/Right: kinds   Enter: pick   PgUp/PgDn page   Esc or F5 close";
+    else if (hc_wheel_only(k))
+        v.keys = k == 32 ? "Left/Right: choose group, length or swatch   Up/Down: next row   Home on wheel: restore preset" :
+                           "Up/Down or Tab: choose   Left/Right: kinds   Enter: pick   PgUp/PgDn page   Esc or F5 close";
 }
-// Home on the wheel (or its Default): any colour off - the game's own colour. On the hair / beard colour pages a colour
-// picked from the game's list before (the list is no longer shown) goes back to the original too.
+// Home on the wheel returns to the chosen preset. Category defaults reset both.
 void cr_default(int k);
 void hc_wheel_default(int t, int k)
 {
@@ -416,7 +491,9 @@ void hc_wheel_default(int t, int k)
         x.on = false;
         cc_touch();
     }
-    if (hc_wheel_only(k) && wd_cur().has(k))
+    if (k == 32 && wd_cur().has(k))
+        g_cc_note = "Hair: back to the selected game preset.";
+    else if (hc_wheel_only(k) && wd_cur().has(k))
         cr_default(k);
     else
         g_cc_note = std::string(t ? "Beard and eyebrows" : "The hair") + (was ? ": the game's own colour again (Undo goes back)." : ": the game's own colour already.");
@@ -431,6 +508,38 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex);  // ui1.
 void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std::vector<uint32_t>& xrows, size_t xn, const std::vector<Item>* picked);  // ui1.inc
 std::vector<int> g_wd_strip_kinds;  // shop-ui: the wardrobe kinds of the strip, in its order (cc_publish fixes their marks during a try-on)
 void cc_defaults_row(CcView& v);  // creator.inc: "Return to Defaults", the first row of every category page
+#include "clothcolour.inc"
+uint32_t su_fit_worn(int k);
+// The edit set wins over the last frame's wardrobe, including explicit None.
+uint32_t wd_worn_choice(const WearSet& w,int k)
+{
+    if(w.has(k)){
+        const auto& v=w.kinds.at(k);
+        return v.empty() ? 0 : v.front().h;
+    }
+    for(const auto& i:g_wd_seen) if(wd_in_kind(k,i.h))return i.h;
+    return 0;
+}
+// Offer an explicit try-on. A different rig must never silently change a saved haircut.
+int wd_hair_alternative(uint32_t current,int body,bool hat)
+{
+    const auto src=hairfit::style(current);
+    if(!body || !src.body || src.body==body)return -1;
+    const auto* cut=wd_find(current);
+    if(!cut)return -1;
+    int best=-1, score=-1;
+    for(uint16_t i:wd_kind_list(31)){
+        const auto& candidate=wd::PIECES[i];
+        const auto info=hairfit::style(candidate.h);
+        if(info.body!=body || info.family!=src.family || !wd_usable(candidate))continue;
+        // Keep the same named cut when it exists. Prefer an available hat
+        // version and then a plain cut before another pattern.
+        int rank=1000 + 4000*int(candidate.name==cut->name) + 2000*int(hat && info.hat)
+            - int(std::strlen(wd::STR[candidate.name]));
+        if(rank>score){score=rank; best=int(i);}
+    }
+    return best;
+}
 void wd_build(CcView& v, int page)
 {
     const WdPage& P = WD_PAGES[page];
@@ -452,7 +561,7 @@ void wd_build(CcView& v, int page)
     v.keys = "Type to search   Up/Down choose   Enter: put it on (again: take it off, for tattoos, makeup and jewellery)   Del: none   Home: default   PgUp/PgDn page   Esc or F5 close";
     cc_row(v, 2, cc_upper(P.tab) + " - " + cc_upper(who));
     cc_defaults_row(v);  // the kind in view goes back to their defaults (was "Give everything on this page back", at the bottom)
-    const bool wheel = !kinds.empty() && hc_wheel_only(sel);  // B2: the hair / beard colour page is the colour wheel only
+    const bool wheel = !kinds.empty() && hc_wheel_only(sel);  // colour pages build their own controls
     if (!wheel) {
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
         const bool stack = !kinds.empty() && wd_stack(sel);
@@ -460,14 +569,29 @@ void wd_build(CcView& v, int page)
                                  (sel == 23 ? "Rest on a watch to preview. Enter keeps it or removes a worn watch." :
                                   stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
         if (g_pe.on)  // a person of the world: nothing stays until Save
-            cc_row(v, 4, pick + " Save puts it on every " + g_pe.label + " in the world.");
+            cc_row(v, 4, pick + " Apply to all updates every " + g_pe.label + " in the world.");
         else
             cc_row(v, 4, pick + " It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.");
     }
-    if (!wheel)
+    if (sel == 19)
+        cc_row(v, 4, "All mask fits are shown. Search Mascot for animal heads. Fit varies by body.");
+    else if (!wheel)
         cc_row(v, 7, "Show pieces\x1f" "For this body|Both sexes", A_WD_ALL, 0, g_wd_all ? "01" : "10");
-    if (g_wd_all && !wheel)
+    if (g_wd_all && !wheel && sel != 19)
         cc_row(v, 4, "Pieces made for the other sex's body go on too. Some sit loosely or cut into the body, and a few do not show at all.");
+    if (!wheel && (sel==31 || sel==17)) {
+        const auto style=hairfit::style(su_fit_worn(31));
+        const bool hat=su_fit_worn(17)!=0;
+        const int body=wd_body_sex();
+        if(style.body && body && style.body!=body){
+            cc_row(v,4,"This haircut was made for a different head and may float.");
+            if(sel==31 && g_cc.search.empty()){
+                const int alt=wd_hair_alternative(style.item,body,hat);
+                if(alt>=0)cc_row(v,0,"Try "+wd_arg_label(alt),A_WD_PIECE,alt,"For this body");
+            }
+        }else if(style.body && !style.hat && hat)
+            cc_row(v,4,"This style has no hat version. Surprise Me on the hair page picks a cut with a hat version.");
+    }
     if (kinds.empty()) {
         cc_row(v, 4, "The game has nothing of this for " + who + "'s body.");
         v.rows.back().pic = 40;
@@ -493,11 +617,13 @@ void wd_build(CcView& v, int page)
     const int k = sel;
     const std::string kn = wd_lower(WD_SHORT[k]);
     hc_rows(v, k);  // any colour (hair colour, beard colour, eyebrows)
-    if (wheel)
-        return;  // B2: no list, no search, no cards (and no pictures) on the colour pages
+    if (wheel && (k != 32 || !g_hc_game_list))
+        return;
     cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search " + kn + " - type a name or a colour");
+    if (clothcolour_rows(v, k, sex, w))
+        return;
     const bool decided = w.has(k), none = decided && w.kinds.at(k).empty();
-    if (!g_pe.on) {  // (a person: their own is the Default card)
+    if (!g_pe.on && !wheel) {  // (a person: their own is the Default card)
         // (12-10) With someone's look on, "<who>'s own" is what the look gives - that person's hair, not Lucia's: said so
         // ("doesn't let me use lucia hair at all": "Lucia's own hairstyle" gave the person's). Her own is the next row.
         const int look = k >= 31 ? cc_look_now() : -1;  // the kinds of a look: hair, beard, brows, make-up ...
@@ -516,7 +642,7 @@ void wd_build(CcView& v, int page)
     size_t n = 0;
     for (uint16_t i : wd_kind_list(k)) {
         const wd::Piece& p = wd::PIECES[i];
-        if (!wd_fits(p, sex) || !wd_usable(p) || (!q.empty() && wd_label_lower(i).find(q) == std::string::npos))
+        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || (!q.empty() && wd_label_lower(i).find(q) == std::string::npos))
             continue;
         ++n;
         if (rows.size() < CAP)
@@ -525,7 +651,8 @@ void wd_build(CcView& v, int page)
     if (static_cast<size_t>(k) < g_wd_extra_kind.size())
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
             const WdExtra& x = g_wd_extra[xi];
-            if (&x == lucia_hair || !wd_fits_sex(x.sex, sex) || (!q.empty() && x.low.find(q) == std::string::npos))
+            // Hair pigments have no body mesh. Do not filter them by the donor's body.
+            if (&x == lucia_hair || (k != 19 && !wheel && !wd_fits_sex(x.sex, sex)) || (!q.empty() && x.low.find(q) == std::string::npos))
                 continue;
             ++n, ++xn;
             if (rows.size() + xrows.size() < CAP)
@@ -534,6 +661,29 @@ void wd_build(CcView& v, int page)
     n += lucia_hair ? 1 : 0;
     char b[128];
     snprintf(b, sizeof b, "%zu %s%s", n, n == 1 ? "piece" : "pieces", n > CAP ? " - the first 1200 are shown: type to find the others" : "");
+    if (wheel) {
+        v.keys = "Type to search   Enter: apply preset   Home: default   PgUp/PgDn page   Esc or F5 close";
+        cc_row(v, 2, std::to_string(n) + " GAME PRESETS");
+        cc_row(v, 0, "Default", A_WD_DEFAULT, k, cr_default_word());
+        auto preset = [&](int arg) {
+            const uint32_t h = wd_arg_item(arg).h;
+            const bool worn = decided ? wd_item_in(w.kinds.at(k), h) : contains(g_wd_seen, h);
+            cc_row(v, 0, wd_arg_label(arg), A_WD_PIECE, arg, worn ? (hc_kind_on(k) ? "base" : "on now") : "", worn);
+        };
+        for (uint16_t i : rows)
+            preset(i);
+        bool characters = false, tints = false;
+        for (uint32_t xi : xrows) {
+            if (g_wd_extra[xi].model && !characters)
+                cc_row(v, 2, "CHARACTER PRESETS"), characters = true;
+            if (!g_wd_extra[xi].model && !tints)
+                cc_row(v, 2, "MORE GAME TINTS"), tints = true;
+            preset(WD_XARG + static_cast<int>(xi));
+        }
+        if (!n)
+            cc_row(v, 4, "No matching presets. Clear the search to see all colours.");
+        return;
+    }
     cc_row(v, 2, b);
     // ui2 (12-11): None and Default, the first two cards of the category's grid (Del / Home on the keyboard; Undo / Redo)
     int col = 0;
@@ -565,9 +715,15 @@ void wd_build(CcView& v, int page)
             size_t m = 0;
             for (uint16_t i : wd_kind_list(kinds[c])) {
                 const wd::Piece& p = wd::PIECES[i];
-                if (wd_fits(p, sex) && wd_usable(p) && wd_label_lower(i).find(q) != std::string::npos)
+                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && wd_label_lower(i).find(q) != std::string::npos)
                     ++m;
             }
+            if (static_cast<size_t>(kinds[c]) < g_wd_extra_kind.size())
+                for (uint32_t xi : g_wd_extra_kind[kinds[c]]) {
+                    const WdExtra& x = g_wd_extra[xi];
+                    if ((kinds[c] == 19 || (kinds[c] == 32 && !g_pe.on) || wd_fits_sex(x.sex, sex)) && x.low.find(q) != std::string::npos)
+                        ++m;
+                }
             if (!m)
                 continue;
             if (!shown++)
@@ -589,7 +745,7 @@ void wd_changed(const std::string& note)
 {
     ++g_wd_gen;
     if (g_pe.on)
-        g_pe.dirty = true;
+        g_pe.changed();
     else {
         cc_touch();
         g_wd_changed_in_subj = true;  // creator.inc: when the editor closes, the set goes on the played one at once
@@ -630,6 +786,8 @@ void wd_press(int act, int arg, int chip)
         const Item p = wd_arg_item(arg);  // a catalog piece in its base variant, or a person's own piece (wear.inc) in theirs
         const int k = wd_arg_kind(arg);
         const std::string& plabel = wd_arg_label(arg);
+        if (k == 19 && wd_arg_extra(arg))
+            logf("mask pick: %s on %s, slot %08x, state %08x", plabel.c_str(), who.c_str(), wd_slot(p.h), p.v);
         if (!w.has(k)) {
             wd_note_was(w, k);
             w.kinds[k] = wd_stack(k) ? wd_worn_in(g_wd_seen, k) : std::vector<Item>{};  // several at once: what they wear stays
@@ -1170,6 +1328,11 @@ void wd_copy_tick(CcDoll& d)
     const bool changed = g_wd_copy_gen != g_wd_gen;
     const bool just_put = !changed && g_wd_copy_check;  // the last put-on went through, and this is the first look at the copy since
     g_wd_copy_gen = g_wd_gen;
+    if ((changed || just_put) && w.has(19))
+        for (const auto& x : w.kinds.at(19))
+            if (g_wd_mask_ids.count(x.h))
+                logf("mask preview: %08x on %s, %s, present in captured outfit=%d", x.h, wd_who().c_str(),
+                     just_put ? "after apply" : "selection changed", contains(cur, x.h) ? 1 : 0);
     if (!changed && !just_put && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved)  // (note 7i: what it settled in, for the close)
         g_wd_copy_settled.who = d.who, g_wd_copy_settled.items = cur, g_wd_copy_settled.set = wd_cur(), g_wd_copy_settled.at = g_now;
     if (changed) {
@@ -1265,6 +1428,10 @@ void wd_copy_tick(CcDoll& d)
     }
     std::string why;
     if (g_wd_copy.ask(want, &why)) {
+        if (w.has(19))
+            for (const auto& x : w.kinds.at(19))
+                if (g_wd_mask_ids.count(x.h))
+                    logf("mask preview: %08x included in preview request=%d", x.h, contains(want, x.h) ? 1 : 0);
         g_wd_request_actor = d.ptr;
         g_wd_request_first_look = rec && !d.look_put;
         g_wd_copy_last = want;
@@ -1436,11 +1603,14 @@ struct WdReadback {
     }
 };
 WdReadback g_wd_readback;
+namespace garment { void tick(bool preserve); bool pending(); }
 void wd_keep_tick()
 {
     // A new complete game outfit cancels a delayed editor request as well.
-    if (!g_cc.open && !g_subj.on && ((game_layers(g_who_played) && !game_style_due(g_who_played)) || g_wd_kind_slots.empty())) {
-        if (g_wd_keep.st == 1) g_wd_keep.drop();
+    const bool preserve=!g_cc.open && !g_subj.on && game_layers(g_who_played) && !game_style_due(g_who_played);
+    garment::tick(preserve && !g_wd_kind_slots.empty());
+    if (!g_cc.open && !g_subj.on && (preserve || g_wd_kind_slots.empty())) {
+        if (g_wd_keep.st == 1 && !garment::pending()) g_wd_keep.drop();
         g_wd_keep_done_at = g_now;  // the close hold has no saved set to wait for
         g_wd_exact = WdExact{};
         return;
