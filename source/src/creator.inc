@@ -1529,6 +1529,7 @@ DWORD WINAPI cc_ui_thread(void*)
             TranslateMessage(&m);
             DispatchMessageW(&m);
         }
+        const int previous_session = g_ccw.v.npc_session;
         {
             std::lock_guard<std::mutex> lk(g_ccui.mx);
             if (g_ccui.view.ver != g_ccw.v.ver || g_ccui.view.open != g_ccw.v.open)
@@ -1539,6 +1540,13 @@ DWORD WINAPI cc_ui_thread(void*)
             }
         }
         const CcView& v = g_ccw.v;
+        // A held slider would stamp the next move with the new person's session.
+        // Release outside the queue lock because capture changes can send events.
+        if (g_ccw.drag >= 0 && v.npc_session != previous_session) {
+            g_ccw.drag = -1;
+            if (GetCapture() == wnd)
+                ReleaseCapture();
+        }
         if (!game || !IsWindow(game)) {
             std::pair<HWND, long> best{nullptr, 0};
             EnumWindows(&cc_enum, reinterpret_cast<LPARAM>(&best));

@@ -67,7 +67,7 @@ bool npc_worn_foreign(){return false;}
 bool model_child(uint64_t){return false;}
 bool pe_offered(uint32_t){return true;}
 float pe_base_val(uint32_t){return 0;}
-struct {bool open=true; std::string search; int page,sel,top,f_sex;} g_cc;
+struct {bool open=true,cmp=false; std::string search; int page,sel,top,f_sex; uint32_t ver; std::string last_sig;} g_cc;
 struct {bool on=false; uint32_t real_who;} g_subj;
 double g_now=11;
 constexpr float CC_MIN_SIZE=.5f, CC_MAX_SIZE=2.f;
@@ -151,7 +151,9 @@ decltype(g_wear.kinds) g_game_open_set;
 int wardrobe_clothes(){return 0;}
 bool wd_hair_fitted(){return false;}
 void cc_menu_controls(){} void cc_ui_start(){} void cc_ctl_load(){}
-std::vector<int> g_cc_ctls;
+''' + extract('struct CcCtl {','std::vector<std::string> g_cc_groups;') + r'''
+bool cc_hidden(const CcCtl&){return false;}
+constexpr float CC_MIN_CTL=-.5f, CC_MAX_CTL=1.5f;
 double g_cc_slots_at;
 void cc_guard(bool){} void cc_pad_toggle(){} void cc_publish(){}
 void cc_slot_new(){assert(false);}
@@ -253,9 +255,15 @@ void switches(){
     assert(!leaks && !retained && !replayed && fresh==12);
 }
 ''' + extract('struct CcRow {', '\n// "Drag on the body":') + extract('enum CcAct {','struct CcState {') + r'''
-struct {std::mutex mx; std::vector<CcEv> ev; CcView view;} g_ccui;
-struct {CcView v;} g_ccw;
-''' + extract('void cc_ev(', '\n}\n') + r'''
+using ULONGLONG=uint64_t;
+struct Grab {uint32_t ver=0;};
+struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
+struct {Grab p; bool dirty;} g_cgw;
+''' + extract('struct CcWin {', 'std::vector<std::string> cc_chips(') + r'''
+bool cc_face_wait(){return false;}
+''' + extract('float pe_val(', 'void pe_begin()') + extract('void pe_set_row(', '// "Their look"') + extract(
+    'void cc_set_row(', '    cc_mark(r.act') + r'''
+    assert(false);
 }
 bool wd_arg_ok(int){return true;}
 std::string wd_arg_label(int){return "hat";}
@@ -296,8 +304,115 @@ void dispatch(){
     cc_build(now);
     auto row_ok=[&](int i){return i>=0 && i<int(now.rows.size());};
 ''' + extract('    for (const CcEv& e : evs) {','        if (e.type == 5)') + extract(
-    '        if (e.type == 1) {\n            g_cc.page = cc_page_of', '        else if (e.type == 2)'
-) + extract('        else if (e.type == 4) {\n            g_cc.sel', '    bool up = cc_key(') + r'''
+    '        if (e.type == 1) {\n            g_cc.page = cc_page_of', '        } else if (e.type == 13)'
+) + '        }\n' + extract('        else if (e.type == 4) {\n            g_cc.sel', '    bool up = cc_key(') + r'''
+}
+// Fake Win32 capture and hit testing. Exercise the panel's slider branches
+// on the NPC Body page with a 100-pixel track and the pointer on Skin tone.
+enum {WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_CAPTURECHANGED};
+constexpr int wnd=1, skin_row=6;
+int capture=0;
+int GetCapture(){return capture;}
+void SetCapture(int h){assert(!capture);capture=h;}
+void ReleaseCapture();
+int mouse(int m,int x=0){
+    auto& w=g_ccw;
+    const int h=wnd,x0=0,x1=100,row=skin_row,ry=0,y=40;
+    if(m==WM_CAPTURECHANGED){
+''' + extract('        w.drag = -1;\n        w.sdrag', '    case WM_RBUTTONDOWN:') + '    }\n' + extract(
+    '        const float frac = std::clamp(static_cast<float>(x - x0)', '        if (w.sdrag >= 0)'
+) + extract('        if (m == WM_LBUTTONUP) {\n            if (w.drag', '        int idx = -1;') + extract(
+    '        if (m != WM_LBUTTONDOWN)', '        logf("panel: click') + r'''
+    const CcRow& r=w.v.rows.at(row);
+    assert(r.kind==1 && r.act==A_PE_SKIN);
+''' + extract('                cc_ev(6, row);\n                if (y >= ry', '\n            }\n        }\n        return 0;') + r'''
+    return 0;
+}
+void ReleaseCapture(){
+    assert(capture==wnd);
+    capture=0;
+    mouse(WM_CAPTURECHANGED);
+}
+std::string tb_sig(const CcView&){return {};}
+void publish(){
+    CcView v;
+    cc_build(v);
+    v.open=true;
+''' + extract('    std::string sig = v.base +', '\n}') + r'''
+}
+void refresh(){
+    // The panel drains input first, then copies the newest published view.
+''' + extract('            DispatchMessageW(&m);\n        }\n', '        if (!game || !IsWindow(game))').split('}\n',1)[1] + r'''
+}
+void held_sliders(){
+    int queued=0,stale=0,draft=0,sel=0,world=0,disk=0,held=0,fresh=0;
+    for(int index:{0,1}) for(int prior:{0,4}) for(bool pending:{false,true}){
+        g_npc_edits.clear();
+        std::ofstream("npc.txt")<<"original";
+        if(prior){
+            npc_pick_index(index); pe_begin(); g_pe.base_ok=true;
+            g_pe.skin=prior; g_pe.changed();
+            save(g_pe.session); save(g_pe.session);
+        }
+        const auto before=contents();
+        const auto gen=g_npc_gen;
+        const int other=index ? 30 : 20;
+        g_doll=CcDoll{};
+        npc_pick_index(0); pe_begin(); g_pe.base_ok=true;
+        g_cc.page=P_BODY;
+        publish(); refresh();
+        const int old=g_pe.session;
+        mouse(WM_LBUTTONDOWN,55);
+        dispatch();
+        assert(g_pe.skin==10 && capture==wnd);
+        publish(); refresh();
+        mouse(WM_MOUSEMOVE,60); mouse(WM_MOUSEMOVE,65);
+        assert(g_ccui.ev.size()==1 && g_ccui.ev.front().npc_session==old);
+        dispatch();
+        assert(g_pe.skin==30 && g_pe.dirty);
+        // With both confirmations pending even the visible row values match.
+        if(pending) save(old);
+        publish(); refresh();
+        cc_who_ask(100+index);
+        depart();
+        assert(!g_pe.on);
+        g_doll.who=g_doll.want_who=g_npc.who;
+        pe_begin(); g_pe.base_ok=true;
+        assert(g_pe.skin==prior && g_pe.session!=old && !g_pe.dirty);
+        if(pending){
+            g_pe.skin=30; g_pe.changed();
+            save(g_pe.session);
+            assert(g_pe.apply_until>g_now);
+        }
+        const int tone=g_pe.skin;
+        const double until=g_pe.apply_until;
+        g_cc.sel=0;
+        publish();
+        mouse(WM_MOUSEMOVE,70);  // drained before refresh, still tagged with old session
+        assert(g_ccui.ev.size()==1 && g_ccui.ev.front().npc_session==old);
+        refresh();
+        assert(g_ccw.v.npc_session==g_pe.session && g_ccw.v.rows.at(skin_row).act==A_PE_SKIN);
+        if(capture || g_ccw.drag>=0) ++held;
+        mouse(WM_MOUSEMOVE,75); mouse(WM_MOUSEMOVE,80); mouse(WM_LBUTTONUP);
+        if(g_ccui.ev.size()!=1 || g_ccui.ev.front().npc_session!=old || g_ccui.ev.front().f!=.7f) ++queued;
+        dispatch();
+        if(bystander(other)!=prior || g_npc_gen!=gen) ++world;
+        if(contents()!=before) ++disk;
+        if(tones.at(10)!=tone) ++stale;
+        if(g_pe.dirty!=pending || g_pe.apply_until!=until) ++draft;
+        if(g_cc.sel!=0) ++sel;
+        assert(!capture && g_ccw.drag<0);
+        mouse(WM_LBUTTONDOWN,35); mouse(WM_MOUSEMOVE,30); mouse(WM_LBUTTONUP);
+        mouse(WM_MOUSEMOVE,90);
+        dispatch();
+        assert(bystander(other)==prior && g_npc_gen==gen && contents()==before);
+        if(!capture && g_ccw.drag<0 && tones.at(10)==-40 && g_pe.dirty && g_pe.apply_until<g_now) ++fresh;
+    }
+    printf("held sliders: captured %d/8, stale queued %d/8, copy changes %d/8, draft changes %d/8, "
+           "selection changes %d/8, world changes %d/8, file changes %d/8, fresh drags %d/8\n",
+           held,queued,stale,draft,sel,world,disk,fresh);
+    fflush(stdout);
+    assert(!held && !queued && !stale && !draft && !sel && !world && !disk && fresh==8);
 }
 // Compare the copy's set with the outfit requested for a same-model bystander.
 uint32_t world_hat(){
@@ -427,6 +542,7 @@ int main(){
     puts("PASS changed preview requires fresh confirmation, five file failures preserve world and disk, update and reset succeed");
     switches();
     queued_rows();
+    held_sliders();
 }
 '''
 
