@@ -7966,6 +7966,7 @@ void su_surprise_compose()
     g_cc_skin = su_chance(0.4f) ? 5 * static_cast<int>(std::lround(cc_rand(-8.f, 8.f))) : 0;
     cc_touch();
     su_surprise_clothes();
+    g_su_reselect = true;  // the page goes to what the Surprise put on (the row chosen before would be tried on over it)
     wd_changed("Surprise: " + s.name + " with a random face, body and clothes (again for another; Undo goes back).");
     logf("creator: surprise me - the whole character: look %s, size %.3f, skin tone %d %%; face, body and the clothes of %zu wardrobe kinds in one write, %.2f s after the press",
          s.name.c_str(), g_cc_size, g_cc_skin, wd_cur().kinds.size(), g_now - s.at);
@@ -7980,6 +7981,7 @@ void su_surprise_all()
     }
     SuSurprise& s = g_su_surp;
     su_prev_back("surprise");
+    g_su_reselect = true;  // (and not tried on again while the look comes: the header button leaves the row chosen)
     lc_cancel();  // (a person's own clothes never come first: the Surprise picks its own)
     const bool again = s.on && s.st != 3;  // pressed again before the press before was written: that one is dropped
     if (!again) {

@@ -7,7 +7,7 @@ python3 tools/check_editor.py
 python3 tools/check_editor.py wheel palettes
 ```
 
-The first command runs seven checks for wheel changes, wardrobe recovery, sleep outfits, mask previews, hair colour, NPC isolation and pose freeze. It exits with a failure if any check fails. Use `-j 1` to run them sequentially.
+The first command runs nine checks for wheel changes, wardrobe recovery, sleep outfits, garment and mask previews, Surprise me over a chosen piece, hair colour, NPC isolation and pose freeze. It exits with a failure if any check fails. Use `-j 1` to run them sequentially.
 
 The wheel replay checks equipped pieces, variants and character identity for both protagonists with male and female looks. It covers immediate and delayed outfit changes, missed callbacks and conditions that should leave the request to the game. The tests simulate the game's responses. Check actual animation, clipping and timing in the game before shipping.
 
