@@ -33,11 +33,16 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
-## In development
+## New in 0.31.16
 
+- **Items wheel.** Changing a hat, glasses or face covering could bring back Jason's or Lucia's original appearance. Modmee now keeps the selected look when the game sends an outdated outfit with an accessory change. If you change your mind while an item loads, the last successful choice stays in effect until the new one is accepted.
+- **Wardrobe.** Jason's selected look now survives more clothing changes, including cases where the game reports the head late.
+- **Hair colour.** In **Hair and beard → Hair colour → Custom**, choose a **Base**, select **Separate tips** and pick a colour under **Tips**. **Linked tips** follows the base colour. Adjust **Streaks** from 0 to 100% to change how strongly the strands differ. **Advanced** lets you edit individual groups and sections. The effect depends on which groups the hairstyle uses.
 - In **F5 → Someone's look**, search for **M7 Mara**. Choose **Everyone** to see both men, the guard, the leader and the woman. You can also search by model name. These are model choices. The game still has to supply a usable adult appearance for each one.
 - On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
 - More wardrobe pieces appear as the game checks them in an empty outfit. In the relevant category, search by name or enter the eight-digit item ID with or without `0x`. For example, **Chase Fox**, `C69879C5` and `0xC69879C5` all find the same mask. Body and outfit restrictions still apply. Belt attachments are under **Clothes → Other**.
+
+F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. F5 cannot equip a GLB file.
 
 ## New in 0.31.15
 
@@ -49,7 +54,7 @@ Back up your saves before updating. These fixes passed offline tests. The test b
 
 ## New in 0.31.14
 
-- In **Hair and beard → Hair colour → Custom**, pick a **Base** and then choose a colour under **Tips**. Switch between **Linked tips** and **Separate tips** to compare. **Streaks** changes how strongly the strands differ. The preview strip shows all four groups from roots to tips. **Advanced** lets you edit individual groups and sections. The visible effect depends on which groups the hairstyle uses. **Game presets** opens the original colour list.
+- **Hair and beard** now includes game hair colour presets. Choose **All hair** or a strand group, then **Full length**, **Roots**, **Upper**, **Lower** or **Tips**. The effect depends on which groups the hairstyle uses. Some cuts offer a better match for the current body or hat.
 - In **Clothes**, pick a piece and open **Colours & patterns** to browse the game's variants. This also fixes the missing waist on the Worn Casual Shirt when its default state was invalid.
 - Search **Masks** for **Mascot** to try the extra mask entries. Some pieces only fit particular heads or outfits.
 - **Body** follows **Face**. Saving a custom character leaves other people alone. To update matching NPCs, use **Apply to all** in the NPC editor and confirm.
