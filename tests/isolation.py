@@ -13,6 +13,8 @@ def extract(first, end, source=creator):
 
 
 skin = (src / 'skin.inc').read_text()
+wear = (src / 'wear.inc').read_text()
+wardrobe = (src / 'wear_ui.inc').read_text()
 skin_code = ''.join(extract(start, end, skin) for start, end in [
     ('int sk_pair(', 'constexpr size_t SK_BLOCK_BYTES'),
     ('struct SkWant {', 'uint64_t sk_model_of('),
@@ -31,16 +33,13 @@ code = r'''
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
-struct Item { uint32_t h; };
-struct WearSet {
-    std::map<int,std::vector<Item>> kinds;
-    bool has(int k) const { return kinds.count(k); }
-    bool empty() const { return kinds.empty(); }
-};
+struct Item { uint32_t h, v=0; };
+''' + extract('struct WearSet {', 'int wd_hold_set(', wear) + extract('void wd_write(FILE*', '// one line of a file:', wear) + r'''
 struct CtlFight {};
 struct IdOut {};
 ''' + extract('struct PeSession {', 'extern bool g_npc_browse') + extract('struct CcNpc {', '// The pieces that make the body') + extract('struct NpcEdit {', 'bool g_npc_loaded') + r'''
@@ -57,7 +56,12 @@ bool contains(const std::vector<Item>& v, uint32_t h){
     return std::any_of(v.begin(),v.end(),[&](Item i){return i.h==h;});
 }
 bool wd_item_in(const std::vector<Item>& v, uint32_t h){ return contains(v,h); }
-void wd_write(FILE*, const WearSet&){}
+// Synthetic outfits have just one occupied slot.
+uint8_t pg_cls(uint32_t){assert(false); return 0;}
+std::vector<Item> wd_merge(const std::vector<Item>& game,const WearSet& w,bool){
+    return w.has(17) ? w.kinds.at(17) : game;
+}
+''' + extract('std::vector<Item> pg_want(', '// The people of the world with a change') + r'''
 void npc_look_split(NpcEdit&){}
 bool npc_worn_foreign(){return false;}
 bool model_child(uint64_t){return false;}
@@ -120,7 +124,7 @@ struct {uint32_t home,want; int state; double until;} g_ccwho;
 struct {bool held;} g_ccam;
 int g_ccam_show=0, g_ccam_doll_up=0;
 bool g_ccam_doll_auto=true;
-void su_prev_back(const char*){}
+void su_prev_back(const char*);
 namespace editor_pose {void stop(){}}
 void hl_drop(uintptr_t){}
 void hold_adopt(uint64_t,uint16_t,uint32_t,IdOut){}
@@ -139,6 +143,10 @@ void cc_unfreeze_mark_open(){} void cc_cmp(bool){} void ch_begin(){}
 void cc_cam_close(){g_doll.want=false;}
 int g_game_open_who,g_cc_who,g_game_open_clothes,g_game_open_fit,g_game_open_full,g_full_model,g_game_open_edit,g_full_edit;
 WearSet g_wear;
+uint32_t g_wd_gen=0;
+bool g_wear_cross=false, g_wd_changed_in_subj=false;
+void tb_stop(const char*){} void wd_cancel_preview(){} void cc_touch(){}
+''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('struct SuPrev {', '// Both the wardrobe') + extract('void su_wd_touched()', '// Undo and the wardrobe:') + r'''
 decltype(g_wear.kinds) g_game_open_set;
 int wardrobe_clothes(){return 0;}
 bool wd_hair_fitted(){return false;}
@@ -244,6 +252,140 @@ void switches(){
     fflush(stdout);
     assert(!leaks && !retained && !replayed && fresh==12);
 }
+''' + extract('struct CcRow {', '\n// "Drag on the body":') + extract('enum CcAct {','struct CcState {') + r'''
+struct {std::mutex mx; std::vector<CcEv> ev; CcView view;} g_ccui;
+struct {CcView v;} g_ccw;
+''' + extract('void cc_ev(', '\n}\n') + r'''
+}
+bool wd_arg_ok(int){return true;}
+std::string wd_arg_label(int){return "hat";}
+''' + extract('bool su_prev_press(', 'void su_prev_tick(') + r'''
+void cc_press(const CcRow& r,int){
+    if(su_prev_press(r)) return;
+    switch(r.act){
+''' + extract('    case A_PE_SAVE:', '    case A_PE_SLOT:') + r'''
+    default: assert(false);
+    }
+}
+constexpr int P_BODY=-1, P_HATS=-11;
+int cc_page_of(int tab){assert(tab==3);return P_BODY;}
+std::string cc_upper(std::string s){return s;}
+''' + extract('void cc_row_slider(', '// clothmesh.inc: no shape') + extract('std::string su_pe_save_text()', '// shop-ui: the names') + r'''
+void cc_defaults_row(CcView& v){cc_row(v,0,"Defaults",A_DEFAULTS);}
+int hat=93;
+void cc_build(CcView& v){
+    v.rows.clear();
+    v.tab=g_cc.page==P_BODY ? 3 : 9;
+    char b[96];
+''' + extract('    v.npc_session =', '    v.can_save =') + r'''
+    if(g_cc.page==P_HATS){
+        // First rows of wd_build for hats, then a synthetic catalog.
+        cc_row(v,2,"Hats");
+        cc_defaults_row(v);
+        cc_row(v,4,"Rest on a piece");
+        bool g_wd_all=false;
+''' + extract('        cc_row(v, 7, "Show pieces', '\n', wardrobe) + r'''
+        cc_row(v,6,"Hat",A_WD_PIECE,hat);
+''' + extract('    } else if (g_cc.page == P_BODY && g_pe.on)', '    } else if (g_cc.page == P_BODY)') + r'''
+    }
+}
+void dispatch(){
+    std::vector<CcEv> evs;
+    evs.swap(g_ccui.ev);
+    CcView now;
+    cc_build(now);
+    auto row_ok=[&](int i){return i>=0 && i<int(now.rows.size());};
+''' + extract('    for (const CcEv& e : evs) {','        if (e.type == 5)') + extract(
+    '        if (e.type == 1) {\n            g_cc.page = cc_page_of', '        else if (e.type == 2)'
+) + extract('        else if (e.type == 4) {\n            g_cc.sel', '    bool up = cc_key(') + r'''
+}
+// Compare the copy's set with the outfit requested for a same-model bystander.
+uint32_t world_hat(){
+    for(const auto& e:g_npc_edits)
+        if(e.model==g_pe.model) return pg_want(e,{{0}},nullptr).at(0).h;
+    return 0;
+}
+void try_hat(int piece){
+    assert(!g_sup.on);
+    g_cc.page=P_HATS;
+    g_cc.sel=4;
+    g_sup.saved=wd_cur(); g_sup.pe_dirty=g_pe.dirty;
+    g_sup.on=g_sup.pe=true; g_sup.owner=g_pe.who; g_sup.page=P_HATS;
+    g_sup.piece=hat=piece;
+    wd_cur().kinds[17]={{uint32_t(piece)}}; wd_changed("Trying on hat");
+}
+void queued_rows(){
+    int armed=0,writes=0,kept=0,fresh=0,selected=0;
+    for(int model:{31,32}) for(int clicks:{1,2}){
+        g_npc_edits.clear();
+        npc_pick_index(model-31);
+        pe_begin();
+        g_pe.base_ok=true;
+        g_pe.wear.kinds[17]={{71}};
+        g_pe.changed();
+        save(g_pe.session); save(g_pe.session);
+        assert(world_hat()==71 && contents().find("wear 17 00000047:")!=std::string::npos);
+        const auto before=contents();
+        const auto gen=g_npc_gen;
+        // Stress a delayed panel across a switch to the same or a different model.
+        npc_pick_index(0);
+        pe_begin();
+        g_doll=CcDoll{};
+        try_hat(93);
+        cc_build(g_ccw.v);
+        cc_who_ask(100+model-31);
+        depart();
+        assert(!g_pe.on && !g_sup.on);
+        g_doll.model=model;
+        g_doll.who=g_doll.want_who=g_npc.who;
+        pe_begin();
+        g_now+=1;
+        g_pe.base_ok=true;
+        assert(wd_cur().kinds.at(17).front().h==71);
+        // Same index and piece on the new copy, then a different piece after
+        // filtering in the same session. A stale WEAR must not keep either.
+        for(int piece:{93,94}){
+            try_hat(piece);
+            cc_build(g_ccui.view);
+            cc_ev(4,4,-1.f);
+            dispatch();
+            su_prev_back("cancel");
+            if(wd_cur().kinds.at(17).front().h!=71) ++kept;
+            assert(g_npc_gen==gen && world_hat()==71 && contents()==before);
+            g_ccw.v=g_ccui.view;
+        }
+        wd_cur().kinds[17]={{82}}; wd_changed("draft");
+        try_hat(93);
+        // The panel drains messages before copying the latest published view.
+        // A tab click rebuilds the game rows before the next queued option click.
+        cc_build(g_ccw.v);
+        assert(g_ccw.v.rows.at(3).act==A_WD_ALL);
+        cc_ev(1,3);
+        for(int i=0;i<clicks;i++){cc_ev(6,3);cc_ev(4,3,1.f);}
+        dispatch();
+        if(g_cc.sel==3) ++selected;
+        if(g_pe.apply_until>=g_now) ++armed;
+        if(g_npc_gen!=gen || world_hat()!=71 || contents()!=before) ++writes;
+        printf("model %d clicks %d copy %u bystander %u file changed %d\n",model,clicks,
+               wd_cur().kinds.at(17).front().h,world_hat(),contents()!=before);
+        su_prev_back("left wardrobe");
+        assert(wd_cur().kinds.at(17).front().h==82);
+        // A fresh pair of intentional presses still updates the matching model.
+        wd_cur().kinds[17]={{99}}; wd_changed("keep");
+        const auto pending=contents();
+        const auto previous=world_hat();
+        cc_build(g_ccw.v);
+        assert(g_ccw.v.rows.at(3).act==A_PE_SAVE);
+        cc_ev(4,3,-1.f); dispatch();
+        assert(g_pe.apply_until>=g_now && g_pe.dirty && contents()==pending && world_hat()==previous);
+        cc_build(g_ccw.v);
+        cc_ev(4,3,-1.f); dispatch();
+        if(!g_pe.dirty && world_hat()==99 && contents().find("wear 17 00000063:")!=std::string::npos) ++fresh;
+    }
+    printf("stale selections %d/4, arms %d/2, writes %d/2, try-ons kept %d/8, fresh pairs %d/4\n",selected,armed,writes,kept,fresh);
+    fflush(stdout);
+    assert(!selected && !armed && !writes && !kept && fresh==4);
+}
 int main(){
     std::ofstream("npc.txt")<<"original";
     NpcEdit prior;
@@ -284,6 +426,7 @@ int main(){
     assert(!pe_apply_all(8) && pe_apply_all(8));
     puts("PASS changed preview requires fresh confirmation, five file failures preserve world and disk, update and reset succeed");
     switches();
+    queued_rows();
 }
 '''
 

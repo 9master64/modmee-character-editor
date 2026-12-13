@@ -684,7 +684,7 @@ struct CcRow {
     int kind = 0;  // 0 button, 1 slider, 2 heading, 3 the search box, 4 a line of help, 5 a row of choices (text "a|b|c", value "010"), 6 a line of a list
     float frac = 0, base = -1;
     bool changed = false, on = false;  // on: a list line that is what is worn now
-    int act = 0, arg = 0;  // game thread only: what the row does
+    int act = 0, arg = 0;  // the panel echoes these back, only the game thread executes the action
     bool rest = false;     // shop-ui: a slider that does nothing on the body shown (drawn dimmed)
     int pic = -1;          // ui1: a card of the Character page (kind 8): its picture - 0 Lucia, 1 Jason, 2 anyone, 3 a saved character, 4 a person, 5 the nearest
                            // ui1 snap 2: kind 6 - 50 a piece card, 51 one more style of the card above (drawn as its swatch, no line of its own);
@@ -748,6 +748,14 @@ struct CcEv {
                           // 13 a typed character, 14 undo, 15 redo, 16/17 compare held / let go, 18 character (a: 1 Lucia, 2 Jason), 19 view button a, 20/21 view turned sideways / up by f, 22 zoom by f,
                           // 23 remove the saved character of row a, 24 kind a of the kinds strip
     float f = 0;
+    int npc_session = 0, tab = -1, act = 0, arg = 0;
+    bool matches_row(const CcView& v) const
+    {
+        if (tab < 0 || (!npc_session && !v.npc_session))
+            return true;  // not a row event, or neither view is an NPC edit
+        return npc_session > 0 && npc_session == v.npc_session && tab == v.tab &&
+               a >= 0 && a < static_cast<int>(v.rows.size()) && act == v.rows[a].act && arg == v.rows[a].arg;
+    }
 };
 // "Drag on the body": dots on the played character's body parts, grabbed with the mouse. The game thread
 // says where they are on the screen (fractions of the game's picture) and what they stand at; the panel thread draws
@@ -779,20 +787,6 @@ struct CcUi {
     CgPub grab;
     std::atomic<float> aspect{16.f / 9.f};
 } g_ccui;
-void cc_ev(int type, int a = 0, float f = 0)
-{
-    std::lock_guard<std::mutex> lk(g_ccui.mx);
-    if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && type == 2) {
-        g_ccui.ev.back().f = f;
-        return;
-    }
-    if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && (type == 8 || type == 9 || type == 11 || type == 12 || type == 20 || type == 21 || type == 22)) {
-        g_ccui.ev.back().f += f;
-        return;
-    }
-    if (g_ccui.ev.size() < 256)
-        g_ccui.ev.push_back({type, a, f});
-}
 BOOL CALLBACK cc_enum(HWND h, LPARAM lp)
 {
     DWORD pid = 0;
@@ -865,6 +859,28 @@ struct CcWin {
     ULONGLONG reset_arm = 0;   // ui1: RESET in the top bar was pressed once (a second press within 4 s does it)
     CcView v;
 } g_ccw;
+void cc_ev(int type, int a = 0, float f = 0)
+{
+    // Use the panel's displayed rows. The game may already have published a different list.
+    const CcView& v = g_ccw.v;
+    CcEv e{type, a, f};
+    if (type == 2 || type == 3 || type == 4 || type == 6 || type == 23) {
+        if (a < 0 || a >= static_cast<int>(v.rows.size()))
+            return;
+        e.npc_session = v.npc_session, e.tab = v.tab, e.act = v.rows[a].act, e.arg = v.rows[a].arg;
+    }
+    std::lock_guard<std::mutex> lk(g_ccui.mx);
+    if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && type == 2 && g_ccui.ev.back().matches_row(v)) {
+        g_ccui.ev.back().f = f;
+        return;
+    }
+    if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && (type == 8 || type == 9 || type == 11 || type == 12 || type == 20 || type == 21 || type == 22)) {
+        g_ccui.ev.back().f += f;
+        return;
+    }
+    if (g_ccui.ev.size() < 256)
+        g_ccui.ev.push_back(e);
+}
 int cc_px(float v) { return static_cast<int>(std::lround(v * g_ccw.s)); }
 std::vector<std::string> cc_chips(const std::string& t)
 {
@@ -9811,7 +9827,7 @@ void cc_publish()
         sig += v.tabs[i] + (v.tab_changed[i] ? "*" : "") + ",";
     for (auto& r : v.rows)
         sig += r.text + "=" + r.value + (r.changed ? "*" : "") + (r.on ? "!" : "") + (r.frac >= 1.f && r.kind == 8 ? "~" : "") + "@" + r.var + ";";  // (var: the wheel's colour - keys move it with no other change, rel30 12-11)
-    sig += "k" + std::to_string(v.kind);
+    sig += "k" + std::to_string(v.kind) + "npc" + std::to_string(v.npc_session);
     sig += tb_sig(v);
     for (size_t i = 0; i < v.kinds.size(); ++i)
         sig += v.kinds[i] + (i < v.kind_changed.size() && v.kind_changed[i] ? "*" : "") + ",";
@@ -11517,6 +11533,8 @@ void cc_tick()
     auto row_ok = [&](int i) { return i >= 0 && i < static_cast<int>(now.rows.size()); };
     bool nameAction = false;
     for (const CcEv& e : evs) {
+        if (!e.matches_row(now))
+            continue;  // a rebuild can put Apply to all at the index of an unrelated button
         if (e.type == 5) {
             if (g_cc.open)
                 cc_toggle();
