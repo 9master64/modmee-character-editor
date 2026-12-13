@@ -235,7 +235,7 @@ void pending(uint32_t who,const List& active,const List& incoming,uint32_t h){
 // Two callbacks can arrive before the next equipped read. Keep the original
 // sample fixed and let the game stream only the newly requested collection.
 int reversals=0,ignored=0,changes=0,rolled_back=0,ordinary=0;
-int ordered=0,reordered=0;
+int ordered=0,reordered=0,missed_undo=0,failed_undo=0,late_variants=0;
 void rapid(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)[3]){
     auto row=[&](List items,int mask){
         for(int k=0;k<3;++k)if(mask&(1<<k))items.push_back({ids[k],story_body::base});
@@ -269,7 +269,8 @@ void rapid(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)
     enum First {Immediate,Loaded,Waiting};
     // Equipped reads can place gear between clothing pieces. Undo a removal
     // before the next sample, with only previously loaded outfits available.
-    for(auto h:ids)for(auto mode:{Immediate,Loaded,Waiting}){
+    enum Return {Direct,Missed,NewVariant};
+    for(auto h:ids)for(auto mode:{Immediate,Loaded,Waiting})for(auto undo:{Direct,Missed,NewVariant}){
         const Item gear{h,123};
         auto initial=active,restore=raw;
         initial.insert(initial.end()-1,gear);
@@ -285,6 +286,43 @@ void rapid(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)
         assert(g_gt_cur==(mode==Waiting?0:1));
         ++g_story_dresses;attempts=0;r.given=-1;
         ready_through=mode==Waiting?0:1;fit=-1;
+        if(undo!=Direct){
+            // The reversal missed the lock during this tick. Its serial is
+            // visible now, but gt_missed_me consumes the note next tick.
+            MissedDress note{11,who,g_gt_seen_seq.load(),g_story_dresses.load(),10};
+            tick();
+            assert(!attempts && g_gt_pend==-1);
+            GtRegs neighbour{12};
+            assert(!wheel_answer(&neighbour,who,restore,0) && neighbour.given==-1 && g_gt_pend==-1);
+            if(mode==Waiting && story_body::own(who,story_body::inspect(raw))){
+                // A direct wardrobe request cannot use a missed callback's evidence.
+                assert(!wheel_answer(&r,who,restore,0) && r.given==-1);
+                if(undo==NewVariant){
+                    tick(); // even the correct note is too late for a reversal now
+                    assert(!wheel_answer(nullptr,who,restore,0,&note));
+                }
+            }
+            if(undo==NewVariant)restore.back().v=456;
+            const bool queued=wheel_answer(nullptr,who,restore,0,&note);
+            expected_id=undo==Missed?0:2;
+            if(undo==NewVariant){
+                auto changed=active;
+                changed.push_back(restore.back());
+                g_now+=3.6;tick();
+                assert(queued && !attempts && g_gt_pend==2 && g_gt_outs.at(2).want==changed);
+                fit=1;tick();
+                assert(attempts==1 && g_gt_cur==2 && g_wheel_picks==List{restore.back()});
+                ++late_variants;
+            }else{
+                tick();
+                g_now+=5.1;tick();
+                ++missed_undo;
+                if(!queued || attempts!=1 || g_gt_cur!=0 || g_gt_pend!=-1 ||
+                   g_gt_outs.size()!=2 || g_gt_outs.at(0).want!=initial ||
+                   !g_wheel_picked || g_wheel_picks!=List{gear})++failed_undo;
+            }
+            continue;
+        }
         const bool answered=wheel_answer(&r,who,restore,0);
         g_now+=5.1;tick();
         ++ordered;
@@ -482,6 +520,9 @@ void replay(){
     assert(!ignored && !rolled_back);
     fprintf(stderr,"%d/%d interleaved gear reversals missed the cached outfit\n",reordered,ordered);
     assert(!reordered && ordered==648);
+    fprintf(stderr,"%d/%d missed callbacks failed to restore gear, %d late variants applied\n",
+            failed_undo,missed_undo,late_variants);
+    assert(!failed_undo && missed_undo==648 && late_variants==648);
     printf("PASS %d unchanged wardrobe requests left to the game\n",ordinary);
     printf("PASS %d queued changes interrupted by cutscene, sleep, wardrobe edit or load\n",interrupted);
     printf("PASS %d wheel requests across both protagonists and both donor bodies, %d blocked transitions, late slots\n",scenarios,guards);
