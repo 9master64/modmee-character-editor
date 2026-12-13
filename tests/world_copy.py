@@ -28,7 +28,10 @@ code = fixture[:fixture.index("namespace vise {")] + r'''
 #include <unordered_map>
 #include <unordered_set>
 #include "people_tags.inc"
-namespace vise { struct NativeHandle { uint64_t lo=0,hi=0; bool valid() const {return lo!=0;} }; }
+namespace vise {
+struct NativeHandle { uint64_t lo=0,hi=0; bool valid() const {return lo!=0;} };
+struct NativeCall {bool return_bool();};
+}
 using H=vise::NativeHandle;
 using namespace story_body;
 double g_now;
@@ -45,7 +48,8 @@ std::vector<int> g_wd_kind_slots{1};
 uint32_t g_who_played=PERSCHAR_JASON;
 bool fresh=true,ready=true,g_gt_on=true,g_load_screen=false,g_bs_on=false;
 bool who_fresh(){return fresh;}
-bool story_saving(){return false;}
+bool saving;
+bool story_saving(){return saving;}
 bool src_default(){return false;}
 bool src_clothes(){return false;}
 bool full_pending(uint32_t){return false;}
@@ -64,9 +68,11 @@ bool coll_insert(uint32_t,uint32_t h,uint32_t v){
     built.push_back({h,v}); return true;
 }
 uint32_t other=PERSCHAR_LUCIA;
-uint32_t gt_who_of(uintptr_t){return other;}
-bool gt_ped_live(uintptr_t){return true;}
-uintptr_t real_player_ptr(){return 1;}
+bool wrong,alive=true;
+uintptr_t mine=1;
+uint32_t gt_who_of(uintptr_t p){return p==mine ? g_who_played : wrong ? 0 : other;}
+bool gt_ped_live(uintptr_t){return alive;}
+uintptr_t real_player_ptr(){return mine;}
 std::vector<std::pair<std::string,std::string>> g_people={{"synthetic_unknown",""}};
 std::vector<uint64_t> cc_people_hashes(){return {123};}
 ''' + section(plugin, '#include "people_adult.inc"', 'bool complete_look_legs(') + section(
@@ -99,22 +105,53 @@ bool coll_valid(uint32_t c){return c==7;}
 uint32_t coll_new(){assert(!live);++live;built.clear();return 7;}
 void coll_release(uint32_t c){assert(coll_valid(c)&&live==1);--live;}
 List coll_items(uint32_t c){assert(coll_valid(c)&&live);return built;}
-bool internal_request(uint32_t){++requests;return true;}
-std::pair<uint64_t,uint64_t> coll_request_id(uint32_t){return {2,3};}
+bool accept=true;
+bool internal_request(uint32_t){++requests;return accept;}
+bool invalidId;
+std::pair<uint64_t,uint64_t> coll_request_id(uint32_t){return {invalidId?0u:2u,0};}
 bool request_loaded(std::pair<uint64_t,uint64_t>){return ready;}
 List capture(H){return worn;}
-int cc_q(uint64_t,H){return 1;}
-int story_alpha(H){return 255;}
+int alpha=255;
+int cc_q(uint64_t q,H){return q==0x805BFB3500369134ULL;}
+int story_alpha(H){return alpha;}
 bool apply_request(H h,std::pair<uint64_t,uint64_t>){assert(live && h.lo==2);worn=built;++applies;return true;}
 std::unordered_map<uintptr_t,double> g_editor_peds;
 std::set<uintptr_t> g_wself_peds;
-uintptr_t doll=0,mine=1,g_doll_leaving=0,g_tw_ptr=0;
+uintptr_t doll=0,g_doll_leaving=0,g_tw_ptr=0;
 float stand=0;
 H me{1,1},dany{};
-std::vector<uint64_t> models{42};
+const uint64_t story=0x6B13B6B43F959856ull;
+std::vector<uint64_t> models{story};
 H actor{2,1};
-std::vector<std::pair<uintptr_t,H>> peds_of_model(uint64_t,H){return {{2,actor}};}
+bool ambiguous,missing;
+std::vector<std::pair<uintptr_t,H>> peds_of_model(uint64_t,H){
+    if(missing)return {};
+    if(ambiguous)return {{2,actor},{3,{3,1}}};
+    return {{2,actor}};
+}
 bool cut,editing;
+bool g_gt_test,g_game_cut,g_hl_transition,g_story_editor_hide,unsafe,npc,fade,unreadable;
+uint32_t g_story_manual,g_cc_who=PERSCHAR_JASON;
+int g_gt_pend=-1;
+List appearance;
+bool vise::NativeCall::return_bool(){return cut;}
+bool call(uint64_t,vise::NativeCall&){return !unreadable;}
+bool pg_listed(uintptr_t){return npc;}
+bool bs_is_body(H){return false;}
+bool bs_same(H a,H b){return a.lo==b.lo && a.hi==b.hi;}
+bool exists(H h){return h.valid();}
+H entity_guid(uintptr_t){return actor;}
+H real_player_ped(){return me;}
+uint64_t sk_model_of(uintptr_t){return story;}
+bool wd_at_work(){return false;}
+const char* gt_why_not(uint32_t,bool){return g_load_screen||saving||g_cc.open||g_subj.on?"blocked":"";}
+const char* bs_unsafe(H,bool){return unsafe||fade||cut?"busy":"";}
+List story_appearance(H){return appearance;}
+struct Copy {uintptr_t ptr; H h;};
+std::vector<Copy> g_cc_orphans,g_cc_made;
+''' + section(creator,'extern bool g_gt_on, g_gt_test, g_game_cut, g_story_editor_hide;', 'void wself_tick()') + section(
+    creator,'bool wself_standin(uintptr_t p, vise::NativeHandle h)\n{','double g_cc_made_sweep_at'
+) + r'''
 WorldSelf& w=g_wself[0];
 void tick(){
     g_now+=.25;
@@ -122,7 +159,7 @@ void tick(){
     world, '    const bool stock =', '            if (sn.dress.native) continue;'
 ) + r'''
         }
-}
+''' + section(world,'    // A missing or excluded actor','// (game4 12-11)') + r'''
 List stock_body(uint32_t who){
     List a;
     if(who==PERSCHAR_LUCIA) for(auto x:lucia)a.push_back({x.h,x.variant});
@@ -141,6 +178,10 @@ int main(){
         assert(!live); ++g_load_over_gen;
         other=who;g_who_played=who==PERSCHAR_LUCIA?PERSCHAR_JASON:PERSCHAR_LUCIA;
         requests=applies=0;g_other_dresses.seq=0;g_src_items=look;
+        appearance.clear();g_src_active=g_cfg.src_model=123;
+        missing=invalidId=false;g_cc_made.clear();g_cc_orphans.clear();
+        saving=unsafe=fade=wrong=npc=ambiguous=unreadable=g_load_screen=g_cc.open=g_pe.on=false;
+        mine=1;alpha=255;accept=alive=true;
         g_cfg.enabled=true;cut=editing=false;ready=fresh=true;
         g_editor_peds.clear();rejected.clear();logs.clear();
         w.items=look;w.ctl={{1,1}};w.gen=1;worn=stock_body(who);
@@ -196,6 +237,109 @@ int main(){
     start();g_people[0].first="a_f_y_example";tick();tick();check("dedicated companion bypasses mirror",ownL);
     start();ready=false;tick();g_now+=16;tick();check("timeout releases pending",ownL);
     printf("%d/%d mirror cases passed\n",total-failures,total);
+    const int previous=failures;
+    total=failures=0;
+
+    // W3: exact source and equipped input from the transition replay. The
+    // old replay had no appearance read. Supply it independently below.
+    const List selected={{0x00363B81,base},{0x011D3ED8,base},{0x0182B7AA,base},
+        {0x9a20772d,base},{0x343c3d48,base},{0x9d40f390,base},{0x18cd978d,base},
+        {0xdc09f658,base},{0xc3705dc9,base}};
+    auto remnant=ownL;
+    std::erase_if(remnant,[](Item i){return essential(place(i.h)) && place(i.h)!=lower;});
+    assert(remnant.size()==22 && !stripped(other,remnant));
+    auto missionRow=remnant;
+    missionRow.push_back(mission);
+    auto complete=[](List row){
+        row.insert(row.end(),{{0x9b098d4e,base},{0x144e6ee3,base},{0x492eee75,base}});
+        return row;
+    };
+    auto ticks=[](int n){while(n--)tick();};
+    auto scene=[&](List row){
+        start();
+        worn=w.items=g_src_items=selected;
+        assert(wself_selected(other,w.items));
+        ticks(4);
+        cut=true;tick();
+        ++g_other_dresses.seq;worn=row;appearance=remnant;
+        ticks(79);
+        assert(!requests && !applies && !live);
+        cut=false;
+    };
+    scene(remnant);
+    ticks(6);assert(!requests && !applies);
+    tick();assert(requests==1 && live && !applies);
+    ticks(70);
+    check("W3 native anchors only",complete(remnant),1,requests==1 && w.items==selected &&
+        g_cfg.enabled && g_src_items==selected && own(other,inspect(worn)));
+    scene(missionRow);ticks(20);
+    check("preserve exact mission variant and order",complete(missionRow),1);
+    cut=true;tick();++g_other_dresses.seq;worn=lost(ownL);tick();cut=false;ticks(40);
+    check("second strip still capped per load",lost(ownL),1,requests==1);
+    scene(remnant);ticks(5);worn=ownL;ticks(40);
+    check("streaming recovers",ownL,0,requests==0);
+    scene(ownL);ticks(40);check("intact native",ownL,0,requests==0);
+    scene(remnant);appearance=ownL;ticks(40);
+    check("appearance supplies missing anchors",remnant,0,requests==0);
+    scene(remnant);appearance.clear();ticks(40);
+    check("appearance unreadable",remnant,0,requests==0);
+    scene(remnant);g_src_items.clear();ticks(40);
+    check("no trustworthy source",remnant,0,requests==0);
+    scene(remnant);worn.push_back({0xdeadbeef,base});auto unknown=worn;ticks(40);
+    check("unclassified private item",unknown,0,requests==0);
+    scene(remnant);worn.insert(worn.begin(),{0x25789079,base});auto mixed=worn;ticks(40);
+    check("hidden foreign legs",mixed,0,requests==0);
+    scene(remnant);rejected={0x492eee75};ticks(10);rejected.clear();ticks(60);
+    check("stock upper refused, no retry",remnant,0,requests==0);
+    scene(remnant);accept=false;ticks(10);accept=true;ticks(60);
+    check("internal request rejected",remnant,0,requests==1);
+    scene(remnant);ready=false;ticks(80);ready=true;tick();
+    check("never loaded",remnant,0,requests==1);
+    scene(remnant);invalidId=true;ticks(50);
+    check("no request id",remnant,0,requests==1);
+    start();worn=w.items=g_src_items=selected;tick();cut=true;worn=appearance=remnant;
+    ticks(12);cut=false;ticks(40);
+    check("no witnessed game dress",remnant,0,requests==0);
+    start();g_cfg.enabled=false;worn=w.items=ownL;tick();cut=true;tick();
+    worn=appearance=remnant;++g_other_dresses.seq;ticks(10);cut=false;ticks(25);
+    check("verified stock mirror",complete(remnant),1,requests==1 && !g_cfg.enabled);
+    auto cancel=[&](const char* name,auto interrupt){
+        scene(missionRow);ticks(7);
+        assert(live && requests==1 && !applies);
+        interrupt();
+        const auto expected=worn;
+        ticks(15);
+        check(name,expected,0,requests==1);
+    };
+    cancel("new cut",[]{cut=true;});
+    cancel("game event",[]{++g_other_dresses.seq;});
+    cancel("actor reused",[]{++actor.hi;});
+    cancel("actor disappeared",[]{missing=true;});
+    cancel("editor orphan",[]{g_cc_orphans.push_back({0,actor});});
+    cancel("former stand-in",[]{g_cc_made.push_back({2,{}});});
+    cancel("load changed",[]{++g_load_over_gen;});
+    cancel("player changed",[]{mine=4;});
+    cancel("NPC ownership",[]{npc=true;});
+    cancel("invalid actor",[]{alive=false;});
+    cancel("wrong model",[]{wrong=true;});
+    cancel("actor ambiguous",[]{ambiguous=true;});
+    cancel("switch",[]{unsafe=true;});
+    cancel("cut status unknown",[]{unreadable=true;});
+    cancel("fade",[]{fade=true;});
+    cancel("loading screen",[]{g_load_screen=true;});
+    cancel("save",[]{saving=true;});
+    cancel("editor",[]{g_cc.open=true;});
+    cancel("hidden",[]{alpha=0;});
+    cancel("withdrawn choice",[]{g_cfg.enabled=false;});
+    cancel("different source model",[]{g_src_active=g_cfg.src_model=124;});
+    cancel("same model, revised source",[]{g_src_items.pop_back();});
+    cancel("new equipped variant",[]{++worn.back().v;});
+    cancel("new appearance",[&]{appearance=ownL;});
+    cancel("prepared head missing",[]{built.erase(built.end()-2);});
+    cancel("prepared variant changed",[]{++built.at(22).v;});
+    cancel("prepared order changed",[]{std::swap(built[0],built[1]);});
+    printf("%d/%d post-cut cases passed\n",total-failures,total);
+    failures+=previous;
     return failures!=0;
 }
 '''

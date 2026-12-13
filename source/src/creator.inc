@@ -4778,6 +4778,76 @@ void wself_height(WorldHeight& state, uint32_t who, uintptr_t p, vise::NativeHan
     if (changed) logf("world height: %08x %p own %.3f choice %.3f target %.3f standing=%d",
         who,reinterpret_cast<void*>(p),own,size,want,g_cfg.stand);
 }
+bool gt_preview_piece(const Item& i);
+extern bool g_gt_on, g_gt_test, g_game_cut, g_story_editor_hide;
+extern int g_gt_pend;
+const char* gt_why_not(uint32_t who, bool activity);
+const char* bs_unsafe(vise::NativeHandle me, bool start);
+bool bs_same(vise::NativeHandle a, vise::NativeHandle b);
+bool wself_standin(uintptr_t p, vise::NativeHandle h);
+// The editor mirror can only complete a native story body in free roam.
+// Re-check the live pool and handle even after the outfit request has loaded.
+bool wself_safe(uintptr_t player, uintptr_t p, vise::NativeHandle h)
+{
+    if (!player || player!=real_player_ptr() || player==p || g_who_played!=PERSCHAR_JASON ||
+        g_cc_who!=PERSCHAR_JASON || !g_gt_on || g_gt_test || g_game_cut || g_hl_transition ||
+        g_bs_on || g_pe.on || g_story_manual || g_story_editor_hide || g_gt_pend>=0 ||
+        *gt_why_not(PERSCHAR_JASON,false) || *gt_why_not(PERSCHAR_LUCIA,false) || wd_at_work() ||
+        !who_fresh() || gt_who_of(player)!=PERSCHAR_JASON || !gt_ped_live(p) ||
+        gt_who_of(p)!=PERSCHAR_LUCIA || sk_model_of(p)!=0x6B13B6B43F959856ull ||
+        pg_listed(p) || wself_standin(p,h) || bs_is_body(h) ||
+        !bs_same(entity_guid(p),h) || !exists(h)) return false;
+    const auto me=real_player_ped();
+    vise::NativeCall movie{};
+    return me.valid() && !bs_same(me,h) && !*bs_unsafe(me,false) &&
+        call(0x5729033625EDA6F2ULL,movie) && !movie.return_bool() &&
+        cc_q(0x18AFB44582A4E077ULL,me)==0 && cc_q(0x18AFB44582A4E077ULL,h)==0 &&
+        cc_q(0x805BFB3500369134ULL,h)==1 && story_alpha(h)==255;
+}
+std::vector<Item> story_appearance(vise::NativeHandle me);
+// #40: only the exact native Lucia remnant, plus known wardrobe layers.
+// A missing catalog entry alone is ambiguous (private meshes, streaming).
+// Preserve the entire equipped row, including order, and add only three parts.
+struct WorldGap {
+    uint64_t event = 0, model = 0;
+    uintptr_t player = 0;
+    double since = 0, last = 0;
+    bool meshes = false;
+    std::vector<Item> source, appearance, want;
+
+    bool prepare(const std::vector<Item>& row, vise::NativeHandle h)
+    {
+        using namespace story_body;
+        if (row.size()+3 > 255 || row.size()+3 < std::size(lucia)) return false;
+        const auto body=inspect(row);
+        if (body.mixed(PERSCHAR_LUCIA) || body.h.h || body.u.h || body.f.h ||
+            body.l!=Item{0x07d27af3,base}) return false;
+        auto result=row;
+        for (const auto& part:lucia) {
+            const Item i{part.h,part.variant};
+            if (part.place==face || part.place==head || part.place==upper) {
+                if (contains(row,i.h)) return false;
+                result.push_back(i);
+            } else if (std::count(row.begin(),row.end(),i)!=1) return false;
+        }
+        for (const auto& i:row) {
+            if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
+            const auto part=std::find_if(std::begin(lucia),std::end(lucia),[&](const Part& x){return x.h==i.h;});
+            if (part!=std::end(lucia) ? part->variant!=i.v : !gt_preview_piece(i)) return false;
+        }
+        if (!own(PERSCHAR_LUCIA,inspect(result)) || !gt_same_clothes(row,result)) return false;
+        // An independent appearance can supply a head absent from equipped.
+        auto app=story_appearance(h);
+        if (!contains(app,body.l.h) || !contains(app,0x9a20772d) || !contains(app,0x343c3d48) ||
+            !contains(app,0x9d40f390)) return false;
+        for (const auto& i:app)
+            if (std::find(row.begin(),row.end(),i)==row.end()) return false;
+        appearance=std::move(app);
+        want=std::move(result);
+        since=g_now;
+        return true;
+    }
+};
 void wself_tick()
 {
     static double next = 0, live = 0;
@@ -4810,6 +4880,7 @@ void wself_tick()
         double at = 0;
         WorldDress dress;
         WorldHeight height;
+        WorldGap gap;
         bool repair = false;
         std::vector<Item> baseline;
         uint32_t load = 0;
@@ -4860,7 +4931,7 @@ void wself_tick()
     const bool editing = g_subj.on && g_subj.who == other && doll && subj_pieces_ready();
     const bool stock = story_body::own(other,story_body::inspect(w.items));
     for (uint64_t m : models)
-        for (const auto& [p, h] : peds_of_model(m, me)) {
+        for (const auto actors=peds_of_model(m,me); const auto& [p,h]:actors) {
             if (!p || p == doll || p == mine || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || (dany.valid() && h.lo == dany.lo && h.hi == dany.hi))
                 continue;
             Seen& sn = seen[p];
@@ -4898,6 +4969,7 @@ void wself_tick()
             if (m!=models.front()) continue;  // player_lucia already has a separate dressing path
             g_wself_peds.insert(p);
             if (companion_tick(other,p,h,cut) || w.ctl.empty()) {
+                sn.gap={};
                 if (coll_valid(sn.pending)) coll_release(sn.pending);
                 sn.pending = 0xffffffff;
                 sn.baseline.clear();
@@ -4906,26 +4978,55 @@ void wself_tick()
             const bool wasNative = sn.dress.native;
             const auto event = g_other_dresses.last(p);
             const bool incoming = event && event != sn.dress.serial;
-            if (sn.dress.update(w.gen,editing,event,cut)) {
+            const bool tracked = sn.dress.revision==w.gen;
+            auto& gap=sn.gap;
+            if (sn.dress.update(w.gen,editing,event,cut) ||
+                (gap.event && (event!=gap.event || gap.player!=mine || actors.size()!=1 ||
+                    g_now-gap.last>0.75 || (cut && !gap.want.empty())))) {
+                gap={};
                 if (coll_valid(sn.pending)) coll_release(sn.pending);
                 sn.pending = 0xffffffff;
                 sn.baseline.clear();
             }
+            // A stale serial on a newly spawned handle is not a witnessed dress.
+            if (cut && incoming && tracked && other==PERSCHAR_LUCIA && actors.size()==1 &&
+                !editing && !sn.dress.repaired) {
+                gap.event=event;
+                gap.player=mine;
+                gap.model=g_cfg.enabled ? g_src_active : 0;
+                gap.meshes=g_cfg.body_meshes;
+                if (g_cfg.enabled) gap.source=g_src_items;
+            }
+            if (gap.event) gap.last=g_now;
             if (!wasNative && sn.dress.native)
                 logf("world copy: %s keeps the game outfit and body controls", other == PERSCHAR_JASON ? "Jason" : "Lucia");
             if (cut || incoming) continue;
+            const auto current=[&] {
+                return gap.event && sn.dress.native && !editing && sn.load==g_load_over_gen &&
+                    gap.model==(g_cfg.enabled ? g_src_active : 0) && gap.meshes==g_cfg.body_meshes &&
+                    (!g_cfg.enabled || gap.source==g_src_items) &&
+                    (stock ? !g_cfg.enabled : wself_selected(other,w.items)) &&
+                    wself_safe(gap.player,p,h) && gap.event==g_other_dresses.last(p);
+            };
             if (coll_valid(sn.pending)) {
-                if (request_loaded(sn.id)) {
+                if (gap.event && (!current() || g_now-sn.at>15 || (!sn.id.first && !sn.id.second))) {
+                    logf("world copy: Lucia post-cut request expired or no longer safe");
+                    coll_release(sn.pending);
+                    sn.pending=0xffffffff;
+                    gap={};
+                } else if (request_loaded(sn.id)) {
                     const auto now = capture(h);
                     // The loader can drop pieces after accepting them. Check variants,
                     // multiplicity and the effective body (last item wins each slot).
                     const auto built = coll_items(sn.pending);
-                    const bool exact = !built.empty() && std::is_permutation(built.begin(),built.end(),w.items.begin(),w.items.end());
-                    const bool valid = exact && (stock ? story_body::own(other,story_body::inspect(built)) : wself_selected(other,built));
+                    const auto& wanted=gap.event ? gap.want : w.items;
+                    const bool exact = !built.empty() && std::is_permutation(built.begin(),built.end(),wanted.begin(),wanted.end());
+                    const bool valid = exact && ((stock || gap.event) ? story_body::own(other,story_body::inspect(built)) : wself_selected(other,built)) &&
+                        (!gap.event || (built==wanted && story_appearance(h)==gap.appearance && current()));
                     // A missed callback must not let an old request overwrite a later outfit.
                     if (!valid || (sn.repair && !gt_same_clothes(now,built))) {
                         logf("world copy: %08x skipped request, loaded=%zu wanted=%zu exact=%d valid=%d repair=%d",
-                             other,built.size(),w.items.size(),int(exact),int(valid),int(sn.repair));
+                             other,built.size(),wanted.size(),int(exact),int(valid),int(sn.repair));
                     } else if (now == sn.baseline && (!sn.dress.native || sn.repair) && who_fresh() &&
                         real_player_ptr()!=p && event == g_other_dresses.last(p)) {
                         const bool ok = apply_request(h, sn.id);
@@ -4935,6 +5036,7 @@ void wself_tick()
                     }
                     coll_release(sn.pending);
                     sn.pending = 0xFFFFFFFF;
+                    gap={};
                 } else if (g_now - sn.at > 15) {
                     logf("world copy: %08x request timed out",other);
                     coll_release(sn.pending);
@@ -4943,28 +5045,46 @@ void wself_tick()
             } else if (!w.items.empty() && sn.dress.inspect) {
                 const auto worn = capture(h);
                 const bool damaged = story_body::stripped(other,worn);
+                if (gap.event) {
+                    if (gap.want.empty()) {
+                        if (!damaged && current() && gap.prepare(worn,h)) {
+                            sn.baseline=worn;
+                            continue;
+                        }
+                        gap={};
+                    } else if (!current() || worn!=sn.baseline || story_appearance(h)!=gap.appearance) {
+                        gap={};
+                        sn.dress.inspect=false;
+                        continue;
+                    } else if (g_now-gap.since<1.5) continue;
+                }
                 const bool stockPair = stock && story_body::own(other,story_body::inspect(worn));
-                if (!worn.empty() && sn.dress.ask(stockPair,editing,damaged) &&
-                    (damaged || !converged(worn,w.items)) && (stock || wself_selected(other,w.items))) {
+                const bool repair=damaged || gap.event;
+                if (!worn.empty() && sn.dress.ask(stockPair,editing,repair) &&
+                    (repair || !converged(worn,w.items)) && (stock || wself_selected(other,w.items))) {
+                    const auto& wanted=gap.event ? gap.want : w.items;
                     const uint32_t c = coll_new();
                     if (coll_valid(c)) {
                         // insert_items returns only refusals from Lucia's active source.
                         // A mirror can also contain stock anatomy, Jason's pieces and clothing.
                         int refused = 0;
-                        insert_items(c,w.items,&refused,nullptr);
+                        insert_items(c,wanted,&refused,nullptr);
                         if (refused || !internal_request(c)) {
                             logf("world copy: %08x request failed, refused=%d of %zu repair=%d",
-                                 other,refused,w.items.size(),int(damaged));
+                                 other,refused,wanted.size(),int(repair));
                             coll_release(c);
                         } else {
                             sn.baseline = worn;
-                            sn.repair = damaged;
+                            sn.repair = repair;
                             sn.pending = c;
                             sn.id = coll_request_id(c);
                             sn.at = g_now;
+                            if (gap.event)
+                                logf("world copy: Lucia post-cut native completion queued, kept %zu pieces",worn.size());
                         }
                     }
                 }
+                if (!coll_valid(sn.pending)) gap={};
             }
             if (sn.dress.native) continue;
             const uintptr_t st = store_of(p);
@@ -4986,7 +5106,14 @@ void wself_tick()
                      reinterpret_cast<void*>(p), static_cast<unsigned long long>(m), wrote, sn.height.target ? sn.height.target : stand, stand);
             }
         }
-
+    // A missing or excluded actor cannot resume a pending completion.
+    for (auto& [ptr,s]:seen) {
+        if (!s.gap.event || s.gap.last==g_now) continue;
+        if (coll_valid(s.pending)) coll_release(s.pending);
+        s.pending=0xffffffff;
+        s.gap={};
+        s.baseline.clear();
+    }
 }
 // (game4 12-11) The face shape on the other bodies of the main characters (sculpt.inc FsXtra): a cutscene's or a shop's
 // copy of the played one (his own values) and the one not played, in the world and in his cutscenes (his values, from
@@ -5615,6 +5742,14 @@ struct CcMade {
     uint64_t model = 0;
 };
 std::vector<CcMade> g_cc_made;
+bool wself_standin(uintptr_t p, vise::NativeHandle h)
+{
+    for (const auto& o:g_cc_orphans)
+        if (o.ptr==p || bs_same(o.h,h)) return true;
+    for (const auto& copy:g_cc_made)
+        if (copy.ptr==p) return true;
+    return false;
+}
 double g_cc_made_sweep_at = 0;  // set when a copy is let go of (the close, a person switch): one look over g_cc_made then
 void cc_made_note(uintptr_t ptr, uintptr_t owner, uint64_t model)
 {
