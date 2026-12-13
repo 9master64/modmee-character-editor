@@ -96,11 +96,11 @@ bool clothcolour_rows(CcView& v, int k, int sex, const WearSet& w)
         }), presets.end());
     cc_row(v, 2, cc_upper(wd::STR[base->name]) + " - " + std::to_string(presets.size()) +
              (presets.size() == 1 ? " GAME PRESET" : " GAME PRESETS"));
-    const std::string q = wd_lower(g_cc.search);
+    const WdSearch q(g_cc.search);
     size_t visible = 0;
     for (uint16_t i : presets) {
         const wd::Piece& p = wd::PIECES[i];
-        if (!q.empty() && wd_label_lower(i).find(q) == std::string::npos)
+        if (!q.shop(i))
             continue;
         std::string label = p.var && p.var < std::size(wd::STR) ? wd::STR[p.var] : "Original";
         // Different IDs sometimes have identical translated colour names.

@@ -54,6 +54,7 @@ code += part("wear.inc", "void wd_write(FILE*", "WearSet g_wear;")
 code += part("wear_ui.inc", "std::string wd_lower(std::string s)")
 code += part("wear_ui.inc", "const std::vector<uint16_t>& wd_kind_list(int k)")
 code += part("wear_ui.inc", "const std::string& wd_label_lower(size_t i)")
+code += part("wear_ui.inc", "struct WdSearch {", "// ---- People's own pieces")
 code += part("creator.inc", "std::string cc_upper(std::string s)")
 code += part("creator.inc", "std::string cc_flags(int n, int on)\n{")
 code += r'''
@@ -135,6 +136,12 @@ int main() {
             assert(clothcolour_rows(filtered,k,0,w));
             for (auto& r:filtered.rows) assert(r.act!=A_WD_PIECE || r.arg!=other);
             g_wd_kits[other].items.push_back(1);
+            char id[11];
+            snprintf(id,sizeof id,"0X%08x",q.h);
+            g_cc.search=id;
+            filtered={};
+            assert(clothcolour_rows(filtered,k,0,w) && present(filtered,other));
+            for (auto& r:filtered.rows) assert(r.act!=A_WD_PIECE || r.arg==other);
             g_cc.search="never_a_colour";
             filtered={};
             assert(clothcolour_rows(filtered,k,0,w));

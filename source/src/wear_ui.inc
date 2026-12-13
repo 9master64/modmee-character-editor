@@ -66,6 +66,32 @@ const std::string& wd_label_lower(size_t i)
     }
     return low[i];
 }
+// Match the item itself, not a kit component or a variant. Only a full
+// eight-digit ID changes the search mode. Short names stay text searches.
+struct WdSearch {
+    std::string text;
+    uint32_t id = 0;
+    bool exact = false;
+    explicit WdSearch(const std::string& query) : text(wd_lower(query))
+    {
+        const size_t start = text.starts_with("0x") ? 2 : 0;
+        if (text.size() != start + 8) return;
+        for (size_t i = start; i < text.size(); ++i) {
+            const char c = text[i];
+            if (c >= '0' && c <= '9') id = (id << 4) | (c - '0');
+            else if (c >= 'a' && c <= 'f') id = (id << 4) | (c - 'a' + 10);
+            else return;
+        }
+        exact = true;
+    }
+    bool empty() const { return text.empty(); }
+    bool matches(uint32_t h, const std::string& label) const {
+        return exact ? h == id : label.find(text) != std::string::npos;
+    }
+    bool shop(size_t i) const {
+        return empty() || (exact ? wd::PIECES[i].h == id : wd_label_lower(i).find(text) != std::string::npos);
+    }
+};
 // ---- People's own pieces (wear.inc): the list, made once the places of the game's pieces are known.
 // one of a kind, for "<Person>'s hair"
 const char* const WD_ONE[] = {"top", "shirt", "sweatshirt", "hoodie", "jacket", "vest", "bra", "bodysuit", "dress", "coverall",
@@ -631,7 +657,7 @@ void wd_build(CcView& v, int page)
     hc_rows(v, k);  // any colour (hair colour, beard colour, eyebrows)
     if (wheel && (k != 32 || !g_hc_game_list))
         return;
-    cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search " + kn + " - type a name or a colour");
+    cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search " + kn + " by name, colour or item ID");
     if (clothcolour_rows(v, k, sex, w))
         return;
     const bool decided = w.has(k), none = decided && w.kinds.at(k).empty();
@@ -642,18 +668,18 @@ void wd_build(CcView& v, int page)
         cc_row(v, 6, look >= 0 ? "The look's " + kn + " (" + g_people[static_cast<size_t>(look)].second + "'s)" : who + "'s own " + kn, A_WD_OWN, k,
                decided ? "" : "on now", !decided);
     }
-    const std::string q = wd_lower(g_cc.search);
+    const WdSearch q(g_cc.search);
     // people's own pieces of this kind (wear.inc), after the catalog's - Lucia's own hair first of all
     std::vector<uint32_t> xrows;
     size_t xn = 0;
     const WdExtra* lucia_hair = k == 31 ? wd_extra(WD_LUCIA_HAIR) : nullptr;
-    if (lucia_hair && (!wd_fits_sex(lucia_hair->sex, sex) || (!q.empty() && lucia_hair->low.find(q) == std::string::npos)))
+    if (lucia_hair && (!wd_extra_visible(*lucia_hair, sex) || !q.matches(lucia_hair->h, lucia_hair->low)))
         lucia_hair = nullptr;
     std::vector<uint16_t> rows;
     size_t n = 0;
     for (uint16_t i : wd_kind_list(k)) {
         const wd::Piece& p = wd::PIECES[i];
-        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || (!q.empty() && wd_label_lower(i).find(q) == std::string::npos))
+        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || !q.shop(i))
             continue;
         ++n;
         rows.push_back(i);
@@ -662,7 +688,7 @@ void wd_build(CcView& v, int page)
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
             const WdExtra& x = g_wd_extra[xi];
             // Hair pigments have no body mesh. Do not filter them by the donor's body.
-            if (&x == lucia_hair || !wd_extra_visible(x, sex) || (!q.empty() && x.low.find(q) == std::string::npos))
+            if (&x == lucia_hair || !wd_extra_visible(x, sex) || !q.matches(x.h, x.low))
                 continue;
             ++n, ++xn;
             xrows.push_back(xi);
@@ -724,13 +750,13 @@ void wd_build(CcView& v, int page)
             size_t m = 0;
             for (uint16_t i : wd_kind_list(kinds[c])) {
                 const wd::Piece& p = wd::PIECES[i];
-                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && wd_label_lower(i).find(q) != std::string::npos)
+                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && q.shop(i))
                     ++m;
             }
             if (static_cast<size_t>(kinds[c]) < g_wd_extra_kind.size())
                 for (uint32_t xi : g_wd_extra_kind[kinds[c]]) {
                     const WdExtra& x = g_wd_extra[xi];
-                    if (wd_extra_visible(x, sex) && x.low.find(q) != std::string::npos)
+                    if (wd_extra_visible(x, sex) && q.matches(x.h, x.low))
                         ++m;
                 }
             if (!m)

@@ -37,7 +37,7 @@ If an interface or data layout differs, the affected feature can be unavailable.
 
 - In **F5 → Someone's look**, search for **M7 Mara**. Choose **Everyone** to see both men, the guard, the leader and the woman. You can also search by model name. These are model choices. The game still has to supply a usable adult appearance for each one.
 - On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
-- More wardrobe pieces appear as the game checks them in an empty outfit. Search by item ID, **Chase Fox** or **Apex Lioness** within the relevant category. Pieces can still depend on the outfit or body. Belt attachments are under **Clothes → Other**.
+- More wardrobe pieces appear as the game checks them in an empty outfit. In the relevant category, search by name or enter the eight-digit item ID with or without `0x`. For example, **Chase Fox**, `C69879C5` and `0xC69879C5` all find the same mask. Body and outfit restrictions still apply. Belt attachments are under **Clothes → Other**.
 
 ## New in 0.31.15
 

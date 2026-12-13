@@ -27,7 +27,8 @@ code = r'''
     'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
 ) + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
     'wear.inc', '#include "people_pieces.inc"', '// The game takes a put-on'
-) + part('wear.inc', 'struct WdPage {', 'static_assert(std::size(WD_SHORT)') + r'''
+) + part('wear.inc', 'constexpr int WD_XARG', '// fits the body:') + part(
+    'wear.inc', 'struct WdPage {', 'static_assert(std::size(WD_SHORT)') + r'''
 std::unordered_map<uint32_t,uint32_t> g_wd_slot;
 std::unordered_map<uint32_t,int> g_wd_slot_kind;
 std::vector<std::vector<uint32_t>> g_wd_kind_slots(WD_N);
@@ -65,7 +66,7 @@ void build_search(){
 struct {bool on=false;} g_pe;
 ''' + part('wear.inc', 'inline bool wd_fits_sex(', '// is a worn piece') + part(
     'wear.inc', 'bool wd_usable(', 'struct WearSet {'
-) + part('wear_ui.inc', 'const std::vector<uint16_t>& wd_kind_list(', 'const std::string& wd_label_lower(') + part(
+) + part('wear_ui.inc', 'const std::vector<uint16_t>& wd_kind_list(', "// ---- People's own pieces") + part(
     'wear_ui.inc', '// the kinds of a page', '// A main character'
 ) + r'''
 int tabs(int page, int kind, int sex){
@@ -75,7 +76,7 @@ int tabs(int page, int kind, int sex){
 enum { A_WD_JUMP, A_WD_KIND };
 bool g_hc_game_list=false, g_wd_keep_search=false;
 int g_wd_sel[WD_NPAGES]{};
-struct {int top=0;} g_cc;
+struct {int top=0; std::string search;} g_cc;
 int wd_ui_sex(){return 1;}
 void choose(int act,int arg,int chip=-1){
     switch(act){
@@ -83,6 +84,26 @@ void choose(int act,int arg,int chip=-1){
     }
 }
 bool g_npc_browse=false;
+struct Jump {int arg=-1, pic=0; std::string count;};
+struct View {std::vector<Jump> rows;};
+void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={}){
+    v.rows.push_back({act==A_WD_JUMP ? arg : -1,0,count});
+}
+bool hc_wheel_only(int k){return !g_pe.on && (k==32 || k==34);}
+std::vector<uint32_t> search(int page,int k,int sex,const std::string& text,View& v){
+    const auto kinds=wd_page_kinds(page,sex);
+    const std::string kn=WD_SHORT[k];
+    g_cc.search=text;
+''' + part(
+    'wear_ui.inc', '    const WdSearch q(g_cc.search);', '    char b[128];'
+) + part('wear_ui.inc','    if (n == 0 && !q.empty())', '\n}\n// a change: the copy follows') + r'''
+    std::vector<uint32_t> found;
+    if(lucia_hair) found.push_back(lucia_hair->h);
+    for(auto i:rows) found.push_back(wd_arg_item(i).h);
+    for(auto i:xrows) found.push_back(wd_arg_item(WD_XARG+int(i)).h);
+    assert(found.size()==n && xn==xrows.size());
+    return found;
+}
 constexpr int CC_UNNAMED=7;
 int FS_N=36;
 std::vector<int> g_cc_groups={2,CC_UNNAMED,5};
@@ -108,12 +129,41 @@ int main(){
     while(!wd_library_tick(25)) assert(lib.next && lib.next%25==0);
     assert(lib.accepted.size()==lib.pending.size() && releases==lib.next && !held);
     build_search();
+    View v;
+    size_t exact=0;
+    int pageOf[WD_N]{};
+    for(int page=0;page<WD_NPAGES;++page)
+        for(auto k:WD_PAGES[page].kinds) pageOf[k]=page;
+    for(auto& p:wd::PIECES){
+        char id[11];
+        snprintf(id,sizeof id,"0x%08X",p.h);
+        v.rows.clear();
+        if(search(pageOf[p.cat],p.cat,0,id,v)==std::vector<uint32_t>{p.h}) ++exact;
+    }
+    printf("Exact catalogue ID matches: %zu/%zu\n",exact,std::size(wd::PIECES));
+    assert(exact==std::size(wd::PIECES));
+    for(const auto& x:g_wd_extra){
+        char id[11];
+        snprintf(id,sizeof id,"0X%08x",x.h);
+        v.rows.clear();
+        assert(search(pageOf[x.kind],x.kind,0,id,v)==std::vector<uint32_t>{x.h});
+    }
+    printf("PASS %zu discovered IDs and selection arguments\n",g_wd_extra.size());
+    g_pe.on=false;
+    v.rows.clear();
+    assert(search(4,17,1,"0xC69879C5",v).empty());
+    assert(v.rows.size()==2 && v.rows.back().count=="1 piece");
+    choose(A_WD_JUMP,v.rows.back().arg);
+    assert(g_wd_sel[4]==19 && g_wd_keep_search);
+    assert(search(4,19,1,"c69879c5",v)==std::vector<uint32_t>{feature[0]});
+    const auto fox=search(4,19,1,"Chase Fox",v);
+    assert(std::find(fox.begin(),fox.end(),feature[0])!=fox.end());
+    assert(search(3,0,1,"A14F843D",v).empty());
+    assert(search(3,0,2,"a14f843d",v)==std::vector<uint32_t>{0xA14F843D});
+    assert(search(3,0,2,"0xA14F843Dj",v).empty());
+    assert(search(3,0,2,"0x1A14F843D",v).empty());
     for(const char* query:{"Mascot","FURRY","fox","animal"}){
-        std::vector<uint32_t> results;
-        for(auto i:g_wd_extra_kind[19]){
-            const auto& x=g_wd_extra.at(i);
-            if(x.low.find(wd_lower(query))!=std::string::npos) results.push_back(x.h);
-        }
+        const auto results=search(4,19,1,query,v);
         assert(results==std::vector<uint32_t>(std::begin(feature),std::end(feature)));
     }
     printf("PASS seven featured searches in order, player and NPC pages. Offline pool accepted %zu full masks, %zu face covers, %zu head wraps, %zu pigments\n",
@@ -166,6 +216,7 @@ int main(){
     assert(tabs(3,5,1)==1 && tabs(3,5,2)==1 && tabs(3,5,0)==1);
     // Simulate a build with no usable shop kits. Only qualifying extras count.
     g_wd_read=std::size(wd::PIECES);
+    assert(search(3,0,2,"a14f843d",v).empty());
     assert(tabs(3,30,1)==1 && tabs(3,27,2)==1 && !tabs(3,4,0));
     g_wd_extra.at(g_wd_extra_of.at(17)).sex=1;
     assert(!tabs(3,5,1) && tabs(3,5,2)==1 && tabs(3,5,0)==1);
@@ -175,12 +226,19 @@ int main(){
     assert(tabs(4,19,1)==1 && tabs(0,32,1)==1);
     const auto hair=wd_page_kinds(0,1);
     const int colour=int(std::find(hair.begin(),hair.end(),32)-hair.begin());
+    const auto pigment=g_wd_extra.at(g_wd_extra_kind[32].front()).h;
+    char id[11]; snprintf(id,sizeof id,"0x%08x",pigment);
+    v.rows.clear();
+    assert(search(0,31,1,id,v).empty());
+    assert(v.rows.size()==2 && v.rows.back().arg==colour && v.rows.back().count=="1 piece");
+    assert(search(0,32,1,id,v)==std::vector<uint32_t>{pigment});
     choose(A_WD_KIND,colour);
     assert(g_wd_sel[0]==32 && !g_hc_game_list);
     choose(A_WD_JUMP,colour);
     assert(g_wd_sel[0]==32 && g_wd_keep_search && g_hc_game_list);
     g_hc_game_list=false;
     g_pe.on=true;
+    assert(search(0,32,1,id,v).empty());
     choose(A_WD_JUMP,0);
     assert(!g_hc_game_list);
     assert(tabs(4,19,1)==1 && !tabs(0,32,1) && tabs(0,32,2)==1);
