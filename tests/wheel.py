@@ -69,7 +69,7 @@ bool shower_active(uint32_t who){return g_shower.active(who,11,g_load_over_gen,g
 constexpr uint64_t g_lucia_model=101, CC_DOLL_JASON=102;
 uintptr_t player_ptr(){return real_player_ptr();}
 uint64_t sk_model_of(uintptr_t){return g_who_played==PERSCHAR_JASON?CC_DOLL_JASON:g_lucia_model;}
-""" + section(repair,"bool story_saving()", "// Check the actual collection") + section(gate,"const char* gt_why_not(","bool ol_recovery_wait(") + r"""
+""" + section(repair,"bool story_saving()", "std::vector<Item> story_restore(") + section(gate,"const char* gt_why_not(","bool ol_recovery_wait(") + r"""
 wheel::Snapshot g_wheel;
 """ + section(gate,"bool wheel_current(","// The played one's set") + r"""
 struct WearSet {std::map<int,List> kinds,was;} g_gt_eff, saved;
