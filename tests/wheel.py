@@ -8,6 +8,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
+from slider_yield import shape_head, shape_code
+
 src = Path(__file__).resolve().parents[1] / "source/src"
 gate = (src/"dressgate.inc").read_text()
 repair = (src/"story_repair.inc").read_text()
@@ -18,7 +20,7 @@ def section(text, first, after):
 
 head = (Path(__file__).parent / "story_visibility.cpp").read_text().split("namespace vise")[0]
 head = head.replace("uint32_t wd_slot(uint32_t) { return 0; }", "uint32_t wd_slot(uint32_t);")
-code = head + r"""
+code = head + shape_head + r"""
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
@@ -45,7 +47,7 @@ void slots(){
 }
 #include "wheel.inc"
 constexpr size_t GT_MAX=255;
-struct { bool enabled=true,body_meshes=true,dress_gate=true; }g_cfg;
+struct { bool enabled=true,body_meshes=true,dress_gate=true,f5_session_yield=true,f5_body_calm=true; }g_cfg;
 enum class Stage {Ready}; Stage g_stage=Stage::Ready;
 enum class OlState {Apply,On};
 struct {uint32_t who=PERSCHAR_JASON; List items; bool kill=false; OlState st=OlState::On;}g_ol;
@@ -55,7 +57,7 @@ bool ol_busy(){return false;}
 bool un_manual_on(){return false;}
 bool orig_due_for(uint32_t){return false;}
 bool full_pending(uint32_t){return false;}
-struct {bool on=false,open=false;}g_cc,g_pe,g_subj;
+struct {bool on=false,open=false;}g_cc,g_pe;
 bool g_bs_on,g_game_cut,g_load_now,g_load_screen,g_gt_test,g_story_manual,
      g_own_back_real,g_ol_back_real,g_ol_backing_real,g_story_editor_hide,g_bs_sv,g_bs_sq;
 uint32_t g_who_played,g_cc_who,g_load_over_gen=8,g_wd_gen=9;
@@ -64,7 +66,10 @@ std::atomic<uint32_t> g_gt_seen_seq{0},g_story_dresses{1},g_outfit_epoch{10};
 uintptr_t real_player_ptr(){return 11;}
 """ + section(gate,"struct ShowerOutfit {","unsigned activity_layers(") + r"""
 bool shower_active(uint32_t who){return g_shower.active(who,11,g_load_over_gen,g_now);}
-""" + section(repair,"bool story_saving()", "bool story_model(") + section(gate,"const char* gt_why_not(","bool ol_recovery_wait(") + r"""
+constexpr uint64_t g_lucia_model=101, CC_DOLL_JASON=102;
+uintptr_t player_ptr(){return real_player_ptr();}
+uint64_t sk_model_of(uintptr_t){return g_who_played==PERSCHAR_JASON?CC_DOLL_JASON:g_lucia_model;}
+""" + section(repair,"bool story_saving()", "// Check the actual collection") + section(gate,"const char* gt_why_not(","bool ol_recovery_wait(") + r"""
 wheel::Snapshot g_wheel;
 """ + section(gate,"bool wheel_current(","// The played one's set") + r"""
 struct WearSet {std::map<int,List> kinds,was;} g_gt_eff, saved;
@@ -109,6 +114,58 @@ bool apply_request(Ped,std::pair<uint64_t,uint64_t> id){
 }
 void tick(){
 """ + section(gate,"    if (g_gt_pend>=0 && g_story_pending.wheel","    // copies of the played character: gone") + r"""
+}
+""" + shape_code + r"""
+// Reuse the same actor and drive the pending outfit tick and the shape hold
+// together. The game can reset controls until the second request lands.
+int streams=0,held=0,early_writes=0,wrong_look=0,excess=0;
+void streamed(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)[3]){
+    using story_body::inspect; using story_body::selected;
+    for(int slot=0;slot<3;++slot){
+        const uint32_t id=1000+streams++;
+        const Map edits{{id,who==PERSCHAR_JASON?0.82f:0.67f},{id+1000,0.45f}};
+        const Map neighbour{{id,0.3f},{id+1000,0.11f}};
+        g_cc_over=body[11]=edits;
+        body[12]=neighbour;
+        g_wheel={who,8,9,10,11,active};
+        g_gt_outs={outfit(active)};g_gt_cur=0;g_gt_pend=-1;
+        g_wheel_picked=false;g_wheel_picks.clear();
+        fit=-1;attempts=0;expected_id=2;
+        auto request=raw,expected=active;
+        auto pick=[&](int i){
+            request.push_back({ids[i],story_body::base});
+            expected.push_back(request.back());
+            ++g_story_dresses;
+            GtRegs r;
+            assert(wheel_answer(&r,who,request,0) && r.given==0);
+            assert(g_gt_outs.at(r.given).want==active && !g_wheel_picked);
+        };
+        auto frame=[&](bool reset){
+            g_now+=0.1;
+            tick();
+            if(reset)body[11][id]=0.2f;
+            do_shape(11);
+            assert(body[12]==neighbour && g_cc_over==edits);
+        };
+        pick(slot);
+        frame(true);frame(true);
+        assert(g_gt_pend==1 && writes[id]==1);
+        pick((slot+1)%3);
+        // The final application arrives well after the callback's retry window.
+        for(int i=0;i<36;++i)frame(true);
+        assert(!attempts && g_gt_pend==2 && g_gt_cur==0 && !g_wheel_picked);
+        fit=1;frame(true);
+        assert(attempts==1 && g_gt_pend==-1 && g_gt_cur==2);
+        const auto& applied=g_gt_outs.at(g_gt_cur).want;
+        if(applied!=expected || !selected(inspect(applied),applied,g_src_items,true,who) ||
+           !g_wheel_picked || g_wheel_picks!=wheel::select(expected,true))++wrong_look;
+        for(int i=0;i<4;++i)frame(true);
+        if(writes[id]!=1)++early_writes;
+        for(int i=0;i<30;++i)frame(false);
+        if(body[11]==edits)++held;
+        if(writes[id]>2 || writes[id+1000])++excess;
+    }
+    expected_id=1;g_story_dresses=1;fit=1;
 }
 int early=0,leaked=0,finished=0,refused=0,interrupted=0;
 void pending(uint32_t who,const List& active,const List& incoming,uint32_t h){
@@ -304,6 +361,7 @@ void replay(){
                 if(!wheel_answer(&r,who,in,0) || r.given!=1)++dropped;
             }
             if(dropped)continue;
+            streamed(who,active,raw,ids);
             rapid(who,active,raw,ids);
             for(int mask=0;mask<8;++mask) for(int slot=0;slot<3;++slot) for(int style=0;style<2;++style){
                 if(style && !(mask&(1<<slot)))continue;
@@ -372,6 +430,9 @@ void replay(){
     }
     fprintf(stderr,"%d/%d stale accessory changes dropped\n",dropped,checked);
     assert(!dropped);
+    fprintf(stderr,"%d/%d saved slider pairs held, %d early retries, %d wrong looks, no bystander changes\n",
+            held,streams,early_writes,wrong_look);
+    assert(held==streams && streams==216 && !early_writes && !excess && !wrong_look);
     const Item other{0xf31883a7,base},belt{0xfe000005,base};
     // A belt shares Other with non-wheel pieces. Preserve those and the
     // saved jewellery when applying or removing a belt.

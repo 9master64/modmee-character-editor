@@ -3004,17 +3004,83 @@ uint64_t sk_model_of(uintptr_t ent);  // skin.inc: actual body archetype, includ
 // FIX3 GUESS B. Learn on one body at a time (two fresh copies both need
 // dressing), share only a confirmed decision. A normal wardrobe reset that
 // sticks on readback is not an animation. One model's slider never frees another.
+extern uint32_t g_cc_who;
+extern int g_gt_pend;  // dressgate.inc, protected by the tick lock
 struct F5ModelControls {
     std::unordered_set<uint32_t> left, manual;
+    // Only stable resets of saved player sliders qualify. Keep left in force
+    // for copies and other writers until a later tick confirms our probe.
+    struct Reset {
+        float game;
+        double due, wrote = -1;
+    };
+    std::unordered_map<uint32_t, Reset> resets;
+    uintptr_t actor = 0;
+    uint32_t load = 0, dresses = 0;
+    bool streaming = false;
+    double changed = -1e9;
+    static constexpr double settle = 0.55;
+    void observe(uintptr_t ped, bool retry)
+    {
+        const auto seq = g_subj.on ? dresses : g_story_dresses.load();
+        // A second pick can replace the queued outfit. The last callback may
+        // precede the actual application by several seconds.
+        const bool pending = !g_subj.on && g_gt_pend >= 0;
+        if (actor == ped && load == g_load_over_gen && dresses == seq && streaming == pending && !retry)
+            return;
+        actor = ped;
+        load = g_load_over_gen;
+        dresses = seq;
+        streaming = pending;
+        changed = g_now;
+        for (auto& [id, r] : resets) {
+            r.due = g_now + settle;
+            r.wrote = -1;
+        }
+    }
+    bool probe(uint32_t id, float gv, float v, bool& waiting)
+    {
+        auto it = resets.find(id);
+        if (it == resets.end()) return false;
+        auto& r = it->second;
+        if (r.wrote == g_now) {
+            waiting = true;
+            return false;
+        }
+        const bool due = !streaming && r.due >= 0 && g_now >= r.due;
+        if (std::fabs(gv - v) <= 1e-4f) {
+            if (r.wrote >= 0 || due) {
+                left.erase(id);
+                resets.erase(it);
+            } else if (r.due >= 0) {
+                // An animation can pass through our target. Another change
+                // before the quiet period ends is motion, not a stable reset.
+                r.game = gv;
+                waiting = true;
+            }
+        } else if (std::fabs(gv - r.game) > 1e-4f) {
+            resets.erase(it);  // moving game value: normal session yield
+        } else if (due) {
+            r.due = -1;
+            r.wrote = g_now;
+            return true;  // one write, even if the game keeps resetting it
+        } else if (r.due >= 0) {
+            waiting = true;
+        } else if (r.wrote >= 0) {
+            r.wrote = -1;  // failed readback, leave it alone until another boundary
+        }
+        return false;
+    }
     void edit(uint32_t id, bool active)
     {
         left.erase(id);
+        resets.erase(id);
         if (active)
             manual.insert(id);
         else
             manual.erase(id);
     }
-    bool skip(CtlFight& f, uint64_t model, uint32_t id, float v, float gv, const char* where)
+    bool skip(CtlFight& f, uint64_t model, uint32_t id, float v, float gv, const char* where, bool saved = false)
     {
         if (manual.count(id)) {
             f = {};
@@ -3025,12 +3091,17 @@ struct F5ModelControls {
         if (f.wrote && f.t == g_now)
             return true;  // the frame hold and the full step saw the same tick
         const double gap = g_now - f.t;
+        if (saved && f.wrote && std::fabs(gv - f.gv) > 1e-4f)
+            ++f.moved;
+        f.gv = gv;
         f.t = g_now, f.wrote = true, f.ours = v;
         // At 24 Hz the third mismatch is ~83 ms after the first. With slower
         // samples stop at the second. Matching readbacks clear the run below.
         if (++f.n < 3 && !(f.n == 2 && gap >= 0.05))
             return false;
         left.insert(id);
+        if (saved && !f.moved)
+            resets[id] = {gv, g_now - changed <= 3.0 ? g_now + settle : -1};
         logf("%s: the game keeps setting control %08x to %.3f (ours %.3f), %d reads - FIX3 left to the game for model %016llx",
              where, id, gv, v, f.n, static_cast<unsigned long long>(model));
         return true;
@@ -3047,8 +3118,10 @@ void cc_retry_slider(uint32_t id, bool direct = true)
     if (auto* controls = f5_controls(sk_model_of(player_ptr()))) {
         if (direct)
             controls->edit(id, g_cc_over.count(id) != 0);
-        else
-            controls->manual.erase(id);  // randomized values never override a prior yield
+        else {  // randomized values never override a prior yield
+            controls->manual.erase(id);
+            controls->resets.erase(id);
+        }
     }
 }
 void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUCIA)
@@ -3148,9 +3221,19 @@ void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUC
         fights_load = g_load_over_gen, fights_src = g_src_active, fights_who = g_who_played;
         by_ped.clear();
     }
+    // A cutscene copy can run before the owner on a slot load or undo.
+    static uint32_t retry_owner = 0;
     if (g_cc_retry_all) {
+        retry_owner = g_who_played;
         g_cc_retry_all = false;
         by_ped.clear();
+    }
+    const bool active = session && !copy && !over.empty() && !g_bs_on && g_cc_who == g_who_played &&
+                        (!g_subj.on || (!g_subj.cross && g_subj.who == g_who_played)) &&
+                        ped == player_ptr() && story_model(g_who_played, ped);
+    if (active) {
+        session->observe(ped, retry_owner == g_who_played);
+        retry_owner = 0;
     }
     for (uint32_t id : g_cc_retry)  // a slider just moved: try that control again (on every body)
         for (auto& [bp, pf] : by_ped) {
@@ -3175,21 +3258,30 @@ void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUC
     pf.seen = g_now;
     auto& fights = pf.fights;
     auto& let_go = session ? session->left : pf.let_go;
+    bool waiting = false;
     for (auto& [id, v] : eff) {
         auto it = std::find_if(cur.begin(), cur.end(), [&](const Dof& d) { return d.id == id; });
         if (it == cur.end())
             continue;
+        bool probe = false;
         if (let_go.count(id)) {
-            if (session)
-                ++present;  // still on the body for the stand-in's settled test
-            continue;
+            if (active && over.count(id) && it->has) {
+                probe = session->probe(id, it->value, v, waiting);
+                if (!let_go.count(id))
+                    fights.erase(id);  // confirmed on a later read
+            }
+            if (!probe) {
+                if (session)
+                    ++present;  // still on the body for the stand-in's settled test
+                continue;
+            }
         }
         ++present;
         if (!it->has || std::fabs(it->value - v) > 1e-4f) {
             auto& f = fights[id];
             const float gv = it->has ? it->value : 0.f;
             if (session) {
-                if (session->skip(f, model, id, v, gv, "shape"))
+                if (!probe && session->skip(f, model, id, v, gv, "shape", active && over.count(id)))
                     continue;
             } else {
                 // F5CLEAN GUESS S3. 16:23:10.571 and 16:26:04.201: 46 rewrites on each
@@ -3243,7 +3335,7 @@ void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUC
     // brought, and they went into the record of the one standing in the world. A pass 0.03 s after it came had found
     // nothing to write: those controls were not on the body yet.)
     if (!copy && g_subj.on && !g_subj.cross && ped == g_subj.ptr) {
-        if (n > 0 || present != g_subj.present || !g_subj.look_in || g_now - g_subj.pass_at > 0.25 || static_cast<size_t>(present) * 2 < eff.size())
+        if (waiting || n > 0 || present != g_subj.present || !g_subj.look_in || g_now - g_subj.pass_at > 0.25 || static_cast<size_t>(present) * 2 < eff.size())
             g_subj.calm_since = g_now;
         g_subj.present = present, g_subj.pass_at = g_now;
         g_subj.held = eff;
