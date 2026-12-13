@@ -236,13 +236,15 @@ uint32_t hc_set_avg(const uint32_t avg[4])  // the four ramps' averages as one c
 // ramps without asking whether they are there)
 const char* hc_make(int s, int t, const HcCol& c)
 {
+    HcMapColours rendered;
+    if (c.mapped) hc_palette(c,rendered);
     float st[4][4][3];
     hc_stops(c, st);
     uint32_t avg[4] = {};
     for (int r = 0; r < 4; ++r) {
         alignas(16) uint8_t img[0x110] = {};
         memcpy(img, &g_hc_h[s][t][r], 4);
-        hc_ramp_image(img + HC_RAMP_MAP.rec, g_hc_h[s][t][r], st[r], avg[r], c.mapped ? c.colours.px[r] : nullptr);
+        hc_ramp_image(img + HC_RAMP_MAP.rec, g_hc_h[s][t][r], st[r], avg[r], c.mapped ? rendered.px[r] : nullptr);
         if (const char* e = hc_enter(HC_RAMP_MAP, img))
             return e;
     }
@@ -260,6 +262,8 @@ const char* hc_make(int s, int t, const HcCol& c)
 // whole records; a row copied while we write shows a mix of the old and the new colour until its next refresh.
 bool hc_bake(int s, int t, const HcCol& c)
 {
+    HcMapColours rendered;
+    if (c.mapped) hc_palette(c,rendered);
     float st[4][4][3];
     hc_stops(c, st);
     uint32_t avg[4] = {};
@@ -268,7 +272,7 @@ bool hc_bake(int s, int t, const HcCol& c)
         if (hc_find(HC_RAMP_MAP, g_hc_h[s][t][r], node) != 1)
             return false;
         uint8_t rec[0xF0];
-        hc_ramp_image(rec, g_hc_h[s][t][r], st[r], avg[r], c.mapped ? c.colours.px[r] : nullptr);
+        hc_ramp_image(rec, g_hc_h[s][t][r], st[r], avg[r], c.mapped ? rendered.px[r] : nullptr);
         const uintptr_t at = node + HC_RAMP_MAP.rec;
         if (!hc_poke(at + HC_R_PX, rec + HC_R_PX, 64) || !hc_poke(at + HC_R_AVG, rec + HC_R_AVG, 4) || !hc_poke(at + HC_R_STOPS, rec + HC_R_STOPS, 0x40))
             return false;

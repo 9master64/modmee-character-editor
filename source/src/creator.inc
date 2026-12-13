@@ -1705,6 +1705,7 @@ constexpr int A_WHO_CARD = 900;   // ui1: a card of the Character page (arg 1 Lu
 constexpr int A_HC_PRESET = 902;  // ui1: any colour's presets row (arg: hair 0 / beard 1; the chip: the preset)
 constexpr int A_HC_GROUP = 903, A_HC_PART = 904, A_HC_VIEW = 905;
 constexpr int A_FREEZE_POSE = 907;
+constexpr int A_HC_MODE = 908;
 bool cc_is_wd(int pg) { return pg <= P_WD && pg > P_WD - WD_NPAGES; }
 int cc_wd_index(int pg) { return P_WD - pg; }
 enum CcAct {
@@ -10345,9 +10346,16 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     }
     case A_HC: {  // any colour: hue, strength, brightness (root, then tip), streaks
         const int t = c / 16, f = c % 16;
-        if (c < 0 || t >= HC_N || f > 6)
+        if (c < 0 || t >= HC_N || f > 6 || g_pe.on)
             return;
         HcCol& x = g_cc_hair.t[t];
+        if (!t && f==6 && !x.on) {
+            if (reset || (have_frac ? frac<=0 : step<=0)) return;
+            if (!hc_begin(x)) {
+                g_cc_note="Choose a base colour or wait for the hair to load.";
+                return;
+            }
+        }
         const HcCol def;
         int* const val[] = {&x.h, &x.s, &x.v, &x.th, &x.ts, &x.tv, &x.streak};
         const int start[] = {def.h, def.s, def.v, def.th, def.ts, def.tv, def.streak};
@@ -10512,8 +10520,17 @@ void cc_press_do(const CcRow& r, int chip)
     case A_HC_TIP: {  // any colour for hair and beard: on or off, tips of their own or not
         if (r.arg < 0 || r.arg >= HC_N || g_pe.on)
             break;
-        cc_mark(r.act * 4096 + r.arg + 1);
         HcCol& x = g_cc_hair.t[r.arg];
+        HcCol next=x;
+        if (r.act==A_HC_TIP && !r.arg && !next.on) {
+            if (!chip) break;
+            if (!hc_begin(next)) {
+                g_cc_note="Choose a base colour or wait for the hair to load.";
+                break;
+            }
+        }
+        cc_mark(r.act * 4096 + r.arg + 1);
+        x=next;
         bool& b = r.act == A_HC_ON ? x.on : x.tip;
         b = chip >= 0 && chip < 2 ? chip == 1 : !b;
         cc_touch();
@@ -10521,7 +10538,7 @@ void cc_press_do(const CcRow& r, int chip)
         if (r.act == A_HC_ON)
             g_cc_note = std::string(what) + (b ? ": any colour is on - the sliders choose it." : ": the colour of the list again.");
         else
-            g_cc_note = std::string(what) + (b ? ": the tips have a colour of their own." : ": one colour from root to tip.");
+            g_cc_note = b ? "Tips use their own colour." : "Tips follow the base palette.";
         logf("creator: any colour - %s %s %s", r.arg ? "beard and eyebrows" : "hair", r.act == A_HC_ON ? "colour" : "tips", b ? "on" : "off");
         break;
     }
@@ -10592,6 +10609,12 @@ void cc_press_do(const CcRow& r, int chip)
         if (!g_pe.on) {
             g_hc_game_list = chip < 0 ? !g_hc_game_list : chip == 1;
             g_cc.search.clear();
+            ++g_cc.top;
+        }
+        break;
+    case A_HC_MODE:
+        if (!g_pe.on) {
+            g_hc_mode=static_cast<HcMode>(chip>=0 && chip<3 ? chip : (int(g_hc_mode)+1)%3);
             ++g_cc.top;
         }
         break;

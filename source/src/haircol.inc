@@ -15,6 +15,8 @@ struct HcPick {
     bool operator==(const HcPick&) const = default;
 };
 HcPick g_hc_pick;
+enum class HcMode { Base, Tips, Advanced };
+HcMode g_hc_mode = HcMode::Base;
 struct HcCol {
     bool on = false;
     int h = 0, s = 85, v = 65;      // the colour: hue 0..359, strength 0..100, brightness 0..100
@@ -88,7 +90,9 @@ void hc_write(FILE* f)
         if (!(c == HcCol{}))
             fprintf(f, "haircol %d %d %d %d %d %d %d %d %d %d\n", t, c.on ? 1 : 0, c.h, c.s, c.v, c.tip ? 1 : 0, c.th, c.ts, c.tv, c.streak);
         if (t == 0 && c.mapped && c.on) {
-            fprintf(f, "hairmap1 %d %d ", c.last.group, c.last.part);
+            // Old maps already contain their effects. New maps keep the
+            // unmodified samples so turning streaks off restores each byte.
+            fprintf(f, "hairmap%d %d %d ", (c.tip || c.streak) ? 2 : 1, c.last.group, c.last.part);
             for (const auto& row : c.colours.px)
                 for (uint32_t p : row)
                     fprintf(f, "%06x", p & 0xffffffu);
@@ -98,7 +102,7 @@ void hc_write(FILE* f)
 }
 bool hc_read_line(const char* line, HcSpec& into = g_cc_hair)
 {
-    if (!strncmp(line, "hairmap1 ", 9)) {
+    if (!strncmp(line, "hairmap1 ", 9) || !strncmp(line, "hairmap2 ", 9)) {
         HcCol& c = into.t[0];
         if (!c.on || strlen(line) < 13 || line[9] < '0' || line[9] > '4' || line[10] != ' ' ||
             line[11] < '0' || line[11] > '4' || line[12] != ' ')
@@ -115,6 +119,7 @@ bool hc_read_line(const char* line, HcSpec& into = g_cc_hair)
             }
         c.last = {line[9] - '0', line[11] - '0'};
         c.mapped = true;
+        if (line[7]=='1') c.tip=false, c.streak=0;
         return true;
     }
     if (strncmp(line, "haircol ", 8))
@@ -135,6 +140,12 @@ bool hc_read_line(const char* line, HcSpec& into = g_cc_hair)
     }
     return true;  // ours, read or not
 }
+float hc_strand(float x, int group, int streak)
+{
+    static constexpr float lift[4] = {0.f, 0.55f, -0.45f, 0.25f};
+    const float a=lift[group]*(std::clamp(streak,0,100)/100.f);
+    return std::clamp(a>=0 ? x+(1.f-x)*a*0.6f : x*(1.f+a),0.f,1.f);
+}
 // the 4 x 4 stops of a set as the screen shows them (0..1): [strand kind][root .. tip][r g b]
 void hc_stops(const HcCol& c, float out[4][4][3])
 {
@@ -145,16 +156,12 @@ void hc_stops(const HcCol& c, float out[4][4][3])
     else
         memcpy(tip, root, sizeof tip);
     // strands of kind 1 and 3 are lighter, of kind 2 darker; kind 0 is the colour as picked
-    static const float lift[4] = {0.f, 0.55f, -0.45f, 0.25f};
-    const float k = static_cast<float>(std::clamp(c.streak, 0, 100)) / 100.f;
     for (int r = 0; r < 4; ++r)
         for (int st = 0; st < 4; ++st) {
             const float w = static_cast<float>(st) / 3.f;
             for (int ch = 0; ch < 3; ++ch) {
-                float x = root[ch] + (tip[ch] - root[ch]) * w;
-                const float a = lift[r] * k;
-                x = a >= 0 ? x + (1.f - x) * a * 0.6f : x * (1.f + a);
-                out[r][st][ch] = std::clamp(x, 0.f, 1.f);
+                const float x = root[ch] + (tip[ch] - root[ch]) * w;
+                out[r][st][ch] = hc_strand(x,r,c.streak);
             }
         }
 }
@@ -194,10 +201,22 @@ void hc_bake_ramp(const float stops[4][3], uint32_t px[16], uint32_t& avg)
     avg = hc_pack(a);
 }
 
+void hc_unpack(uint32_t p, float out[3]);
 void hc_palette(const HcCol& c, HcMapColours& out)
 {
     if (c.mapped) {
         out = c.colours;
+        if (!c.streak && !c.tip) return;
+        float tip[3];
+        hc_rgb(c.th,c.ts,c.tv,tip);
+        for (int r=0;r<4;++r) for (int j=0;j<16;++j) {
+            float rgb[3];
+            hc_unpack(c.colours.px[r][j],rgb);
+            const float w=c.tip ? j/15.f : 0.f;
+            for (int ch=0;ch<3;++ch)
+                rgb[ch]=hc_strand(rgb[ch]+w*(tip[ch]-rgb[ch]),r,c.streak);
+            out.px[r][j]=hc_pack(rgb);
+        }
         return;
     }
     float stops[4][4][3];
@@ -220,8 +239,11 @@ void hc_paint(HcCol& c, HcPick pick, int h, int s, int v)
     if (pick == HcPick{}) {
         c = HcCol{};
     } else {
-        if (!c.mapped)
+        if (!c.mapped || c.tip || c.streak) {
             hc_palette(c, c.colours);
+            c.tip=false;
+            c.streak=0;
+        }
         c.mapped = true;
         float rgb[3];
         hc_rgb(h, s, v, rgb);
@@ -248,6 +270,35 @@ void hc_paint(HcCol& c, HcPick pick, int h, int s, int v)
     c.on = true;
     c.h = h, c.s = s, c.v = v;
     c.last = pick;
+}
+// Base and tips share one picker. A tip edit never rewrites the underlying
+// native palette. Advanced painting bakes the current gradient once, keeping
+// the global streak strength adjustable on top of the raw strand samples.
+void hc_edit(HcCol& c, HcMode mode, HcPick pick, int h, int s, int v)
+{
+    if (mode==HcMode::Tips) {
+        c.on=c.tip=true;
+        c.th=h; c.ts=s; c.tv=v;
+    } else if (mode==HcMode::Base) {
+        if (c.mapped && c.last!=HcPick{}) {
+            // After detailed work a new base should not erase the tips,
+            // middle anchors or the independent colours of the other rows.
+            const int strength=c.streak;
+            const bool tips=c.tip;
+            c.streak=0; c.tip=false;
+            hc_paint(c,{0,1},h,s,v);
+            c.streak=strength; c.tip=tips;
+        } else {
+            c.on=true; c.mapped=false; c.colours={}; c.last={};
+            c.h=h; c.s=s; c.v=v;
+        }
+    } else {
+        const int strength=c.streak;
+        c.streak=0;
+        hc_paint(c,pick,h,s,v);
+        c.streak=strength;
+    }
+    hc_clamp(c);
 }
 void hc_selected(const HcCol& c, HcPick pick, int& h, int& s, int& v)
 {

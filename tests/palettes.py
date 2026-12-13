@@ -87,8 +87,79 @@ int main() {
             assert(shared==read);
         }
     }
+    // Simple controls must also round-trip through the real saved/import
+    // format on top of a non-uniform palette without baking effects twice.
+    int scenarios=0;
+    for(bool mapped:{false,true}) for(bool tips:{false,true}) {
+        g_cc_hair={};
+        auto& c=g_cc_hair.t[0];
+        hc_edit(c,HcMode::Base,{},180,30,92);
+        hc_edit(c,HcMode::Tips,{},210,88,53);
+        assert(c.tip && c.h==180 && c.th==210);
+        hc_edit(c,HcMode::Base,{},182,31,91);
+        assert(c.tip && c.th==210 && c.ts==88 && c.tv==53);
+        c.tip=tips;
+        if(mapped){c.mapped=true;c.colours=base;}
+        HcMapColours plain;
+        hc_palette(c,plain);
+        assert(!tips || plain.px[0][0]!=plain.px[0][15]);
+        for(int strength=0;strength<=100;++strength) {
+            c.streak=strength;
+            HcMapColours rendered;
+            hc_palette(c,rendered);
+            assert(!memcmp(plain.px[0],rendered.px[0],64));
+            if(strength==100) {
+                assert(memcmp(plain.px[1],rendered.px[1],64));
+                assert(memcmp(plain.px[2],rendered.px[2],64));
+            }
+            if(mapped)assert(c.colours==base);
+            float st[4][4][3];hc_stops(c,st);
+            for(int k=0;k<4;++k){
+                unsigned char rec[240];uint32_t avg;
+                hc_ramp_image(rec,9,st[k],avg,mapped?rendered.px[k]:nullptr);
+                assert(!memcmp(rec+HC_R_PX,rendered.px[k],64));
+            }
+            FILE* f=tmpfile();assert(f);hc_write(f);rewind(f);
+            HcSpec read;char line[1200];
+            std::string text="modmee character 1\nkind saved\nwho lucia\nname Hair\n---\n";
+            while(fgets(line,sizeof line,f)){text+=line;assert(hc_read_line(line,read));}
+            fclose(f);
+            assert(read==g_cc_hair);
+            ix::File parsed;
+            assert(ix::parse(text,parsed,[](uint32_t){return true;}));
+            for(bool jason:{false,true}){
+                HcSpec shared;
+                for(const auto& row:ix::sharing_rows(ix::saved_rows(parsed,jason)))hc_read_line(row.c_str(),shared);
+                assert(shared==read);
+                HcMapColours output;hc_palette(shared.t[0],output);
+                assert(output==rendered);
+            }
+            ++scenarios;
+        }
+        c.streak=0;
+        HcMapColours restored;hc_palette(c,restored);assert(restored==plain);
+        if(mapped){c.tip=false;hc_palette(c,restored);assert(restored==base);}
+        c.streak=55;
+        hc_edit(c,HcMode::Advanced,{1,4},288,100,80);
+        assert(c.streak==55 && c.mapped);
+        hc_edit(c,HcMode::Tips,{},204,60,35);
+        assert(c.streak==55 && c.mapped && c.tip);
+        const auto detail=c.colours;
+        hc_edit(c,HcMode::Base,{},97,90,62);
+        assert(c.tip && c.th==204 && c.streak==55 && c.mapped);
+        for(int r=0;r<4;++r)for(int j=5;j<16;++j)
+            assert(c.colours.px[r][j]==detail.px[r][j]);
+    }
+    HcSpec legacy=old;
+    std::string oldmap="hairmap1 0 0 "+std::string(384,'a');
+    assert(hc_read_line(oldmap.c_str(),legacy));
+    HcMapColours original;hc_palette(legacy.t[0],original);
+    for(auto& r:original.px)for(auto p:r)assert(p==0xffaaaaaau);
+    assert(!legacy.t[0].tip && !legacy.t[0].streak);
+    printf("PASS %d mapped and gradient tip/streak combinations, renderer bytes, character files and both imports\n",scenarios);
     HcSpec corrupt=old;
     hc_read_line("hairmap1 4 5 abcd",corrupt);
+    hc_read_line("hairmap2 0 0 abcd",corrupt);
     assert(corrupt==old);
     hc_paint(g_cc_hair.t[0],{1,1},0,100,100);
     hc_paint(g_cc_hair.t[0],{1,4},120,100,100);

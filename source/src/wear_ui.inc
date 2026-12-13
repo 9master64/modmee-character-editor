@@ -469,6 +469,18 @@ int su_hc_preset_now(const HcCol& c);
 // The colour pages have their own rows and never run the thumbnail rack.
 extern int g_hc_state;  // haircol_game.inc (below in the build)
 bool hc_wheel_only(int k) { return !g_pe.on && (k == 32 || k == 34); }
+bool hc_begin(HcCol& c)
+{
+    if (c.on) return true;
+    HcCol fresh;
+    if (!hc_from_preview(fresh.colours)) return false;
+    fresh.on=fresh.mapped=true;
+    auto sample=[](uint32_t p,int& h,int& s,int& v){hc_hsv(p&255,(p>>8)&255,(p>>16)&255,h,s,v);};
+    sample(fresh.colours.px[0][0],fresh.h,fresh.s,fresh.v);
+    sample(fresh.colours.px[0][15],fresh.th,fresh.ts,fresh.tv);
+    c=fresh;
+    return true;
+}
 void hc_rows(CcView& v, int k)
 {
     const int t = hc_kind_target(k);
@@ -487,24 +499,43 @@ void hc_rows(CcView& v, int k)
     }
     if (!t) {
         // Panel thread sees only the completed swatches. Never retain the preview's address.
-        const bool native = !c.on && hc_from_preview(c.colours);
-        if (native)
-            c.mapped = c.on = true, c.last = {-1, -1};
-        hc_selected(c, g_hc_pick, c.h, c.s, c.v);
-        cc_row(v, 5, "All hair|Group 1|Group 2|Group 3|Group 4", A_HC_GROUP, 0, cc_flags(5, g_hc_pick.group));
+        if (!c.on && !hc_begin(c)) c=HcCol{};
+        HcMapColours m;
+        if (c.on) hc_palette(c,m);
+        cc_row(v,5,"Base|Tips|Advanced",A_HC_MODE,0,cc_flags(3,int(g_hc_mode)));
         if (c.on) {
-            HcMapColours m;
-            hc_palette(c, m);
-            v.rows.back().pic = 21;
-            v.rows.back().var.assign(reinterpret_cast<const char*>(m.px), sizeof m.px);
+            v.rows.back().pic=22;
+            v.rows.back().var.assign(reinterpret_cast<const char*>(m.px),sizeof m.px);
         }
-        cc_row(v, 5, "Full length|Roots|Upper|Lower|Tips", A_HC_PART, 0, cc_flags(5, g_hc_pick.part));
+        if (g_hc_mode==HcMode::Advanced) {
+            cc_row(v,5,"All hair|Group 1|Group 2|Group 3|Group 4",A_HC_GROUP,0,cc_flags(5,g_hc_pick.group));
+            if (c.on) {
+                v.rows.back().pic=21;
+                v.rows.back().var.assign(reinterpret_cast<const char*>(m.px),sizeof m.px);
+            }
+            cc_row(v,5,"Full length|Roots|Upper|Lower|Tips",A_HC_PART,0,cc_flags(5,g_hc_pick.part));
+            HcCol raw=c;
+            raw.streak=0;
+            if (raw.tip) raw.last={-1,-1};
+            hc_selected(raw,g_hc_pick,c.h,c.s,c.v);
+        } else {
+            cc_row(v,5,"Linked tips|Separate tips",A_HC_TIP,0,cc_flags(2,c.tip?1:0));
+            if (g_hc_mode==HcMode::Tips && c.tip) {
+                c.h=c.th; c.s=c.ts; c.v=c.tv;
+            } else if (c.on && c.mapped) {
+                const auto p=c.colours.px[0][g_hc_mode==HcMode::Tips ? 15 : 0];
+                hc_hsv(p&255,(p>>8)&255,(p>>16)&255,c.h,c.s,c.v);
+            }
+        }
+        cc_row_slider(v,"Streaks",std::to_string(c.streak)+"%",float(c.streak),0.f,100.f,0.f,c.streak!=0,A_HC,6);
         cc_row(v, 5, su_hc_preset_text(), A_HC_PRESET, 0, cc_flags(SU_HC_NPRESET, c.on ? su_hc_preset_now(c) : -1));
         v.rows.back().pic = 20;
-        if (!c.on && g_hc_pick != HcPick{})
-            cc_row(v, 4, "Waiting for strand colours. Choose a game preset or set a base with All hair and Full length.");
+        if (!c.on && g_hc_mode!=HcMode::Base)
+            cc_row(v,4,"Choose a base colour or wait for the hair to load.");
     }
-    cc_row(v, 4, std::string(t ? "Beard and eyebrow colour" : "Hair colour") + " - drag on the ring and the square", A_NONE, t, su_hc_recent_text(t));
+    const char* title=t ? "Beard and eyebrow colour" : g_hc_mode==HcMode::Tips ? "Tip colour" :
+        g_hc_mode==HcMode::Base ? "Base colour" : "Strand colour";
+    cc_row(v,4,std::string(title)+" - drag on the ring and the square",A_NONE,t,su_hc_recent_text(t));
     CcRow& r = v.rows.back();
     r.pic = 30;
     char b[48];

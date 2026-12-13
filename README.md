@@ -49,7 +49,7 @@ Back up your saves before updating. These fixes passed offline tests. The test b
 
 ## New in 0.31.14
 
-- **Hair and beard** now includes game hair colour presets. Choose **All hair** or a strand group, then **Full length**, **Roots**, **Upper**, **Lower** or **Tips**. The effect depends on which groups the hairstyle uses. Some cuts offer a better match for the current body or hat.
+- In **Hair and beard → Hair colour → Custom**, pick a **Base** and then choose a colour under **Tips**. Switch between **Linked tips** and **Separate tips** to compare. **Streaks** changes how strongly the strands differ. The preview strip shows all four groups from roots to tips. **Advanced** lets you edit individual groups and sections. The visible effect depends on which groups the hairstyle uses. **Game presets** opens the original colour list.
 - In **Clothes**, pick a piece and open **Colours & patterns** to browse the game's variants. This also fixes the missing waist on the Worn Casual Shirt when its default state was invalid.
 - Search **Masks** for **Mascot** to try the extra mask entries. Some pieces only fit particular heads or outfits.
 - **Body** follows **Face**. Saving a custom character leaves other people alone. To update matching NPCs, use **Apply to all** in the NPC editor and confirm.

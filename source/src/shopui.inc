@@ -112,6 +112,7 @@ int cc_row_h(const CcRow& r)
         return su_card_line_h();
     if (r.kind == 6 && (r.pic == 51 || r.pic == 52))  // one more style of it (a swatch on the card); a card further along the line
         return 0;
+    if (r.kind==5 && r.pic==22) return cc_px(72);  // hair controls and the four strand ramps
     if (r.kind == 4 && r.pic == 30)  // the colour wheel
         return cc_px(250);
     if (r.kind == 4 && r.pic == 40)  // an empty list
@@ -1281,7 +1282,15 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
         on = 1;  // (being picked: it is on)
     if (v.sel == row)  // chosen (the keys and the pad work it): a gold edge
         d.frame(x + 1 * s, y + 7 * s, wdt - 2 * s, rh - 14 * s, 14 * s, su_a(SU_GOLD, 0.85f), 2 * s);
-    d.text(SF_HEAD, r.arg ? "BEARD & BROWS" : "HAIR COLOUR", rx, y + 22 * s, rw, 20 * s, su_a(SU_WHITE, 0.5f));
+    const std::string label=r.arg ? "BEARD & BROWS" : su_upper(r.text.substr(0,r.text.find(" - ")));
+    d.text(SF_HEAD,label,rx,y+22*s,rw,20*s,su_a(SU_WHITE,0.7f));
+    if (on && !r.arg) {
+        const auto colour=su_hsv(h,sv,vv);
+        char hex[12];
+        snprintf(hex,sizeof hex,"#%02X%02X%02X",unsigned(colour.r*255.f+.5f),
+                 unsigned(colour.g*255.f+.5f),unsigned(colour.b*255.f+.5f));
+        d.text(SF_VALUE,hex,rx,y+22*s,rw,20*s,SU_DIM,2);
+    }
     if (on)
         d.round(rx, y + 46 * s, rw, 64 * s, 10 * s, su_hsv(h, sv, vv));
     else {  // off: the game's own colour - no made-up swatch for it
@@ -1899,7 +1908,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             bar();
             const auto chips = cc_chips(r.text);
             const int nc = static_cast<int>(chips.size());
-            const float gap = 5 * s, cw = (LW - 24 * s - gap * (nc - 1)) / std::max(1, nc), ch = rh - 18 * s;
+            const float gap = 5 * s, cw = (LW - 24 * s - gap * (nc - 1)) / std::max(1, nc), ch = rh - (r.pic==22 ? 40 : 18)*s;
             for (int c = 0; c < nc; ++c) {
                 const bool lit = c < static_cast<int>(r.value.size()) && r.value[c] == '1';
                 const float bx = LX0 + 12 * s + c * (cw + gap);
@@ -1916,6 +1925,16 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 }
                 d.round(bx, y + 8 * s, cw, ch, 3 * s, bg);
                 d.text(SF_SUBTAB, su_upper(chips[c]), bx + 2 * s, y + 8 * s, cw - 4 * s, ch, tc, 1);
+                if (r.pic==22 && c==0 && r.var.size()==64*sizeof(uint32_t)) {
+                    const float step=(LW-24*s)/16;
+                    for (int strand=0;strand<4;++strand) for (int j=0;j<16;++j) {
+                        uint32_t p;
+                        memcpy(&p,r.var.data()+(strand*16+j)*sizeof p,sizeof p);
+                        float rgb[3];
+                        hc_unpack(p,rgb);
+                        d.rect(LX0+12*s+j*step,y+rh-(26-5*strand)*s,step+0.5f,5*s,SuCol{rgb[0],rgb[1],rgb[2],1.f});
+                    }
+                }
                 if (r.pic == 21 && c >= 1 && c <= 4 && r.var.size() == 64 * sizeof(uint32_t)) {
                     const float step = (cw - 8 * s) / 16;
                     for (int j = 0; j < 16; ++j) {

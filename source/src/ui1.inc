@@ -210,21 +210,21 @@ void su_who_pick(int a)
 void su_hc_recent_push(int t, int h, int s, int v);  // (below)
 bool su_hc_paint(int t, int h, int s, int v, int action)
 {
-    const HcPick pick = t ? HcPick{} : g_hc_pick;
+    const HcPick pick = !t && g_hc_mode==HcMode::Advanced ? g_hc_pick : HcPick{};
     HcCol next = g_cc_hair.t[t];
-    if (t == 0 && !next.on && pick != HcPick{}) {
-        if (!hc_from_preview(next.colours)) {
-            g_cc_note = "Strand colours unavailable. Set All hair / Full length first.";
+    if (!t && !next.on) {
+        next=HcCol{};
+        if ((pick != HcPick{} || g_hc_mode==HcMode::Tips) && !hc_begin(next)) {
+            g_cc_note = "Choose a base colour or wait for the hair to load.";
             return false;
         }
-        next.mapped = true;
     }
     if (!t)
-        hc_paint(next, pick, h, s, v);
+        hc_edit(next,g_hc_mode,pick,h,s,v);
     else
         next.on = true, next.h = h, next.s = s, next.v = v;
     if (next != g_cc_hair.t[t]) {
-        cc_mark(action * 4096 + 100 + t * 25 + 5 * pick.group + pick.part);
+        cc_mark(action * 4096 + 100 + (t ? 75 : 25*int(g_hc_mode)) + 5*pick.group + pick.part);
         g_cc_hair.t[t] = next;
         cc_touch();
     }
@@ -573,9 +573,10 @@ void su_hc_wheel(int a, bool fin)
         return;
     if (!su_hc_paint(t, h, sv, vv, A_HC))
         return;
+    g_cc_note=std::string(t ? "Beard and brows" : g_hc_mode==HcMode::Tips ? "Tips" :
+                          g_hc_mode==HcMode::Base ? "Base" : "Strands")+" — "+hc_words(h,sv,vv);
     if (fin) {
         su_hc_recent_push(t, h, sv, vv);
-        g_cc_note = std::string(t ? "Beard and eyebrows" : "The hair") + ": " + hc_words(h, sv, vv) + " (Undo goes back).";
         logf("ui1: colour wheel - %s %d %d %d", t ? "beard and eyebrows" : "hair", h, sv, vv);
     }
 }
