@@ -1434,7 +1434,16 @@ void wd_copy_tick(CcDoll& d)
             if (g_wd_mask_ids.count(x.h))
                 logf("mask preview: %08x on %s, %s, present in captured outfit=%d", x.h, wd_who().c_str(),
                      just_put ? "after apply" : "selection changed", contains(cur, x.h) ? 1 : 0);
-    if (!changed && !just_put && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved)  // (note 7i: what it settled in, for the close)
+    // A refused request leaves the try-on on the copy. Even a successful
+    // request can precede its readback. Keep the settled outfit for retries
+    // and for closing the editor until it is back or the selection changes.
+    const auto& settled = g_wd_copy_settled;
+    const bool restoring = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen && !su_tryon_on() &&
+                           !g_pe.on && !g_wd_bake_saved && settled.who == d.who && !settled.items.empty() &&
+                           wd_set_same(settled.set, w) && !wd_same(cur, settled.items);
+    if (!restoring)
+        g_wd_cancel_gen = 0;
+    if (!changed && !just_put && !restoring && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved)
         g_wd_copy_settled.who = d.who, g_wd_copy_settled.items = cur, g_wd_copy_settled.set = wd_cur(), g_wd_copy_settled.at = g_now;
     if (changed) {
         g_wd_copy_tries = 0, g_wd_copy_check = false;
@@ -1456,7 +1465,7 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_skip_gen = g_wd_gen, g_wd_copy_skip_who = skip_who;
         g_wd_copy_skip_set = wd_cur();
     }
-    else if (g_wd_copy_check) {  // just put on: a piece of the set not on the copy now does not show on it
+    else if (g_wd_copy_check && !restoring) {  // just put on: a piece of the set not on the copy now does not show on it
         g_wd_copy_check = false;
         // A mask can temporarily displace a cap and glasses. Do not blacklist
         // those pieces for the real outfit when only the preview omitted them.
@@ -1477,13 +1486,10 @@ void wd_copy_tick(CcDoll& d)
         }
     }
     std::vector<Item> want;
-    const auto& settled=g_wd_copy_settled;
-    if (changed && g_wd_cancel_gen && g_wd_cancel_gen==g_wd_gen && !su_tryon_on() &&
-        !g_pe.on && !g_wd_bake_saved && settled.who==d.who && !settled.items.empty() &&
-        wd_set_same(settled.set,w) && !wd_same(cur,settled.items)) {
-        want=settled.items;
-        g_wd_cancel_gen=0;
-        logf("wardrobe: restoring %zu equipped pieces after cancelling preview",want.size());
+    if (restoring) {
+        want = settled.items;
+        if (changed)
+            logf("wardrobe: restoring %zu equipped pieces after cancelling preview", want.size());
     } else if (g_pe.on) {
         g_wd_seen = cur;
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
@@ -1582,6 +1588,7 @@ std::vector<Item> wd_close_list(const CcDoll& d)
                       : g_wd_bake_saved     ? "a piece only put on for its picture"
                       : g_wd_copy.st == 1   ? "a put-on on its way"
                       : g_wd_copy_gen != g_wd_gen ? "the set changed a moment ago"
+                      : g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen ? "a cancelled preview awaiting restore"
                                             : nullptr;
     const WearSet& set_now = g_wd_bake_saved ? *g_wd_bake_saved : wd_cur();  // (a bake: the set from before it)
     if (!why)

@@ -1,4 +1,4 @@
-"""Replay shirt, jewellery and cross-rig haircut repairs through the wardrobe keeper."""
+"""Replay wardrobe repairs and editor preview cancellation against a fake game."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
@@ -114,7 +114,8 @@ Handle real_player_ped(){return {};}
 WearSet g_wear;
 struct {bool enabled=true;}g_cfg;
 struct {bool open=false;}g_cc;
-struct {bool on=false;}g_pe,g_subj;
+struct {bool on=false,look=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;}g_pe;
+struct {bool on=false,cross=false;uint32_t real_who=0;}g_subj;
 struct {bool pending=false;}g_cc_release;
 bool g_load_now=false,g_load_screen=false,g_hl_transition=false,g_game_cut=false,g_bs_on=false;
 bool g_pool_ok=true,g_req_ok=true;
@@ -122,7 +123,7 @@ bool who_fresh(){return true;}
 bool ol_busy(){return false;}
 bool story_saving(){return false;}
 bool ch_hold(){return false;}
-bool coll_valid(uint32_t){return false;}
+bool coll_valid(uint32_t c){return c==0xf00d;}
 enum class Stage{Ready};
 Stage g_stage=Stage::Ready;
 uint32_t g_pending=0,PERSCHAR_LUCIA=11;
@@ -151,7 +152,7 @@ int wd_main_sex(uint32_t){return sex;}
 struct Dress{double at=0; Outfit pieces;};
 std::map<uint32_t,Dress> g_gt_game;
 constexpr uint32_t PERSCHAR_JASON=12;
-const WearSet* g_wd_bake_saved=nullptr;
+extern const WearSet* g_wd_bake_saved;
 bool g_wear_cross=false,gate=false,keep=false;
 bool game_layers(uint32_t){return keep;}
 bool gt_active(uint32_t){return gate;}
@@ -161,12 +162,8 @@ bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
 #include "hairwear.inc"
 std::string g_cc_note;
 bool g_wd_changed_in_subj=false;
-struct { uint32_t who; } g_wd_copy_settled;
 struct { bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved; } g_sup;
-""" + section('wear_ui.inc','struct WdSkip {','// the set without the pieces') + r"""
-WdSkip g_wd_copy_skip;
-""" + section('wear_ui.inc','void wd_hair_fit_press(int chip)\n{','bool wd_set_same(') + section(
-    'creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
+""" + section('creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
 bool g_wheel_picked=false;
 bool wheel_current(uint32_t){return true;}
 bool shower_active(uint32_t){return false;}
@@ -178,6 +175,119 @@ bool accessory(const Item&){return false;}
 """ + section('dressgate.inc','bool gt_steps_aside(', 'bool shower_active(') + section(
     'dressgate.inc','WearSet g_gt_eff;', '// A kind picked') + r"""
 #include "garment.inc"
+
+// Use the editor's actual request, retry and close logic. Only the game
+// decides whether it accepts a request and when the outfit becomes visible.
+struct CcDoll {
+    enum { On=1 }; int st=On,mir=0; Handle h; uintptr_t ptr=456; uint32_t who=0;
+    bool look=false,look_put=false,mir_ok=false; Outfit look_items,mirror; double at=0,dressed_at=0;
+};
+Outfit g_src_items,g_wd_seen;
+uint32_t g_src_head=0;
+std::unordered_set<uint32_t> g_wd_mask_ids;
+bool exists(Handle){return true;}
+bool full_pending(uint32_t){return false;}
+int wd_hold_look(uint32_t){return 1;}
+int hold_outfit(int,int){return 1;}
+int npc_own_kit(){return 1;}
+Outfit npc_own(){return worn;}
+std::string wd_who(){return "Test";}
+std::string wd_names(const std::vector<uint32_t>&){return {};}
+bool su_tryon_on(){return g_sup.on;}
+WearSet& wd_cur(){return g_pe.on?g_pe.wear:g_wear;}
+bool wd_bare_for(uint32_t){return false;}
+bool wd_cross_look(uint32_t){return false;}
+std::vector<uint32_t> wd_cross_left(bool,const Outfit&,const Outfit&,const WearSet&,const std::vector<uint32_t>&){return {};}
+Outfit wd_main_base(uint32_t,const Outfit& cur){return cur;}
+namespace vise {using NativeHandle=Handle;}
+using Request=std::pair<uint64_t,uint64_t>;
+enum class Response { OK, Refuse, Fail, Timeout, Delayed };
+Response response=Response::OK;
+int requests=0,collections=0;
+const Item mask{0xc69879c5,WD_BASE};
+const Outfit trial={{33,7},mask,{11,9}};
+uint32_t coll_new(){assert(!collections);++collections;return 0xf00d;}
+void coll_release(uint32_t c){assert(coll_valid(c) && collections==1);--collections;}
+void insert_items(uint32_t,const Outfit& items,int*,std::string*,std::vector<uint32_t>*){queue=items;}
+void wd_extra_refused(uint32_t){}
+bool internal_request(uint32_t){++requests;return response!=Response::Refuse;}
+Request coll_request_id(uint32_t c){return {c,0};}
+bool tw_wait(Handle){return false;}
+bool request_loaded(Request){return response!=Response::Timeout;}
+bool wd_preview_complete(const Outfit& a,const Outfit& b){return a==b;}
+bool story_collection_ok(Handle,uint32_t){return true;}
+bool apply_request(Handle,Request){
+    if(response==Response::Fail)return false;
+    ++applies;
+    // The game can displace the cap and jewellery when it equips a mask.
+    if(response!=Response::Delayed)worn=contains(queue,mask.h)?trial:queue;
+    return true;
+}
+""" + section('wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
+    'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + r"""
+void preview_restore(){
+    const Item cap{0xe7cf39d5,WD_BASE};
+    const Outfit base={{33,7},cap,{11,9},{0xafd953d3,0x06ab1945}};
+    int unsafe=0,missed=0,exhausted=0,late=0;
+    g_sup={};g_subj.on=true;gate=keep=g_wear_cross=false;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        auto start=[&](bool picked=false){
+            wd_copy_reset();g_wear={};++g_wd_gen;worn=base;
+            if(picked)g_wear.kinds[17]={cap};
+            response=Response::OK;requests=0;
+            tick(1.1);tick(1.1);
+            assert(g_wd_copy_settled.items==base && !requests);
+            g_sup.saved=g_wear;g_sup.on=true;g_wear={};g_wear.kinds[19]={mask};++g_wd_gen;tick(0.01);
+            assert(wd_copy_asking() && contains(queue,mask.h));
+        };
+        auto cancel=[&](){
+            g_sup.on=false;g_wear=g_sup.saved;++g_wd_gen;wd_cancel_preview();requests=0;
+        };
+        start();cancel();
+        const auto before=applies;
+        tick(0.01); // the old mask is ready on the same tick
+        assert(applies==before && !requests && !collections && wd_close_list(d)==base);
+        for(auto first:{Response::Refuse,Response::Fail,Response::Timeout,Response::Delayed}){
+            start();tick(0.01);assert(worn==trial);
+            cancel();response=first;tick(0.01);
+            assert(requests==1 && queue==base);
+            if(first!=Response::Refuse)tick(first==Response::Timeout?10.1:0.01);
+            assert(!collections && worn==trial);
+            unsafe+=wd_close_list(d)!=base;
+            response=Response::OK;
+            if(first==Response::Delayed){
+                worn=base;tick(0.61);assert(requests==1);
+            }else{
+                tick(1.99);assert(requests==1);
+                tick(0.02);tick(0.01);
+                missed+=requests!=2 || worn!=base;
+            }
+            tick(1.1);tick(1.1);
+            assert(!collections && requests<=2);
+            if(worn==base)assert(!g_wd_cancel_gen && wd_close_list(d)==base);
+        }
+        start();tick(0.01);cancel();response=Response::Refuse;
+        for(int i=0;i<6;++i)tick(2.1);
+        exhausted+=requests!=3 || wd_close_list(d)!=base || g_wd_copy_settled.items!=base;
+        // A newer choice supersedes even a restoration that is ready to apply.
+        start();tick(0.01);cancel();tick(0.01);assert(wd_copy_asking());
+        g_wear.kinds[19]={mask};++g_wd_gen;tick(0.01);
+        assert(!collections && worn==trial && wd_close_list(d)==trial);
+        // A late readback must not blacklist a picked cap as incompatible.
+        start(true);tick(0.01);cancel();response=Response::Delayed;
+        tick(0.01);tick(0.01);tick(0.61);
+        bool preserved=!g_wd_copy_skip.has(cap.h) && wd_close_list(d)==base && queue==base;
+        response=Response::OK;tick(0.01);tick(0.61);
+        late+=!preserved || worn!=base || g_wd_cancel_gen || collections || requests!=2;
+    }
+    printf("Cancelled preview: unsafe closes %d/8, missed retries %d/6, failed retry limits or snapshots %d/2, late cap failures %d/2\n",
+           unsafe,missed,exhausted,late);
+    fflush(stdout);
+    assert(!unsafe && !missed && !exhausted && !late);
+}
+
 void floating_hair(){
     const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0xe7cf39d5,WD_BASE};
     const Item tint{0x1234,WD_BASE};
@@ -377,6 +487,7 @@ int main(){
     puts("PASS 8 saved jewellery combinations with independent watch slots");
     puts("PASS 12 cancellation paths, one same-shirt apply and no repeat");
     floating_hair();
+    preview_restore();
 }
 """
 with TemporaryDirectory() as d:
