@@ -266,7 +266,7 @@ void cr_default(int);
 struct CcRow {int act,arg;bool on=false;};
 struct CcView {int sel;std::vector<CcRow> rows;};
 struct {double used=0,kb=0;}g_cpad;
-bool g_su_preview=true;
+bool g_su_preview=true,g_su_reselect=false;
 uint32_t wd_slot(uint32_t){return 0;}
 """ + section('wear.inc','struct WdPage {','static_assert(std::size(WD_SHORT)') + section(
     'creator.inc','enum CcPage {','constexpr int A_WHO_CARD') + section(
@@ -281,7 +281,7 @@ uint32_t wd_slot(uint32_t){return 0;}
 #include "cat_reset.inc"
 """ + section('creator.inc','std::vector<int> su_covers(', 'void su_prev_back(const char* why)\n{') + section(
     'thumbs.inc','void tb_on_press(int act)\n{','// Esc while the curtain') + section(
-    'creator.inc','void su_prev_back(const char* why)\n{','// Undo and the wardrobe:') + section(
+    'creator.inc','void su_prev_back(const char* why)\n{','// Enter / A or a click on a row') + section(
     'creator.inc','bool su_prev_press(const CcRow& r)\n{','// shop logic: a wardrobe page') + r"""
 
 // A hover can finish before the copy's second wardrobe sample. Exercise the
@@ -1802,7 +1802,71 @@ void kept_wrist_pair(){
     applies=requests=0;
 }
 
+// Undo restores picks, while the copy can still show the previous watch.
+// Test real snapshot capture and restore, including the original variant.
+void wrist_undo(){
+    using Picks=decltype(g_wear.kinds);
+    enum Step {Undo,Redo,UndoOff,RedoOff,UndoCap,PickAgain};
+    unsigned count=0,bad=0,closed=0,later=0,blocked=0;
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(bool reverse:{false,true})
+    for(bool native:{false,true})for(bool bracelet:{false,true})for(int delay:{0,1,2,85})
+    for(bool replace:{false,true})for(auto step:{Undo,Redo,UndoOff,RedoOff,UndoCap,PickAgain}){
+        if(replace && step>=RedoOff)continue;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        g_wd_changed_in_subj=false;mirrorNative=native;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto press=[](Item x){wd_press(A_WD_PIECE,int(wd_find(x.h)-wd::PIECES),-1);};
+        Item pick{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},other{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        Item old{sex==1?0x5bee36d9u:0x4fe62ba4u,0x92384301u},oldLeft{sex==1?0x4275e4afu:0x0aad7ffbu,0x52921381u};
+        if(reverse){std::swap(pick,other);std::swap(old,oldLeft);}
+        Outfit original={{who,7}};
+        if(bracelet && native)original.push_back(other);
+        if(replace)original.push_back(old);
+        worn=original;frames(80);
+        if(bracelet && !native){press(other);frames(85);original.push_back(other);}
+        assert(wd_exact_same(worn,original));
+        Picks before,after,off;uint32_t owner=0;bool cross=true;
+        assert(su_undo_wd_take(before,owner,cross));press(pick);frames(85);
+        auto both=original;std::erase(both,old);both.push_back(pick);assert(wd_exact_same(worn,both));
+        assert(su_undo_wd_take(after,owner,cross));
+        auto put=[&](const Picks& k){su_undo_wd_put(k,owner,cross);assert(g_wear.kinds==k);};
+        if(step==Undo || step==Redo){
+            put(before);frames(delay);
+            if(step==Redo)put(after);
+        }else{
+            press(pick);frames(delay);assert(su_undo_wd_take(off,owner,cross));
+            if(step==UndoOff || step==RedoOff){
+                put(after);
+                if(step==RedoOff){frames(85);put(off);}
+            }else{
+                press({0xe7cf39d5,WD_BASE});frames(1);put(off);
+                if(step==PickAgain){frames(85);press(pick);}
+            }
+        }
+        const bool on=step==Redo || step==UndoOff || step==PickAgain;
+        const auto& expected=on?both:original;
+        for(int n:{0,1,1,85}){frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);}
+        ++count;bad+=!wd_exact_same(worn,expected);
+        if(!on && native){
+            auto game=original;std::erase(game,old);game.push_back({pick.h,0x1234567});
+            worn=game;frames(130);
+            ++later;blocked+=!wd_exact_same(worn,game)||!wd_exact_same(wd_close_list(d),game);
+        }
+    }
+    printf("Wrist history: wrong preview %u/%u, wrong close %u/%u, blocked later choices %u/%u\n",bad,count,closed,count*4,blocked,later);
+    fflush(stdout);assert(!bad && !closed && !blocked);
+    g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
+    applies=requests=0;
+}
+
 int main(){
+    wrist_undo();
     kept_wrist_pair();
     wrist_default_retry();
     wrist_defaults();
