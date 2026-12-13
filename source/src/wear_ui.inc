@@ -1570,6 +1570,11 @@ void wd_copy_tick(CcDoll& d)
                 g_wd_copy_settled = {d.who, wd_satisfied_but(cur, *saved, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
             else if (g_wd_copy_last.empty() && wd_satisfied(cur, *saved, bare))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
+            // A change the copy already showed asked for nothing, and the next read is up to 1 s away. If the
+            // copy still wears exactly the list it settled in, and that list shows the new set, it holds under it.
+            else if (settled.who == d.who && !settled.items.empty() && wd_same(cur, settled.items) &&
+                     wd_satisfied_but(cur, *saved, bare, g_wd_copy_skip))
+                g_wd_copy_settled = {d.who, cur, *saved, g_now};
         }
         g_wd_copy_real = {!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
         if (w.has(19))

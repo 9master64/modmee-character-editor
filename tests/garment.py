@@ -483,6 +483,93 @@ void pending_real(){
     assert(!unsafe && !missed && !kept && !copies);
 }
 
+// The real editor ticks the copy every frame, then presses, then the try-on
+// dwell, so a press always gets copy ticks before a 0.3 s hover can start.
+// A change the copy already shows (None on glasses it does not wear) asks for
+// nothing, and the copy's next read is up to 1 s away: hover a mask 0.35, 0.6
+// or 0.9 s later. A cap taken off (its own request) is the control. Guards: a
+// copy that changed since it settled, a refused change, another character.
+void quiet_change(){
+    const Item cap{0xe7cf39d5,WD_BASE},other{0x5a1c0e77,WD_BASE},jw{0xafd953d3,0x06ab1945};
+    const double F=1/60.;
+    int unsafe=0,missed=0,kept=0,closes=0,ends=0,guards=0;
+    g_subj.on=true;gate=keep=g_wear_cross=false;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        const Outfit start={{who,7},jw};
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        auto frames=[&](double s){for(double t=0;t<s-1e-9;t+=F)tick(F);};
+        auto dress=[&](){
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;g_wd_bake_saved=nullptr;
+            g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+            d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+            worn=start;requests=0;response=Response::OK;
+            g_wear.kinds[17]={cap};++g_wd_gen;frames(0.05);
+            assert(requests==1 && contains(worn,cap.h));
+            frames(2.2);assert(g_wd_copy_settled.items==worn);
+            return worn;
+        };
+        auto hover=[&](){
+            const WearSet saved=g_wear;
+            g_sup.on=true;g_sup.owner=g_cc_who;g_sup.saved=saved;
+            g_wear.kinds[19]={mask};++g_wd_gen;
+            return saved;
+        };
+        for(int quiet=0;quiet<2;++quiet)for(int delay=0;delay<(quiet?3:1);++delay)for(int end=0;end<4;++end){
+            const Outfit dressed=dress();
+            const Outfit target=quiet?dressed:start;
+            if(quiet)g_wear.kinds[20].clear();else g_wear.kinds[17].clear();
+            ++g_wd_gen;
+            frames(delay==0?0.35:delay==1?0.6:0.9);
+            assert(requests==(quiet?1:2) && worn==target);
+            const WearSet saved=hover();
+            frames(0.1);
+            assert(worn==trial && !collections);
+            auto cancel=[&](){g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();};
+            closes+=end!=2;ends+=end==2;
+            if(end<2){
+                if(end){g_wear=saved;g_wear.kinds[19]={other};++g_wd_gen;frames(0.1);assert(contains(worn,other.h));}
+                cancel();
+                unsafe+=wd_close_list(d)!=target;
+                frames(2.5);
+                missed+=worn!=target||wd_close_list(d)!=target;
+            }else if(end==2){
+                g_sup.on=false;  // Enter keeps the hovered mask
+                const bool now=wd_close_list(d)==trial;
+                frames(2.5);
+                kept+=!now||worn!=trial||wd_close_list(d)!=trial||g_wd_cancel_gen;
+            }else{
+                cancel();frames(F);  // closed right after the cancel
+                unsafe+=wd_close_list(d)!=target;
+                frames(2.5);
+                missed+=worn!=target;
+            }
+            assert(!collections);
+        }
+        // None of these may treat the list the copy settled in as the outfit under the new set.
+        for(int guard=0;guard<3;++guard){
+            dress();
+            if(guard==0)worn.push_back({0x79eeebd3,WD_BASE});  // the copy changed since it settled
+            if(guard==1){response=Response::Refuse;g_wear.kinds[17].clear();}  // the copy did not take the change
+            else g_wear.kinds[20].clear();
+            if(guard==2)d.who=g_cc_who=g_who_played=g_subj.real_who=who==PERSCHAR_JASON?PERSCHAR_LUCIA:PERSCHAR_JASON;
+            ++g_wd_gen;frames(0.35);
+            response=Response::OK;
+            const WearSet saved=hover();
+            tick(F);
+            assert(wd_copy_asking());
+            guards+=g_wd_copy_settled.who==d.who && wd_set_same(g_wd_copy_settled.set,saved);
+            g_sup={};g_wear={};++g_wd_gen;frames(2.5);
+            assert(!collections);
+        }
+        d.who=who;
+    }
+    printf("Quiet change before a hover: unsafe closes %d/%d, missed restores %d/%d, keep failures %d/%d, guard failures %d/6\n",
+           unsafe,closes,missed,closes,kept,ends,guards);
+    fflush(stdout);
+    assert(!unsafe && !missed && !kept && !guards);
+}
+
 void preview_restore(){
     const Item cap{0xe7cf39d5,WD_BASE};
     const Outfit base={{33,7},cap,{11,9},{0xafd953d3,0x06ab1945}};
@@ -749,6 +836,7 @@ int main(){
     first_preview();
     dressed_preview();
     pending_real();
+    quiet_change();
 }
 """
 with TemporaryDirectory() as d:
