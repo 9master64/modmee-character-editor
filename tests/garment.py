@@ -1728,10 +1728,10 @@ void wrist_default_retry(){
 // A preview can be kept after all three requests have settled. If only
 // the new wrist piece survived, repairing the old one can undo that pick.
 void kept_wrist_pair(){
-    enum Mode {Both, NewOnly, Cancel, LateBoth, ChangedBody, ChangedActor, ChangedRevision, ChangedVariant};
+    enum Mode {Both, NewOnly, Early, Retrying, Unconfirmed, Cancel, LateBoth, ChangedBody, ChangedActor, ChangedRevision, ChangedVariant};
     unsigned total=0, wrong=0, repairs=0, unsaved=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true})
-    for(auto mode:{Both,NewOnly,Cancel,LateBoth,ChangedBody,ChangedActor,ChangedRevision,ChangedVariant}){
+    for(auto mode:{Both,NewOnly,Early,Retrying,Unconfirmed,Cancel,LateBoth,ChangedBody,ChangedActor,ChangedRevision,ChangedVariant}){
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
         CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
@@ -1753,9 +1753,21 @@ void kept_wrist_pair(){
         frames(90);
         CcView v{};v.rows={{A_WD_PIECE,row}};
         su_prev_tick(v);g_now+=.33;su_prev_tick(v);
-        assert(g_sup.on);frames(220);
-        assert(!wd_copy_asking() && contains(worn,pick.h));
-        if(mode!=Both)assert(requests==3 && !contains(worn,prior.h));
+        assert(g_sup.on);
+        if(mode==Early)frames(3);
+        else if(mode==Retrying){
+            for(int i=0;i<120 && requests<2;++i)frames(1);
+            assert(requests==2 && wd_copy_asking());
+        }else if(mode==Unconfirmed){
+            frames(1);assert(requests==1 && wd_copy_asking());
+            worn=base;worn.push_back(pick);
+        }else{
+            frames(220);
+            assert(!wd_copy_asking());
+            if(mode!=Both)assert(requests==3 && !contains(worn,prior.h));
+        }
+        assert(contains(worn,pick.h));
+        const bool alone=mode==NewOnly || mode==Early || mode==Retrying;
         if(mode==LateBoth)worn.push_back(prior);
         if(mode==ChangedBody)++worn.front().v;
         if(mode==ChangedActor)++g_subj.ptr;
@@ -1767,13 +1779,13 @@ void kept_wrist_pair(){
         if(mode==Cancel){su_prev_back("cancel");frames(100);}
         else {
             assert(su_prev_press(v.rows.front()));
-            if(mode==Both || mode==NewOnly)unsaved+=!dirty;
+            if(mode==Both || alone)unsaved+=!dirty;
         }
         Outfit expected;
-        if(mode!=NewOnly)expected.push_back(prior);
+        if(!alone)expected.push_back(prior);
         if(mode!=Cancel)expected.push_back(pick);
         wrong+=!wd_exact_same(g_wear.kinds.at(23),expected);
-        if(mode==Both || mode==NewOnly || mode==Cancel){
+        if(mode==Both || alone || mode==Cancel){
             frames(120);
             base.insert(base.end(),expected.begin(),expected.end());
             wrong+=!wd_exact_same(wd_close_list(d),base);

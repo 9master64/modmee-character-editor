@@ -36,7 +36,7 @@ If an interface or data layout differs, the affected feature can be unavailable.
 ## New in 0.31.19
 
 - **Watches and bracelets.** Remove a watch, then immediately try a bracelet on the other wrist. Cancelling the preview keeps the watch off and restores the original bracelet. You can still pick the watch again.
-- **Keeping a try-on.** If the game still shows only your new wrist piece after three attempts, keeping it saves that choice. When both pieces fit, you keep both.
+- **Keeping a try-on.** If the preview shows only your new watch or bracelet, keeping it saves that choice. When both pieces fit, you keep both.
 - **Clothing resets.** Resetting a different category while a wrist change is loading keeps your wrist choice. A reset that changes the wrist itself still takes effect.
 - **Stalled previews.** If the wrist selection is already empty but the preview still shows the removed item after three attempts, press **Default** in Watches to request one more update. Repeated presses during that retry do not queue more changes.
 
