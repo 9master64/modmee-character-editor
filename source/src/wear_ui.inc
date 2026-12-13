@@ -1339,7 +1339,21 @@ struct WdReal {
     uint32_t preview_gen = 0;
     WdSettled other_fit;
 } g_wd_copy_real;
+// Enter can keep a second cap while the copy still wears the first try-on.
+// Remember only that exact readback until the game accepts its replacement.
+struct WdPendingCap {
+    uintptr_t actor = 0;
+    uint32_t who = 0, gen = 0;
+    WearSet set;
+    std::vector<Item> before;
+} g_wd_pending_cap;
 bool wd_set_same(const WearSet& a, const WearSet& b);
+bool wd_previous_cap(const CcDoll& d, const std::vector<Item>& cur)
+{
+    const auto& p = g_wd_pending_cap;
+    return p.actor && p.actor == d.ptr && p.who == d.who && d.who == g_cc_who && !g_pe.on &&
+           p.gen == g_wd_gen && wd_set_same(p.set, g_wear) && wd_exact_same(p.before, cur);
+}
 uint32_t g_wd_cancel_gen = 0;
 void wd_hair_fit_press(int chip)
 {
@@ -1381,6 +1395,7 @@ void wd_copy_reset()
     g_wd_copy_check = false;  // (the pieces a copy does not show stay known for the next copy of the same one: wd_copy_tick)
     g_wd_copy_settled = WdSettled{};
     g_wd_copy_real = WdReal{};
+    g_wd_pending_cap = {};
     g_wd_seen.clear();
 }
 void wd_copy_tick(CcDoll& d)
@@ -1412,6 +1427,7 @@ void wd_copy_tick(CcDoll& d)
         if (r != 0) {
             g_wd_copy_next = g_now + (r > 0 ? 0.6 : 2.0);
             g_wd_copy_check = r > 0;
+            if (r > 0) g_wd_pending_cap = {};
             g_wd_copy_real.on = r > 0 && g_wd_copy_real.asked;
             if (r > 0 && rec && !d.dressed_at)
                 d.dressed_at = g_now;  // (creator.inc: the copy is shown from now)
@@ -1490,9 +1506,10 @@ void wd_copy_tick(CcDoll& d)
     const bool restoring = !want.empty() && !wd_same(cur, want);
     if (!restoring)
         g_wd_cancel_gen = 0;
-    if (!changed && !just_put && !restoring && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved)
+    if (!changed && !just_put && !restoring && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved && !wd_previous_cap(d, cur))
         g_wd_copy_settled.who = d.who, g_wd_copy_settled.items = cur, g_wd_copy_settled.set = wd_cur(), g_wd_copy_settled.at = g_now;
     if (changed) {
+        g_wd_pending_cap = {};
         g_wd_copy_tries = 0, g_wd_copy_check = false;
         g_wd_copy_left_due = true, g_wd_copy_kept.clear();
         // A new copy of the same character with the same set: the pieces the last copy did not show are not missed on
@@ -1588,6 +1605,11 @@ void wd_copy_tick(CcDoll& d)
             logf("wardrobe: the copy of %s does not take all of the set after three tries - left as it is until the next change", wd_who().c_str());
         return;
     }
+    // Snapshot before ask: a refusal leaves the previous request in place.
+    if (changed && saved && su_tryon_on() && !g_wd_bake_saved && !real.asked && real.who == d.who &&
+        g_wd_request_actor == d.ptr && real.set.has(17) && w.has(17) && real.set.kinds.at(17) != w.kinds.at(17) &&
+        wd_exact_same(cur, g_wd_copy_last))
+        g_wd_pending_cap = {d.ptr, d.who, g_wd_gen, w, cur};
     if (same_preview && saved)
         real.preview_gen = g_wd_gen;  // even a refused second try-on leaves the first on the copy
     std::string why;
@@ -1686,6 +1708,7 @@ std::vector<Item> wd_close_list(const CcDoll& d)
                       : g_wd_copy.st == 1   ? "a put-on on its way"
                       : g_wd_copy_gen != g_wd_gen ? "the set changed a moment ago"
                       : g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen ? "a cancelled preview awaiting restore"
+                      : wd_previous_cap(d, cur) ? "a kept cap awaiting retry"
                                             : nullptr;
     const WearSet& set_now = g_wd_bake_saved ? *g_wd_bake_saved : wd_cur();  // (a bake: the set from before it)
     if (!why)

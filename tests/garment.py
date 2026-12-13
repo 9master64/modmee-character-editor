@@ -823,6 +823,7 @@ void pending_cap(){
     CcView view{0,{{A_WD_HAIR_FIT,0},{A_WD_PIECE,row},{A_WD_PIECE,int(second-wd::PIECES)}}};
     int repeatClose=0,repeatMiss=0,repeatKeep=0,stale=0,lateClose=0,lateMiss=0,refusedClose=0,refusedMiss=0;
     int delayedClose=0,delayedMiss=0,delayedKeep=0,cancel=0,readGuards=0;
+    int keptRetry=0,betweenClose=0,betweenMiss=0,betweenCancel=0,keptNow=0,keptLate=0,keptEnd=0,capGuards=0;
     int catchClose=0,catchMiss=0,catchKeep=0,catchCancel=0,catchGuards=0;
     g_cc.open=true;g_cc.page=P_WD-4;
     g_subj.on=true;gate=keep=false;sex=1;
@@ -838,7 +839,8 @@ void pending_cap(){
                 for(int i=0;i<22;++i){
                     su_prev_tick(view);
                     if(during && i==9){
-                        assert(!g_sup.on && requests==1 && g_wd_copy_settled.items==start);
+                        if(index==1)assert(!g_sup.on && requests==1 && g_wd_copy_settled.items==start);
+                        else assert(g_sup.piece==row && requests==2 && contains(worn,cap.h) && contains(worn,start[1].h));
                         worn=*during;  // 150 ms into the 300 ms dwell
                     }
                     if(g_sup.piece==view.rows[index].arg && response==Response::Timeout)response=Response::OK;
@@ -964,6 +966,74 @@ void pending_cap(){
                 catchKeep+=orig_sorted(worn)!=orig_sorted(expected) || !g_wear.has(17) || g_wd_cancel_gen ||
                            orig_sorted(wd_close_list(d))!=orig_sorted(expected);
             }
+            // The first cap appears before the requested hair does. The cut
+            // catches up halfway through the dwell on the second cap.
+            auto twoCaps=[&](Response secondResult,bool reorder){
+                begin(Response::Delayed);
+                frames(100);
+                const auto saved=g_wear;
+                hover(1);
+                assert(requests==2 && worn==start && contains(queue,cap.h) && contains(queue,dressed[1].h));
+                worn.push_back(cap);
+                auto observed=dressed;
+                observed.push_back(cap);
+                if(reorder)std::reverse(observed.begin(),observed.end());
+                response=secondResult;
+                hover(2,&observed);
+                assert(requests==3 && contains(worn,secondResult==Response::OK?other.h:cap.h));
+                response=Response::OK;
+                return saved;
+            };
+            for(auto result:{Response::OK,Response::Refuse,Response::Fail})for(bool reorder:{false,true}){
+                for(auto restore:{Response::OK,Response::Refuse,Response::Delayed})
+                    switchFit(twoCaps(result,reorder),restore,betweenClose,betweenMiss);
+                const auto saved=twoCaps(result,reorder);
+                su_prev_back("closed");
+                bool wrong=orig_sorted(wd_close_list(d))!=orig_sorted(dressed);
+                frames(21);
+                wrong|=orig_sorted(wd_close_list(d))!=orig_sorted(dressed);
+                frames(180);
+                betweenCancel+=wrong || orig_sorted(worn)!=orig_sorted(dressed) || g_wd_cancel_gen ||
+                               !wd_set_same(saved,g_wear) || requests!=4 || collections;
+
+                twoCaps(result,reorder);
+                tb_on_press(A_WD_PIECE);
+                assert(su_prev_press(view.rows[2]) && g_wear.kinds.at(17)==Outfit{other});
+                auto expected=dressed;expected.push_back(other);
+                if(reorder)std::reverse(worn.begin(),worn.end());  // changed order again at close
+                keptNow+=orig_sorted(wd_close_list(d))!=orig_sorted(expected);
+                frames(21);
+                keptLate+=orig_sorted(wd_close_list(d))!=orig_sorted(expected);
+                frames(180);
+                keptEnd+=orig_sorted(worn)!=orig_sorted(expected) || orig_sorted(wd_close_list(d))!=orig_sorted(expected) ||
+                         g_wd_cancel_gen || collections;
+            }
+            // One more refusal after Enter must not settle the first preview
+            // under the kept set. A successful retry releases the snapshot.
+            twoCaps(Response::Refuse,true);
+            assert(su_prev_press(view.rows[2]));
+            const auto first=worn;
+            response=Response::Refuse;frames(130);
+            assert(requests==4 && worn==first);
+            keptRetry+=!contains(wd_close_list(d),other.h) || wd_set_same(g_wd_copy_settled.set,g_wear);
+            response=Response::OK;frames(130);
+            assert(requests==5 && contains(worn,other.h));
+            worn=first;
+            keptRetry+=wd_close_list(d)!=first;
+            for(int guard=0;guard<8;++guard){
+                twoCaps(Response::Refuse,true);
+                assert(su_prev_press(view.rows[2]));
+                if(guard==0)++d.ptr;
+                if(guard==1){++g_wd_gen;++g_wd_copy_gen;}  // another selection sampled
+                if(guard==2)g_wear.was[20]={chain};
+                if(guard==3)++d.who;
+                if(guard==4)++worn[1].v;  // different chain variant
+                if(guard==5)worn.pop_back();
+                if(guard==6)worn[1]=worn[2];  // duplicate hair
+                if(guard==7)++g_cc_who;
+                capGuards+=wd_close_list(d)!=worn;
+                d.who=g_cc_who=who;
+            }
             auto guardRead=[&](Outfit observed,Read read=Normal){
                 delayed(100,read,&observed);
                 catchGuards+=g_wd_copy_settled.items!=start || !g_wd_copy_real.other_fit.items.empty();
@@ -1052,6 +1122,10 @@ void pending_cap(){
            catchClose,catchMiss,catchKeep,catchCancel,catchGuards);
     fflush(stdout);
     assert(!catchClose && !catchMiss && !catchKeep && !catchCancel && !catchGuards);
+    printf("Cut between caps: wrong close %d/72, missed restore %d/72, cancel failures %d/24, keep failures now %d/24, after 350 ms %d/24, after retry %d/24, repeated refusal or release %d/8, guards %d/32\n",
+           betweenClose,betweenMiss,betweenCancel,keptNow,keptLate,keptEnd,keptRetry,capGuards);
+    fflush(stdout);
+    assert(!betweenClose && !betweenMiss && !betweenCancel && !keptNow && !keptLate && !keptEnd && !keptRetry && !capGuards);
     assert(!refusedClose && !refusedMiss && !repeatClose && !repeatMiss && !repeatKeep && !stale && !lateClose && !lateMiss);
 }
 
