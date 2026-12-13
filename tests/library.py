@@ -18,6 +18,7 @@ code = r'''
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
+#include <map>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -65,7 +66,7 @@ void build_search(){
 }
 struct {bool on=false;} g_pe;
 ''' + part('wear.inc', 'inline bool wd_fits_sex(', '// is a worn piece') + part(
-    'wear.inc', 'bool wd_usable(', 'struct WearSet {'
+    'wear.inc', 'bool wd_usable(', '// What a body wears with the set'
 ) + part('wear_ui.inc', 'const std::vector<uint16_t>& wd_kind_list(', "// ---- People's own pieces") + part(
     'wear_ui.inc', '// the kinds of a page', '// A main character'
 ) + r'''
@@ -73,7 +74,7 @@ int tabs(int page, int kind, int sex){
     const auto list=wd_page_kinds(page,sex);
     return std::count(list.begin(),list.end(),kind);
 }
-enum { A_WD_JUMP, A_WD_KIND };
+enum { A_WD_JUMP=1, A_WD_KIND, A_WD_DEFAULT, A_WD_NONE, A_WD_PIECE };
 bool g_hc_game_list=false, g_wd_keep_search=false;
 int g_wd_sel[WD_NPAGES]{};
 struct {int top=0; std::string search;} g_cc;
@@ -84,19 +85,40 @@ void choose(int act,int arg,int chip=-1){
     }
 }
 bool g_npc_browse=false;
-struct Jump {int arg=-1, pic=0; std::string count;};
-struct View {std::vector<Jump> rows;};
-void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={}){
+struct CcRow {
+    int arg=-1, pic=0;
+    std::string count;
+    int gx=0, tag=0, wk=0;
+    uint32_t key=0;
+    std::string var;
+};
+struct View {std::vector<CcRow> rows; std::string keys;};
+void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={},bool=false){
     v.rows.push_back({act==A_WD_JUMP ? arg : -1,0,count});
 }
-bool hc_wheel_only(int k){return !g_pe.on && (k==32 || k==34);}
+std::vector<Item> g_wd_seen;
+bool contains(const std::vector<Item>& items,uint32_t h){return wd_item_in(items,h);}
+bool hc_kind_on(int){return false;}
+bool cr_default_on(const WearSet&,int){return false;}
+std::string cr_default_word(){return "Default";}
+constexpr int SU_GRID_COLS=4;
+int g_su_col0=0;
+void su_wd_cards(View&,int,const std::vector<uint16_t>&,const std::vector<uint32_t>&,size_t,const std::vector<Item>*){}
+''' + part('wear_ui.inc','bool hc_wheel_only(', '\n') + r'''
 std::vector<uint32_t> search(int page,int k,int sex,const std::string& text,View& v){
     const auto kinds=wd_page_kinds(page,sex);
     const std::string kn=WD_SHORT[k];
     g_cc.search=text;
+    const WearSet w;
+    const bool decided=false, none=false, wheel=hc_wheel_only(k);
 ''' + part(
     'wear_ui.inc', '    const WdSearch q(g_cc.search);', '    char b[128];'
-) + part('wear_ui.inc','    if (n == 0 && !q.empty())', '\n}\n// a change: the copy follows') + r'''
+) + r'''
+    // Run both result layouts, including any early return from the presets list.
+    auto render=[&](){
+''' + part('wear_ui.inc','    char b[128];\n    snprintf(b, sizeof b, "%zu %s", n,', '\n}\n// a change: the copy follows') + r'''
+    };
+    render();
     std::vector<uint32_t> found;
     if(lucia_hair) found.push_back(lucia_hair->h);
     for(auto i:rows) found.push_back(wd_arg_item(i).h);
@@ -152,7 +174,7 @@ int main(){
     g_pe.on=false;
     v.rows.clear();
     assert(search(4,17,1,"0xC69879C5",v).empty());
-    assert(v.rows.size()==2 && v.rows.back().count=="1 piece");
+    assert(v.rows.back().arg>=0 && v.rows.back().count=="1 piece");
     choose(A_WD_JUMP,v.rows.back().arg);
     assert(g_wd_sel[4]==19 && g_wd_keep_search);
     assert(search(4,19,1,"c69879c5",v)==std::vector<uint32_t>{feature[0]});
@@ -230,12 +252,36 @@ int main(){
     char id[11]; snprintf(id,sizeof id,"0x%08x",pigment);
     v.rows.clear();
     assert(search(0,31,1,id,v).empty());
-    assert(v.rows.size()==2 && v.rows.back().arg==colour && v.rows.back().count=="1 piece");
+    assert(v.rows.back().arg==colour && v.rows.back().count=="1 piece");
     assert(search(0,32,1,id,v)==std::vector<uint32_t>{pigment});
     choose(A_WD_KIND,colour);
     assert(g_wd_sel[0]==32 && !g_hc_game_list);
     choose(A_WD_JUMP,colour);
     assert(g_wd_sel[0]==32 && g_wd_keep_search && g_hc_game_list);
+    auto& style=g_wd_extra.at(g_wd_extra_of.at(11));
+    style.low="sample cut";
+    int jumps=0;
+    for(const char* query:{"0x0000000B","0000000b","Sample CUT"}){
+        v.rows.clear();
+        assert(search(0,32,1,query,v).empty());
+        const auto& row=v.rows.back();
+        if(row.arg<0) continue;
+        assert(row.count=="1 piece");
+        choose(A_WD_JUMP,row.arg);
+        assert(g_wd_sel[0]==31 && g_wd_keep_search && g_cc.search==query);
+        assert(search(0,31,1,g_cc.search,v)==std::vector<uint32_t>{11});
+        ++jumps;
+    }
+    printf("Preset searches reaching the matching hairstyle: %d/3\n",jumps);
+    fflush(stdout);
+    assert(jumps==3);
+    style.sex=1;
+    const char* noJump[]={"Sample cut","No such cut","",id};
+    for(const char* query:noJump){
+        v.rows.clear();
+        search(0,32,1,query,v);
+        assert(std::none_of(v.rows.begin(),v.rows.end(),[](const auto& r){return r.arg>=0;}));
+    }
     g_hc_game_list=false;
     g_pe.on=true;
     assert(search(0,32,1,id,v).empty());

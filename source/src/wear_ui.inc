@@ -757,33 +757,32 @@ void wd_build(CcView& v, int page)
                 cc_row(v, 2, "MORE GAME TINTS"), tints = true;
             preset(WD_XARG + static_cast<int>(xi));
         }
-        if (!n)
-            cc_row(v, 4, "No matching presets. Clear the search to see all colours.");
-        return;
+    } else {
+        cc_row(v, 2, b);
+        // ui2 (12-11): None and Default, the first two cards of the category's grid (Del / Home on the keyboard; Undo / Redo)
+        int col = 0;
+        if (wd_can_none(k)) {
+            cc_row(v, 6, "None", A_WD_NONE, k, none ? "on now" : "", none);
+            CcRow& r = v.rows.back();
+            r.pic = 50, r.gx = col++, r.tag = 1, r.wk = k, r.var = "All " + kn + " off";
+        }
+        {
+            const bool d_on = cr_default_on(w, k);
+            cc_row(v, 6, "Default", A_WD_DEFAULT, k, d_on ? "on now" : "", d_on);
+            CcRow& r = v.rows.back();
+            r.pic = col == 0 ? 50 : 52, r.gx = col++, r.tag = 2, r.wk = k, r.var = cr_default_word();
+        }
+        if (lucia_hair) {
+            const bool on = decided ? wd_item_in(w.kinds.at(k), lucia_hair->h) : contains(g_wd_seen, lucia_hair->h);
+            cc_row(v, 6, lucia_hair->label, A_WD_PIECE, WD_XARG + static_cast<int>(lucia_hair - g_wd_extra.data()), on ? "on now" : "", on);
+            v.rows.back().pic = col == 0 ? 50 : 52, v.rows.back().gx = col, v.rows.back().key = lucia_hair->h, v.rows.back().wk = k;  // ui1 snap 2: a card
+            col = (col + 1) % SU_GRID_COLS;
+        }
+        g_su_col0 = col;  // (the catalog's cards go on in the same line)
+        su_wd_cards(v, k, rows, xrows, xn, decided ? &w.kinds.at(k) : nullptr);  // ui1 snap 2: picture cards (ui1.inc)
+        g_su_col0 = 0;
     }
-    cc_row(v, 2, b);
-    // ui2 (12-11): None and Default, the first two cards of the category's grid (Del / Home on the keyboard; Undo / Redo)
-    int col = 0;
-    if (wd_can_none(k)) {
-        cc_row(v, 6, "None", A_WD_NONE, k, none ? "on now" : "", none);
-        CcRow& r = v.rows.back();
-        r.pic = 50, r.gx = col++, r.tag = 1, r.wk = k, r.var = "All " + kn + " off";
-    }
-    {
-        const bool d_on = cr_default_on(w, k);
-        cc_row(v, 6, "Default", A_WD_DEFAULT, k, d_on ? "on now" : "", d_on);
-        CcRow& r = v.rows.back();
-        r.pic = col == 0 ? 50 : 52, r.gx = col++, r.tag = 2, r.wk = k, r.var = cr_default_word();
-    }
-    if (lucia_hair) {
-        const bool on = decided ? wd_item_in(w.kinds.at(k), lucia_hair->h) : contains(g_wd_seen, lucia_hair->h);
-        cc_row(v, 6, lucia_hair->label, A_WD_PIECE, WD_XARG + static_cast<int>(lucia_hair - g_wd_extra.data()), on ? "on now" : "", on);
-        v.rows.back().pic = col == 0 ? 50 : 52, v.rows.back().gx = col, v.rows.back().key = lucia_hair->h, v.rows.back().wk = k;  // ui1 snap 2: a card
-        col = (col + 1) % SU_GRID_COLS;
-    }
-    g_su_col0 = col;  // (the catalog's cards go on in the same line)
-    su_wd_cards(v, k, rows, xrows, xn, decided ? &w.kinds.at(k) : nullptr);  // ui1 snap 2: picture cards (ui1.inc)
-    g_su_col0 = 0;
+    // An empty preset list can still have matches in another category on this page.
     if (n == 0 && !q.empty()) {  // shop-ui: the search is not only this kind's - where else on the page it finds something
         int shown = 0;
         for (size_t c = 0; c < kinds.size() && shown < 4; ++c) {
@@ -812,6 +811,8 @@ void wd_build(CcView& v, int page)
             cc_row(v, 4, "Nothing on this page fits the search. Clear the search box to see them all.");
             v.rows.back().pic = 40;  // ui1 snap 2: drawn as an empty list
         }
+    } else if (n == 0 && wheel) {
+        cc_row(v, 4, "No matching presets. Clear the search to see all colours.");
     } else if (n == 0) {
         cc_row(v, 4, "Nothing fits the search. Clear the search box to see them all.");
         v.rows.back().pic = 40;  // ui1 snap 2: drawn as an empty list
