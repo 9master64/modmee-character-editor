@@ -33,8 +33,14 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
-## Source changes since 0.31.16
+## New in 0.31.17
 
+- **Body sliders (#41).** Open **Body** in the player or NPC editor to find all seven groups again when the control list is loaded.
+- **Items wheel (#36).** Armour, gloves, bags and belt attachments now keep your selected body. If the game resets saved sliders, Modmee waits for the last queued outfit to settle before trying to restore them.
+- **Story looks (#35).** Automatic body repairs preserve the selected look so a temporary fallback can no longer clear that selection. A separate session-load problem could still affect how the face appears.
+- **Lucia after cutscenes (partial progress on #40).** When the game leaves Lucia's world copy incomplete, Modmee can restore missing body parts while keeping her mission clothing. Recovery needs consistent outfit readings and stops if the actor or outfit changes. Lucia can still appear incomplete during the scene.
+- **NPC editor.** Changing the selected character or closing the editor clears pending confirmations. Old clicks and slider drags no longer carry over to a different character or control list.
+- **Wardrobe and hair.** Cancelling a try-on restores the previous outfit more reliably, including when switching caps or hair fit. Filtered previews respect Undo and Redo. **Surprise me** clears the wardrobe search, and hair search can show matching styles when no colour preset matches.
 - **Mullet fit** appears under Hairstyle and Hats when the saved Platinum Undercut Mullet would float on a female body. **Fit to head** shows Choppy Mullet with or without a hat and leaves your saved cut and colour settings intact. Choose **Original cut** to see the saved style for the rest of this session. Lucia and Jason have separate switches.
 
 ## New in 0.31.16
