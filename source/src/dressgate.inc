@@ -690,6 +690,8 @@ bool gt_steps_aside(uint32_t who, int k, const std::vector<Item>& game, const We
     for (const auto& g : game) {
         if (wd_item_in(b->second, g.h) || (mine != w.kinds.end() && wd_item_in(mine->second, g.h)) || (was != w.was.end() && wd_item_in(was->second, g.h)))
             continue;
+        if (k == 31 && g.h == hairwear::choppy && hairwear::available(who, w))
+            continue;  // the last fitted sample is still ours when switching back to Original
         if (!gt_choice_piece(who, g.h) || !gt_in_related(k, g.h))
             continue;
         return true;
@@ -761,6 +763,7 @@ void reset_layers(uint32_t who)
         g_game_open_who = who;
         g_game_open_clothes = wardrobe_clothes();
         g_game_open_set = g_wear.kinds;
+        g_game_open_fit = wd_hair_fitted();
         g_game_open_full = g_full_model;
         g_game_open_edit = g_full_edit;
         g_wd_changed_in_subj = false;
@@ -789,7 +792,7 @@ void wheel_applied(const std::vector<Item>& worn)
 }
 // The played one's set as it goes on now: without the kinds that give way to the game's own choices.
 WearSet g_gt_eff;
-const WearSet& gt_base_set(uint32_t who)
+const WearSet& gt_native_set(uint32_t who)
 {
     const uint32_t mine = g_cc_who ? g_cc_who : PERSCHAR_LUCIA;
     if (!who || who != mine || g_wear.empty()) return g_wear;
@@ -816,6 +819,11 @@ const WearSet& gt_base_set(uint32_t who)
     for (int k : aside)
         g_gt_eff.kinds.erase(k), g_gt_eff.was.erase(k);
     return g_gt_eff;
+}
+const WearSet& gt_base_set(uint32_t who)
+{
+    if (g_wd_bake_saved) return gt_native_set(who);  // thumbnail for the unmodified shop item
+    return hairwear::visible(who, gt_native_set(who), g_gt_eff);
 }
 const WearSet& gt_main_set(uint32_t who)
 {

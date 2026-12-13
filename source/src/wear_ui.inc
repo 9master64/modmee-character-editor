@@ -41,6 +41,11 @@ int wd_body_sex()
 bool g_wd_all = false;
 bool g_wd_keep_search = false;  // shop-ui: the next change of kind keeps what was typed (a search's jump to another kind)
 int wd_ui_sex() { return g_wd_all ? 0 : wd_body_sex(); }
+int wd_main_sex(uint32_t who);
+#include "hairwear.inc"
+bool wd_hair_fitted() { return hairwear::active(g_cc_who, g_wear); }
+bool su_hair_fit_available();
+void wd_hair_fit_press(int chip);
 // a kind's pieces, by name (made once)
 const std::vector<uint16_t>& wd_kind_list(int k)
 {
@@ -449,6 +454,8 @@ bool wd_main_set_piece(uint32_t h, uint32_t who)
     const uint32_t mine = g_cc_who ? g_cc_who : PERSCHAR_LUCIA;
     if (!who || who != mine || g_wear.empty())
         return false;
+    if (h == hairwear::choppy && hairwear::active(who, g_wear))
+        return true;
     for (const auto& [k, v] : g_wear.kinds)
         if (wd_item_in(v, h))
             return true;
@@ -653,7 +660,10 @@ void wd_build(CcView& v, int page)
         const auto style=hairfit::style(su_fit_worn(31));
         const bool hat=su_fit_worn(17)!=0;
         const int body=wd_body_sex();
-        if(style.body && body && style.body!=body){
+        if (body == 1 && style.item == hairwear::undercut && su_hair_fit_available()) {
+            cc_row(v,4,"Platinum Undercut Mullet can float on this head. Fit uses Choppy Mullet for this session and keeps your saved cut.");
+            cc_row(v,7,"Mullet fit\x1f" "Fit to head|Original cut",A_WD_HAIR_FIT,0,hairwear::enabled(g_cc_who) ? "10" : "01");
+        } else if(style.body && body && style.body!=body){
             cc_row(v,4,"This haircut was made for a different head and may float.");
             if(sel==31 && g_cc.search.empty()){
                 const int alt=wd_hair_alternative(style.item,body,hat);
@@ -849,6 +859,9 @@ void wd_press(int act, int arg, int chip)
         g_cc.search.clear();
         ++g_cc.top;
         g_cc_note = g_wd_all ? "The wardrobe lists the pieces of both sexes now." : "The wardrobe lists the pieces made for this body.";
+        return;
+    case A_WD_HAIR_FIT:
+        wd_hair_fit_press(chip);
         return;
     case A_WD_PIECE: {
         if (!wd_arg_ok(arg))
@@ -1312,6 +1325,19 @@ struct WdSettled {
     WearSet set;
     double at = 0;
 } g_wd_copy_settled;
+void wd_hair_fit_press(int chip)
+{
+    if (!hairwear::available(g_cc_who, g_wear)) return;
+    bool& on = hairwear::enabled(g_cc_who);
+    const bool next = chip == 0 || (chip < 0 && !on);
+    if (chip > 1 || next == on) return;
+    on = next;
+    ++g_wd_gen;
+    g_wd_changed_in_subj = true;
+    g_wd_copy_settled = {};
+    std::erase_if(g_wd_copy_skip.skip, [](uint32_t h) { return h == hairwear::undercut || h == hairwear::choppy; });
+    g_cc_note = on ? "Choppy Mullet fitted for this session." : "Showing your original Platinum Undercut Mullet.";
+}
 bool wd_set_same(const WearSet& a, const WearSet& b);
 uint32_t g_wd_cancel_gen = 0;
 void wd_cancel_preview() { g_wd_cancel_gen = g_wd_gen; }
@@ -1433,7 +1459,8 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_check = false;
         // A mask can temporarily displace a cap and glasses. Do not blacklist
         // those pieces for the real outfit when only the preview omitted them.
-        const auto left = su_tryon_on() ? std::vector<uint32_t>{} : g_wd_copy_skip.note(g_wd_copy_last, cur, w);
+        WearSet fit;
+        const auto left = su_tryon_on() ? std::vector<uint32_t>{} : g_wd_copy_skip.note(g_wd_copy_last, cur, hairwear::visible(d.who, w, fit));
         if (!left.empty())
             logf("wardrobe: the copy of %s does not show %s - not put on again for it until the next change", wd_who().c_str(), wd_names(left).c_str());
         if (!g_pe.on && d.mir_ok && !d.mirror.empty()) {  // (note 7i) a piece of the played one's that did not go on the copy: said, still listed as worn
@@ -1876,7 +1903,8 @@ void wd_keep_tick()
         fails = 0;
         // the set's pieces the copy did not show are not missed on her either (else the keeper would lay the set over
         // her base again once the list is done with, and the menu would not be what she wears)
-        for (const auto& [k, v] : g_wear.kinds)
+        WearSet fit;
+        for (const auto& [k, v] : hairwear::visible(g_who_played, g_wear, fit).kinds)
             for (const auto& x : v)
                 if (!contains(e.items, x.h) && !skip.has(x.h))
                     skip.skip.push_back(x.h);
@@ -1894,7 +1922,8 @@ void wd_keep_tick()
     // now is that one, and nothing is taken into the set by waiting (the 4 s rule below took a shop's previews in).
     wd_cross_was_fix(g_who_played);  // before the set is taken as it goes on now: nothing of another body's clothes is "given back"
     const bool gate = gt_active(g_who_played);
-    const WearSet eff = (gate || game_layers(g_who_played)) ? gt_main_set(g_who_played) : g_wear;
+    WearSet fit;
+    const WearSet eff = (gate || game_layers(g_who_played)) ? gt_main_set(g_who_played) : hairwear::visible(g_who_played, g_wear, fit);
     if (g_who_played == PERSCHAR_JASON && ol_on() && g_ol.who == g_who_played) {
         // his own pieces back on him (bed, a shop, the game's wardrobe): the look itself is gone - his look machine puts
         // it back with the set laid over it (both at once re-dressed him twice)
@@ -1918,7 +1947,7 @@ void wd_keep_tick()
             answers.erase(answers.begin());
         answers.push_back(cur);
         answer_said = false;
-        const auto left = skip.note(asked, cur, g_wear);
+        const auto left = skip.note(asked, cur, hairwear::visible(g_who_played, g_wear, fit));
         g_wd_readback = {g_who_played,g_wd_gen,g_load_over_gen,real_player_ptr(),cur,skip};
         if (!left.empty())
             logf("wardrobe: %s's body does not show %s - the set is not put on again for it", wd_who().c_str(), wd_names(left).c_str());
@@ -1932,6 +1961,7 @@ void wd_keep_tick()
             break;  // the game's own choices are known from its outfits: they give way by themselves
                     // (and with a look of the other sex on, the game's shops sell for the character's own body: nothing is taken in)
         const wd::Piece* p = wd_find(i.h);
+        if (i.h == hairwear::choppy && hairwear::available(g_who_played, g_wear)) continue;
         if (!p || !g_wear.has(p->cat) || wd_item_in(g_wear.kinds.at(p->cat), i.h) || (g_wear.was.count(p->cat) && wd_item_in(g_wear.was.at(p->cat), i.h)))
             continue;
         auto& since = fresh_since[i.h];

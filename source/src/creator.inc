@@ -1727,7 +1727,8 @@ enum CcAct {
     A_DEFAULTS,  // "Return to Defaults": the first row of every category page - only that category goes back (cc_defaults)
     A_IX_PASTE, A_IX_EXPORT, A_IX_OPEN, A_IX_FILE, A_IX_REVEAL,
     A_CM, A_CM_PIECE, A_CM_RESET,  // clothmesh.inc: the shape of a worn piece (a row per region), which piece, that piece back as made
-    A_PP_OUTFIT  // the Outfits page: a person of the list's own clothes as one pick (issue #16)
+    A_PP_OUTFIT,  // the Outfits page: a person of the list's own clothes as one pick (issue #16)
+    A_WD_HAIR_FIT
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -5401,6 +5402,8 @@ float g_npc_reach = 12.f;
 uintptr_t g_doll_leaving = 0;  // the stand-in between the end of its edit and its deletion: never a person of the world
 void commit_outfit(uint32_t who);
 std::map<int,std::vector<Item>> g_game_open_clothes, g_game_open_set;
+bool g_game_open_fit = false;
+bool wd_hair_fitted();
 uint32_t g_game_open_who = 0;
 uint64_t g_game_open_full = 0;
 uint32_t g_game_open_edit = 0;
@@ -6426,7 +6429,7 @@ void cc_doll_tick()
                     g_ol_own_asked = false;
                 }
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
-                    g_game_open_who == real && (g_game_open_set != g_wear.kinds || full_look_edited())) {
+                    g_game_open_who == real && (g_game_open_set != g_wear.kinds || g_game_open_fit != wd_hair_fitted() || full_look_edited())) {
                     // a changed set goes on the played one at once (12-09: it took ~30 s, until something else changed him)
                     commit_outfit(real);
                     g_wd_keep_kick = g_now;
@@ -9633,6 +9636,12 @@ void su_prev_tick(const CcView& v)
                 (g_cpad.used > g_cpad.kb ? "A" : "Enter") + " keeps it";
 }
 // shop logic: a wardrobe page (or another kind on it) opens on what is worn now, as a shop's rack does
+// Keep the fit switch stable while another cut is only being tried on.
+bool su_hair_fit_available()
+{
+    const bool trying = g_sup.on && !g_sup.pe && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross;
+    return hairwear::available(g_cc_who, trying ? g_sup.saved : g_wear);
+}
 // shop-ui: a reset waiting for its second press (see su_confirm)
 struct SuConfirm {
     int act = 0, arg = 0;
@@ -10118,6 +10127,7 @@ void cc_toggle()
         g_game_open_who=g_cc_who;
         g_game_open_clothes=wardrobe_clothes();
         g_game_open_set=g_wear.kinds;
+        g_game_open_fit=wd_hair_fitted();
         g_game_open_full=g_full_model;
         g_game_open_edit=g_full_edit;
     }
@@ -10567,6 +10577,7 @@ void cc_press_do(const CcRow& r, int chip)
     case A_WD_DEFAULT:
     case A_WD_RESET:
     case A_WD_ALL:
+    case A_WD_HAIR_FIT:
     case A_WD_JUMP:
         if (!g_pe.on && ((r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_arg_kind(r.arg) == 32) ||
                          ((r.act == A_WD_DEFAULT || r.act == A_WD_OWN) && r.arg == 32))) {

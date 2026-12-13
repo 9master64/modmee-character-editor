@@ -33,6 +33,10 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## Source changes since 0.31.16
+
+- **Mullet fit** appears under Hairstyle and Hats when the saved Platinum Undercut Mullet would float on a female body. **Fit to head** shows Choppy Mullet with or without a hat and leaves your saved cut and colour settings intact. Choose **Original cut** to see the saved style for the rest of this session. Lucia and Jason have separate switches.
+
 ## New in 0.31.16
 
 - **Items wheel.** Changing a hat, glasses or face covering could bring back Jason's or Lucia's original appearance. Modmee now keeps the selected look when the game sends an outdated outfit with an accessory change. If you change your mind while an item loads, the last successful choice stays in effect until the new one is accepted.

@@ -1,4 +1,4 @@
-"""Replay Vodka's tied-shirt failure through selection, legacy sets and the keeper."""
+"""Replay shirt, jewellery and cross-rig haircut repairs through the wardrobe keeper."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import subprocess
@@ -52,7 +52,8 @@ bool wd_share_place(const std::vector<uint32_t>& a,const std::vector<uint32_t>& 
 }
 bool wd_fits_sex(uint8_t x,int s){return !x||!s||x+s==3;}
 bool wd_fits(const wd::Piece&p,int sex){return wd_fits_sex(p.sex,sex);}
-bool wd_usable(const wd::Piece&){return true;}
+bool choppyAvailable=true;
+bool wd_usable(const wd::Piece& p){return choppyAvailable || p.h!=0x5063c02au;}
 bool wd_in_kind(int k,uint32_t h){return wd_kind_of(h)==k;}
 bool contains(const std::vector<Item>& v,uint32_t h){
     return std::any_of(v.begin(),v.end(),[h](auto x){return x.h==h;});
@@ -143,12 +144,148 @@ int g_gt_pend=-1,g_story_manual=0,sex=1;
 bool orig_due_for(uint32_t){return false;}
 const char* bs_unsafe(Handle,bool){return "";}
 bool bs_game_switching(){return false;}
-bool story_ok(uint32_t,const Outfit&){return true;}
+bool complete=true;
+bool story_ok(uint32_t,const Outfit&){return complete;}
 int wd_hold_set(const WearSet&){return 2;}
 int wd_main_sex(uint32_t){return sex;}
-struct Dress{double at=0;};
+struct Dress{double at=0; Outfit pieces;};
 std::map<uint32_t,Dress> g_gt_game;
+constexpr uint32_t PERSCHAR_JASON=12;
+const WearSet* g_wd_bake_saved=nullptr;
+bool g_wear_cross=false,gate=false,keep=false;
+bool game_layers(uint32_t){return keep;}
+bool gt_active(uint32_t){return gate;}
+bool gt_choice_piece(uint32_t,uint32_t){return true;}
+bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
+#include "hairfit.inc"
+#include "hairwear.inc"
+std::string g_cc_note;
+bool g_wd_changed_in_subj=false;
+struct { uint32_t who; } g_wd_copy_settled;
+struct { bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved; } g_sup;
+""" + section('wear_ui.inc','struct WdSkip {','// the set without the pieces') + r"""
+WdSkip g_wd_copy_skip;
+""" + section('wear_ui.inc','void wd_hair_fit_press(int chip)\n{','bool wd_set_same(') + section(
+    'creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
+bool g_wheel_picked=false;
+bool wheel_current(uint32_t){return true;}
+bool shower_active(uint32_t){return false;}
+Outfit g_wheel_picks;
+namespace wheel {
+constexpr int kinds[]={17,18,19,20,21,26,27,28};
+bool accessory(const Item&){return false;}
+}
+""" + section('dressgate.inc','bool gt_steps_aside(', 'bool shower_active(') + section(
+    'dressgate.inc','WearSet g_gt_eff;', '// A kind picked') + r"""
 #include "garment.inc"
+void floating_hair(){
+    const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0xe7cf39d5,WD_BASE};
+    const Item tint{0x1234,WD_BASE};
+    unsigned wrong=0, missed=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(sex=1;sex<=2;++sex)
+    for(bool hat:{false,true})for(int mode=0;mode<3;++mode){
+        g_cc_who=g_who_played=who;
+        g_wear_cross=sex!=(who==PERSCHAR_JASON?2:1);
+        gate=mode==1;keep=mode==2;
+        g_wear={};assert(wd_read_line("wear 31 30d31103:44e21c90",g_wear));
+        g_wear.kinds[32]={tint};
+        worn={{33,7},cut,tint,{11,9}};
+        if(hat)worn.push_back(cap);
+        auto expected=worn;
+        if(sex==1)expected[1]=fit;
+        const auto saved=g_wear.kinds;
+        const auto effective=gt_base_set(who);
+        if(orig_sorted(wd_merge(worn,effective,false))!=orig_sorted(expected))++wrong;
+        if(keep){
+            garment::tick(false);
+            auto before=applies;
+            for(int j=0;j<20;++j){g_now+=1;garment::tick(true);}
+            if(worn!=expected || applies!=before+(sex==1))++missed;
+            garment::tick(false);
+        }
+        assert(g_wear.kinds==saved);
+    }
+    printf("Hair mismatches %u/24, reload failures %u/8\n",wrong,missed);
+    fflush(stdout);
+    assert(!wrong && !missed);
+    g_cc_who=g_who_played=PERSCHAR_LUCIA;g_wear_cross=false;sex=1;keep=false;gate=true;
+    g_wear={};g_wear.kinds[31]={cut};g_wear.kinds[32]={tint};g_wear.base[31]={};
+    const auto saved=g_wear.kinds;
+    auto current=[](){return gt_main_set(g_cc_who).kinds.at(31).at(0);};
+    g_gt_game[g_cc_who].pieces={fit};
+    assert(current()==fit);
+    g_gt_game[g_cc_who].pieces={{0x1d013211,WD_BASE}};
+    assert(!gt_main_set(g_cc_who).has(31)); // another barber choice wins
+    g_gt_game.clear();
+    assert(current()==fit && su_hair_fit_available());
+    for(int i=0;i<40;++i){
+        g_wheel_picked=true;
+        g_wheel_picks=(i%2 ? Outfit{cap} : Outfit{});
+        const WearSet effective=gt_main_set(g_cc_who);
+        assert(effective.kinds.at(17)==g_wheel_picks);
+        assert(effective.kinds.at(31).at(0)==fit && effective.kinds.at(32).at(0)==tint);
+        const auto shown=wd_merge({{33,7},cut,tint},effective,false);
+        assert(wd_satisfied(shown,effective,false) && wd_merge(shown,effective,false)==shown);
+        assert(g_wear.kinds==saved);
+    }
+    g_wheel_picked=false;
+    g_sup={true,false,g_cc_who,false,g_wear};g_wear.kinds[31]={fit};
+    assert(su_hair_fit_available()); // no row shift from hovering another cut
+    g_wear=g_sup.saved;g_sup={};
+    g_wd_bake_saved=&g_wear;assert(current()==cut);g_wd_bake_saved=nullptr;
+    g_wd_copy_settled.who=g_cc_who;
+    g_wd_copy_skip.skip={cut.h,fit.h,cap.h};
+    auto generation=g_wd_gen;
+    // The last game sample may still be the fitted haircut when Original is pressed.
+    g_gt_game[g_cc_who].pieces={fit};
+    wd_hair_fit_press(1);
+    assert(gt_main_set(g_cc_who).has(31));
+    assert(current()==cut && g_wd_gen==generation+1 && !g_wd_copy_settled.who);
+    assert(g_wd_copy_skip.skip==std::vector<uint32_t>{cap.h} && g_wd_changed_in_subj);
+    wd_hair_fit_press(1);assert(g_wd_gen==generation+1);
+    assert(hairwear::enabled(PERSCHAR_JASON) && g_wear.kinds==saved);
+    wd_hair_fit_press(0);assert(current()==fit && g_wd_gen==generation+2);
+    g_gt_game.clear();
+    g_pe.on=true; wd_hair_fit_press(1);assert(current()==cut && !su_hair_fit_available());
+    g_pe.on=false;assert(current()==fit && gt_main_set(PERSCHAR_JASON).kinds==saved);
+    assert(g_wear.kinds==saved);
+    FILE* file=tmpfile();assert(file);
+    wd_write(file,g_wear);rewind(file);
+    char line[256];WearSet reloaded;
+    while(fgets(line,sizeof line,file))assert(wd_read_line(line,reloaded));
+    fclose(file);
+    assert(reloaded.kinds==saved && reloaded.base==g_wear.base);
+    for(int mode=0;mode<15;++mode){
+        garment::tick(false);
+        worn={{33,7},cut,tint,{11,9}};
+        g_wear.kinds=saved;
+        switch(mode){
+        case 0: worn[1]=fit;break;
+        case 1: worn[1].v++;break;
+        case 2: worn.push_back(cut);break;
+        case 3: worn.push_back(fit);break;
+        case 4: worn[1]={0x1d013211,WD_BASE};break;
+        case 5: g_wear.kinds[31].front().v++;break;
+        case 6: g_wear.kinds[31].push_back(fit);break;
+        case 7: g_wear.kinds.erase(31);break;
+        case 8: sex=0;break;
+        case 9: g_wear_cross=true;break;
+        case 10: choppyAvailable=false;break;
+        case 11: complete=false;break;
+        }
+        g_now+=10; const auto before=applies;
+        const auto original=worn;
+        garment::tick(true);
+        assert(garment::pending()==(mode>=12));
+        if(mode==12)complete=false;
+        if(mode==13)++g_wd_gen;
+        if(mode==14)g_game_cut=true;
+        garment::tick(true);
+        assert(!garment::pending() && applies==before && worn==original);
+        sex=1;g_wear_cross=g_game_cut=false;choppyAvailable=complete=true;
+    }
+    puts("PASS hair fit, 40 wheel changes, original switch, NPC isolation, barber and 15 reload guards");
+}
 int main(){
     wardrobe_test();
     const Item shirt{0x250779e3,WD_BASE};
@@ -239,6 +376,7 @@ int main(){
     }
     puts("PASS 8 saved jewellery combinations with independent watch slots");
     puts("PASS 12 cancellation paths, one same-shirt apply and no repeat");
+    floating_hair();
 }
 """
 with TemporaryDirectory() as d:

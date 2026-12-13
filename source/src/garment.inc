@@ -59,7 +59,7 @@ struct Repair {
     std::pair<uint64_t,uint64_t> request{};
     std::vector<Item> initial,wanted;
     double next=0;
-    bool asking=false,checking=false,settled=false;
+    bool asking=false,checking=false,settled=false,fitted=false;
 } state;
 bool pending()
 {
@@ -85,19 +85,20 @@ void tick(bool preserve)
        !g_pool_ok || !g_req_ok || g_gt_pend>=0 || g_story_manual || orig_due_for(who)){
         cancel();return;
     }
+    if(r.actor && !sameActor(r)){cancel();return;}
+    if(r.settled || g_now<r.next)return;
     const Item selected=g_wear.has(1) && g_wear.kinds.at(1).size()==1 ? g_wear.kinds.at(1).front() : Item{};
     const bool shirt=selected.h && wd_needs_state({selected.h,WD_BASE});
     const bool gems=g_wear.has(22)||g_wear.has(23)||g_wear.has(24)||g_wear.has(25);
-    if(!shirt && !gems){cancel();return;}
-    if(r.actor && !sameActor(r)){cancel();return;}
-    if(r.settled || g_now<r.next)return;
+    const bool hair=hairwear::active(who,g_wear);
+    if(!shirt && !gems && !hair){cancel();return;}
     if(g_now<3 || bs_game_switching() || !who_fresh() || !real_player_ptr() || !real_player_ped().valid() ||
        ol_busy() || story_saving() || ch_hold() || coll_valid(g_pending) ||
        (who==PERSCHAR_LUCIA && g_cfg.enabled && g_stage!=Stage::Ready)){
         cancel();return;
     }
     const auto me=real_player_ped();
-    if(gems && *bs_unsafe(me,false)){cancel();return;}
+    if((gems || hair) && *bs_unsafe(me,false)){cancel();return;}
     auto current=capture(me);
     if(r.checking){
         const bool exact=orig_sorted(current)==orig_sorted(r.wanted);
@@ -108,7 +109,8 @@ void tick(bool preserve)
     }
     if(r.asking){
         // Recheck actor, live outfit and the complete prepared collection before applying.
-        if(!pending() || g_now-g_wd_keep.at>3 || orig_sorted(current)!=orig_sorted(r.initial) ||
+        if(!pending() || (r.fitted && (!hair || !story_ok(who,current))) ||
+           g_now-g_wd_keep.at>3 || orig_sorted(current)!=orig_sorted(r.initial) ||
            orig_sorted(coll_items(g_wd_keep.coll))!=orig_sorted(r.wanted) || !sameActor(r)){
             logf("garment: changed or incomplete collection, skipped");
             if(pending())g_wd_keep.drop();
@@ -128,12 +130,13 @@ void tick(bool preserve)
     r.next=g_now+2;
     if(g_wd_keep.st==1 || current.empty())return;
     auto add=gems ? missing(g_wear,current,wd_main_sex(who)) : WearSet{};
-    if(gems && !story_ok(who,current))return;
+    if((gems || hair) && !story_ok(who,current))return;
     if(!add.empty() && wd_hold_set(add)==0)return;
     auto want=wd_merge(current,add,false);
     if(gems)removals(g_wear,want);
-    if(want.empty() || want.size()>255 || (gems && !story_ok(who,want)))return;
     const bool accessories=want!=current;
+    const bool fitted=hair && hairwear::repair(want);
+    if(want.empty() || want.size()>255 || ((gems || hair) && !story_ok(who,want)))return;
     const bool changed=shirt && wd_repair_present(want,selected);
     if(!changed && want==current){
         r.initial.clear();
@@ -146,14 +149,15 @@ void tick(bool preserve)
         return;
     }
     if(!r.initial.empty() && orig_sorted(current)==orig_sorted(r.initial))return;
-    if(accessories){
+    if(accessories || fitted){
         const auto it=g_gt_game.find(who);
         if(it!=g_gt_game.end() && g_now-it->second.at<1.0){r.next=g_now+.5;return;}
-        logf("wardrobe: %08x restoring jewellery edits on %zu live pieces, result %zu",who,current.size(),want.size());
+        if(accessories)logf("wardrobe: %08x restoring jewellery edits on %zu live pieces, result %zu",who,current.size(),want.size());
+        if(fitted)logf("wardrobe: %08x fitting the selected mullet to this head",who);
     }
     r.actor=real_player_ptr();r.who=who;r.load=g_load_over_gen;r.revision=g_wd_gen;
     r.epoch=g_outfit_epoch.load();r.dresses=g_story_dresses.load();
-    r.initial=std::move(current);r.wanted=std::move(want);
+    r.initial=std::move(current);r.wanted=std::move(want);r.fitted=fitted;
     std::string why;
     r.asking=g_wd_keep.ask(r.wanted,&why);
     if(r.asking){r.next=0; r.collection=g_wd_keep.coll; r.request=g_wd_keep.req;}
