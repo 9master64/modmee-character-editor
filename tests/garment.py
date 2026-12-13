@@ -1323,9 +1323,19 @@ void remove_watch_with_bracelet(){
     const int arg=int(wd_find(watch.h)-wd::PIECES);
     assert(wd_arg_kind(arg)==23 && wd_kind_of(left.h)==23);
     assert(!wd_share_place(wd_places(left.h),wd_places(watch.h)));
-    unsigned cases=0,staleCopy=0,staleClose=0;
+    const Item cap{0xe7cf39d5,WD_BASE};
+    const int hatArg=int(wd_find(cap.h)-wd::PIECES);
+    assert(wd_arg_kind(hatArg)==17);
+    auto first=[](int kind){
+        for(const auto& p:wd::PIECES)if(p.cat==kind)return int(&p-wd::PIECES);
+        std::abort();
+    };
+    const int shirt=first(1);
+    const Item jacket=wd_arg_item(first(4));
+    unsigned cases=0,staleCopy=0,staleClose=0,blocked=0;
     for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(bool hadWatch:{false,true})
-    for(bool bracelet:{false,true})for(bool hover:{false,true}){
+    for(bool bracelet:{false,true})for(bool hover:{false,true})
+    for(int step:{-1,0,1,2,3,4}){
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
         g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
         g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
@@ -1333,7 +1343,7 @@ void remove_watch_with_bracelet(){
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
         response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
-        Outfit expected={{who,7},other};
+        Outfit expected={{who,7},other,jacket};
         if(bracelet)expected.push_back(left);
         worn=expected;if(hadWatch)worn.push_back(previous);
         frames(80);
@@ -1346,6 +1356,25 @@ void remove_watch_with_bracelet(){
         assert(contains(worn,watch.h) && !contains(worn,previous.h));
         wd_press(A_WD_PIECE,arg,-1);
         assert(!g_wear.has(23) || !contains(g_wear.kinds.at(23),watch.h));
+        // Also try a different piece before the request, during loading,
+        // and right after apply. The bracelet must stay, the watch must go.
+        if(step>=3){
+            // A shirt preview temporarily hides the jacket. Both keeping
+            // and cancelling it must respect the pending watch removal.
+            CcView view{};view.rows.push_back({A_WD_PIECE,shirt});
+            su_prev_tick(view);g_now+=.33;su_prev_tick(view);
+            assert(g_sup.on && !g_sup.uncovered.empty());
+            frames(1);
+            if(step==3)su_prev_back("cancel");
+            else{
+                assert(su_prev_press(view.rows.front()));
+                expected.push_back(wd_arg_item(shirt));
+            }
+        }else if(step>=0){
+            frames(step);
+            wd_press(A_WD_PIECE,hatArg,-1);
+            expected.push_back(cap);
+        }
         for(int n:{0,1,1,80}){
             frames(n);
             staleClose+=!wd_exact_same(wd_close_list(d),expected);
@@ -1353,11 +1382,21 @@ void remove_watch_with_bracelet(){
         staleCopy+=!wd_exact_same(worn,expected);
         const int count=requests;
         frames(160);assert(requests==count && !wd_copy_asking());
+        if(bracelet && hadWatch){
+            // Once the removal is observed, the game can equip the same
+            // watch with a new state. No old removal may hide it again.
+            const Item later{watch.h,0xb8ccc339};
+            worn.push_back(later);
+            auto fresh=worn;
+            frames(80);
+            blocked+=!wd_exact_same(worn,fresh) || !wd_exact_same(wd_close_list(d),fresh);
+        }
         ++cases;
     }
     printf("Watch removal: wrong copy %u/%u, wrong close %u/%u\n",staleCopy,cases,staleClose,cases*4);
+    printf("Later watch choices blocked %u/%u\n",blocked,cases/4);
     fflush(stdout);
-    assert(!staleCopy && !staleClose);
+    assert(!staleCopy && !staleClose && !blocked);
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
     applies=requests=0;

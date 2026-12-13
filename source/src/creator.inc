@@ -9730,6 +9730,7 @@ std::vector<int> su_covers(int k)
 void su_wd_touched()  // the set changed under the try-on: the copy follows
 {
     ++g_wd_gen;
+    wd_follow_wrist_removal();  // uncovering a shirt or putting its jacket back
     if (g_pe.on)
         g_pe.changed();
     else {

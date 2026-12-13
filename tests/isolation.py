@@ -151,7 +151,7 @@ int g_game_open_who,g_cc_who,g_game_open_clothes,g_game_open_fit,g_game_open_ful
 WearSet g_wear;
 uint32_t g_wd_gen=0;
 bool g_wear_cross=false, g_wd_changed_in_subj=false;
-void tb_stop(const char*){} void wd_cancel_preview(){} void cc_touch(){}
+void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
 ''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('struct SuPrev {', '// Both the wardrobe') + extract('void su_wd_touched()', '// Undo and the wardrobe:') + r'''
 decltype(g_wear.kinds) g_game_open_set;
 int wardrobe_clothes(){return 0;}

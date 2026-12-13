@@ -838,6 +838,13 @@ void wd_note_was(WearSet& w, int k)
     w.was[k] = wd_worn_in(g_wd_seen, k);
 }
 void wd_note_wrist_removal(uint32_t h);
+void wd_follow_wrist_removal();
+void wd_kind_changed(int kind, const std::string& note)
+{
+    wd_changed(note);
+    if (kind != 23)
+        wd_follow_wrist_removal();
+}
 void wd_press(int act, int arg, int chip)
 {
     WearSet& w = wd_cur();
@@ -889,10 +896,10 @@ void wd_press(int act, int arg, int chip)
                 if (const auto wa = w.was.find(k); wa != w.was.end() && wa->second.size() == v.size() &&
                     std::all_of(v.begin(), v.end(), [&](const Item& x) { return wd_item_in(wa->second, x.h); })) {
                     w.kinds.erase(k);
-                    wd_changed(plabel + ": off - " + who + "'s own again");
+                    wd_kind_changed(k, plabel + ": off - " + who + "'s own again");
                     return;
                 }
-                wd_changed(plabel + ": off");
+                wd_kind_changed(k, plabel + ": off");
                 if (k == 23 && !v.empty() && !g_pe.on && g_subj.on)
                     wd_note_wrist_removal(p.h);
                 return;
@@ -906,7 +913,7 @@ void wd_press(int act, int arg, int chip)
                 return;
             v.assign(1, p);
         }
-        wd_changed(plabel + ": on " + who);
+        wd_kind_changed(k, plabel + ": on " + who);
         return;
     }
     case A_WD_NONE:
@@ -916,7 +923,7 @@ void wd_press(int act, int arg, int chip)
         if (!g_pe.on)
             gt_note_pick(w, arg, g_cc_who);
         w.kinds[arg].clear();
-        wd_changed(std::string(WD_SHORT[arg]) + ": none");
+        wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": none");
         return;
     case A_WD_DEFAULT:  // ui2: the category's Default card (cat_reset.inc)
         cr_default(arg);
@@ -925,7 +932,7 @@ void wd_press(int act, int arg, int chip)
         if (arg < 0 || arg >= WD_N || !w.has(arg))
             return;
         w.kinds.erase(arg);
-        wd_changed(std::string(WD_SHORT[arg]) + ": " + who + "'s own again");
+        wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": " + who + "'s own again");
         return;
     case A_WD_RESET:
         if (arg < 0 || arg >= WD_NPAGES)
@@ -1315,6 +1322,17 @@ void wd_note_wrist_removal(uint32_t h)
 {
     g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, h};
 }
+// A second piece can supersede the request before the watch comes off.
+// Follow only consecutive non-wrist edits on this copy, until readback.
+// A wrist choice, undo, full outfit or owner change breaks the chain.
+void wd_follow_wrist_removal()
+{
+    auto& r = g_wd_wrist;
+    if (r.actor && r.gen + 1 == g_wd_gen && r.who == g_cc_who && !g_pe.on &&
+        g_subj.on && r.actor == g_subj.ptr && g_wear.has(23) &&
+        !wd_item_in(g_wear.kinds.at(23), r.item))
+        r.gen = g_wd_gen;
+}
 uint32_t wd_removed_wrist(const CcDoll& d)
 {
     const auto& r = g_wd_wrist;
@@ -1404,7 +1422,11 @@ void wd_hair_fit_press(int chip)
     std::erase_if(g_wd_copy_skip.skip, [](uint32_t h) { return h == hairwear::undercut || h == hairwear::choppy; });
     g_cc_note = on ? "Choppy Mullet fitted for this session." : "Showing your original Platinum Undercut Mullet.";
 }
-void wd_cancel_preview() { g_wd_cancel_gen = g_wd_gen; }
+void wd_cancel_preview()
+{
+    g_wd_cancel_gen = g_wd_gen;
+    wd_follow_wrist_removal();
+}
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
 void wd_copy_reset()
 {
@@ -1524,6 +1546,13 @@ void wd_copy_tick(CcDoll& d)
             want.clear();
     } else if (cancelled && settled.who == d.who && wd_set_same(settled.set, w))
         want = settled.items;
+    const uint32_t removed = wd_removed_wrist(d);
+    if (removed) {
+        // A cancelled try-on may restore a snapshot taken before removal.
+        std::erase_if(want, [removed](const Item& i) { return i.h == removed; });
+        if (!su_tryon_on() && !g_wd_bake_saved && !contains(cur, removed))
+            g_wd_wrist = {};  // a later choice of this same ID belongs to the game
+    }
     const bool restoring = !want.empty() && !wd_same(cur, want);
     if (!restoring)
         g_wd_cancel_gen = 0;
@@ -1600,7 +1629,6 @@ void wd_copy_tick(CcDoll& d)
         const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(base, wd_without_swapped(we, sw), bare);
-        const uint32_t removed = wd_removed_wrist(d);
         if (removed)
             std::erase_if(want, [removed](const Item& i) { return i.h == removed; });
         static std::vector<uint32_t> sw_said;
