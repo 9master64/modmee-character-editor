@@ -968,6 +968,11 @@ const char* gt_why_not(uint32_t who, bool activity = false)
         return "her look is going on";
     return "";
 }
+bool ol_recovery_wait()
+{
+    return g_gt_pend >= 0 || g_game_cut || g_cc.open || g_pe.on || g_story_manual ||
+           orig_due_for(OL_JASON) || story_saving() || wd_at_work();
+}
 std::vector<Item> want_from(const std::vector<Item>& lucia);
 std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, const std::vector<Item>& app);
 // What they wear with the game's outfit: their look machine's own rule, the set laid over it.

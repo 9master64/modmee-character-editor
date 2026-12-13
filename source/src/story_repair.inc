@@ -135,6 +135,8 @@ void story_repair_tick()
         }
         f.arm(changed ? 1.5 : 0.65);
         if (changed) f.check_head_until = g_now + 11.0;
+        else if (who == PERSCHAR_JASON && ol_on())
+            f.check_head_until = std::max(f.check_head_until, g_now + 3.0); // allow fresh renderer samples after a dress
         f.blocked = false;
         f.who = who, f.load = g_load_over_gen, f.ptr = ptr, f.dresses = seq, f.set = g_wd_gen;
         f.attempts = 0;
@@ -143,7 +145,10 @@ void story_repair_tick()
     // With the gate disabled the equipped outfit ID is the available change event.
     if (!g_gt_on && ptr && !f.armed) {
         const auto id = equipped_outfit(real_player_ped());
-        if (id != f.outfit) f.arm(0.65);
+        if (id != f.outfit) {
+            f.arm(0.65);
+            if (who == PERSCHAR_JASON && ol_on()) f.check_head_until = g_now + 3.0;
+        }
     }
     if (!f.armed || g_now < f.next || !ptr) return;
     f.next = g_now + 0.25;
@@ -211,10 +216,16 @@ void story_repair_tick()
     // The readback can omit a selected head while it is still rendered. This
     // check may only cancel an automatic repair. Never use it to accept an
     // incomplete collection for saving, applying, or an explicit repair.
-    if (!manual && !f.returning && !stripped && visible == 1 && alpha > 0 && !body.h.h && !body.f.h &&
+    // A stripped incoming request alone says nothing about the live head.
+    // Require both donor meshes on the equipped actor, even if a separate
+    // appearance read supplies the selected head. Reject conflicting parts.
+    if (!manual && !f.returning && visible == 1 && alpha > 0 && !body.f.h &&
         who == PERSCHAR_JASON && g_ol.who == who && ol_on() &&
-        story_body::selected_parts(body,full,g_ol.items,g_cfg.body_meshes,who,true)) {
+        (body.h.h ? stripped && story_body::selected(body,full,g_ol.items,g_cfg.body_meshes,who)
+                  : story_body::selected_parts(body,full,g_ol.items,g_cfg.body_meshes,who,true)) &&
+        story_body::selected_parts(story_body::inspect(cur),cur,g_ol.items,g_cfg.body_meshes,who,true)) {
         if (fs_head_visible(ptr,who)) {
+            if (stripped) f.handled = incoming->second.gen;
             f.put.drop();
             f.armed = false;
             logf("body repair: selected torso and legs with a visible head omitted from the outfit list. Kept the look.");

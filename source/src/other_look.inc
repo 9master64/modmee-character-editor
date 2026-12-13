@@ -498,6 +498,7 @@ std::vector<Item> gt_game_cloth(uint32_t who);  // dressgate.inc: the clothes of
 bool wd_at_work();                              // wear_ui.inc: the wardrobe is putting the body his look machine looks at right just now
 // A look of the other sex is on him (or is being put on): a woman's on Jason.
 bool ol_cross() { return g_ol.who == OL_JASON && g_ol.model && wd_sex_of_model(g_ol.model) == 1; }
+bool ol_recovery_wait();  // dressgate.inc
 std::vector<Item> ol_want(const std::vector<Item>& cur)
 {
     // The person's pieces first, his clothes after: where both have a piece for the same place the game keeps
@@ -1338,6 +1339,19 @@ void ol_tick()
         size_t back = 0;
         for (const auto& i : o.own)
             back += own_on(i.h) && !kept(i.h) && std::find(o.stays.begin(), o.stays.end(), i.h) == o.stays.end();
+        // A clothes change can put the entire stock body back before the
+        // first readback. Never learn it as the donor or exempt it for 20 s.
+        // Let an in-flight dress finish, then use the normal bounded retry.
+        if (!g_subj.on && !g_bs_on && o.who == OL_JASON && o.model &&
+            story_body::own(o.who, story_body::inspect(cur))) {
+            const auto target = story_body::inspect(want0);
+            if (target.h.h && target.h.h != 0x1ffa54dc &&
+                story_body::selected(target, want0, o.items, g_cfg.body_meshes, o.who)) {
+                if (ol_recovery_wait()) return;
+                o.fresh = false;
+                if (!back) back = 1;
+            }
+        }
         auto flaky = [&](uint32_t h) { return std::find(o.flaky.begin(), o.flaky.end(), h) != o.flaky.end(); };
         // a piece of the look (none of his own body has it too)
         auto look_piece = [&](uint32_t h) { return !ol_clothing(h) && contains(o.items, h) && !contains(o.own, h); };

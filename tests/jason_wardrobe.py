@@ -1,0 +1,148 @@
+"""Replay item changes through Jason's active-look state and body repair tick."""
+from pathlib import Path
+import subprocess
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+src = root / "source/src"
+look = (src / "other_look.inc").read_text()
+gate = (src / "dressgate.inc").read_text()
+wait = gate[gate.index("bool ol_recovery_wait()"):].split("\n}", 1)[0] + "\n}\n"
+compose = look[look.index("std::vector<Item> ol_want("):].split("\n}", 1)[0] + "\n}\n"
+layers = gate[gate.index("std::vector<Item> retain_layers("):].split("\n}", 1)[0] + "\n}\n"
+shower = gate[gate.index("struct ShowerOutfit {"):gate.index("ShowerOutfit g_shower;")]
+fixture = (root / "tests/story_visibility.cpp").read_text().split("int main()")[0]
+state = look[look.index("struct OlState {"):look.index("void ol_word_drop(")]
+active = look[look.index("    case OlState::On: {"):look.index("    case OlState::Cached: {")]
+assert "o.fresh" in active and "o.was_on = true" in active
+fixture = (fixture[:fixture.index("struct OlState {")] + """
+struct SpawnTask {};
+struct IdOut {};
+constexpr uint32_t INVALID_MODEL_ID=0, OL_JASON=PERSCHAR_JASON;
+""" + state + fixture[fixture.index("struct BodySwap {"):])
+fixture = fixture.replace("bool fs_head_visible(uintptr_t,uint32_t){return false;}", """
+bool headSeen;
+bool fs_head_visible(uintptr_t actor,uint32_t who){
+    return headSeen && actor==real_player_ptr() && who==PERSCHAR_JASON;
+}""")
+code = fixture + r"""
+bool g_ol_kick, g_ol_kick_real, g_ol_kick_force, g_ol_bare;
+bool ol_try_cached(uint64_t){return false;}
+bool ol_cross(){return false;}
+bool working, g_game_cut;
+bool wd_at_work(){return working;}
+""" + wait + r"""
+bool wd_main_set_piece(uint32_t,uint32_t){return false;}
+bool wd_main_set_kind(uint32_t,uint32_t){return false;}
+std::vector<uint32_t> wd_places(uint32_t h){return {h};}
+bool wd_share_place(const std::vector<uint32_t>& a,const std::vector<uint32_t>& b){return a==b;}
+const List& person_cloth(uint64_t){static const List empty; return empty;}
+constexpr Item shirt{0xdc09f658,0x1e2f0834}, extra{0x18cd978d,story_body::base};
+bool ol_clothing(uint32_t h){return h==shirt.h || h==extra.h;}
+constexpr unsigned GT_MAX=255;
+int g_cc_marks;
+List g_ol_dress;
+std::vector<int> g_wd_kind_slots{1};
+int wd_main_sex(uint32_t){return 2;}
+bool game_layers(uint32_t){return true;}
+bool gt_preview_piece(Item i){return ol_clothing(i.h);}
+bool full_pending(uint32_t){return false;}
+bool full_pick(uint32_t,uint64_t){return false;}
+void wd_sex_sync(){}
+int skin_mark(uint32_t){return 0;}
+void marks_note(const char*,const std::string&){}
+List wd_on_main(List l,uint32_t,bool){return l;}
+List gt_game_cloth(uint32_t){return {};}
+""" + shower + layers + compose + r"""
+void tick(){
+    auto& o=g_ol;
+    switch(o.st){
+""" + active + r"""
+    default: assert(false);
+    }
+}
+using namespace story_body;
+const List donor{{0xc98dae8b,base},{0x8c352341,base},{0x6326fdcb,base}};
+List stock, damaged;
+void init(bool add){
+    g_who_played=g_cc_who=PERSCHAR_JASON;
+    model=CC_DOLL_JASON; g_now+=100; ++g_load_over_gen;
+    g_ol={}; g_ol.who=PERSCHAR_JASON; g_ol.st=OlState::On;
+    g_ol.items=donor; g_ol.model=11; g_ol.fresh=true;
+    g_story_fix={}; g_gt_game.clear(); g_gt_pend=-1; g_subj.on=false;
+    headSeen=false; visible=1; alpha=255; writes=asks=0;
+    stock=story_restore(PERSCHAR_JASON,{shirt},{});
+    assert(own(PERSCHAR_JASON,inspect(stock)));
+    for(auto i:stock) if(!ol_clothing(i.h)) g_ol.own.push_back(i);
+    damaged=stock;
+    std::erase_if(damaged,[](Item i){return essential(place(i.h));});
+    assert(stripped(PERSCHAR_JASON,damaged));
+    if(add) stock.push_back(extra);
+    worn=ol_want(stock); app.clear();
+    assert(story_ok(PERSCHAR_JASON,worn));
+}
+int main(){
+    int retries=0, retained=0;
+    for(bool add:{false,true}){
+        init(add);
+        // The game completes a native clothing request before the first readback.
+        worn=stock; ++g_story_dresses;
+        const auto expected=ol_want(worn);
+        assert(contains(expected,extra.h)==add && expected.back()==(add ? extra : shirt));
+        tick();
+        retries+=g_ol.st==OlState::Find && g_ol.was_on && g_ol.tries==1 &&
+                 g_ol.settled.empty() && g_ol.stays.empty() && g_ol.items==donor;
+        g_ol.st=OlState::Hold;
+        assert(ol_want(worn)==expected);
+        g_ol.st=OlState::Apply; requested=expected;
+        assert(story_collection_ok(me,2));
+        init(add); worn=stock; g_gt_pend=1;
+        tick(); assert(ol_on() && g_ol.fresh && !g_ol.tries);
+        g_gt_pend=-1; working=true; g_now+=1;
+        tick(); assert(ol_on() && g_ol.fresh && !g_ol.tries);
+        working=false; worn=ol_want(stock); g_now+=1;
+        tick(); assert(ol_on() && !g_ol.fresh && g_ol.settled==worn);
+        init(add); worn=stock; g_subj.on=true;
+        tick(); assert(ol_on() && !g_ol.tries);
+        init(add); tick(); g_now+=1;
+        worn=stock; g_ol.tries=4; g_ol.at=g_now;
+        tick(); assert(ol_on() && g_ol.tries==4);
+        g_now+=6; tick(); assert(g_ol.st==OlState::Find && g_ol.tries==5);
+        init(add);
+        tick(); assert(ol_on() && g_ol.settled==worn && !g_ol.fresh);
+        g_now+=1;
+        if(add) worn.pop_back(); else worn.push_back(extra);
+        tick(); assert(ol_on() && !g_ol.tries);
+        for(int mode:{0,1,2}){
+            init(add); advance(60);
+            // A dress can omit the head while the renderer catches up.
+            worn.erase(worn.begin());
+            const auto expected=worn;
+            gt_note_game(PERSCHAR_JASON,mode ? damaged : stock,true);
+            if(mode==2) app={donor.front()};
+            ++g_story_dresses; ++g_wd_gen;
+            advance(7); headSeen=true; advance(60);
+            retained+=!writes && !asks && ol_on() && worn==expected;
+            requested=expected; assert(!story_collection_ok(me,2));
+        }
+        // The same omission without a rendered head must still be repaired.
+        init(add); advance(60); worn.erase(worn.begin()); ++g_story_dresses;
+        advance(80); assert(writes==1 && own(PERSCHAR_JASON,inspect(worn)));
+        init(add); worn=damaged; app=donor; headSeen=true; ++g_story_dresses;
+        advance(80); assert(!ol_on() && writes==1 && own(PERSCHAR_JASON,inspect(worn)));
+        init(add); worn.erase(worn.begin()); headSeen=true; app={{0x144e6ee3,base}};
+        advance(80); assert(writes==1 && own(PERSCHAR_JASON,inspect(worn)));
+        init(add); g_gt_on=false; advance(60);
+        worn.erase(worn.begin()); g_story_fix.outfit=0;
+        advance(7); headSeen=true; advance(40);
+        assert(!writes && ol_on()); g_gt_on=true;
+    }
+    printf("Jason add/remove: %d/2 stock reversions retried, %d/6 selected looks retained\n",retries,retained);
+    return retries!=2 || retained!=6;
+}
+"""
+with tempfile.TemporaryDirectory() as tmp:
+    exe = Path(tmp) / "jason"
+    subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined",
+                    "-I", src, "-x", "c++", "-", "-o", exe], input=code, text=True, check=True)
+    subprocess.run([exe], check=True)
