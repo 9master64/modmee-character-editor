@@ -163,7 +163,10 @@ bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
 #include "hairwear.inc"
 std::string g_cc_note;
 bool g_wd_changed_in_subj=false;
-struct { bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved; } g_sup;
+struct {
+    bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved;
+    int piece=-1,sel=-1; std::vector<int> uncovered; bool subj_changed=false,pe_dirty=false;
+} g_sup;
 """ + section('creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
 bool g_wheel_picked=false;
 bool wheel_current(uint32_t){return true;}
@@ -240,6 +243,7 @@ bool apply_request(Handle,Request){
     'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
+""" + section('creator.inc','void su_prev_back(const char* why)\n{','// Undo and the wardrobe:') + r"""
 
 // A hover can finish before the copy's second wardrobe sample. Exercise the
 // first mask on a clean copy, both as a try-on and as a temporary card photo.
@@ -709,6 +713,80 @@ void hair_preview(){
     assert(!unsafe && !missed && !photos && !kept && !refused);
 }
 
+// Clicking a fit control gives back a try-on before pressing the control, in one frame.
+// The copy may still be wearing that cap when the fit changes or the editor closes.
+void switch_during_preview(){
+    const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE};
+    const Item cap{0xe7cf39d5,WD_BASE},other{0x938996b3,WD_BASE},chain{0xafd953d3,0x06ab1945};
+    int immediate=0,close=0,restore=0,second=0,kept=0,guards=0;
+    g_subj.on=true;gate=keep=false;sex=1;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_wear_cross=who==PERSCHAR_JASON;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto hover=[&](Item hat){
+            g_sup={true,false,who,g_wear_cross,g_wear};
+            g_wear.kinds[17]={hat};++g_wd_gen;frames(3);
+            assert(!collections && contains(worn,hat.h));
+        };
+        for(bool fitted:{false,true}){
+            const Outfit start={{who,7},fitted?fit:cut,chain};
+            const Outfit target={{who,7},fitted?cut:fit,chain};
+            auto cancel=[&](){
+                wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+                g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+                hairwear::enabled(who)=fitted;g_wear.kinds[31]={cut};
+                worn=start;requests=0;response=Response::OK;frames(21);
+                hover(cap);
+                su_prev_back("another row was pressed");
+                assert(g_wd_cancel_gen==g_wd_gen && g_wd_copy_settled.items==start);
+            };
+            for(auto result:{Response::OK,Response::Refuse,Response::Delayed})for(int end=0;end<3;++end){
+                cancel();
+                wd_hair_fit_press(fitted?1:0);
+                if(end==0 && result==Response::OK)
+                    immediate+=!wd_same(wd_close_list(d),target);
+                response=result;frames(21);response=Response::OK;
+                if(end==0){
+                    close+=!wd_same(wd_close_list(d),target);
+                    frames(180);
+                    restore+=!wd_same(worn,target) || g_wd_cancel_gen;
+                }else{
+                    hover(other);
+                    if(end==1){
+                        su_prev_back("the copy leaves");
+                        const bool bad=!wd_same(wd_close_list(d),target);
+                        frames(150);
+                        second+=bad || !wd_same(worn,target);
+                    }else{
+                        g_sup.on=false;frames(150);  // Enter on the second cap
+                        auto expected=target;expected.push_back(other);
+                        kept+=!wd_same(worn,expected) || !wd_same(wd_close_list(d),expected);
+                    }
+                }
+                assert(!collections && g_wear.kinds.at(31).front()==cut);
+            }
+            for(int mode=0;mode<5;++mode){
+                cancel();
+                auto& s=g_wd_copy_settled;
+                if(mode==0)++g_wd_gen;  // another choice
+                if(mode==1)++s.who;
+                if(mode==2)s.set.kinds[17]={other};
+                if(mode==3)++s.items[1].v;
+                if(mode==4)s.items.push_back(target[1]);
+                wd_hair_fit_press(fitted?1:0);
+                guards+=!s.items.empty() || g_wd_cancel_gen==g_wd_gen;
+            }
+        }
+        hairwear::enabled(who)=true;
+    }
+    g_wear_cross=false;
+    printf("Switch fit during preview: wrong immediate close %d/4, wrong close after 350 ms %d/12, missed restore %d/12, second cancel %d/12, keep %d/12, guards %d/20\n",
+           immediate,close,restore,second,kept,guards);
+    fflush(stdout);
+    assert(!immediate && !close && !restore && !second && !kept && !guards);
+}
+
 void floating_hair(){
     const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0xe7cf39d5,WD_BASE};
     const Item tint{0x1234,WD_BASE};
@@ -914,6 +992,7 @@ int main(){
     pending_real();
     quiet_change();
     hair_preview();
+    switch_during_preview();
 }
 """
 with TemporaryDirectory() as d:

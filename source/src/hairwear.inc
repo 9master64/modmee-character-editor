@@ -30,15 +30,17 @@ const WearSet& visible(uint32_t who, const WearSet& saved, WearSet& scratch)
     return scratch;
 }
 
-// A load can keep the native outfit instead of going through the editor's
-// merge. Only repair the exact selected cut still equipped on that body.
-bool repair(std::vector<Item>& live)
+// Only switch the exact selected cut, leaving every other equipped piece in place.
+bool switch_fit(std::vector<Item>& live, bool fitted)
 {
-    auto it = std::find(live.begin(), live.end(), Item{undercut, WD_BASE});
+    auto it = std::find(live.begin(), live.end(), Item{fitted ? undercut : choppy, WD_BASE});
     if (it == live.end() ||
         std::count_if(live.begin(), live.end(), [](Item i) { return wd_kind_of(i.h) == 31; }) != 1)
         return false;
-    it->h = choppy;
+    it->h = fitted ? choppy : undercut;
     return true;
 }
+
+// A load can keep the native outfit instead of going through the editor's merge.
+bool repair(std::vector<Item>& live) { return switch_fit(live, true); }
 } // namespace hairwear

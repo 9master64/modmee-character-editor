@@ -1335,21 +1335,31 @@ struct WdReal {
     uint32_t who = 0;
     WearSet set;
 } g_wd_copy_real;
+bool wd_set_same(const WearSet& a, const WearSet& b);
+uint32_t g_wd_cancel_gen = 0;
 void wd_hair_fit_press(int chip)
 {
     if (!hairwear::available(g_cc_who, g_wear)) return;
     bool& on = hairwear::enabled(g_cc_who);
     const bool next = chip == 0 || (chip < 0 && !on);
     if (chip > 1 || next == on) return;
+    // A fit click can cancel a try-on in this same frame. The copy still wears
+    // the preview, so switch only the hair in the outfit waiting to go back on.
+    auto& settled = g_wd_copy_settled;
+    const bool restoring = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen &&
+                           settled.who == g_cc_who && wd_set_same(settled.set, g_wear) &&
+                           hairwear::switch_fit(settled.items, next);
     on = next;
     ++g_wd_gen;
     g_wd_changed_in_subj = true;
-    g_wd_copy_settled = {}, g_wd_copy_real = {};
+    if (restoring)
+        g_wd_cancel_gen = g_wd_gen;
+    else
+        settled = {};
+    g_wd_copy_real = {};
     std::erase_if(g_wd_copy_skip.skip, [](uint32_t h) { return h == hairwear::undercut || h == hairwear::choppy; });
     g_cc_note = on ? "Choppy Mullet fitted for this session." : "Showing your original Platinum Undercut Mullet.";
 }
-bool wd_set_same(const WearSet& a, const WearSet& b);
-uint32_t g_wd_cancel_gen = 0;
 void wd_cancel_preview() { g_wd_cancel_gen = g_wd_gen; }
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
 void wd_copy_reset()
