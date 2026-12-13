@@ -43,7 +43,7 @@ int wd_kind_of(uint32_t h){
 }
 std::vector<uint32_t> wd_places(uint32_t h){
     // The saved watch and this second watch use distinct places in the game.
-    if(h==0x0aad7ffb)return {0x192e2c0b};
+    if(h==0x0aad7ffb || h==0xd6ee987e || h==0x4275e4af || h==0x887bdc26)return {0x192e2c0b};
     const int k=wd_kind_of(h);
     if(k==23)return {0x7fe84e9e};
     return {k>=22 && k<=25 ? unsigned(k):h};
@@ -1528,9 +1528,77 @@ void native_wrist(){
     applies=requests=0;
 }
 
+// One category covers both wrists. Cancel or keep a change on the other
+// wrist while the first removal is waiting for the copy's next sample.
+void cross_wrist_edits(){
+    enum Edit {Click,Keep,Cancel,CancelClick,Reselect,SecondKeep,SecondCancel};
+    unsigned cases=0,stale=0,closed=0,later=0,blocked=0;
+    mirrorNative=true;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true})
+    for(bool replace:{false,true})for(bool paired:{false,true})
+    for(int wait:{0,1,2,80})for(int dwell:{1,2,80})
+    for(auto edit:{Click,Keep,Cancel,CancelClick,Reselect,SecondKeep,SecondCancel}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        Item old{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},first{sex==1?0x5bee36d9u:0x4fe62ba4u,WD_BASE};
+        Item other{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE},next{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        if(reverse){std::swap(old,other);std::swap(first,next);}
+        assert(!wd_share_place(wd_places(first.h),wd_places(next.h)));
+        auto row=[](Item x){const auto* p=wd_find(x.h);assert(p && p->cat==23);return int(p-wd::PIECES);};
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto click=[&](Item x){wd_press(A_WD_PIECE,row(x),-1);};
+        CcView v{};
+        auto hover=[&](Item x){
+            v.rows={{A_WD_PIECE,row(x)}};
+            su_prev_tick(v);g_now+=.33;su_prev_tick(v);
+            assert(g_sup.on && g_sup.piece==row(x));frames(dwell);
+        };
+        Outfit expected={{who,7},{0x95955ccb,WD_BASE}};
+        if(paired)expected.push_back(other);
+        worn=expected;if(replace)worn.push_back(old);
+        frames(90);click(first);frames(80);
+        assert(contains(worn,first.h) && !contains(worn,old.h));
+        click(first);frames(wait);
+        if(edit==CancelClick || edit==SecondKeep || edit==SecondCancel)hover(old);
+        if(edit==CancelClick)su_prev_back("cancel before click");
+        if(edit==Click || edit==CancelClick || edit==Reselect)click(next);
+        else{
+            hover(next);
+            if(edit==Keep || edit==SecondKeep)assert(su_prev_press(v.rows.front()));
+            else su_prev_back("cancel");
+        }
+        if(edit!=Cancel && edit!=SecondCancel){
+            std::erase(expected,other);expected.push_back(next);
+        }
+        if(edit==Reselect){click(first);expected.push_back(first);}
+        for(int n:{0,1,1,80}){
+            frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        stale+=!wd_exact_same(worn,expected);++cases;
+        // A deliberately empty category still means None. In all other
+        // cases the game may put a new variant on the vacated wrist.
+        if(edit!=Reselect && !(g_wear.has(23) && g_wear.kinds.at(23).empty())){
+            worn=expected;worn.push_back({first.h,0xb8ccc339});const auto fresh=worn;
+            frames(150);++later;
+            blocked+=!wd_exact_same(worn,fresh) || !wd_exact_same(wd_close_list(d),fresh);
+        }
+    }
+    printf("Other wrist: wrong copy %u/%u, wrong close %u/%u, blocked later %u/%u\n",stale,cases,closed,cases*4,blocked,later);
+    fflush(stdout);assert(!stale && !closed && !blocked);
+    mirrorNative=false;g_game_open_who=0;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
     remove_watch_with_bracelet();
     native_wrist();
+    cross_wrist_edits();
     wrist_preview_after_removal();
     necklace_after_close();
     wardrobe_test();

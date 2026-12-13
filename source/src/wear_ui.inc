@@ -839,11 +839,13 @@ void wd_note_was(WearSet& w, int k)
 }
 void wd_note_wrist_removal(uint32_t h);
 bool su_tryon_on();  // creator.inc: a piece is only tried on now
+bool wd_editing_wrist();
+bool wd_omit_wrist(const Item& i);
 void wd_follow_wrist_removal();
-void wd_kind_changed(int kind, const std::string& note)
+void wd_kind_changed(int kind, const std::string& note, bool reset = false)
 {
     wd_changed(note);
-    if (kind != 23 || su_tryon_on())
+    if (kind != 23 || !reset)
         wd_follow_wrist_removal();
 }
 void wd_press(int act, int arg, int chip)
@@ -883,7 +885,11 @@ void wd_press(int act, int arg, int chip)
             logf("mask pick: %s on %s, slot %08x, state %08x", plabel.c_str(), who.c_str(), wd_slot(p.h), p.v);
         if (!w.has(k)) {
             wd_note_was(w, k);
-            w.kinds[k] = wd_stack(k) ? wd_worn_in(g_wd_seen, k) : std::vector<Item>{};  // several at once: what they wear stays
+            auto worn = wd_stack(k) ? wd_worn_in(g_wd_seen, k) : std::vector<Item>{};
+            // The rack can still contain the last removal until readback.
+            if (k == 23 && wd_editing_wrist())
+                std::erase_if(worn, wd_omit_wrist);
+            w.kinds[k] = std::move(worn);
         }
         if (!g_pe.on)
             gt_note_pick(w, k, g_cc_who);  // what the game shows there now: the pick wins over it
@@ -905,7 +911,7 @@ void wd_press(int act, int arg, int chip)
                     return;
                 }
                 wd_kind_changed(k, plabel + ": off");
-                if (k == 23 && !v.empty() && !g_pe.on && g_subj.on)
+                if (k == 23 && !g_pe.on && g_subj.on)
                     wd_note_wrist_removal(p.h);
                 return;
             }
@@ -928,7 +934,7 @@ void wd_press(int act, int arg, int chip)
         if (!g_pe.on)
             gt_note_pick(w, arg, g_cc_who);
         w.kinds[arg].clear();
-        wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": none");
+        wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": none", true);
         return;
     case A_WD_DEFAULT:  // ui2: the category's Default card (cat_reset.inc)
         cr_default(arg);
@@ -937,7 +943,7 @@ void wd_press(int act, int arg, int chip)
         if (arg < 0 || arg >= WD_N || !w.has(arg))
             return;
         w.kinds.erase(arg);
-        wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": " + who + "'s own again");
+        wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": " + who + "'s own again", true);
         return;
     case A_WD_RESET:
         if (arg < 0 || arg >= WD_NPAGES)
@@ -1324,9 +1330,16 @@ struct WdWristRemoval {
     uint32_t who = 0, gen = 0;
     std::unordered_set<uint32_t> items;
 } g_wd_wrist;
+bool wd_editing_wrist()
+{
+    const auto& r = g_wd_wrist;
+    return r.actor && g_subj.on && r.actor == g_subj.ptr && !g_pe.on && r.who == g_cc_who && r.gen == g_wd_gen;
+}
 void wd_note_wrist_removal(uint32_t h)
 {
-    g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, {h}};
+    if (!wd_editing_wrist())
+        g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, {}};
+    g_wd_wrist.items.insert(h);
 }
 // When the last pick is removed the original stack lives only in was.
 const std::vector<Item>* wd_wrist_stack(const WearSet& w)
@@ -1335,8 +1348,8 @@ const std::vector<Item>* wd_wrist_stack(const WearSet& w)
     const auto it = w.was.find(23);
     return it == w.was.end() ? nullptr : &it->second;
 }
-// Follow consecutive edits on this copy until readback. A direct wrist
-// choice, undo, full outfit or owner change breaks the chain.
+// A pick on the other wrist can supersede a pending request. Keep the
+// removed IDs until readback, a category reset, undo or a change of owner.
 void wd_follow_wrist_removal()
 {
     auto& r = g_wd_wrist;
@@ -1453,15 +1466,12 @@ void wd_note_wrist_preview(const CcDoll& d)
         return;
     const WearSet* saved = su_before_preview();
     const auto* before = saved ? wd_wrist_stack(*saved) : nullptr;
-    if (!before || (saved->has(23) && before->empty()))
-        return;  // explicit None already removes the whole category
+    if (!before)
+        return;
     for (const auto& x : g_wear.kinds.at(23)) {
         if (wd_item_in(*before, x.h) || contains(g_wd_seen, x.h) || !contains(g_wd_copy_last, x.h))
             continue;
-        if (wd_wrist_pending(d))
-            g_wd_wrist.items.insert(x.h);
-        else
-            wd_note_wrist_removal(x.h);
+        wd_note_wrist_removal(x.h);
     }
 }
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
@@ -1738,6 +1748,14 @@ void wd_copy_tick(CcDoll& d)
             else if (settled.who == d.who && !settled.items.empty() && wd_same(cur, settled.items) &&
                      wd_satisfied_but(cur, visible, bare, g_wd_copy_skip))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
+            else if (pending && w.has(23) && !saved->has(23) && saved->was.count(23)) {
+                // An immediate try-on can displace the other wrist before
+                // the copy is sampled without the just-removed watch.
+                auto before = cur;
+                std::erase_if(before, wd_omit_wrist);
+                if (wd_satisfied(before, visible, bare))
+                    g_wd_copy_settled = {d.who, std::move(before), *saved, g_now};
+            }
             else if (settled.items.empty() && hairwear::available(d.who, *saved) &&
                      (g_wd_copy_last.empty() || (real.asked && g_wd_request_actor == d.ptr &&
                                                  real.who == d.who && wd_set_same(real.set, *saved)))) {
