@@ -3486,15 +3486,17 @@ struct OtherDresses {
     SRWLOCK lock = SRWLOCK_INIT;
     Entry entries[32]{};
     uint64_t serial = 0;
-    void note(uintptr_t actor) {
+    uint64_t note(uintptr_t actor) {
         AcquireSRWLockExclusive(&lock);
         Entry* dst = entries;
         for (auto& e : entries) {
             if (e.actor == actor) { dst = &e; break; }
             if (e.serial < dst->serial) dst = &e;
         }
-        *dst = {actor, ++serial};
+        const auto event = ++serial;
+        *dst = {actor, event};
         ReleaseSRWLockExclusive(&lock);
+        return event;  // a later callback can already have changed last(actor)
     }
     uint64_t last(uintptr_t actor) {
         uint64_t result = 0;

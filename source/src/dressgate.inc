@@ -2180,7 +2180,7 @@ void gt_miss_note(uintptr_t ped, const uint8_t* look, uint32_t event)
 // Only the script tick creates collections. The callback can reuse a ready
 // one for exactly the same actor and garment list. A new outfit passes
 // through until it can be composed. No retries based on elapsed time.
-bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
+bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, uint64_t actor)
 {
     auto& choice=g_companion;
     const uint64_t lucia=g_cfg.enabled && g_stage==Stage::Ready && g_src_active==g_cfg.src_model ? g_src_active:0;
@@ -2214,7 +2214,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
         const bool identity=choice.valid(shown);
         const bool garments=a.repair_row.empty() ? companion_clothes(shown)==a.clothes :
             CopyAppearance::keeps(shown,a.clothes);
-        logf("companion: %08x %p model %016llx equipped=%d garments=%d pieces=%zu",who,reinterpret_cast<void*>(p),
+        logf("companion: %08x actor=%llu load=%u event=%llu cut=%d model %016llx equipped=%d garments=%d pieces=%zu",
+             who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut),
              (unsigned long long)choice.model,identity,garments,shown.size());
         a.applied=false;
     }
@@ -2277,7 +2278,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
         if (repair) gt_say("copy repair: %08x stored body matched on companion, using selected appearance and %zu wardrobe pieces",who,now.size()-entry.bad.size());
         const bool same=repair ? CopyAppearance::keeps(want,clothes) : companion_clothes(want)==clothes;
         if (want.size()>GT_MAX || !choice.valid(want) || !same) {
-            logf("companion: %08x selected identity incomplete, keeping game outfit",who);
+            logf("companion: %08x actor=%llu load=%u event=%llu cut=%d selected identity incomplete, keeping game outfit",
+                 who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut));
             return true;
         }
         a.index=-1;
@@ -2286,7 +2288,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
         if (idx<0) idx=gt_out_make(want,&why,&a.refused.item);
         if (idx<0) {
             a.refused.ready = companion_available(a.refused.item, resident);
-            logf("companion: %08x outfit unavailable: %s, ready=%d",who,why.c_str(),a.refused.ready);
+            logf("companion: %08x actor=%llu load=%u event=%llu cut=%d outfit unavailable: %s, ready=%d",
+                 who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut),why.c_str(),a.refused.ready);
             return true;
         }
         a.repair_row=repair ? now : std::vector<Item>{};
@@ -2305,11 +2308,12 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut)
     std::pair<uint64_t,uint64_t> req{};
     memcpy(&req.first,o.look,8); memcpy(&req.second,o.look+8,4);
     a.applied=apply_request(h,req);
-    logf("companion: %08x %p selected %016llx with %zu game garments, applied=%d cut=%d",who,
-         reinterpret_cast<void*>(p),(unsigned long long)choice.model,a.clothes.size(),a.applied,cut);
+    logf("companion: %08x actor=%llu load=%u event=%llu selected %016llx with %zu game garments, applied=%d cut=%d",
+         who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,
+         (unsigned long long)choice.model,a.clothes.size(),a.applied,cut);
     return true;
 }
-void companion_answer(GtRegs* r, uintptr_t ped) noexcept
+void companion_answer(GtRegs* r, uintptr_t ped, uint64_t event) noexcept
 try {
     const auto& c=g_companion;
     if (!c.model || c.load!=g_load_over_gen || c.who==g_who_played || gt_who_of(ped)!=c.who ||
@@ -2317,6 +2321,7 @@ try {
         (c.who==PERSCHAR_JASON?c.file!=g_ol_file_generation:(!g_cfg.enabled || c.model!=g_src_active || c.source!=g_src_items))) return;
     Item raw[GT_MAX]; uint32_t n=0;
     if (!gt_read_raw(reinterpret_cast<const uint8_t*>(r->rdx),raw,&n) || !n) return;
+    g_world_incoming.record(event,c.who,g_load_over_gen,raw,n);
     const std::vector<Item> game(raw,raw+n);
     // A portrait may be captured before the first companion tick. Only
     // substitute a ready, exact match. Never compose a collection here.
@@ -2376,10 +2381,10 @@ void gt_cb(GtRegs* r)
         // No natives or repair in the callback. Include missed reads and writes while the tick is busy.
         const uint32_t event = ped == me ? g_story_dresses.fetch_add(1) + 1 : 0;
         if (other) {  // #17: cancel stale editor requests on the tick
-            g_other_dresses.note(ped);
+            const auto serial = g_other_dresses.note(ped);
             if (TryAcquireSRWLockExclusive(&g_gt_mx)) {
                 locked=true;
-                companion_answer(r,ped);
+                companion_answer(r,ped,serial);
                 locked=false;
                 ReleaseSRWLockExclusive(&g_gt_mx);
             }

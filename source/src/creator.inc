@@ -4601,7 +4601,7 @@ bool wself_selected(uint32_t who, const std::vector<Item>& items)
     if (who==PERSCHAR_JASON && g_ol.who==who && ol_on()) return story_ok(who,items);
     return read_companion(who).valid(items);
 }
-bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut);
+bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, uint64_t actor);
 WorldSelf& wself_of(uint32_t who)
 {
     WorldSelf& w = g_wself[who == PERSCHAR_JASON ? 1 : 0];
@@ -4857,6 +4857,45 @@ struct WorldGap {
         return true;
     }
 };
+// #40 diagnostic only. Both sides already hold the dress gate lock. Copy
+// just the item keys from a successful companion read. Classify on the tick.
+// A busy gate, failed read or overwritten slot leaves the request unknown.
+struct WorldIncoming {
+    struct Row {
+        uint64_t event = 0;
+        uint32_t who = 0, load = 0, count = 0;
+        uint32_t keys[255]{};
+    } rows[32]{};
+
+    void record(uint64_t event, uint32_t who, uint32_t load, const Item* items, uint32_t n) noexcept {
+        auto& row = rows[event % std::size(rows)];
+        if (!event || !n || n > std::size(row.keys)) return;
+        row.event = event;
+        row.who = who;
+        row.load = load;
+        row.count = n;
+        for (uint32_t i = 0; i < n; ++i) row.keys[i] = items[i].h;
+    }
+
+    // Face, head, upper, lower. Unknown slots cannot prove absence.
+    const char* parts(uint64_t event, uint32_t who, uint32_t load, char (&out)[5]) const {
+        const auto& row = rows[event % std::size(rows)];
+        if (!event || row.event != event || row.who != who || row.load != load) return "unknown";
+        std::fill_n(out,5,'\0');
+        bool unknown = false;
+        for (uint32_t i = 0; i < row.count; ++i) {
+            switch (story_body::place(row.keys[i])) {
+            case story_body::face:  out[0] = '1'; break;
+            case story_body::head:  out[1] = '1'; break;
+            case story_body::upper: out[2] = '1'; break;
+            case story_body::lower: out[3] = '1'; break;
+            case 0: unknown = true; break;
+            }
+        }
+        for (int i = 0; i < 4; ++i) if (!out[i]) out[i] = unknown ? '?' : '0';
+        return out;
+    }
+} g_world_incoming;
 void wself_tick()
 {
     static double next = 0, live = 0;
@@ -4895,6 +4934,7 @@ void wself_tick()
         uint32_t load = 0;
         int last_cut = -1;
         uint64_t last_event = 0;
+        uint64_t actor = 0;
         double sample_at = 0;
     };
     static std::unordered_map<uintptr_t, Seen> seen;
@@ -4952,6 +4992,8 @@ void wself_tick()
                 sn.hi = h.hi;
                 sn.owner = other;
                 sn.load = g_load_over_gen;
+                static uint64_t next_actor = 0;
+                sn.actor = ++next_actor;
                 float pm[16];
                 if (safe_read(p + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && std::fabs(pm[7]) < 0.3f)
                     sn.own = 1.f + pm[7];
@@ -4965,10 +5007,15 @@ void wself_tick()
             if (edge || (sn.sample_at && g_now >= sn.sample_at)) {
                 const auto row = capture(h);
                 const auto body = story_body::inspect(row);
-                logf("world copy check: %08x model %016llx handle %llx/%llx load=%u event=%llu cut=%d %s "
+                // A serial seen on first sight may belong to a previous handle.
+                char parts[5];
+                const char* incoming = sn.last_cut < 0 || observed == sn.last_event ? "unknown" :
+                    g_world_incoming.parts(observed,other,sn.load,parts);
+                logf("world copy check: %08x model %016llx actor=%llu role=unplayed-%s load=%u event=%llu cut=%d "
+                     "new=%d incoming_FHUL=%s %s "
                      "visible=%d alpha=%d equipped=%zu face=%08x head=%08x upper=%08x lower=%08x stripped=%d",
-                     other, (unsigned long long)m, (unsigned long long)h.lo, (unsigned long long)h.hi,
-                     g_load_over_gen, (unsigned long long)observed, int(cut), edge ? "edge" : "readback",
+                     other, (unsigned long long)m, (unsigned long long)sn.actor, m==models.front() ? "primary" : "alternate",
+                     sn.load, (unsigned long long)observed, int(cut), int(sn.last_cut < 0), incoming, edge ? "edge" : "readback",
                      cc_q(0x805BFB3500369134ULL,h), story_alpha(h), row.size(), body.f.h, body.h.h,
                      body.u.h, body.l.h, int(story_body::stripped(other,row)));
                 sn.last_cut = int(cut);
@@ -4977,7 +5024,7 @@ void wself_tick()
             }
             if (m!=models.front()) continue;  // player_lucia already has a separate dressing path
             g_wself_peds.insert(p);
-            if (companion_tick(other,p,h,cut) || w.ctl.empty()) {
+            if (companion_tick(other,p,h,cut,sn.actor) || w.ctl.empty()) {
                 sn.gap={};
                 if (coll_valid(sn.pending)) coll_release(sn.pending);
                 sn.pending = 0xffffffff;
@@ -5008,7 +5055,9 @@ void wself_tick()
             }
             if (gap.event) gap.last=g_now;
             if (!wasNative && sn.dress.native)
-                logf("world copy: %s keeps the game outfit and body controls", other == PERSCHAR_JASON ? "Jason" : "Lucia");
+                logf("world copy: %s keeps the game outfit and body controls actor=%llu role=mirror load=%u event=%llu cut=%d",
+                     other == PERSCHAR_JASON ? "Jason" : "Lucia", (unsigned long long)sn.actor, sn.load,
+                     (unsigned long long)event, int(cut));
             if (cut || incoming) continue;
             const auto current=[&] {
                 return gap.event && sn.dress.native && !editing && sn.load==g_load_over_gen &&
@@ -5042,8 +5091,8 @@ void wself_tick()
                     } else if (now == sn.baseline && (!sn.dress.native || sn.repair) && who_fresh() &&
                         real_player_ptr()!=p && event == g_other_dresses.last(p)) {
                         const bool ok = apply_request(h, sn.id);
-                        logf("world copy: %08x handle %llx/%llx loaded=%zu apply returned=%d after %.1f s",
-                             other,(unsigned long long)h.lo,(unsigned long long)h.hi,built.size(),int(ok),g_now-sn.at);
+                        logf("world copy: %08x actor=%llu load=%u event=%llu loaded=%zu apply returned=%d after %.1f s",
+                             other,(unsigned long long)sn.actor,sn.load,(unsigned long long)event,built.size(),int(ok),g_now-sn.at);
                         if (ok) sn.sample_at = g_now + 1.5;
                     }
                     coll_release(sn.pending);

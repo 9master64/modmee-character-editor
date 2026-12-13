@@ -409,6 +409,42 @@ int main(){
     unchanged("loaded stock anatomy variant changed");
     printf("%d/%d mission completion cases passed\n",total-failures,total);
     failures+=earlier;
+
+    // Feed the diagnostic a synthetic companion read. The equipped body
+    // stays complete even when the incoming row is missing three parts.
+    start();w.items=worn=ownL;ambiguous=true;tick();
+    auto actorTag=[](const std::string& line){
+        const auto at=line.find("actor=");
+        assert(at!=std::string::npos && line.find("handle ")==std::string::npos);
+        return line.substr(at,line.find(' ',at)-at);
+    };
+    assert(logs.size()==2 && actorTag(logs[0])!=actorTag(logs[1]));
+    const auto first=actorTag(logs[0]);
+    ambiguous=false;cut=true;
+    auto send=[&](const List& row){
+        logs.clear();
+        g_world_incoming.record(++g_other_dresses.seq,other,g_load_over_gen,row.data(),uint32_t(row.size()));
+        tick();
+    };
+    auto expect=[&](const char* parts){
+        assert(logs.at(0).find(std::string("incoming_FHUL=")+parts+" ")!=std::string::npos);
+        assert(!requests && !applies && !live && worn==ownL);
+    };
+    send(partial);expect("0001");
+    assert(logs.size()==2 && actorTag(logs[0])==first && actorTag(logs[1])==first);
+    assert(logs[1].find("role=mirror")!=std::string::npos && logs[1].find("cut=1")!=std::string::npos);
+    ticks(80);assert(logs.size()==3 && logs.back().find("readback")!=std::string::npos);
+    send(ownL);expect("1111");
+    send(bare);expect("0000");
+    send({{0xffffffff,1},{0x07d27af3,base}});expect("???1");
+    logs.clear();++actor.hi;tick();expect("unknown");
+    const auto second=actorTag(logs[0]);
+    assert(second!=first);
+    logs.clear();++g_load_over_gen;cut=false;tick();expect("unknown");
+    assert(actorTag(logs[0])!=second && logs[0].find("cut=0 new=1")!=std::string::npos);
+    send(ownL);expect("1111");
+    logs.clear();++g_other_dresses.seq;tick();expect("unknown");
+    puts("PASS handoff identity, incoming parts, sample limit and stale events");
     return failures!=0;
 }
 '''
