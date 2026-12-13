@@ -9662,7 +9662,7 @@ struct SuConfirm {
     double until = 0;
     double armed = 0;  // when the first press came: a second one within 0.35 s is the same double-click, not a yes
 } g_su_conf;
-bool g_su_reselect = false;  // the search was emptied: the page goes back to the worn row (not the first piece, which would be tried on)
+bool g_su_reselect = false;  // return to the worn row, even with a search still active after Undo
 bool su_conf_pending(const CcRow& r) { return g_su_conf.act && g_su_conf.act == r.act && g_su_conf.arg == r.arg && g_now < g_su_conf.until; }
 void su_open_on_worn(CcView& v)
 {
@@ -9670,7 +9670,8 @@ void su_open_on_worn(CcView& v)
     static uint32_t last_owner = 0;
     static bool last_cross = false;
     const bool cross_now = !g_pe.on && g_wear_cross;  // (a person's pages do not follow the story character's sets)
-    if (g_su_reselect || su_set_owner() != last_owner || cross_now != last_cross) {  // (another character or set: on what they wear)
+    const bool reselect = g_su_reselect;
+    if (reselect || su_set_owner() != last_owner || cross_now != last_cross) {  // (another character or set: on what they wear)
         g_su_reselect = false;
         last = 1 << 30;
         last_owner = su_set_owner(), last_cross = cross_now;
@@ -9683,7 +9684,7 @@ void su_open_on_worn(CcView& v)
     if (key == last)
         return;
     last = key;
-    if (!g_cc.search.empty()) {  // a search (a jump from another kind kept it): the first piece found is chosen
+    if (!reselect && !g_cc.search.empty()) {  // a jump from another kind kept the search: choose the first result
         for (size_t i = 0; i < v.rows.size(); ++i)
             if (v.rows[i].act == A_WD_PIECE) {
                 g_cc.sel = v.sel = static_cast<int>(i);
@@ -9696,6 +9697,14 @@ void su_open_on_worn(CcView& v)
             g_cc.sel = v.sel = static_cast<int>(i);
             return;
         }
+    // The worn piece can be filtered out or missing. Rest on a card with no automatic try-on
+    // so the previous selection cannot cover the restored outfit. This does not apply Default.
+    if (reselect && v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && v.rows[v.sel].act == A_WD_PIECE)
+        for (size_t i = 0; i < v.rows.size(); ++i)
+            if (v.rows[i].act == A_WD_DEFAULT) {
+                g_cc.sel = v.sel = static_cast<int>(i);
+                return;
+            }
 }
 void cc_publish()
 {

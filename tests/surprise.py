@@ -6,7 +6,8 @@ Lucia, a running try-on, the worn row (which the Surprise may replace), the same
 a click during the load, closing at once and at the release, and a person of the world (who is left alone).
 A search typed on a wardrobe page is that page's: it neither narrows whose look the Surprise picks (the real
 cc_face_people reads the search box) nor has its first piece tried on over the Surprise. A search on the People page
-is a filter the user set and still narrows the pick.
+is a filter the user set and still narrows the pick. Also replay the same worn-row selection after Undo and Redo
+while a wardrobe search is active.
 """
 from pathlib import Path
 import subprocess
@@ -165,12 +166,12 @@ void world(){
     if(g_wd_gen!=copy_gen){copy_gen=g_wd_gen;copy_ready=g_now+0.4;++requests;}
     if(g_now>=copy_ready) copy_items=flat(wd_cur());
 }
-// the rows of the Masks kind: None, the character's own, the old mask worn before, three masks
+// the rows of the Masks kind: None, the character's own, Default, the old mask worn before, three masks
 bool old_listed=true;
 void cc_build(CcView& v){
     if(!cc_is_wd(g_cc.page)){v.rows.clear();v.sel=g_cc.sel;return;}  // (the People page: no pieces to try on)
     const WearSet& w=wd_cur();
-    v.rows={{A_WD_NONE,19,w.has(19) && w.kinds.at(19).empty()},{A_WD_OWN,19,!w.has(19)}};
+    v.rows={{A_WD_NONE,19,w.has(19) && w.kinds.at(19).empty()},{A_WD_OWN,19,!w.has(19)},{A_WD_DEFAULT,19}};
     for(int a:{WD_XARG+3,WD_XARG,WD_XARG+1,WD_XARG+2}){
         const uint32_t h=wd_arg_item(a).h;
         if(a==WD_XARG+3 && !old_listed) continue;  // (a worn piece the list does not show: filtered out, or not offered)
@@ -296,7 +297,7 @@ int main(){
         if(g_sup.on || mask(g_wear)!=0 || copy_mask()!=0) ++latest_bad;
     }
     printf("Second press / row clicked during the load: %d/4 wrong\n",latest_bad);
-    // measured, not required: the worn piece has no row (no worn row to go to)
+    // A missing worn row must not leave the previous try-on selected during the load.
     int unlisted_hidden=0, unlisted_bad=0;
     for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(bool newlook:{false,true}){
         old_listed=false;
@@ -309,7 +310,39 @@ int main(){
         unlisted_bad+=g_sup.on || mask(g_wear)!=M59 || copy_mask()!=M59 || saved()!=M59;
         old_listed=true;
     }
-    printf("Measured edge: worn piece without a row - try-on under the cover %d/4, stale after %d/4\n",unlisted_hidden,unlisted_bad);
+    printf("Worn piece without a row: try-on under the cover %d/4, stale after %d/4\n",unlisted_hidden,unlisted_bad);
+    // Keep a search result, then restore both steps with the wardrobe part of Undo/Redo.
+    // The old mask can be filtered out, visible below the first match, or absent (None).
+    int undo_bad=0, redo_bad=0, jump_bad=0;
+    for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(uint32_t prior:{OLD,M59,0u,M60}){
+        fresh(who,2);
+        if(prior) g_wear.kinds[19]={{prior,WD_BASE}};
+        ++g_wd_gen;
+        g_cc.search="Mascot";
+        const int arg=prior==M60 ? WD_XARG+1 : WD_XARG;
+        const uint32_t picked=wd_arg_item(arg).h;
+        frame(CHOOSE,row_of(arg)); run(0.8);
+        assert(g_sup.on && mask(g_wear)==picked && saved()==prior);
+        decltype(g_wear.kinds) before,after;
+        uint32_t owner; bool cross;
+        assert(su_undo_wd_take(before,owner,cross));
+        CcView v; cc_build(v);
+        assert(su_prev_press(v.rows.at(v.sel)));
+        assert(su_undo_wd_take(after,owner,cross) && saved()==picked);
+        su_undo_wd_put(before,owner,cross); run(1.0);
+        undo_bad+=g_sup.on || mask(g_wear)!=prior || copy_mask()!=prior || saved()!=prior ||
+                  g_cc.search!="Mascot" || (prior==M59 && g_cc.sel!=row_of(WD_XARG+1));
+        su_undo_wd_put(after,owner,cross); run(1.0);
+        redo_bad+=g_sup.on || mask(g_wear)!=picked || copy_mask()!=picked || saved()!=picked ||
+                  g_cc.search!="Mascot" || g_cc.sel!=row_of(arg);
+        // An ordinary category jump with the same query still goes to the first result.
+        int& category=g_wd_sel[cc_wd_index(g_cc.page)];
+        category=17; g_cc.sel=0; frame();
+        category=19; g_cc.sel=0; frame(); run(0.8);
+        jump_bad+=g_cc.sel!=row_of(WD_XARG) || mask(g_wear)!=M60 || saved()!=picked;
+        g_cc.open=false; frame();
+    }
+    printf("Filtered wardrobe: wrong after Undo %d/8, Redo %d/8, ordinary search jump %d/8\n",undo_bad,redo_bad,jump_bad);
     // a search typed on the Masks page ("Mascot": two pieces and one person match it) is the page's, not whose look.
     // The Surprise picks from everyone the People page shows (person = pick), and the page ends on what it put on
     // (the None row, no try-on), with the search box empty as after another character is chosen.
@@ -359,6 +392,7 @@ int main(){
     run(0.5); assert(g_sup.on && mask(g_pe.wear)==M59 && g_cc.search=="Mascot");
     puts("PASS person of the world: Surprise refused, their try-on and search kept, the story set untouched");
     fflush(stdout);
+    assert(!undo_bad && !redo_bad && !jump_bad && !unlisted_hidden && !unlisted_bad);
     assert(!stale && !control && !hidden && !close_bad && !latest_bad && !search_bad && !search_kept && !people_bad && !filter_bad);
     puts("PASS Surprise me over a try-on or a chosen row on Jason and Lucia");
 }
