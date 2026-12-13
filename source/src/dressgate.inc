@@ -780,6 +780,13 @@ bool wheel_current(uint32_t who)
 // A wheel pick belongs to this body only. Never write it to a character file.
 bool g_wheel_picked=false;
 std::vector<Item> g_wheel_picks;
+// Keep the last applied accessories while a replacement streams. A refused
+// or superseded request must never become the next outfit's selection.
+void wheel_applied(const std::vector<Item>& worn)
+{
+    g_wheel_picks=wheel::select(worn,true);
+    g_wheel_picked=true;
+}
 // The played one's set as it goes on now: without the kinds that give way to the game's own choices.
 WearSet g_gt_eff;
 const WearSet& gt_base_set(uint32_t who)
@@ -1541,11 +1548,9 @@ bool wheel_answer(GtRegs* r, uint32_t who, const std::vector<Item>& game, uint64
         gt_queue_story(hit,g_wheel.actor,who);
         g_story_pending.wheel=true;
         if (missed) g_story_pending.dresses=missed->event;
-    }
-    if (fit==1 || fit==-1) {
-        g_wheel_picked=true;
-        g_wheel_picks=wheel::select(want,true);
         g_gt_outs[size_t(hit)].who=who;
+    } else if (fit==1) {
+        wheel_applied(want);
     }
     g_gt_seen_seq.fetch_add(1);
     gt_say("wheel: %08x %s equipped look, incoming head=%08x mixed=%d fit=%d changes:%s",
@@ -2843,8 +2848,10 @@ void gt_tick()
             const double waited = g_now - g_gt_pend_at;
             g_gt_pend = -1;
             const bool ok = apply_request(me, req);
-            if (ok)
+            if (ok) {
                 g_gt_cur = pend, ++g_gt_pend_gen;
+                if (g_story_pending.wheel) wheel_applied(g_gt_outs[static_cast<size_t>(pend)].want);
+            }
             gt_say("its outfit (%zu pieces) was in after %.2f s - on %s=%d", g_gt_outs[static_cast<size_t>(pend)].want.size(), waited,
                    g_who_played == PERSCHAR_JASON ? "Jason" : "Lucia", ok);
         } else if (f != -1 || g_now - g_gt_pend_at > 5.0) {
