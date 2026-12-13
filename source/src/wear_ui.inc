@@ -1630,13 +1630,16 @@ void wd_copy_tick(CcDoll& d)
             }
         }
         // The 0.6 s check can skip the requested cut while the copy still
-        // shows its other fit. Correct only that pair in the restore list,
-        // including when a later sample already settled the old cut.
-        if (own_request && !g_wd_copy_skip.skip.empty() && hairwear::available(d.who, *saved) && settled.items == cur) {
+        // shows its other fit. During the dwell the cut can catch up and
+        // the game can reorder pieces. Keep every other settled item as is.
+        if (own_request && !g_wd_copy_skip.skip.empty() && hairwear::available(d.who, *saved)) {
             const bool fitted = hairwear::enabled(d.who);
             const Item cut{fitted ? hairwear::choppy : hairwear::undercut, WD_BASE};
-            if (g_wd_copy_skip.has(cut.h) && std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), cut) != g_wd_copy_last.end())
-                hairwear::switch_fit(g_wd_copy_settled.items, fitted);
+            if (g_wd_copy_skip.has(cut.h) && std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), cut) != g_wd_copy_last.end()) {
+                auto adjusted = settled.items;
+                if (hairwear::switch_fit(adjusted, fitted) && (wd_exact_same(cur, settled.items) || wd_exact_same(cur, adjusted)))
+                    g_wd_copy_settled.items = std::move(adjusted);
+            }
         }
         g_wd_copy_real = std::move(request);
         if (w.has(19))

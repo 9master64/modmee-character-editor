@@ -240,7 +240,8 @@ bool apply_request(Handle,Request){
     if(response!=Response::Delayed)worn=contains(queue,mask.h)?trial:queue;
     return true;
 }
-""" + section('wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
+""" + section('wear_ui.inc','bool wd_exact_same(', 'bool wd_exact_live(') + section(
+    'wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
     'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
@@ -822,6 +823,7 @@ void pending_cap(){
     CcView view{0,{{A_WD_HAIR_FIT,0},{A_WD_PIECE,row},{A_WD_PIECE,int(second-wd::PIECES)}}};
     int repeatClose=0,repeatMiss=0,repeatKeep=0,stale=0,lateClose=0,lateMiss=0,refusedClose=0,refusedMiss=0;
     int delayedClose=0,delayedMiss=0,delayedKeep=0,cancel=0,readGuards=0;
+    int catchClose=0,catchMiss=0,catchKeep=0,catchCancel=0,catchGuards=0;
     g_cc.open=true;g_cc.page=P_WD-4;
     g_subj.on=true;gate=keep=false;sex=1;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -830,11 +832,15 @@ void pending_cap(){
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
         for(bool fitted:{false,true}){
             const Outfit start={{who,7},fitted?cut:fit,chain};
-            auto hover=[&](int index){
+            auto hover=[&](int index,const Outfit* during=nullptr){
                 view.sel=index;
                 // Leave the initial request loading until the preview replaces it.
                 for(int i=0;i<22;++i){
                     su_prev_tick(view);
+                    if(during && i==9){
+                        assert(!g_sup.on && requests==1 && g_wd_copy_settled.items==start);
+                        worn=*during;  // 150 ms into the 300 ms dwell
+                    }
                     if(g_sup.piece==view.rows[index].arg && response==Response::Timeout)response=Response::OK;
                     frames(1);
                 }
@@ -896,7 +902,7 @@ void pending_cap(){
             enum Read { Normal, NoTint, NoHair, Variant, Duplicate, NewCopy, NewSet, NewOwner, WrongRequest };
             const Item tint{0x1f0805bf,WD_BASE};
             const Outfit dressed={{who,7},fitted?fit:cut,chain};
-            auto delayed=[&](int idle,Read read=Normal){
+            auto delayed=[&](int idle,Read read=Normal,const Outfit* during=nullptr){
                 begin(Response::Delayed);
                 if(read==NoTint)g_wear.kinds[32]={tint};
                 frames(idle);
@@ -911,7 +917,7 @@ void pending_cap(){
                     for(auto& item:g_wd_copy_last)if(item==dressed[1])++item.v;
                 const auto saved=g_wear;
                 response=Response::OK;
-                hover(1);
+                hover(1,during);
                 assert(requests==2 && contains(worn,cap.h) && g_wd_copy_skip.has(dressed[1].h));
                 return saved;
             };
@@ -938,6 +944,38 @@ void pending_cap(){
                 delayed(21,read);
                 readGuards+=contains(g_wd_copy_settled.items,dressed[1].h) || !g_wd_copy_real.other_fit.items.empty();
             }
+            // After the old cut settles, the next capture may show the
+            // requested cut, a different order, or both before the cap goes on.
+            for(const auto& observed:{dressed,Outfit{start[0],chain,start[1]},Outfit{dressed[0],chain,dressed[1]}}){
+                for(auto result:{Response::OK,Response::Refuse,Response::Delayed})
+                    switchFit(delayed(100,Normal,&observed),result,catchClose,catchMiss);
+                const auto saved=delayed(100,Normal,&observed);
+                su_prev_back("closed");
+                const bool wrong=orig_sorted(wd_close_list(d))!=orig_sorted(dressed);
+                frames(21);
+                const bool late=orig_sorted(wd_close_list(d))!=orig_sorted(dressed);
+                frames(180);
+                catchCancel+=wrong || late || orig_sorted(worn)!=orig_sorted(dressed) || g_wd_cancel_gen ||
+                             !wd_set_same(saved,g_wear) || requests!=3 || collections;
+                delayed(100,Normal,&observed);
+                assert(su_prev_press(view.rows[1]));
+                frames(180);
+                auto expected=dressed;expected.push_back(cap);
+                catchKeep+=orig_sorted(worn)!=orig_sorted(expected) || !g_wear.has(17) || g_wd_cancel_gen ||
+                           orig_sorted(wd_close_list(d))!=orig_sorted(expected);
+            }
+            auto guardRead=[&](Outfit observed,Read read=Normal){
+                delayed(100,read,&observed);
+                catchGuards+=g_wd_copy_settled.items!=start || !g_wd_copy_real.other_fit.items.empty();
+            };
+            for(Read read:{NewCopy,NewSet,NewOwner,WrongRequest})guardRead(dressed,read);
+            auto changed=dressed;
+            ++changed[2].v;
+            guardRead(changed);
+            guardRead({dressed[0],dressed[1]});  // chain dropped
+            guardRead({chain,dressed[1],chain});  // same size, missing body
+            guardRead({dressed[0],dressed[1],chain,chain});
+            guardRead({dressed[0],dressed[1],dressed[1]});
             for(auto initial:{Response::Refuse,Response::Fail}){
                 // Move straight to the next cap. The first stays on until the second goes on.
                 auto again=[&](int guard=-1){
@@ -1010,6 +1048,10 @@ void pending_cap(){
            delayedClose,delayedMiss,delayedKeep,cancel,readGuards);
     fflush(stdout);
     assert(!delayedClose && !delayedMiss && !delayedKeep && !cancel && !readGuards);
+    printf("Read during dwell: wrong close %d/36, missed restore %d/36, keep failures %d/12, cancel failures %d/12, guards %d/36\n",
+           catchClose,catchMiss,catchKeep,catchCancel,catchGuards);
+    fflush(stdout);
+    assert(!catchClose && !catchMiss && !catchKeep && !catchCancel && !catchGuards);
     assert(!refusedClose && !refusedMiss && !repeatClose && !repeatMiss && !repeatKeep && !stale && !lateClose && !lateMiss);
 }
 
