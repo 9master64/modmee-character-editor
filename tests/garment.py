@@ -633,6 +633,82 @@ void preview_restore(){
     assert(!unsafe && !missed && !exhausted && !late);
 }
 
+// The saved style is the undercut even while its fitted mesh is on the copy.
+// Hover a cap after the normal dwell, or take its thumbnail, before the next quiet read.
+void hair_preview(){
+    const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    int unsafe=0,missed=0,photos=0,kept=0,refused=0;
+    g_subj.on=true;gate=keep=false;sex=1;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_wear_cross=who==PERSCHAR_JASON;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        enum Mode { AlreadyFitted, SwitchToFit, LateRead, QuietChange, Original };
+        for(auto mode:{AlreadyFitted,SwitchToFit,LateRead,QuietChange,Original})for(int end=0;end<3;++end){
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+            g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+            g_wear.kinds[31]={cut};requests=0;response=Response::OK;
+            const bool toggle=mode==SwitchToFit || mode==LateRead;
+            hairwear::enabled(who)=!toggle && mode!=Original;
+            worn={{who,7},mode==AlreadyFitted ? fit : cut};
+            const Outfit target={{who,7},mode==Original ? cut : fit};
+            if(toggle){
+                frames(70);
+                wd_hair_fit_press(0);
+                if(mode==LateRead)response=Response::Delayed;  // accepted, old cut still read back
+            }else if(mode==QuietChange){
+                frames(140);  // dressed and settled, then None on an already absent item
+                assert(g_wd_copy_settled.items==target);
+                g_wear.kinds[20].clear();++g_wd_gen;
+            }
+            frames(21);
+            assert(!collections && requests==(toggle || mode==QuietChange));
+            assert(mode==LateRead ? worn.back()==cut : worn==target);
+            response=Response::OK;
+            const WearSet saved=g_wear;
+            g_wear.kinds[17]={cap};++g_wd_gen;
+            if(end==1){
+                g_tb.on=g_tb.changed=true;g_tb.owner=who;g_tb.cross=g_wear_cross;
+                g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
+            }else g_sup={true,false,who,g_wear_cross,saved};
+            frames(3);
+            assert(contains(worn,cap.h) && !collections);
+            assert(su_wear_for_file(true) && g_wear.kinds==saved.kinds);
+            su_wear_for_file(false);
+            if(end==2){
+                g_sup.on=false;frames(140);  // Enter keeps the cap
+                kept+=!contains(worn,cap.h) || !contains(worn,target.back().h);
+                continue;
+            }
+            if(end==1)tb_stop("closed");
+            else{g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();}
+            assert(!g_wd_bake_saved && g_wear.kinds==saved.kinds);
+            const bool bad=wd_close_list(d)!=target;
+            frames(140);
+            const bool stuck=worn!=target || wd_close_list(d)!=target;
+            if(end==1)photos+=bad || stuck;
+            else{unsafe+=bad;missed+=stuck;}
+            assert(!collections && g_wear.kinds.at(31).front()==cut);
+        }
+        // A refused fit is not a settled outfit just because the raw undercut is present.
+        hairwear::enabled(who)=true;
+        wd_copy_reset();++g_wd_gen;g_wear={};g_wear.kinds[31]={cut};
+        worn={{who,7},cut};response=Response::Refuse;requests=0;
+        frames(21);assert(requests==1 && !collections);
+        response=Response::OK;
+        g_sup={true,false,who,g_wear_cross,g_wear};
+        g_wear.kinds[17]={cap};++g_wd_gen;frames(3);
+        assert(!collections && contains(worn,cap.h));
+        refused+=!g_wd_copy_settled.items.empty();
+        g_sup={};
+    }
+    g_wear_cross=false;
+    printf("Hair fit and cap preview: wrong close %d/10, missed restore %d/10, thumbnail failures %d/10, keep failures %d/10, refused fit recorded %d/2\n",
+           unsafe,missed,photos,kept,refused);
+    fflush(stdout);
+    assert(!unsafe && !missed && !photos && !kept && !refused);
+}
+
 void floating_hair(){
     const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0xe7cf39d5,WD_BASE};
     const Item tint{0x1234,WD_BASE};
@@ -837,6 +913,7 @@ int main(){
     dressed_preview();
     pending_real();
     quiet_change();
+    hair_preview();
 }
 """
 with TemporaryDirectory() as d:

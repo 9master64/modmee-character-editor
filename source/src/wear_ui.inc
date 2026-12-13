@@ -1566,14 +1566,18 @@ void wd_copy_tick(CcDoll& d)
         if (saved && (settled.items.empty() || settled.who != d.who || !wd_set_same(settled.set, *saved))) {
             const bool bare = wd_bare_for(d.who);
             const auto& real = g_wd_copy_real;
+            // Check the mesh worn before the preview, even for an unmodified shop thumbnail.
+            // Keep the original cut in the saved set so cancellation still matches it.
+            WearSet fit;
+            const WearSet& visible = hairwear::visible(d.who, *saved, fit);
             if (real.on && real.who == d.who && wd_set_same(real.set, *saved))
-                g_wd_copy_settled = {d.who, wd_satisfied_but(cur, *saved, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
-            else if (g_wd_copy_last.empty() && wd_satisfied(cur, *saved, bare))
+                g_wd_copy_settled = {d.who, wd_satisfied_but(cur, visible, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
+            else if (g_wd_copy_last.empty() && wd_satisfied(cur, visible, bare))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
             // A change the copy already showed asked for nothing, and the next read is up to 1 s away. If the
             // copy still wears exactly the list it settled in, and that list shows the new set, it holds under it.
             else if (settled.who == d.who && !settled.items.empty() && wd_same(cur, settled.items) &&
-                     wd_satisfied_but(cur, *saved, bare, g_wd_copy_skip))
+                     wd_satisfied_but(cur, visible, bare, g_wd_copy_skip))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
         }
         g_wd_copy_real = {!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
