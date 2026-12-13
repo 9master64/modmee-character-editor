@@ -2691,42 +2691,34 @@ constexpr int P_OUTFITS = -21;   // shop-ui (12-10): saved outfits (the Clothes 
 std::vector<int> cc_pages()
 {
     std::vector<int> p{P_WHO, P_PEOPLE};  // ui1: the Character page first, on every kind of visit
-    if (g_pe.on || g_npc_browse) {  // a person of the world: who, their body, then their body part by part
-        if (!g_pe.on)
-            return p;
-        p.push_back(P_PELOOK);
-        p.push_back(P_BODY);
-        p.push_back(P_SAVED);  // saved characters, put on this person
-        for (int i = 0; i < WD_NPAGES; ++i)
-            p.push_back(P_WD - i);
-        p.push_back(P_OUTFITS);
-        int unnamed = -1;
-        for (int i = 0; i < static_cast<int>(g_cc_groups.size()); ++i)
-            if (g_cc_groups[i] == CC_UNNAMED)
-                unnamed = i;
-            else
-                p.push_back(i);
-        if (unnamed >= 0)
-            p.push_back(unnamed);
+    if (g_npc_browse && !g_pe.on)
         return p;
-    }
-    if (FS_N > 0)
+    if (g_pe.on)
+        p.push_back(P_PELOOK);
+    else if (FS_N > 0)
         p.push_back(P_FACE);
+    // The panel groups each indented tab under the preceding top-level page.
+    // Keep the parts contiguous with Body for both players and NPCs.
     p.push_back(P_BODY);
-    for (int i = 0; i < WD_NPAGES; ++i)
-        p.push_back(P_WD - i);
-    p.push_back(P_OUTFITS);
     int unnamed = -1;
     for (int i = 0; i < static_cast<int>(g_cc_groups.size()); ++i)
         if (g_cc_groups[i] == CC_UNNAMED)
             unnamed = i;
         else
             p.push_back(i);
-    p.push_back(P_EXTRA);
-    p.push_back(P_SAVED);
+    if (g_pe.on)
+        p.push_back(P_SAVED);
+    for (int i = 0; i < WD_NPAGES; ++i)
+        p.push_back(P_WD - i);
+    p.push_back(P_OUTFITS);
+    if (!g_pe.on) {
+        p.push_back(P_EXTRA);
+        p.push_back(P_SAVED);
+    }
     if (unnamed >= 0)
         p.push_back(unnamed);
-    p.push_back(P_SETTINGS);  // shop-ui: the trainer menu's pages
+    if (!g_pe.on)
+        p.push_back(P_SETTINGS);  // shop-ui: the trainer menu's pages
     return p;
 }
 int cc_tab_of(int page)
