@@ -76,7 +76,7 @@ struct GtRegs{uintptr_t rcx=11;int given=-1;};
 GtOut outfit(const List& items,uint8_t id=0){
     GtOut o;o.look[0]=id;o.want=items;return o;
 }
-int fit;
+int fit,ready_through=0;
 int gt_out_find(const List& w){
     for(int i=0;i<int(g_gt_outs.size());++i) if(g_gt_outs[i].want==w) return i;
     return -1;
@@ -84,7 +84,7 @@ int gt_out_find(const List& w){
 int gt_out_make(const List& w,void*,uint32_t*){
     int index=int(g_gt_outs.size());g_gt_outs.push_back(outfit(w,uint8_t(index)));return index;
 }
-int gt_fits_raw(const uint8_t* look,uint64_t,uint64_t*){return look[0]==0?1:fit;}
+int gt_fits_raw(const uint8_t* look,uint64_t,uint64_t*){return look[0]<=ready_through?1:fit;}
 void gt_hand(GtRegs* r,const uint8_t* look){r->given=look[0];}
 std::string gt_diff(const List&,const List&){return {};}
 void gt_say(const char*,...){}
@@ -99,9 +99,9 @@ bool game_layers(uint32_t){return false;}
 bool gt_same_clothes(const List&,const List&){return false;}
 List gt_want(uint32_t,const List&){return {};}
 bool accept=true;
-int attempts=0;
+int attempts=0,expected_id=1;
 bool apply_request(Ped,std::pair<uint64_t,uint64_t> id){
-    ++attempts;assert(id.first==1 && id.second==0);return accept;
+    ++attempts;assert(id.first==uint64_t(expected_id) && id.second==0);return accept;
 }
 void tick(){
 """ + section(gate,"    if (g_gt_pend>=0 && g_story_pending.wheel","    // copies of the played character: gone") + r"""
@@ -170,6 +170,76 @@ void pending(uint32_t who,const List& active,const List& incoming){
     }
     saved={};accept=true;
 }
+// Two callbacks can arrive before the next equipped read. Keep the original
+// sample fixed and let the game stream only the newly requested collection.
+int reversals=0,ignored=0,changes=0,rolled_back=0,ordinary=0;
+void rapid(uint32_t who,const List& active,const List& raw){
+    const uint32_t ids[]={0x0b33daf3,0x7c0f552b,0xc69879c5};
+    auto row=[&](List items,int mask){
+        for(int k=0;k<3;++k)if(mask&(1<<k))items.push_back({ids[k],story_body::base});
+        return items;
+    };
+    if(story_body::own(who,story_body::inspect(raw))){
+        // Neither stale work nor a collection with another outfit may turn an
+        // unchanged native wardrobe request into a wheel reversal.
+        auto previous=row(active,1);
+        g_wheel={who,8,9,10,11,active};
+        g_gt_outs={outfit(active),outfit(previous,1)};
+        g_gt_outs[1].who=who;
+        g_gt_cur=0;g_gt_pend=-1;g_wheel_picked=false;fit=1;
+        auto unchanged=[&]{
+            GtRegs r;
+            assert(!wheel_answer(&r,who,raw,0) && r.given==-1);
+            ++ordinary;
+        };
+        unchanged();
+        gt_queue_story(1,11,who);++g_story_dresses;
+        unchanged(); // scripted request
+        g_story_pending.wheel=true;++g_story_dresses;
+        unchanged(); // older than the previous callback
+        g_gt_pend=-1;g_gt_cur=1;g_wheel_picked=true;
+        g_wheel_picks=wheel::select(previous,true);
+        g_gt_outs[1].want[0].v=123;
+        unchanged(); // same hat, different head
+        g_gt_outs[1].want=previous;g_gt_outs[1].who=0;
+        unchanged(); // no matching actor
+    }
+    enum First {Immediate,Loaded,Waiting};
+    for(int mask=0;mask<8;++mask)for(int slot=0;slot<3;++slot){
+        const int first=mask^(1<<slot);
+        const auto initial=row(active,mask);
+        for(auto mode:{Immediate,Loaded,Waiting})for(bool undo:{true,false}){
+            if(!undo && mode==Waiting)continue;
+            g_wheel={who,8,9,10,11,initial};
+            g_gt_outs={outfit(initial)};g_gt_cur=0;g_gt_pend=-1;
+            g_wheel_picked=false;g_wheel_picks.clear();
+            g_story_dresses=1;ready_through=0;expected_id=1;
+            GtRegs r;
+            fit=mode==Immediate?1:-1;
+            assert(wheel_answer(&r,who,row(raw,first),0));
+            if(mode==Loaded){fit=1;tick();}
+            assert(g_gt_cur==(mode==Waiting?0:1));
+            ++g_story_dresses;attempts=0;r.given=-1;
+            if(undo){
+                ++reversals;
+                const bool handled=wheel_answer(&r,who,row(raw,mask),0);
+                fit=1;tick();
+                if(!handled || r.given!=0 || g_gt_pend!=-1 || attempts ||
+                   g_gt_cur!=0 || g_gt_outs.at(0).want!=initial ||
+                   !g_wheel_picked || g_wheel_picks!=wheel::select(initial,true))++ignored;
+            }else{
+                const int second=first^(1<<((slot+1)%3));
+                ready_through=1;fit=-1;expected_id=2;
+                assert(wheel_answer(&r,who,row(raw,second),0) && g_gt_pend==2);
+                ++changes;
+                if(r.given!=1 || g_gt_outs.at(1).want!=row(active,first))++rolled_back;
+                fit=1;tick();
+                assert(attempts==1 && g_gt_cur==2 && g_gt_outs.at(2).want==row(active,second));
+            }
+        }
+    }
+    ready_through=0;expected_id=1;g_story_dresses=1;fit=1;
+}
 void replay(){
     using namespace story_body;
     const Item shirt{0x250779e3,base},pants{0x29f12aa7,base},chain{0x49d8ccb5,base};
@@ -188,6 +258,7 @@ void replay(){
             auto add=[&](const auto& parts){for(auto p:parts)
                 if(kind!=2||!essential(p.place))raw.push_back({p.h,p.variant});};
             if((who==PERSCHAR_JASON)==(kind==0)) add(jason); else add(lucia);
+            rapid(who,active,raw);
             for(int mask=0;mask<8;++mask) for(int slot=0;slot<3;++slot) for(int style=0;style<2;++style){
                 if(style && !(mask&(1<<slot)))continue;
                 auto worn=active,request=raw,expected=active;
@@ -256,6 +327,10 @@ void replay(){
     fprintf(stderr,"%d/%d selections changed before apply, %d/%d failed or cancelled changes persisted\n",
             early,finished,leaked,refused);
     assert(!early && !leaked);
+    fprintf(stderr,"%d/%d rapid reversals missed, %d/%d extra changes reverted the first pick while loading\n",
+            ignored,reversals,rolled_back,changes);
+    assert(!ignored && !rolled_back);
+    printf("PASS %d unchanged wardrobe requests left to the game\n",ordinary);
     printf("PASS %d queued changes interrupted by cutscene, sleep, wardrobe edit or load\n",interrupted);
     printf("PASS %d wheel requests across both protagonists and both donor bodies, %d blocked transitions, late slots\n",scenarios,guards);
 }

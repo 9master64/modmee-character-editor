@@ -1485,6 +1485,16 @@ bool wheel_allowed(uint32_t who)
         !*gt_why_not(who) && !full_pending(who) && !g_own_back_real && !g_ol_back_real &&
         !g_ol_backing_real && !g_story_editor_hide;
 }
+// Until the next equipped read, trust the last wheel collection only if its
+// entire body and clothing still match the verified sample.
+bool wheel_recent_pick(uint32_t who)
+{
+    if (!g_wheel_picked || size_t(g_gt_cur)>=g_gt_outs.size()) return false;
+    const auto& cur=g_gt_outs[size_t(g_gt_cur)];
+    return cur.who==who && !cur.want.empty() && cur.want!=g_wheel.worn &&
+           wheel::select(cur.want,true)==g_wheel_picks &&
+           wheel::compose(g_wheel.worn,cur.want)==cur.want;
+}
 void wheel_sample()
 {
     const auto who=g_who_played;
@@ -1523,8 +1533,19 @@ bool wheel_answer(GtRegs* r, uint32_t who, const std::vector<Item>& game, uint64
     if (!mixed && !story_body::own(who,body) && !story_body::stripped(who,game)) return false;
     const auto want=wheel::compose(g_wheel.worn,game,mixed);
     if (want.empty() || want.size()>GT_MAX || !story_ok(who,want)) return false;
-    // Identical accessories on a healthy stock outfit may be a normal wardrobe change.
-    if ((!mixed || story_ok(who,game)) && wheel::select(game,true)==wheel::select(g_wheel.worn,true)) return false;
+    // A second wheel action can undo the first before the next equipped read.
+    // Leave an unchanged stock outfit alone unless a pick really intervened.
+    if (!mixed || story_ok(who,game)) {
+        const auto sampled=wheel::select(g_wheel.worn,true);
+        if (wheel::select(game,true)==sampled) {
+            const bool undoing=g_wheel_picks!=sampled && wheel_recent_pick(who);
+            const bool cancelling=g_gt_pend>=0 && g_story_pending.wheel &&
+                g_story_pending.current(g_wheel.actor,who,g_load_over_gen,g_wd_gen,
+                                        g_story_dresses.load()-1,g_load_had_screen) &&
+                wheel::select(g_gt_outs[size_t(g_gt_pend)].want,true)!=sampled;
+            if (!undoing && !cancelling) return false;
+        }
+    }
     int hit=gt_out_find(want);
     if (hit<0) {uint32_t refused=0; hit=gt_out_make(want,nullptr,&refused);}
     uint64_t rec=0;
@@ -1536,7 +1557,9 @@ bool wheel_answer(GtRegs* r, uint32_t who, const std::vector<Item>& game, uint64
         g_gt_cur=-1;
         ++g_gt_me_put;
     } else {
-        const int ready=fit==1 ? hit : gt_out_find(g_wheel.worn);
+        int ready=fit==1 ? hit : gt_out_find(g_wheel.worn);
+        if (fit!=1 && wheel_recent_pick(who) &&
+            gt_fits_raw(g_gt_outs[size_t(g_gt_cur)].look,token,&rec)==1) ready=g_gt_cur;
         if (ready<0 || gt_fits_raw(g_gt_outs[size_t(ready)].look,token,&rec)!=1) return false;
         auto& o=g_gt_outs[size_t(ready)];
         gt_hand(r,o.look);
