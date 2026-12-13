@@ -1406,6 +1406,10 @@ struct WdReal {
     // of previews. Only switching back to its cut can make it settled.
     uint32_t preview_gen = 0;
     WdSettled other_fit;
+    // Only a third accepted removal that changes nothing else is eligible
+    // for one more request, and only after an explicit Default press.
+    std::vector<Item> wrist_before;
+    bool retry_wrist = false;
 } g_wd_copy_real;
 // Enter can keep a second cap while the copy still wears the first try-on.
 // Remember only that exact readback until the game accepts its replacement.
@@ -1416,6 +1420,24 @@ struct WdPendingCap {
     std::vector<Item> before;
 } g_wd_pending_cap;
 bool wd_set_same(const WearSet& a, const WearSet& b);
+bool wd_retry_wrist_default(int kind)
+{
+    auto& r = g_wd_copy_real;
+    if (kind != 23 || !g_cc.open || g_cc.cmp || r.wrist_before.empty() || !r.on || g_wd_copy.st || g_wd_copy_gen != g_wd_gen ||
+        !wd_editing_wrist() || g_wd_request_actor != g_subj.ptr || su_tryon_on() || g_wd_bake_saved)
+        return false;
+    r.retry_wrist = true;
+    g_cc_note = "Checking the wrist preview again.";
+    return true;
+}
+
+bool wd_wrist_retry_matches(const CcDoll& d, const std::vector<Item>& cur)
+{
+    const auto& r = g_wd_copy_real;
+    return g_cc.open && !g_cc.cmp && wd_wrist_pending(d) && wd_editing_wrist() &&
+           g_wd_request_actor == d.ptr && r.who == d.who && !su_tryon_on() && !g_wd_bake_saved &&
+           wd_set_same(r.set, g_wear) && wd_exact_same(cur, r.wrist_before);
+}
 bool wd_previous_cap(const CcDoll& d, const std::vector<Item>& cur)
 {
     const auto& p = g_wd_pending_cap;
@@ -1502,6 +1524,14 @@ void wd_copy_tick(CcDoll& d)
         if (g_wd_copy.st == 1) wd_copy_reset();
         return;  // the incoming donor supplies the preview, including the outfit
     }
+    // A manual retry belongs to this exact copy. Drop it before the usual
+    // actor-change path can start a fresh round of automatic requests.
+    if (g_wd_copy.st == 1 && g_wd_copy_real.retry_wrist &&
+        (g_wd_copy_gen != g_wd_gen || g_wd_request_actor != d.ptr || rec || !wd_wrist_retry_matches(d, capture(d.h)))) {
+        g_wd_copy.drop();
+        g_wd_copy_real = {};
+        return;
+    }
     if (g_wd_copy.st == 1 && (g_wd_copy_gen != g_wd_gen || g_wd_request_actor != d.ptr)) {
         logf("wardrobe: discarded superseded preview after %.0f ms", (g_now-g_wd_copy.at)*1000);
         if (g_wd_request_actor == d.ptr && g_wd_request_first_look)
@@ -1522,6 +1552,10 @@ void wd_copy_tick(CcDoll& d)
                 wd_note_wrist_preview(d);
             }
             g_wd_copy_real.on = r > 0 && g_wd_copy_real.asked;
+            if (g_wd_copy_real.retry_wrist) {
+                g_wd_copy_real.wrist_before.clear();
+                g_wd_copy_real.retry_wrist = false;
+            }
             if (r > 0 && rec && !d.dressed_at)
                 d.dressed_at = g_now;  // (creator.inc: the copy is shown from now)
             if (r < 0) {
@@ -1598,6 +1632,16 @@ void wd_copy_tick(CcDoll& d)
         want = settled.items;
     const bool pending = wd_wrist_pending(d);
     const bool removing = pending && std::any_of(cur.begin(), cur.end(), wd_omit_wrist);
+    // Consume the click at the next normal read. A late success, new variant
+    // or different selection invalidates the retry without restarting the timer.
+    bool retry_wrist = false;
+    if (!real.wrist_before.empty()) {
+        const bool unchanged = !changed && removing && !rec && wd_wrist_retry_matches(d, cur);
+        retry_wrist = unchanged && real.retry_wrist;
+        if (!unchanged || real.retry_wrist)
+            real.wrist_before.clear();
+        real.retry_wrist = false;
+    }
     if (pending) {
         // A cancelled try-on may restore a snapshot taken before removal.
         std::erase_if(want, wd_omit_wrist);
@@ -1709,7 +1753,7 @@ void wd_copy_tick(CcDoll& d)
         } else if (g_wd_copy_tries == 0 && !(rec && !d.look_put))  // (not what a fresh copy of his wears before his record goes on)
             logf("wardrobe: %s left on the copy of %s by the change of the set - taken off with this put-on", wd_names(left).c_str(), wd_who().c_str());
     }
-    if (++g_wd_copy_tries > 3) {  // three tries and still not all on: left as it is until the next change
+    if (++g_wd_copy_tries > 3 && !(retry_wrist && wd_exact_same(want, g_wd_copy_last))) {
         if (g_wd_copy_tries == 4)
             logf("wardrobe: the copy of %s does not take all of the set after three tries - left as it is until the next change", wd_who().c_str());
         return;
@@ -1729,6 +1773,15 @@ void wd_copy_tick(CcDoll& d)
         // keep what the copy shows of it, or the accepted list if not read yet.
         // A list settled under the set from before the latest change cannot restore or close.
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
+        if (request.asked && removing && w.has(23) && w.kinds.at(23).empty() && g_wd_copy_tries == 3) {
+            auto without = cur;
+            std::erase_if(without, wd_omit_wrist);
+            if (wd_exact_same(without, want))
+                request.wrist_before = cur;
+        } else if (retry_wrist) {
+            request.wrist_before = cur;
+            request.retry_wrist = true;
+        }
         const bool own_request = saved && real.on && g_wd_request_actor == d.ptr && real.who == d.who && wd_set_same(real.set, *saved);
         if (same_preview) {
             request.preview_gen = real.preview_gen;

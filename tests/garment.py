@@ -1654,7 +1654,78 @@ void wrist_defaults(){
     applies=requests=0;
 }
 
+// Three accepted requests can leave the old watch visible. Only another
+// explicit Default click can retry, and only on the unchanged copy.
+void wrist_default_retry(){
+    enum Action {Idle,Default,Double,OtherCategory,LateSuccess,NewVariant,DuringLoad,Reordered,Refused,Failed,TimedOut,StillDelayed};
+    unsigned cases=0,stale=0,wrongCount=0,closed=0;
+    mirrorNative=true;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool left:{false,true})
+    for(int wait:{80,180})for(auto action:{Idle,Default,Double,OtherCategory,LateSuccess,NewVariant,DuringLoad,Reordered,Refused,Failed,TimedOut,StillDelayed}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        const Item old{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE};
+        const Item watch{sex==1?0x5bee36d9u:0x4fe62ba4u,WD_BASE};
+        const Item bracelet{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        const Item original{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
+        const Item pick=left?bracelet:watch;
+        const int row=int(wd_find(pick.h)-wd::PIECES);
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        defaults.deflt={{who,7},{0x95955ccb,WD_BASE}};
+        g_wear.kinds[17]={};  // other category also at its default
+        worn=defaults.deflt;worn.push_back(left?original:old);
+        frames(80);wd_press(A_WD_PIECE,row,-1);frames(80);
+        assert(contains(worn,pick.h));
+        response=Response::Delayed;requests=0;
+        wd_press(A_WD_PIECE,row,-1);frames(wait);
+        assert(requests==3 && !wd_copy_asking() && wd_wrist_pending(d) && cr_default_on(g_wear,23));
+        const auto gen=g_wd_gen;
+        response=Response::OK;
+        if(action==Refused)response=Response::Refuse;
+        if(action==Failed)response=Response::Fail;
+        if(action==TimedOut)response=Response::Timeout;
+        if(action==StillDelayed)response=Response::Delayed;
+        if(action==OtherCategory)wd_press(A_WD_DEFAULT,17,-1);
+        else if(action!=Idle){
+            wd_press(A_WD_DEFAULT,23,-1);
+            if(action==Double)wd_press(A_WD_DEFAULT,23,-1);
+        }
+        if(action==LateSuccess)worn=defaults.deflt;
+        if(action==NewVariant)for(auto& x:worn)if(x.h==pick.h)x.v=0xb8ccc339;
+        if(action==Reordered)std::reverse(worn.begin(),worn.end());
+        if(action==DuringLoad){
+            for(int i=0;i<80 && !wd_copy_asking();++i)frames(1);
+            worn[1].v=0xb8ccc339;  // another piece changes before the apply tick
+        }
+        const auto before=worn;
+        const bool success=action==Default || action==Double || action==Reordered;
+        const bool retry=success || action==DuringLoad || action==Refused || action==Failed ||
+                         action==TimedOut || action==StillDelayed;
+        auto expected=defaults.deflt;
+        if(action==DuringLoad)expected[1]=worn[1];
+        for(int n:{1,1,80,660}){
+            frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        assert(g_wd_gen==gen && !wd_copy_asking());
+        stale+=!wd_exact_same(worn,success?defaults.deflt:before);
+        wrongCount+=requests!=(retry?4:3);
+        ++cases;
+    }
+    printf("Explicit wrist retry: wrong copy %u/%u, wrong request count %u/%u, wrong close %u/%u\n",
+           stale,cases,wrongCount,cases,closed,cases*4);
+    fflush(stdout);assert(!stale && !wrongCount && !closed);
+    defaults={};mirrorNative=false;g_game_open_who=0;response=Response::OK;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
+    wrist_default_retry();
     wrist_defaults();
     remove_watch_with_bracelet();
     native_wrist();

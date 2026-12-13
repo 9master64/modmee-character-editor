@@ -62,6 +62,8 @@ void cr_default(int k)
         return;
     }
     if (w.has(k) && cr_same(w.kinds.at(k), d)) {
+        if (wd_retry_wrist_default(k))
+            return;
         g_cc_note = std::string(WD_SHORT[k]) + ": " + who + "'s original already.";
         return;
     }

@@ -9077,6 +9077,8 @@ void cc_defaults(int arg)
         }
     }
     if (!n) {
+        if (cc_is_wd(pg) && wd_retry_wrist_default(k))
+            return;
         g_cc_note = what + ": at " + who + "'s defaults already.";
         logf("creator: Return to Defaults - page %d kind %d: nothing to put back", pg, k);
         return;
