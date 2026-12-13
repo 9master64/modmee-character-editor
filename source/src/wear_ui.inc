@@ -898,6 +898,10 @@ void wd_press(int act, int arg, int chip)
                     std::all_of(v.begin(), v.end(), [&](const Item& x) { return wd_item_in(wa->second, x.h); })) {
                     w.kinds.erase(k);
                     wd_kind_changed(k, plabel + ": off - " + who + "'s own again");
+                    // Returning to the opening stack gives clothing back to
+                    // the game. Its merge no longer removes the copy's watch.
+                    if (k == 23 && !g_pe.on && g_subj.on)
+                        wd_note_wrist_removal(p.h);
                     return;
                 }
                 wd_kind_changed(k, plabel + ": off");
@@ -1324,13 +1328,20 @@ void wd_note_wrist_removal(uint32_t h)
 {
     g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, {h}};
 }
+// When the last pick is removed the original stack lives only in was.
+const std::vector<Item>* wd_wrist_stack(const WearSet& w)
+{
+    if (w.has(23)) return &w.kinds.at(23);
+    const auto it = w.was.find(23);
+    return it == w.was.end() ? nullptr : &it->second;
+}
 // Follow consecutive edits on this copy until readback. A direct wrist
 // choice, undo, full outfit or owner change breaks the chain.
 void wd_follow_wrist_removal()
 {
     auto& r = g_wd_wrist;
     if (r.actor && r.gen + 1 == g_wd_gen && r.who == g_cc_who && !g_pe.on &&
-        g_subj.on && r.actor == g_subj.ptr && g_wear.has(23))
+        g_subj.on && r.actor == g_subj.ptr && wd_wrist_stack(g_wear))
         r.gen = g_wd_gen;
 }
 bool wd_wrist_pending(const CcDoll& d)
@@ -1342,7 +1353,9 @@ bool wd_wrist_pending(const CcDoll& d)
 bool wd_omit_wrist(const Item& i)
 {
     // The active preview or a kept choice of the same watch always wins.
-    return g_wd_wrist.items.count(i.h) && g_wear.has(23) && !wd_item_in(g_wear.kinds.at(23), i.h);
+    if (!g_wd_wrist.items.count(i.h)) return false;
+    const auto* stack = wd_wrist_stack(g_wear);
+    return stack && !wd_item_in(*stack, i.h);
 }
 uintptr_t g_wd_request_actor = 0;
 bool g_wd_request_first_look = false;
@@ -1439,10 +1452,11 @@ void wd_note_wrist_preview(const CcDoll& d)
         d.ptr != g_subj.ptr || d.who != g_cc_who || !g_wear.has(23))
         return;
     const WearSet* saved = su_before_preview();
-    if (!saved || !saved->has(23) || saved->kinds.at(23).empty())
-        return;  // only a partial stack leaves an unoccupied place in the merge
+    const auto* before = saved ? wd_wrist_stack(*saved) : nullptr;
+    if (!before || (saved->has(23) && before->empty()))
+        return;  // explicit None already removes the whole category
     for (const auto& x : g_wear.kinds.at(23)) {
-        if (wd_item_in(saved->kinds.at(23), x.h) || contains(g_wd_seen, x.h) || !contains(g_wd_copy_last, x.h))
+        if (wd_item_in(*before, x.h) || contains(g_wd_seen, x.h) || !contains(g_wd_copy_last, x.h))
             continue;
         if (wd_wrist_pending(d))
             g_wd_wrist.items.insert(x.h);

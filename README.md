@@ -33,6 +33,14 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.18
+
+- **Items wheel.** Undoing an accessory change while the next outfit is loading now restores the pieces you had equipped. Older requests are discarded when you make a newer choice.
+- **Watches and bracelets.** Remove a watch in F5 while keeping a bracelet on the other wrist. Cancelling another watch preview or quickly changing clothes now keeps the watch off, even if you close F5 straight away. You can still select it again.
+- **Jason in shops.** Modmee skips a redundant outfit change that could override a newer watch preview or cancellation.
+- **Jewellery after F5.** If the game leaves a piece out of the outfit you confirmed, Modmee no longer requests it again while that outfit is current.
+- **Cutscene diagnostics (#40).** Outfit logs now distinguish characters and loading sessions to help investigate missing pieces on Lucia. She can still appear incomplete during cutscenes.
+
 ## New in 0.31.17
 
 - **Body sliders (#41).** Open **Body** in the player or NPC editor to find all seven groups again when the control list is loaded.

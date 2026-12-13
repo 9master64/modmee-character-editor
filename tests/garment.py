@@ -155,7 +155,14 @@ std::map<uint32_t,Dress> g_gt_game;
 constexpr uint32_t PERSCHAR_JASON=12;
 extern const WearSet* g_wd_bake_saved;
 bool g_wear_cross=false,gate=false,keep=false;
-bool game_layers(uint32_t){return keep;}
+bool mirrorNative=false;
+uint64_t g_full_model=0;
+uint32_t g_full_edit=0;
+""" + section('creator.inc','std::map<int,std::vector<Item>> g_game_open_clothes,','bool g_wd_changed_in_subj =') + r"""
+bool game_layers(uint32_t who){
+    // With no net change on the played body, the game owns clothing again.
+    return keep || (mirrorNative && g_subj.on && g_subj.real_who==who && !wardrobe_edited(who));
+}
 bool gt_active(uint32_t){return gate;}
 bool gt_choice_piece(uint32_t,uint32_t){return true;}
 bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
@@ -1466,8 +1473,64 @@ void wrist_preview_after_removal(){
     applies=requests=0;
 }
 
+// Remove the only watch and cancel a second try-on on an otherwise
+// unchanged native outfit. The merge ignores 'was' when the game owns it.
+void native_wrist(){
+    unsigned cases=0,stale=0,closed=0,blocked=0;
+    const Item left{0x0aad7ffb,WD_BASE};
+    auto row=[](Item x){const auto* p=wd_find(x.h);assert(p && p->cat==23);return int(p-wd::PIECES);};
+    mirrorNative=true;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool bracelet:{false,true})
+    for(int wait:{0,1,2,75})for(int dwell:{1,2,75})for(bool accept:{false,true}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        const Item first{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE};
+        const Item next{sex==1?0x5bee36d9u:0x4fe62ba4u,WD_BASE};
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        CcView v{};
+        auto hover=[&](Item item,int ticks){
+            v.rows={{A_WD_PIECE,row(item)}};
+            su_prev_tick(v);frames(20);su_prev_tick(v);
+            assert(g_sup.on && g_sup.piece==row(item));frames(ticks);
+        };
+        Outfit expected={{who,7}};
+        for(unsigned i=1;i<38;++i)expected.push_back({0xfb00+i,9});
+        if(bracelet)expected.push_back(left);
+        worn=expected;frames(100);hover(first,80);
+        assert(contains(worn,first.h) && su_prev_press(v.rows.front()));
+        wd_press(A_WD_PIECE,row(first),-1);frames(wait);
+        assert(game_layers(who) && !g_wear.has(23));
+        hover(next,dwell);
+        if(accept){
+            assert(su_prev_press(v.rows.front()));
+            expected.push_back(next);
+        }else su_prev_back("cancel");
+        for(int n:{0,1,1,80}){
+            frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        stale+=!wd_exact_same(worn,expected);
+        int count=requests;frames(160);assert(requests==count && !wd_copy_asking());
+        if(!accept){
+            worn=expected;worn.push_back({next.h,0xb8ccc339});auto fresh=worn;
+            frames(90);blocked+=!wd_exact_same(worn,fresh)||!wd_exact_same(wd_close_list(d),fresh);
+        }
+        ++cases;
+    }
+    printf("Native wrist: wrong copy %u/%u, wrong close %u/%u, blocked later %u/%u\n",stale,cases,closed,cases*4,blocked,cases/2);
+    fflush(stdout);assert(!stale && !closed && !blocked);
+    mirrorNative=false;g_game_open_who=0;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
     remove_watch_with_bracelet();
+    native_wrist();
     wrist_preview_after_removal();
     necklace_after_close();
     wardrobe_test();
