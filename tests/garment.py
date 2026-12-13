@@ -413,6 +413,76 @@ void dressed_preview(){
     assert(!unsafe && !missed && !kept && !switched && !photos);
 }
 
+// A real change asks for its own outfit, then a mask is hovered before the
+// game applies it (the request is replaced), right after, or while the
+// readback is late. The copy had not settled yet, or settled under the set
+// from before the change. Cancel, a second hover, keep and a new copy.
+void pending_real(){
+    const Item cap{0xe7cf39d5,WD_BASE},other{0x5a1c0e77,WD_BASE};
+    int unsafe=0,missed=0,kept=0,copies=0,closes=0,ends=0;
+    g_subj.on=true;gate=keep=g_wear_cross=false;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        const Outfit start={{who,7},{0xafd953d3,0x06ab1945}};
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        auto pick=[&](bool prior){
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+            g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+            worn=start;requests=0;response=Response::OK;
+            if(prior){tick(0.01);tick(1.01);assert(!requests && g_wd_copy_settled.items==start);}
+            g_wear.kinds[17]={cap};++g_wd_gen;tick(0.01);
+            assert(requests==1 && wd_copy_asking() && contains(queue,cap.h));
+            return queue;
+        };
+        for(int prior=0;prior<2;++prior)for(int when=0;when<3;++when)for(int end=0;end<4;++end){
+            const Outfit dressed=pick(prior);
+            if(when==2)response=Response::Delayed;
+            if(when)tick(0.01);  // 0: the hover comes before the poll
+            response=Response::OK;
+            const WearSet saved=g_wear;
+            g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+            g_wear.kinds[19]={mask};++g_wd_gen;
+            tick(0.05);tick(0.01);
+            assert(worn==trial && !collections);
+            auto cancel=[&](){g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();};
+            auto settle=[&](){tick(0.01);tick(0.01);tick(1.1);tick(1.1);};
+            closes+=end<2;ends+=end==2;
+            if(end<2){
+                if(end){
+                    g_wear=saved;g_wear.kinds[19]={other};++g_wd_gen;tick(0.05);
+                    assert(wd_copy_asking() && worn==trial);
+                }
+                cancel();
+                unsafe+=wd_close_list(d)!=dressed;
+                settle();
+                missed+=worn!=dressed || wd_close_list(d)!=dressed;
+            }else if(end==2){
+                g_sup.on=false;
+                const bool now=wd_close_list(d)==trial;
+                settle();
+                kept+=!now || worn!=trial || wd_close_list(d)!=trial || g_wd_cancel_gen;
+            }else{
+                cancel();
+                wd_copy_reset();++g_wd_gen;++d.ptr;worn=start;
+                settle();
+                copies+=worn!=dressed || wd_close_list(d)!=dressed;
+            }
+            assert(!collections);
+        }
+        // A request replaced on another copy never counts for this one.
+        pick(false);
+        ++d.ptr;
+        g_sup.on=true;g_sup.owner=who;g_sup.saved=g_wear;
+        g_wear.kinds[19]={mask};++g_wd_gen;tick(0.05);
+        assert(wd_copy_asking() && g_wd_copy_settled.items.empty());
+        g_sup={};
+    }
+    printf("Pending real change: unsafe closes %d/%d, missed restores %d/%d, keep failures %d/%d, new copy failures %d/%d\n",
+           unsafe,closes,missed,closes,kept,ends,copies,ends);
+    fflush(stdout);
+    assert(!unsafe && !missed && !kept && !copies);
+}
+
 void preview_restore(){
     const Item cap{0xe7cf39d5,WD_BASE};
     const Outfit base={{33,7},cap,{11,9},{0xafd953d3,0x06ab1945}};
@@ -678,6 +748,7 @@ int main(){
     preview_restore();
     first_preview();
     dressed_preview();
+    pending_real();
 }
 """
 with TemporaryDirectory() as d:

@@ -1328,7 +1328,8 @@ struct WdSettled {
     double at = 0;
 } g_wd_copy_settled;
 // The last request for the story copy's own outfit (no try-on, card picture or NPC) and its set.
-// Once the game applies it, a preview before the next read starts from that outfit.
+// Once the game applies it, or a hover replaces it before it applies, a preview before the next
+// read starts from that outfit.
 struct WdReal {
     bool asked = false, on = false;
     uint32_t who = 0;
@@ -1380,6 +1381,7 @@ void wd_copy_tick(CcDoll& d)
         logf("wardrobe: discarded superseded preview after %.0f ms", (g_now-g_wd_copy.at)*1000);
         if (g_wd_request_actor == d.ptr && g_wd_request_first_look)
             d.look_put = false;
+        g_wd_copy_real.on = g_wd_copy_real.asked && g_wd_request_actor == d.ptr;  // still what its set puts on this copy
         g_wd_copy.drop();
         g_wd_copy_check = false;
         g_wd_copy_next = 0;
@@ -1559,13 +1561,14 @@ void wd_copy_tick(CcDoll& d)
         // The copy still wears its starting outfit until the request is polled.
         // If the saved outfit needed its own request, the game has applied it:
         // keep what the copy shows of it, or the accepted list if not read yet.
-        if (!g_pe.on && !rec && d.who == g_cc_who && settled.items.empty()) {
-            const WearSet* saved = su_before_preview();
+        // A list settled under the set from before the latest change cannot restore or close.
+        const WearSet* saved = !g_pe.on && !rec && d.who == g_cc_who ? su_before_preview() : nullptr;
+        if (saved && (settled.items.empty() || settled.who != d.who || !wd_set_same(settled.set, *saved))) {
             const bool bare = wd_bare_for(d.who);
             const auto& real = g_wd_copy_real;
-            if (saved && real.on && real.who == d.who && wd_set_same(real.set, *saved))
+            if (real.on && real.who == d.who && wd_set_same(real.set, *saved))
                 g_wd_copy_settled = {d.who, wd_satisfied_but(cur, *saved, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
-            else if (saved && g_wd_copy_last.empty() && wd_satisfied(cur, *saved, bare))
+            else if (g_wd_copy_last.empty() && wd_satisfied(cur, *saved, bare))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
         }
         g_wd_copy_real = {!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
