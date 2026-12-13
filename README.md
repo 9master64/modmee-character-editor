@@ -33,6 +33,12 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.19
+
+- **Watches and bracelets.** Remove a watch, then immediately try a bracelet on the other wrist. Cancelling the preview keeps the watch off and restores the original bracelet. You can still pick the watch again.
+- **Clothing resets.** Resetting a different category while a wrist change is loading keeps your wrist choice. A reset that changes the wrist itself still takes effect.
+- **Stalled previews.** If the wrist selection is already empty but the preview still shows the removed item after three attempts, press **Default** in Watches to request one more update. Repeated presses during that retry do not queue more changes.
+
 ## New in 0.31.18
 
 - **Items wheel.** Undoing an accessory change while the next outfit is loading now restores the pieces you had equipped. Older requests are discarded when you make a newer choice.
