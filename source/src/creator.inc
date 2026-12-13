@@ -4730,6 +4730,8 @@ bool shower_active(uint32_t who);
 bool story_saving();
 bool gt_ped_live(uintptr_t ped);
 uint32_t gt_who_of(uintptr_t ped);
+int cc_q(uint64_t hash, vise::NativeHandle h);
+int story_alpha(vise::NativeHandle h);
 const float* fs_vals_of(uint32_t who, float* size = nullptr);
 
 // Clothing and body controls can belong to the game while height remains
@@ -4811,6 +4813,9 @@ void wself_tick()
         bool repair = false;
         std::vector<Item> baseline;
         uint32_t load = 0;
+        int last_cut = -1;
+        uint64_t last_event = 0;
+        double sample_at = 0;
     };
     static std::unordered_map<uintptr_t, Seen> seen;
     if (seen.size() > 64) {
@@ -4873,6 +4878,23 @@ void wself_tick()
             }
             if (auto it = g_editor_peds.find(p); it != g_editor_peds.end() && (it->second <= 0 || g_now < it->second)) continue;
             wself_height(sn.height,other,p,h,stand);
+            // #40: follow each handle independently, including the alternate story model.
+            // An equipped list and visibility flags are not proof that the meshes rendered.
+            const auto observed = g_other_dresses.last(p);
+            const bool edge = sn.last_cut != int(cut) || observed != sn.last_event;
+            if (edge || (sn.sample_at && g_now >= sn.sample_at)) {
+                const auto row = capture(h);
+                const auto body = story_body::inspect(row);
+                logf("world copy check: %08x model %016llx handle %llx/%llx load=%u event=%llu cut=%d %s "
+                     "visible=%d alpha=%d equipped=%zu face=%08x head=%08x upper=%08x lower=%08x stripped=%d",
+                     other, (unsigned long long)m, (unsigned long long)h.lo, (unsigned long long)h.hi,
+                     g_load_over_gen, (unsigned long long)observed, int(cut), edge ? "edge" : "readback",
+                     cc_q(0x805BFB3500369134ULL,h), story_alpha(h), row.size(), body.f.h, body.h.h,
+                     body.u.h, body.l.h, int(story_body::stripped(other,row)));
+                sn.last_cut = int(cut);
+                sn.last_event = observed;
+                sn.sample_at = edge ? g_now + 1.5 : 0;
+            }
             if (m!=models.front()) continue;  // player_lucia already has a separate dressing path
             g_wself_peds.insert(p);
             if (companion_tick(other,p,h,cut) || w.ctl.empty()) {
@@ -4895,15 +4917,26 @@ void wself_tick()
             if (coll_valid(sn.pending)) {
                 if (request_loaded(sn.id)) {
                     const auto now = capture(h);
+                    // The loader can drop pieces after accepting them. Check variants,
+                    // multiplicity and the effective body (last item wins each slot).
+                    const auto built = coll_items(sn.pending);
+                    const bool exact = !built.empty() && std::is_permutation(built.begin(),built.end(),w.items.begin(),w.items.end());
+                    const bool valid = exact && (stock ? story_body::own(other,story_body::inspect(built)) : wself_selected(other,built));
                     // A missed callback must not let an old request overwrite a later outfit.
-                    if (now == sn.baseline && (!sn.dress.native || sn.repair) && who_fresh() &&
+                    if (!valid || (sn.repair && !gt_same_clothes(now,built))) {
+                        logf("world copy: %08x skipped request, loaded=%zu wanted=%zu exact=%d valid=%d repair=%d",
+                             other,built.size(),w.items.size(),int(exact),int(valid),int(sn.repair));
+                    } else if (now == sn.baseline && (!sn.dress.native || sn.repair) && who_fresh() &&
                         real_player_ptr()!=p && event == g_other_dresses.last(p)) {
                         const bool ok = apply_request(h, sn.id);
-                        logf("world copy: the editor's %zu pieces are on the one in the world=%d after %.1f s", w.items.size(), ok, g_now - sn.at);
+                        logf("world copy: %08x handle %llx/%llx loaded=%zu apply returned=%d after %.1f s",
+                             other,(unsigned long long)h.lo,(unsigned long long)h.hi,built.size(),int(ok),g_now-sn.at);
+                        if (ok) sn.sample_at = g_now + 1.5;
                     }
                     coll_release(sn.pending);
                     sn.pending = 0xFFFFFFFF;
                 } else if (g_now - sn.at > 15) {
+                    logf("world copy: %08x request timed out",other);
                     coll_release(sn.pending);
                     sn.pending = 0xFFFFFFFF;
                 }
@@ -4915,7 +4948,13 @@ void wself_tick()
                     (damaged || !converged(worn,w.items)) && (stock || wself_selected(other,w.items))) {
                     const uint32_t c = coll_new();
                     if (coll_valid(c)) {
-                        if (insert_items(c,w.items,nullptr,nullptr)>0 || !internal_request(c)) {
+                        // insert_items returns only refusals from Lucia's active source.
+                        // A mirror can also contain stock anatomy, Jason's pieces and clothing.
+                        int refused = 0;
+                        insert_items(c,w.items,&refused,nullptr);
+                        if (refused || !internal_request(c)) {
+                            logf("world copy: %08x request failed, refused=%d of %zu repair=%d",
+                                 other,refused,w.items.size(),int(damaged));
                             coll_release(c);
                         } else {
                             sn.baseline = worn;
