@@ -1402,8 +1402,73 @@ void remove_watch_with_bracelet(){
     applies=requests=0;
 }
 
+// A second watch can be tried on before the first removal has finished.
+// A cancelled preview must leave the bracelet alone, even at immediate close.
+void wrist_preview_after_removal(){
+    const Item original{0xc4b12183,WD_BASE},watch{0x4fe62ba4,WD_BASE};
+    const Item alternate{0x3ca00518,WD_BASE},left{0x0aad7ffb,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    auto row=[](Item x){return int(wd_find(x.h)-wd::PIECES);};
+    assert(wd_arg_kind(row(alternate))==23);
+    unsigned cases=0,staleCopy=0,staleClose=0;
+    enum End {Cancel,CancelAndDress,Keep,RetryCancel,RetryKeep,SecondCancel,Repeat};
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(int delay:{0,1,2,80})
+    for(int dwell:{1,2,80})for(auto end:{Cancel,CancelAndDress,Keep,RetryCancel,RetryKeep,SecondCancel,Repeat}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        Outfit expected={{who,7},left};
+        worn=expected;worn.push_back(original);frames(80);
+        wd_press(A_WD_PIECE,row(watch),-1);frames(end==SecondCancel?2:80);
+        assert(contains(worn,watch.h) && contains(worn,left.h));
+        wd_press(A_WD_PIECE,row(watch),-1);frames(delay);
+        CcView view{};
+        auto hover=[&](Item x){
+            view.rows={{A_WD_PIECE,row(x)}};
+            su_prev_tick(view);g_now+=.33;su_prev_tick(view);
+            assert(g_sup.on && g_sup.piece==row(x));
+            frames(dwell);
+        };
+        hover(alternate);
+        if(end==SecondCancel)hover(original);
+        if(end==RetryCancel || end==RetryKeep)hover(watch);
+        if(end==Keep || end==RetryKeep){
+            assert(su_prev_press(view.rows.front()));
+            expected.push_back(end==Keep?alternate:watch);
+        }else{
+            su_prev_back("cancel");
+            if(end==Repeat){
+                // After readback but before the next settled sample.
+                frames(45);hover(alternate);su_prev_back("cancel again");
+            }
+            if(end==CancelAndDress){
+                wd_press(A_WD_PIECE,row(cap),-1);
+                expected.push_back(cap);
+            }
+        }
+        for(int n:{0,1,1,80}){
+            frames(n);
+            staleClose+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        staleCopy+=!wd_exact_same(worn,expected);
+        const int count=requests;
+        frames(160);assert(requests==count && !wd_copy_asking());
+        ++cases;
+    }
+    printf("Wrist try-on after removal: wrong copy %u/%u, wrong close %u/%u\n",staleCopy,cases,staleClose,cases*4);
+    fflush(stdout);
+    assert(!staleCopy && !staleClose);
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
     remove_watch_with_bracelet();
+    wrist_preview_after_removal();
     necklace_after_close();
     wardrobe_test();
     const Item shirt{0x250779e3,WD_BASE};

@@ -838,11 +838,12 @@ void wd_note_was(WearSet& w, int k)
     w.was[k] = wd_worn_in(g_wd_seen, k);
 }
 void wd_note_wrist_removal(uint32_t h);
+bool su_tryon_on();  // creator.inc: a piece is only tried on now
 void wd_follow_wrist_removal();
 void wd_kind_changed(int kind, const std::string& note)
 {
     wd_changed(note);
-    if (kind != 23)
+    if (kind != 23 || su_tryon_on())
         wd_follow_wrist_removal();
 }
 void wd_press(int act, int arg, int chip)
@@ -1311,33 +1312,37 @@ std::string wd_names(const std::vector<uint32_t>& hs)
 
 // ---- The editor's copy: what is picked goes on at once (in the copy's own script)
 WdPut g_wd_copy;
-// A watch and a left bracelet can share a category but occupy different
-// places. With one still selected, the normal merge keeps the removed one
-// as an independent game choice. Omit only the clicked ID on this copy.
+// A watch and a left bracelet can occupy different places in one category.
+// The normal merge preserves independent pieces, including a removed watch
+// or a cancelled try-on still on the copy. Track only those exact IDs.
 struct WdWristRemoval {
     uintptr_t actor = 0;
-    uint32_t who = 0, gen = 0, item = 0;
+    uint32_t who = 0, gen = 0;
+    std::unordered_set<uint32_t> items;
 } g_wd_wrist;
 void wd_note_wrist_removal(uint32_t h)
 {
-    g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, h};
+    g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, {h}};
 }
-// A second piece can supersede the request before the watch comes off.
-// Follow only consecutive non-wrist edits on this copy, until readback.
-// A wrist choice, undo, full outfit or owner change breaks the chain.
+// Follow consecutive edits on this copy until readback. A direct wrist
+// choice, undo, full outfit or owner change breaks the chain.
 void wd_follow_wrist_removal()
 {
     auto& r = g_wd_wrist;
     if (r.actor && r.gen + 1 == g_wd_gen && r.who == g_cc_who && !g_pe.on &&
-        g_subj.on && r.actor == g_subj.ptr && g_wear.has(23) &&
-        !wd_item_in(g_wear.kinds.at(23), r.item))
+        g_subj.on && r.actor == g_subj.ptr && g_wear.has(23))
         r.gen = g_wd_gen;
 }
-uint32_t wd_removed_wrist(const CcDoll& d)
+bool wd_wrist_pending(const CcDoll& d)
 {
     const auto& r = g_wd_wrist;
     return r.actor && r.actor == d.ptr && r.who == d.who && r.who == g_cc_who &&
-           r.gen == g_wd_gen && !g_pe.on ? r.item : 0;
+           r.gen == g_wd_gen && !g_pe.on;
+}
+bool wd_omit_wrist(const Item& i)
+{
+    // The active preview or a kept choice of the same watch always wins.
+    return g_wd_wrist.items.count(i.h) && g_wear.has(23) && !wd_item_in(g_wear.kinds.at(23), i.h);
 }
 uintptr_t g_wd_request_actor = 0;
 bool g_wd_request_first_look = false;
@@ -1351,7 +1356,6 @@ uint32_t g_wd_copy_skip_gen = 0, g_wd_copy_skip_who = 0;  // the set and the cha
 WearSet g_wd_copy_skip_set;  // the set at that time (wd_skip_keep: a change elsewhere keeps them left out)
 bool g_wd_copy_left_due = false;       // the set changed: clothing it left on the copy comes off with the next put-on (wd_cross_left)
 std::vector<uint32_t> g_wd_copy_kept;  // such pieces that stayed on through a put-on: the game's own on this copy
-bool su_tryon_on();  // creator.inc: a piece is only tried on now
 const WearSet* su_before_preview();
 // rv7e (12-11): the card pictures' bake (thumbs.inc, build B) puts pieces on the copy through the set itself; while it has
 // changed the set this points at the set from before the bake (else null). Such a piece is only put on for its picture -
@@ -1427,6 +1431,25 @@ void wd_cancel_preview()
     g_wd_cancel_gen = g_wd_gen;
     wd_follow_wrist_removal();
 }
+// Only an applied preview can leave a new watch behind. Compare with
+// what the copy wore at request time. The rack can show an older outfit.
+void wd_note_wrist_preview(const CcDoll& d)
+{
+    if (!su_tryon_on() || g_wd_bake_saved || g_pe.on || !g_subj.on ||
+        d.ptr != g_subj.ptr || d.who != g_cc_who || !g_wear.has(23))
+        return;
+    const WearSet* saved = su_before_preview();
+    if (!saved || !saved->has(23) || saved->kinds.at(23).empty())
+        return;  // only a partial stack leaves an unoccupied place in the merge
+    for (const auto& x : g_wear.kinds.at(23)) {
+        if (wd_item_in(saved->kinds.at(23), x.h) || contains(g_wd_seen, x.h) || !contains(g_wd_copy_last, x.h))
+            continue;
+        if (wd_wrist_pending(d))
+            g_wd_wrist.items.insert(x.h);
+        else
+            wd_note_wrist_removal(x.h);
+    }
+}
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
 void wd_copy_reset()
 {
@@ -1470,7 +1493,10 @@ void wd_copy_tick(CcDoll& d)
         if (r != 0) {
             g_wd_copy_next = g_now + (r > 0 ? 0.6 : 2.0);
             g_wd_copy_check = r > 0;
-            if (r > 0) g_wd_pending_cap = {};
+            if (r > 0) {
+                g_wd_pending_cap = {};
+                wd_note_wrist_preview(d);
+            }
             g_wd_copy_real.on = r > 0 && g_wd_copy_real.asked;
             if (r > 0 && rec && !d.dressed_at)
                 d.dressed_at = g_now;  // (creator.inc: the copy is shown from now)
@@ -1546,12 +1572,18 @@ void wd_copy_tick(CcDoll& d)
             want.clear();
     } else if (cancelled && settled.who == d.who && wd_set_same(settled.set, w))
         want = settled.items;
-    const uint32_t removed = wd_removed_wrist(d);
-    if (removed) {
+    const bool pending = wd_wrist_pending(d);
+    const bool removing = pending && std::any_of(cur.begin(), cur.end(), wd_omit_wrist);
+    if (pending) {
         // A cancelled try-on may restore a snapshot taken before removal.
-        std::erase_if(want, [removed](const Item& i) { return i.h == removed; });
-        if (!su_tryon_on() && !g_wd_bake_saved && !contains(cur, removed))
+        std::erase_if(want, wd_omit_wrist);
+        if (!su_tryon_on() && !g_wd_bake_saved && !removing) {
+            // The next try-on can start before the settled list is sampled
+            // again. Retire these IDs from its matching snapshot too.
+            if (settled.who == d.who && wd_set_same(settled.set, w))
+                std::erase_if(g_wd_copy_settled.items, wd_omit_wrist);
             g_wd_wrist = {};  // a later choice of this same ID belongs to the game
+        }
     }
     const bool restoring = !want.empty() && !wd_same(cur, want);
     if (!restoring)
@@ -1629,8 +1661,8 @@ void wd_copy_tick(CcDoll& d)
         const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(base, wd_without_swapped(we, sw), bare);
-        if (removed)
-            std::erase_if(want, [removed](const Item& i) { return i.h == removed; });
+        if (pending)
+            std::erase_if(want, wd_omit_wrist);
         static std::vector<uint32_t> sw_said;
         if (!sw.skip.empty() && sw.skip != sw_said)
             logf("wardrobe: the game shows only one of two picked pieces on the copy of %s and swapped them at every put-on - %s (not on now) "
@@ -1647,7 +1679,7 @@ void wd_copy_tick(CcDoll& d)
         }
         if (left.empty()) {
             g_wd_copy_left_due = false;
-            if ((!rec || d.look_put) && !(removed && contains(cur, removed)) &&
+            if ((!rec || d.look_put) && !removing &&
                 wd_satisfied_but(cur, we, bare, g_wd_copy_skip))
                 return;  // (his record goes on once whatever the set: a fresh copy wears what the game gave it)
         } else if (g_wd_copy_tries == 0 && !(rec && !d.look_put))  // (not what a fresh copy of his wears before his record goes on)
@@ -1794,8 +1826,8 @@ std::vector<Item> wd_close_outfit(const CcDoll& d)
 std::vector<Item> wd_close_list(const CcDoll& d)
 {
     auto out = wd_close_outfit(d);
-    if (const uint32_t removed = wd_removed_wrist(d))
-        std::erase_if(out, [removed](const Item& i) { return i.h == removed; });
+    if (wd_wrist_pending(d))
+        std::erase_if(out, wd_omit_wrist);
     return out;
 }
 
