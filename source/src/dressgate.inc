@@ -700,12 +700,19 @@ bool gt_steps_aside(uint32_t who, int k, const std::vector<Item>& game, const We
     return false;
 }
 bool shower_active(uint32_t who);
+namespace garment { bool jewellery(int k); }
 // A catalog revision is not an outfit choice. On entry to a character,
 // preserve what that body wears until the player commits an outfit change.
 struct GameLayers {
     uint32_t who = 0, load = 0;
     uintptr_t actor = 0;
     bool edited = false, style = false;
+    // Keep the accepted copy's omissions only for this actor and outfit.
+    // The pending exact request is cleared as soon as the game takes over.
+    struct {
+        uint32_t revision = 0;
+        std::vector<Item> outfit, omitted;
+    } close;
     bool same(uint32_t w, uintptr_t p, uint32_t gen) const {
         return w && p && who==w && actor==p && load==gen;
     }
@@ -714,6 +721,7 @@ struct GameLayers {
     }
     void commit(uint32_t w, uintptr_t p, uint32_t gen, bool clothing = true) {
         if (same(w,p,gen)) {
+            close = {};
             edited = clothing;
             style = !clothing;
         }
@@ -721,7 +729,20 @@ struct GameLayers {
     // The editor's outfit is a single change. Once accepted, individual
     // removals (including a hat or glasses) belong to the game.
     void accepted(uint32_t w, uintptr_t p, uint32_t gen) {
-        if (same(w,p,gen)) edited = style = false;
+        if (!same(w,p,gen)) return;
+        edited = style = false;
+        close = {};
+        if (!g_wd_exact.current(w) || g_wd_copy_skip_who != w || g_wd_copy_skip_gen != g_wd_gen) return;
+        for (const auto& [kind,row] : g_wd_copy_skip_set.kinds) {
+            if (!garment::jewellery(kind)) continue;
+            for (const auto& item : row)
+                if (g_wd_copy_skip.has(item.h) && !contains(g_wd_exact.items,item.h))
+                    close.omitted.push_back(item);
+        }
+        if (!close.omitted.empty()) {
+            close.revision = g_wd_gen;
+            close.outfit = g_wd_exact.items;
+        }
     }
     bool keep(uint32_t w, uintptr_t p, uint32_t gen) const {
         return same(w,p,gen) && !edited;

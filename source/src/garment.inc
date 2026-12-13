@@ -6,10 +6,25 @@ namespace garment {
 // Restore explicit additions and removals. A new item in the same slot wins. Only the
 // exact pre-edit item (including its variant) can give way to a saved pick.
 bool jewellery(int k){return k>=22 && k<=25;}
+// A missing watch can still be repaired without retrying a rejected necklace.
+// A different outfit, even without a dress callback, ends the exception.
+bool same_outfit(const std::vector<Item>& a,const std::vector<Item>& b)
+{
+    if(wd_exact_same(a,b))return true;
+    auto without_gems=[](std::vector<Item> items){
+        std::erase_if(items,[](const Item& i){return jewellery(wd_kind_of(i.h));});
+        return items;
+    };
+    return wd_exact_same(without_gems(a),without_gems(b));
+}
 WearSet missing(const WearSet& saved,const std::vector<Item>& live,int sex)
 {
     WearSet add;
     if(!sex || live.empty())return add;
+    auto& close=g_game_layers.close;
+    if(!close.omitted.empty() && (close.revision!=g_wd_gen ||
+       !g_game_layers.same(g_who_played,real_player_ptr(),g_load_over_gen) ||
+       !same_outfit(close.outfit,live)))close={};
     for(const auto& [k,row]:saved.kinds){
         if(!jewellery(k))continue;
         const auto was=saved.was.find(k);
@@ -18,6 +33,7 @@ WearSet missing(const WearSet& saved,const std::vector<Item>& live,int sex)
         };
         for(const auto& x:row){
             if(!x.h || contains(live,x.h) || original(x) || wd_kind_of(x.h)!=k)continue;
+            if(std::find(close.omitted.begin(),close.omitted.end(),x)!=close.omitted.end())continue;
             const auto* shop=wd_find(x.h);
             const auto* extra=wd_extra(x.h);
             if(shop ? (!wd_fits(*shop,sex) || !wd_usable(*shop)) :
@@ -129,8 +145,8 @@ void tick(bool preserve)
     }
     r.next=g_now+2;
     if(g_wd_keep.st==1 || current.empty())return;
-    auto add=gems ? missing(g_wear,current,wd_main_sex(who)) : WearSet{};
     if((gems || hair) && !story_ok(who,current))return;
+    auto add=gems ? missing(g_wear,current,wd_main_sex(who)) : WearSet{};
     if(!add.empty() && wd_hold_set(add)==0)return;
     auto want=wd_merge(current,add,false);
     if(gems)removals(g_wear,want);

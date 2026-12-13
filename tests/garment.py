@@ -179,7 +179,6 @@ bool accessory(const Item&){return false;}
 }
 """ + section('dressgate.inc','bool gt_steps_aside(', 'bool shower_active(') + section(
     'dressgate.inc','WearSet g_gt_eff;', '// The game\'s own outfit seen for the first time') + r"""
-#include "garment.inc"
 
 // Use the editor's actual request, retry and close logic. Only the game
 // decides whether it accepts a request and when the outfit becomes visible.
@@ -243,6 +242,13 @@ bool apply_request(Handle,Request){
 """ + section('wear_ui.inc','bool wd_exact_same(', 'bool wd_exact_live(') + section(
     'wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
     'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
+    'wear_ui.inc','struct WdExact {','void orig_match_close(') + r"""
+double g_wd_keep_kick=0;
+bool g_own_back_real=false;
+void orig_match_close(const WdExact&){}
+""" + section('wear_ui.inc','bool wd_exact_live(', '// orig.inc\'s match line') + section(
+    'dressgate.inc','bool shower_active(uint32_t who);','bool g_game_cut =') + section(
+    'dressgate.inc','void finish_outfit(', '// Removing a look') + '\n#include "garment.inc"\n' + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
 enum { A_WD_PIECE, A_WD_HAIR_FIT };
@@ -1237,7 +1243,80 @@ void floating_hair(){
     }
     puts("PASS hair fit, 40 wheel changes, original switch, NPC isolation, barber and 15 reload guards");
 }
+
+// Simulate a copy that takes the shirt but drops the necklace. The extra
+// request itself is the regression, whatever the game would do with it.
+void necklace_after_close(){
+    const auto who=PERSCHAR_LUCIA;
+    const auto pick=[](int kind){
+        for(const auto& p:wd::PIECES)
+            if(p.cat==kind && wd_fits(p,1) && !wd_needs_state({p.h,WD_BASE}))
+                return Item{p.h,WD_BASE};
+        std::abort();
+    };
+    const Item shirt=pick(1),chain=pick(22),watch=pick(23);
+    Outfit look={shirt,watch};
+    for(uint32_t i=0;i<42;++i)look.push_back({1000+i,7});
+    g_wear.kinds={{1,{shirt}},{22,{chain}},{23,{watch}}};
+    CcDoll copy;copy.who=g_subj.real_who=who;
+    g_subj.on=g_cc.open=true;
+    worn=look;g_now=10;
+    wd_copy_tick(copy);
+    assert(wd_copy_asking() && queue.size()==45 && queue.back()==chain);
+    wd_copy_tick(copy);
+    assert(worn==queue);
+    worn.pop_back();
+    g_now+=1;wd_copy_tick(copy);
+    assert(g_wd_copy_skip.has(chain.h) && !wd_copy_asking());
+    auto& layers=g_game_layers;
+    layers.observe(who,actor,g_load_over_gen);
+    layers.commit(who,actor,g_load_over_gen);
+    g_cc.open=false;
+    wd_exact_note(who,wd_close_list(copy));
+    g_subj.on=false;wd_copy_reset();
+    std::reverse(worn.begin(),worn.end());
+    assert(wd_exact_live(who) && wd_exact_same(worn,g_wd_exact.items));
+    finish_outfit(who);
+    assert(layers.keep(who,actor,g_load_over_gen));
+    g_wd_exact={};  // the keeper releases the request after confirmation
+    const auto before=applies;
+    for(int i=0;i<3;++i){
+        g_now+=3;garment::tick(true);
+        assert(!garment::pending() && applies==before);
+    }
+    assert(wd_exact_same(worn,look) && g_wear.kinds.at(22)==Outfit{chain});
+    auto missing=[](){return garment::missing(g_wear,worn,1).kinds;};
+    std::erase(worn,watch);
+    const auto add=missing();
+    assert(add.size()==1 && add.at(23)==Outfit{watch});
+    worn=look;
+    ++g_wear.kinds.at(22).front().v;
+    const auto variant=missing();
+    assert(variant.count(22) && variant.at(22)==g_wear.kinds.at(22));
+    g_wear.kinds.at(22)={chain};
+    assert(missing().empty());
+    const auto accepted=layers;
+    layers.observe(who,actor,g_load_over_gen,true);
+    assert(missing().count(22));
+    layers=accepted;
+    finish_outfit(who);  // later, non-exact acceptance on this same actor
+    assert(missing().count(22));
+    layers=accepted;
+    ++g_wd_gen;
+    assert(missing().count(22));
+    --g_wd_gen;layers=accepted;
+    ++worn.front().v;  // the game changed the shirt without a dress notification
+    assert(missing().count(22));
+    worn=look;
+    assert(missing().count(22));  // no revival after the outfit changed
+    garment::tick(false);layers={};g_wear={};g_wd_copy_skip.clear();
+    g_wd_copy_skip_gen=g_wd_copy_skip_who=0;g_wd_copy_skip_set={};
+    g_subj={};worn.clear();queue.clear();applies=requests=0;
+    puts("PASS exact close, omitted necklace, missing watch and variant changes");
+}
+
 int main(){
+    necklace_after_close();
     wardrobe_test();
     const Item shirt{0x250779e3,WD_BASE};
     g_wear.kinds[1]={shirt};
