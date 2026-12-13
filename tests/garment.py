@@ -116,7 +116,7 @@ WearSet g_wear;
 struct {bool enabled=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;void changed(){assert(false);}}g_pe;
-struct {bool on=false,cross=false;uint32_t real_who=0;}g_subj;
+struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;}g_subj;
 struct {bool pending=false;}g_cc_release;
 bool g_load_now=false,g_load_screen=false,g_hl_transition=false,g_game_cut=false,g_bs_on=false;
 bool g_pool_ok=true,g_req_ok=true;
@@ -1315,7 +1315,56 @@ void necklace_after_close(){
     puts("PASS exact close, omitted necklace, missing watch and variant changes");
 }
 
+// A left bracelet and a watch occupy distinct places in the same category.
+// Removing a kept replacement must also work before the copy finishes loading.
+void remove_watch_with_bracelet(){
+    const Item previous{0xc4b12183,WD_BASE}, watch{0x4fe62ba4,WD_BASE};
+    const Item left{0x0aad7ffb,WD_BASE}, other{0x95955ccb,WD_BASE};
+    const int arg=int(wd_find(watch.h)-wd::PIECES);
+    assert(wd_arg_kind(arg)==23 && wd_kind_of(left.h)==23);
+    assert(!wd_share_place(wd_places(left.h),wd_places(watch.h)));
+    unsigned cases=0,staleCopy=0,staleClose=0;
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(bool hadWatch:{false,true})
+    for(bool bracelet:{false,true})for(bool hover:{false,true}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        Outfit expected={{who,7},other};
+        if(bracelet)expected.push_back(left);
+        worn=expected;if(hadWatch)worn.push_back(previous);
+        frames(80);
+        if(hover){
+            CcView view{};view.rows.push_back({A_WD_PIECE,arg});
+            for(int i=0;i<25;++i){su_prev_tick(view);frames(1);}
+            assert(g_sup.on && su_prev_press(view.rows.front()));
+        }else wd_press(A_WD_PIECE,arg,-1);
+        frames(80);
+        assert(contains(worn,watch.h) && !contains(worn,previous.h));
+        wd_press(A_WD_PIECE,arg,-1);
+        assert(!g_wear.has(23) || !contains(g_wear.kinds.at(23),watch.h));
+        for(int n:{0,1,1,80}){
+            frames(n);
+            staleClose+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        staleCopy+=!wd_exact_same(worn,expected);
+        const int count=requests;
+        frames(160);assert(requests==count && !wd_copy_asking());
+        ++cases;
+    }
+    printf("Watch removal: wrong copy %u/%u, wrong close %u/%u\n",staleCopy,cases,staleClose,cases*4);
+    fflush(stdout);
+    assert(!staleCopy && !staleClose);
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
+    remove_watch_with_bracelet();
     necklace_after_close();
     wardrobe_test();
     const Item shirt{0x250779e3,WD_BASE};

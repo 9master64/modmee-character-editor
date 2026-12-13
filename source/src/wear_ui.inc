@@ -837,6 +837,7 @@ void wd_note_was(WearSet& w, int k)
         return;
     w.was[k] = wd_worn_in(g_wd_seen, k);
 }
+void wd_note_wrist_removal(uint32_t h);
 void wd_press(int act, int arg, int chip)
 {
     WearSet& w = wd_cur();
@@ -892,6 +893,8 @@ void wd_press(int act, int arg, int chip)
                     return;
                 }
                 wd_changed(plabel + ": off");
+                if (k == 23 && !v.empty() && !g_pe.on && g_subj.on)
+                    wd_note_wrist_removal(p.h);
                 return;
             }
             const auto pl = wd_places(p.h);  // the piece in its place comes off
@@ -1301,6 +1304,23 @@ std::string wd_names(const std::vector<uint32_t>& hs)
 
 // ---- The editor's copy: what is picked goes on at once (in the copy's own script)
 WdPut g_wd_copy;
+// A watch and a left bracelet can share a category but occupy different
+// places. With one still selected, the normal merge keeps the removed one
+// as an independent game choice. Omit only the clicked ID on this copy.
+struct WdWristRemoval {
+    uintptr_t actor = 0;
+    uint32_t who = 0, gen = 0, item = 0;
+} g_wd_wrist;
+void wd_note_wrist_removal(uint32_t h)
+{
+    g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, h};
+}
+uint32_t wd_removed_wrist(const CcDoll& d)
+{
+    const auto& r = g_wd_wrist;
+    return r.actor && r.actor == d.ptr && r.who == d.who && r.who == g_cc_who &&
+           r.gen == g_wd_gen && !g_pe.on ? r.item : 0;
+}
 uintptr_t g_wd_request_actor = 0;
 bool g_wd_request_first_look = false;
 uint32_t g_wd_copy_gen = 0;
@@ -1388,6 +1408,7 @@ void wd_cancel_preview() { g_wd_cancel_gen = g_wd_gen; }
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
 void wd_copy_reset()
 {
+    g_wd_wrist = {};
     g_wd_cancel_gen = 0;
     g_wd_copy.drop();
     g_wd_copy_gen = 0, g_wd_copy_next = 0, g_wd_copy_tries = 0;
@@ -1579,6 +1600,9 @@ void wd_copy_tick(CcDoll& d)
         const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(base, wd_without_swapped(we, sw), bare);
+        const uint32_t removed = wd_removed_wrist(d);
+        if (removed)
+            std::erase_if(want, [removed](const Item& i) { return i.h == removed; });
         static std::vector<uint32_t> sw_said;
         if (!sw.skip.empty() && sw.skip != sw_said)
             logf("wardrobe: the game shows only one of two picked pieces on the copy of %s and swapped them at every put-on - %s (not on now) "
@@ -1595,7 +1619,8 @@ void wd_copy_tick(CcDoll& d)
         }
         if (left.empty()) {
             g_wd_copy_left_due = false;
-            if ((!rec || d.look_put) && wd_satisfied_but(cur, we, bare, g_wd_copy_skip))
+            if ((!rec || d.look_put) && !(removed && contains(cur, removed)) &&
+                wd_satisfied_but(cur, we, bare, g_wd_copy_skip))
                 return;  // (his record goes on once whatever the set: a fresh copy wears what the game gave it)
         } else if (g_wd_copy_tries == 0 && !(rec && !d.look_put))  // (not what a fresh copy of his wears before his record goes on)
             logf("wardrobe: %s left on the copy of %s by the change of the set - taken off with this put-on", wd_names(left).c_str(), wd_who().c_str());
@@ -1700,7 +1725,7 @@ bool wd_same_kinds(const std::map<int, std::vector<Item>>& a, const std::map<int
     return true;
 }
 bool wd_set_same(const WearSet& a, const WearSet& b) { return wd_same_kinds(a.kinds, b.kinds) && wd_same_kinds(a.was, b.was); }
-std::vector<Item> wd_close_list(const CcDoll& d)
+std::vector<Item> wd_close_outfit(const CcDoll& d)
 {
     auto cur = capture(d.h);
     const char* why = su_tryon_on()        ? "a piece only tried on"
@@ -1734,6 +1759,15 @@ std::vector<Item> wd_close_list(const CcDoll& d)
     auto out = wd_merge(cur, wd_without_swapped(g_wd_bake_saved ? *g_wd_bake_saved : gt_main_set(d.who), sw), wd_bare_for(d.who));
     logf("wardrobe: the editor closed while the copy's pieces were changing (%s), no settled list under this set - the copy's pieces with the "
          "set laid over them go on her (%zu pieces:%s)", why, out.size(), diff(out).c_str());
+    return out;
+}
+
+// Closing before the removal finishes can return an older snapshot.
+std::vector<Item> wd_close_list(const CcDoll& d)
+{
+    auto out = wd_close_outfit(d);
+    if (const uint32_t removed = wd_removed_wrist(d))
+        std::erase_if(out, [removed](const Item& i) { return i.h == removed; });
     return out;
 }
 
