@@ -51,7 +51,7 @@ WearSet g_wear;
 std::vector<Item> g_wd_seen;
 uint32_t cancelled=0;
 void wd_follow_wrist_removal(){} void wd_cancel_preview(){cancelled=g_wd_gen;}
-void wd_undo_wrist(const std::map<int,std::vector<Item>>& before){assert(!before.count(23));}
+void wd_undo_picks(const std::map<int,std::vector<Item>>& before){assert(!before.count(23));}
 bool wd_keep_wrist(int arg){assert(wd_arg_kind(arg)!=23);return false;}
 void cc_touch(){}
 void tb_stop(const char*){}

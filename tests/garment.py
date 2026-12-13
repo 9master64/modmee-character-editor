@@ -1920,7 +1920,75 @@ void wrist_history_during_preview(){
     applies=requests=0;
 }
 
+// Undo can give clothing back to the game while the copy still wears the
+// cap. A wrist hover can apply both pieces in a single request.
+void cap_history(){
+    using Picks=decltype(g_wear.kinds);
+    enum Step {Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing};
+    unsigned cases=0,bad=0,closed=0,late=0,outgoing=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool hat:{false,true})
+    for(bool hover:{false,true})for(int delay:{2,85})
+    for(auto result:{Response::OK,Response::Refuse,Response::Delayed,Response::Timeout,Response::Fail})
+    for(auto step:{Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing}){
+        if(step==Unapplied && (hover || result==Response::OK || result==Response::Delayed))continue;
+        if(step==ChangeWhileLoading && result!=Response::Timeout)continue;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        g_wd_changed_in_subj=false;mirrorNative=true;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        const Item cap{sex==1?0xe7cf39d5u:0x4bfbc724u,WD_BASE},old{sex==1?0x938996b3u:0x858a9b93u,0x33220101};
+        const Item arm{sex==1?0x887bdc26u:0xd6ee987eu,0x33220102},trial{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
+        Outfit original={{who,7},arm},chosen=original;chosen.push_back(cap);
+        if(hat)original.push_back(old);
+        worn=original;frames(80);
+        Picks before,after;uint32_t owner=0;bool cross=true;
+        assert(su_undo_wd_take(before,owner,cross));
+        if(step==Unapplied)response=result;
+        wd_press(A_WD_PIECE,int(wd_find(cap.h)-wd::PIECES),-1);frames(delay);
+        assert(su_undo_wd_take(after,owner,cross) && wd_exact_same(worn,step==Unapplied?original:chosen));
+        if(hover){
+            CcView v{};v.rows={{A_WD_PIECE,int(wd_find(trial.h)-wd::PIECES)}};
+            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(delay);
+            assert(g_sup.on && contains(worn,trial.h) && !contains(worn,arm.h));
+        }
+        response=result;
+        su_undo_wd_put(before,owner,cross);
+        assert(g_wear.kinds==before && !g_sup.on);
+        if(step==Closing){
+            if(delay==85)frames(1); // the restore has already been requested
+            const auto prior=applies;
+            const int asked=requests;
+            g_cc.open=false;frames(3);
+            outgoing+=applies!=prior || requests!=asked || wd_copy_asking() || !wd_exact_same(wd_close_list(d),original);
+            continue;
+        }
+        auto expected=original;
+        if(step==Redo){su_undo_wd_put(after,owner,cross);expected=chosen;}
+        if(step==Unapplied)worn=expected=chosen;
+        if(step==Recolour || step==ChangeWhileLoading){
+            if(step==ChangeWhileLoading)frames(3);
+            for(auto& item:worn)if(item.h==cap.h)item.v=0x33220103;
+            expected=chosen;expected.back().v=0x33220103;
+        }
+        for(int n:{0,1,1,20}){frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);}
+        response=Response::OK;frames(450);
+        ++cases;bad+=!wd_exact_same(worn,expected);
+        if(step==Undo){worn=chosen;frames(140);late+=!wd_exact_same(worn,chosen) || !wd_exact_same(wd_close_list(d),chosen);}
+    }
+    printf("Cap history: wrong preview %u/%u, wrong close %u/%u, blocked later picks %u, outgoing failures %u/80\n",
+           bad,cases,closed,4*cases,late,outgoing);
+    fflush(stdout);assert(!bad && !closed && !late && !outgoing);
+    g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
+    applies=requests=0;
+}
+
 int main(){
+    cap_history();
     wrist_history_during_preview();
     wrist_undo();
     kept_wrist_pair();

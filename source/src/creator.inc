@@ -9798,7 +9798,7 @@ void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owne
     su_prev_back("undo");
     g_wear.kinds = kinds;
     ++g_wd_gen;
-    wd_undo_wrist(now);
+    wd_undo_picks(now);
     g_wd_changed_in_subj = true;
     g_sup.sel = -1;
     g_su_reselect = true;  // the page goes to what is worn now (12-10 test: resting on the piece undone tried it on again at once)
