@@ -1327,6 +1327,13 @@ struct WdSettled {
     WearSet set;
     double at = 0;
 } g_wd_copy_settled;
+// The last request for the story copy's own outfit (no try-on, card picture or NPC) and its set.
+// Once the game applies it, a preview before the next read starts from that outfit.
+struct WdReal {
+    bool asked = false, on = false;
+    uint32_t who = 0;
+    WearSet set;
+} g_wd_copy_real;
 void wd_hair_fit_press(int chip)
 {
     if (!hairwear::available(g_cc_who, g_wear)) return;
@@ -1336,7 +1343,7 @@ void wd_hair_fit_press(int chip)
     on = next;
     ++g_wd_gen;
     g_wd_changed_in_subj = true;
-    g_wd_copy_settled = {};
+    g_wd_copy_settled = {}, g_wd_copy_real = {};
     std::erase_if(g_wd_copy_skip.skip, [](uint32_t h) { return h == hairwear::undercut || h == hairwear::choppy; });
     g_cc_note = on ? "Choppy Mullet fitted for this session." : "Showing your original Platinum Undercut Mullet.";
 }
@@ -1352,6 +1359,7 @@ void wd_copy_reset()
     g_wd_copy_last.clear();
     g_wd_copy_check = false;  // (the pieces a copy does not show stay known for the next copy of the same one: wd_copy_tick)
     g_wd_copy_settled = WdSettled{};
+    g_wd_copy_real = WdReal{};
     g_wd_seen.clear();
 }
 void wd_copy_tick(CcDoll& d)
@@ -1382,6 +1390,7 @@ void wd_copy_tick(CcDoll& d)
         if (r != 0) {
             g_wd_copy_next = g_now + (r > 0 ? 0.6 : 2.0);
             g_wd_copy_check = r > 0;
+            g_wd_copy_real.on = r > 0 && g_wd_copy_real.asked;
             if (r > 0 && rec && !d.dressed_at)
                 d.dressed_at = g_now;  // (creator.inc: the copy is shown from now)
             if (r < 0) {
@@ -1548,11 +1557,18 @@ void wd_copy_tick(CcDoll& d)
     if (g_wd_copy.ask(want, &why)) {
         // A first try-on or thumbnail can beat the second outfit sample.
         // The copy still wears its starting outfit until the request is polled.
-        if (!g_pe.on && !rec && d.who == g_cc_who && g_wd_copy_last.empty() && settled.items.empty()) {
+        // If the saved outfit needed its own request, the game has applied it:
+        // keep what the copy shows of it, or the accepted list if not read yet.
+        if (!g_pe.on && !rec && d.who == g_cc_who && settled.items.empty()) {
             const WearSet* saved = su_before_preview();
-            if (saved && wd_satisfied(cur, *saved, wd_bare_for(d.who)))
+            const bool bare = wd_bare_for(d.who);
+            const auto& real = g_wd_copy_real;
+            if (saved && real.on && real.who == d.who && wd_set_same(real.set, *saved))
+                g_wd_copy_settled = {d.who, wd_satisfied_but(cur, *saved, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
+            else if (saved && g_wd_copy_last.empty() && wd_satisfied(cur, *saved, bare))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
         }
+        g_wd_copy_real = {!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
         if (w.has(19))
             for (const auto& x : w.kinds.at(19))
                 if (g_wd_mask_ids.count(x.h))

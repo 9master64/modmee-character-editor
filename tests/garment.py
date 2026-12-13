@@ -37,6 +37,7 @@ bool wd_look_piece(uint32_t){return false;}
 int wd_kind_of(uint32_t h){
     if(h==0xafd953d3)return 22;
     if(h==0xfe65abc4)return 24;
+    if(h==0xc69879c5 || h==0x5a1c0e77)return 19; // the synthetic masks share one slot
     const auto*p=wd_find(h);return p?p->cat:-1;
 }
 std::vector<uint32_t> wd_places(uint32_t h){
@@ -305,6 +306,113 @@ void first_preview(){
     assert(!unsafe && !missed && !failedPhotos);
 }
 
+// The saved outfit can need its own request when the editor opens. Hover a
+// mask after the game applies it but before a later read settles the copy:
+// right away, after one read, and while the readback still shows the old look.
+void dressed_preview(){
+    const Item cap{0xe7cf39d5,WD_BASE},other{0x5a1c0e77,WD_BASE};
+    int unsafe=0,missed=0,kept=0,switched=0,photos=0;
+    g_subj.on=true;gate=keep=g_wear_cross=false;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        const Outfit start={{who,7},{0xafd953d3,0x06ab1945}};
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        for(int when=0;when<3;++when)for(int end=0;end<4;++end){
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+            g_wd_copy_skip.clear();g_wd_copy_skip_who=0; // each case is a fresh visit
+            g_wear.kinds[17]={cap};worn=start;requests=0;response=Response::OK;
+            tick(0.01);
+            assert(requests==1 && wd_copy_asking());
+            const Outfit dressed=queue;
+            assert(contains(dressed,cap.h) && dressed!=start);
+            if(when==2)response=Response::Delayed;
+            tick(0.01);
+            assert(!wd_copy_asking() && worn==(when==2?start:dressed));
+            if(when==1)tick(0.61);
+            assert(g_wd_copy_settled.items.empty() && requests==1);
+            response=Response::OK;
+            const WearSet saved=g_wear;
+            g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+            g_wear.kinds[19]={mask};++g_wd_gen;
+            tick(0.05);tick(0.01);
+            assert(requests==2 && worn==trial && !collections);
+            auto cancel=[&](){g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();};
+            auto settle=[&](){tick(0.01);tick(0.01);tick(1.1);tick(1.1);};
+            if(end==0){
+                cancel();
+                unsafe+=wd_close_list(d)!=dressed;
+                settle();
+                missed+=worn!=dressed || requests!=3 || wd_close_list(d)!=dressed;
+            }else if(end==1){
+                // Closing gives the try-on back, then reads the list in the
+                // same frame. Here a second hover is still loading as well.
+                g_wear=saved;g_wear.kinds[19]={other};++g_wd_gen;tick(0.05);
+                assert(requests==3 && wd_copy_asking() && worn==trial);
+                cancel();
+                unsafe+=wd_close_list(d)!=dressed;
+                settle();
+                missed+=worn!=dressed || requests!=4 || wd_close_list(d)!=dressed;
+            }else if(end==2){
+                // Enter keeps the hovered mask: it is the outfit now.
+                g_sup.on=false;
+                const bool now=wd_close_list(d)==trial;
+                settle();
+                kept+=!now || worn!=trial || requests!=2 || wd_close_list(d)!=trial || g_wd_cancel_gen;
+            }else{
+                // Move to another mask once it shows, then cancel and close.
+                g_wear=saved;g_wear.kinds[19]={other};++g_wd_gen;
+                tick(0.05);tick(0.01);
+                assert(requests==3 && contains(worn,other.h) && !contains(worn,mask.h));
+                cancel();
+                const bool bad=wd_close_list(d)!=dressed;
+                settle();
+                switched+=bad || worn!=dressed || requests!=4 || wd_close_list(d)!=dressed;
+            }
+            assert(!collections);
+        }
+        // The same three timings for a card picture instead of a hover, then
+        // two requests that must not count: one the game did not apply, and
+        // one for a set that was changed again before the hover.
+        for(int mode=0;mode<5;++mode){
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+            g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+            g_wear.kinds[17]={cap};worn=start;requests=0;response=Response::OK;
+            tick(0.01);
+            const Outfit dressed=queue;
+            response=mode==2?Response::Delayed:mode==3?Response::Fail:Response::OK;
+            tick(0.01);
+            if(mode==1)tick(0.61);
+            response=Response::OK;
+            if(mode==4){g_wear.kinds[17].clear();++g_wd_gen;}
+            const WearSet saved=g_wear;
+            g_wear.kinds[19]={mask};++g_wd_gen;
+            if(mode<3){
+                g_tb.on=g_tb.changed=true;g_tb.owner=who;
+                g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
+            }else{
+                g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+            }
+            tick(0.05);
+            if(mode>=3){
+                assert(wd_copy_asking() && g_wd_copy_settled.items.empty());
+                g_sup={};continue;
+            }
+            tick(0.01);
+            assert(worn==trial && requests==2);
+            tb_stop("picture taken");
+            assert(!g_wd_bake_saved && g_wear.kinds==saved.kinds);
+            bool bad=wd_close_list(d)!=dressed;
+            tick(0.01);tick(0.01);tick(1.1);tick(1.1);
+            photos+=bad || worn!=dressed || requests!=3 || wd_close_list(d)!=dressed;
+            assert(!collections);
+        }
+    }
+    printf("Dressed preview: unsafe closes %d/12, missed restores %d/12, keep failures %d/6, mask switch failures %d/6, thumbnail failures %d/6\n",
+           unsafe,missed,kept,switched,photos);
+    fflush(stdout);
+    assert(!unsafe && !missed && !kept && !switched && !photos);
+}
+
 void preview_restore(){
     const Item cap{0xe7cf39d5,WD_BASE};
     const Outfit base={{33,7},cap,{11,9},{0xafd953d3,0x06ab1945}};
@@ -569,6 +677,7 @@ int main(){
     floating_hair();
     preview_restore();
     first_preview();
+    dressed_preview();
 }
 """
 with TemporaryDirectory() as d:
