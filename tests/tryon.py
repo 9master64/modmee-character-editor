@@ -49,6 +49,8 @@ uint32_t g_cc_who=1, g_wd_gen=0;
 std::unordered_set<uint32_t> g_wd_mask_ids;
 WearSet g_wear;
 std::vector<Item> g_wd_seen;
+uint32_t cancelled=0;
+void wd_cancel_preview(){cancelled=g_wd_gen;}
 void cc_touch(){}
 void tb_stop(const char*){}
 const WearSet* tb_file_set(){return nullptr;}
@@ -103,6 +105,7 @@ int main(){
     hover(1);assert(g_sup.on && mask(g_wear)==m59 && g_cc_note.starts_with("Trying on Mascot 059"));
     assert(saved(true)==old && mask(g_wear)==m59);
     tick(2);assert(!g_sup.on && !g_wd_changed_in_subj && mask(g_wear)==old);
+    assert(cancelled==g_wd_gen && cancelled!=0);
     for(int sel:{3,4,5,-1,60}) { hover(sel);assert(!g_sup.on && mask(g_wear)==old); }
     hover(0);assert(su_prev_press(v.rows[0]) && !g_sup.on && saved(false)==m60);
     assert(g_cc_note.starts_with("Mascot 060 - Chase Fox: kept"));

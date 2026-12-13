@@ -422,9 +422,10 @@ std::vector<int> wd_page_kinds(int page, int sex)
 std::vector<Item> wd_on_main(std::vector<Item> w, uint32_t who, bool bare)
 {
     const uint32_t mine = g_cc_who ? g_cc_who : PERSCHAR_LUCIA;
-    if (!who || who != mine || g_wear.empty() || full_pending(who))
+    if (!who || who != mine || full_pending(who))
         return w;
-    return wd_merge(w, gt_main_set(who), bare);  // the kinds in which the game shows a new choice of its own give way
+    const auto& effective = gt_main_set(who);
+    return effective.empty() ? std::move(w) : wd_merge(w, effective, bare);
 }
 
 // A worn piece in one of the kinds the wardrobe set of a main character picks or takes off: the wardrobe keeper's
@@ -1280,9 +1281,13 @@ struct WdSettled {
     WearSet set;
     double at = 0;
 } g_wd_copy_settled;
+bool wd_set_same(const WearSet& a, const WearSet& b);
+uint32_t g_wd_cancel_gen = 0;
+void wd_cancel_preview() { g_wd_cancel_gen = g_wd_gen; }
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
 void wd_copy_reset()
 {
+    g_wd_cancel_gen = 0;
     g_wd_copy.drop();
     g_wd_copy_gen = 0, g_wd_copy_next = 0, g_wd_copy_tries = 0;
     g_wd_copy_last.clear();
@@ -1395,7 +1400,9 @@ void wd_copy_tick(CcDoll& d)
     }
     else if (g_wd_copy_check) {  // just put on: a piece of the set not on the copy now does not show on it
         g_wd_copy_check = false;
-        const auto left = g_wd_copy_skip.note(g_wd_copy_last, cur, w);
+        // A mask can temporarily displace a cap and glasses. Do not blacklist
+        // those pieces for the real outfit when only the preview omitted them.
+        const auto left = su_tryon_on() ? std::vector<uint32_t>{} : g_wd_copy_skip.note(g_wd_copy_last, cur, w);
         if (!left.empty())
             logf("wardrobe: the copy of %s does not show %s - not put on again for it until the next change", wd_who().c_str(), wd_names(left).c_str());
         if (!g_pe.on && d.mir_ok && !d.mirror.empty()) {  // (note 7i) a piece of the played one's that did not go on the copy: said, still listed as worn
@@ -1411,7 +1418,14 @@ void wd_copy_tick(CcDoll& d)
         }
     }
     std::vector<Item> want;
-    if (g_pe.on) {
+    const auto& settled=g_wd_copy_settled;
+    if (changed && g_wd_cancel_gen && g_wd_cancel_gen==g_wd_gen && !su_tryon_on() &&
+        !g_pe.on && !g_wd_bake_saved && settled.who==d.who && !settled.items.empty() &&
+        wd_set_same(settled.set,w) && !wd_same(cur,settled.items)) {
+        want=settled.items;
+        g_wd_cancel_gen=0;
+        logf("wardrobe: restoring %zu equipped pieces after cancelling preview",want.size());
+    } else if (g_pe.on) {
         g_wd_seen = cur;
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(g_pe.look ? g_pe.look_items : npc_own(), wd_without_swapped(w, sw), false);

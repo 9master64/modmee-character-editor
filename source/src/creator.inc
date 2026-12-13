@@ -9465,6 +9465,7 @@ void su_prev_back(const char* why)
     g_sup.uncovered.clear();
     if (same) {
         ++g_wd_gen;
+        if (!g_pe.on) wd_cancel_preview();
         cc_touch();
         if (!g_pe.on)
             g_wd_changed_in_subj = g_sup.subj_changed;  // (12-10: looked at and given back is no change of the visit)

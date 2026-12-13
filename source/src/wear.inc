@@ -151,9 +151,21 @@ void wd_kits_tick(int budget)
 std::unordered_map<uint32_t, uint32_t> g_wd_slot;  // game piece -> its place
 uint32_t g_wd_slot_groups = 0, g_wd_slot_at = 0;    // groups in the game's table, groups read
 bool g_wd_slots_done = false;
+// A whole look can stream its private head, hat and glasses after the
+// initial scan. Fill the gaps in batches. Keep known slots usable throughout.
+bool g_wd_refresh = false;
+void wd_refresh_equipped(const std::vector<Item>& worn)
+{
+    if (!g_wd_slots_done || g_wd_refresh) return;
+    static std::unordered_set<uint32_t> checked;
+    for (const auto& i : worn)
+        if (i.h && !g_wd_slot.count(i.h) && checked.insert(i.h).second)
+            g_wd_refresh = true;
+    if (g_wd_refresh) g_wd_slot_at = 0;
+}
 void wd_slots_tick(uint32_t budget)
 {
-    if (g_wd_slots_done)
+    if (g_wd_slots_done && !g_wd_refresh)
         return;
     uintptr_t cats = 0, dense = 0, groups = 0;
     uint32_t cnt = 0, ngroups = 0;
@@ -179,6 +191,7 @@ void wd_slots_tick(uint32_t budget)
     }
     if (g_wd_slot_at >= ngroups) {
         g_wd_slots_done = true;
+        g_wd_refresh = false;
         size_t cat_known = 0;
         std::unordered_set<uint32_t> places;
         for (const auto& p : wd::PIECES)
