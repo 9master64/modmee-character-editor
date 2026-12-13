@@ -7982,6 +7982,10 @@ void su_surprise_all()
     SuSurprise& s = g_su_surp;
     su_prev_back("surprise");
     g_su_reselect = true;  // (and not tried on again while the look comes: the header button leaves the row chosen)
+    if (g_cc.page != P_PEOPLE && !g_cc.search.empty()) {  // typed on another page (a wardrobe kind's pieces), not whose look: it goes, as
+        g_cc.search.clear();                             // when another character is chosen. Kept, it narrowed the people below and its
+        ++g_cc.top, g_cc.sel = 0;                        // first piece was tried on over the Surprise (the People page's search stays)
+    }
     lc_cancel();  // (a person's own clothes never come first: the Surprise picks its own)
     const bool again = s.on && s.st != 3;  // pressed again before the press before was written: that one is dropped
     if (!again) {

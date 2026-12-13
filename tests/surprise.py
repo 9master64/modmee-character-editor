@@ -4,6 +4,9 @@ The chosen row stays chosen when SURPRISE ME is clicked. Whatever that row holds
 the new character: not while the look is still on its way, and not once the clothes are written. Covers Jason and
 Lucia, a running try-on, the worn row (which the Surprise may replace), the same look or a new one, a second press,
 a click during the load, closing at once and at the release, and a person of the world (who is left alone).
+A search typed on a wardrobe page is that page's: it neither narrows whose look the Surprise picks (the real
+cc_face_people reads the search box) nor has its first piece tried on over the Surprise. A search on the People page
+is a filter the user set and still narrows the pick.
 """
 from pathlib import Path
 import subprocess
@@ -50,7 +53,7 @@ enum { A_WD_PIECE=1, A_PERSON, A_NPC, A_PE_LOOK, A_PP_OUTFIT, A_WD_JUMP, A_WHO_C
 constexpr uint32_t PERSCHAR_LUCIA=1, PERSCHAR_JASON=2;
 struct CcRow { int act,arg; bool on=false; int kind=6; };
 struct CcView { int sel=0; std::vector<CcRow> rows; };
-struct { bool open=true,cmp=false; int page=P_WD-4,sel=0,top=0; std::string search; } g_cc;
+struct { bool open=true,cmp=false; int page=P_WD-4,sel=0,top=0; std::string search; int f_sex=1,f_age=0,f_skin=0; uint32_t f_who=0; } g_cc;
 struct { bool on=false,dirty=false; uint32_t who=3; WearSet wear; void changed(){dirty=true;} } g_pe;
 struct { double used=0,kb=0; } g_cpad;
 std::string g_cc_note;
@@ -88,7 +91,7 @@ void wd_press(int act,int arg,int chip){
 namespace vise::game {
 uint64_t model_hash64(const char* s){uint64_t h=1469598103934665603ull;while(*s)h=(h^uint8_t(*s++))*1099511628211ull;return h;}
 }
-std::vector<std::pair<std::string,std::string>> g_people={{"test_person_a","Person A"},{"test_person_b","Person B"}};
+std::vector<std::pair<std::string,std::string>> g_people={{"test_person_a","Person A"},{"test_person_b","Person B"},{"test_mascot_fan","Mascot Fan"}};
 struct { struct { bool valid() const { return false; } } src; bool ours=false; uint64_t model=0; } g_ol;
 struct { bool enabled=true; } g_cfg;
 std::atomic<int> g_bc_want{-1};
@@ -106,7 +109,16 @@ void cc_pick_person(int k){  // as creator.inc: Jason through his look machine (
     if(cc_other()) g_ol.model=vise::game::model_hash64(g_people[k].first.c_str());
     else g_bc_want.store(k);
 }
-std::vector<int> cc_face_people(){return {0,1};}
+// the People list as creator.inc builds it (its filters and the search box), on three synthetic people
+struct PTag { const char* name; uint8_t sex,age,skin; };
+const PTag* cc_tag(const std::string&){return nullptr;}
+int cc_sex(const std::string&,const PTag*){return 1;}  // (all on the list of the Show filter Lucia's set starts on)
+std::string cc_person_tags(int){return "woman";}
+std::string cc_lower(std::string s){for(auto& ch:s)ch=char(std::tolower((unsigned char)ch));return s;}
+void people_load(){}
+bool not_offered(uint64_t){return false;}
+bool g_npc_browse=false;
+''' + part('creator.inc', 'const std::vector<uint64_t>& cc_people_hashes()', '// the person whose look is worn now') + r'''
 int su_rand_i(size_t n){return pick%int(n);}
 bool su_chance(float){return false;}
 float cc_rand(float lo,float){return lo;}
@@ -156,6 +168,7 @@ void world(){
 // the rows of the Masks kind: None, the character's own, the old mask worn before, three masks
 bool old_listed=true;
 void cc_build(CcView& v){
+    if(!cc_is_wd(g_cc.page)){v.rows.clear();v.sel=g_cc.sel;return;}  // (the People page: no pieces to try on)
     const WearSet& w=wd_cur();
     v.rows={{A_WD_NONE,19,w.has(19) && w.kinds.at(19).empty()},{A_WD_OWN,19,!w.has(19)}};
     for(int a:{WD_XARG+3,WD_XARG,WD_XARG+1,WD_XARG+2}){
@@ -283,8 +296,8 @@ int main(){
         if(g_sup.on || mask(g_wear)!=0 || copy_mask()!=0) ++latest_bad;
     }
     printf("Second press / row clicked during the load: %d/4 wrong\n",latest_bad);
-    // measured, not required: the worn piece has no row (no worn row to go to), and a search keeps the first piece found
-    int unlisted_hidden=0, unlisted_bad=0, search_bad=0;
+    // measured, not required: the worn piece has no row (no worn row to go to)
+    int unlisted_hidden=0, unlisted_bad=0;
     for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(bool newlook:{false,true}){
         old_listed=false;
         fresh(who,0); surprise_mask=M59; pick=newlook;
@@ -295,31 +308,58 @@ int main(){
         unlisted_hidden+=tries>0;
         unlisted_bad+=g_sup.on || mask(g_wear)!=M59 || copy_mask()!=M59 || saved()!=M59;
         old_listed=true;
-        for(int start:{0,1}){
-            search="Mascot";
-            fresh(who,start); surprise_mask=0; pick=newlook;
-            frame(SURPRISE);
-            while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
-            run(1.5);
-            search_bad+=g_sup.on || mask(g_wear)!=0 || copy_mask()!=0;
-            g_cc.open=false; frame();
-            assert(mask(g_wear)==0 && saved()==0);  // (closing gives a try-on back: the Surprise is what is kept)
-            search.clear();
-        }
     }
-    printf("Measured edges: worn piece without a row - try-on under the cover %d/4, stale after %d/4; search kept - piece tried on over the Surprise %d/8\n",
-           unlisted_hidden,unlisted_bad,search_bad);
+    printf("Measured edge: worn piece without a row - try-on under the cover %d/4, stale after %d/4\n",unlisted_hidden,unlisted_bad);
+    // a search typed on the Masks page ("Mascot": two pieces and one person match it) is the page's, not whose look.
+    // The Surprise picks from everyone the People page shows (person = pick), and the page ends on what it put on
+    // (the None row, no try-on), with the search box empty as after another character is chosen.
+    int search_bad=0, search_kept=0, people_bad=0;
+    for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(bool newlook:{false,true}) for(int start:{0,1}){
+        search="Mascot";
+        fresh(who,start); surprise_mask=0; pick=newlook;
+        frame(SURPRISE);
+        const int want=g_su_surp.want;
+        while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
+        run(1.5);
+        const bool bad=g_sup.on || mask(g_wear)!=0 || copy_mask()!=0 || g_cc.sel!=0;
+        printf("%-6s %-9s %-9s search Mascot: %s, look of %s%s\n",who==PERSCHAR_JASON ? "Jason" : "Lucia",
+               start==0 ? "try-on" : "worn row",newlook ? "new look" : "same look",bad ? "PIECE TRIED ON OVER IT" : "ok",
+               want>=0 ? g_people[want].second.c_str() : "nobody",want!=int(newlook) ? " (NOT FROM EVERYONE)" : "");
+        search_bad+=bad;
+        search_kept+=!g_cc.search.empty();
+        people_bad+=want!=int(newlook);
+        g_cc.open=false; frame();
+        assert(mask(g_wear)==0 && saved()==0);  // (closing gives a try-on back: the Surprise is what is kept)
+        search.clear();
+    }
+    printf("Wardrobe search: piece tried on over the Surprise %d/8, search left in the box %d/8, look picked through the wardrobe search %d/8\n",
+           search_bad,search_kept,people_bad);
+    // a search on the People page is a filter the user set: it still narrows the pick, and it stays
+    int filter_bad=0;
+    for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(int k:{0,1}){
+        fresh(who,2);
+        g_cc.page=P_PEOPLE; g_cc.sel=0; g_cc.search=k ? "mascot" : "person b"; pick=0;
+        frame(SURPRISE);
+        const int want=g_su_surp.want;
+        while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
+        run(1.0);
+        filter_bad+=want!=(k ? 2 : 1) || g_cc.search!=(k ? "mascot" : "person b") || g_sup.on || look_now!=want;
+        g_cc.page=P_WD-4; g_cc.search.clear(); g_su_reselect=true;
+        g_cc.open=false; frame();
+    }
+    printf("People page search kept as the filter: %d/4 wrong\n",filter_bad);
     // a person of the world: the press is refused and their try-on is left alone; the story set is untouched
     fresh(PERSCHAR_LUCIA,2);
     g_pe.on=true; g_pe.wear={}; g_pe.dirty=false; g_su_reselect=true;
+    g_cc.search="Mascot";  // (their page's search stays too)
     run(0.3); frame(CHOOSE,row_of(WD_XARG+1)); run(0.4);
     assert(g_sup.on && mask(g_pe.wear)==M59);
     frame(SURPRISE);
     assert(!g_su_surp.on && g_sup.on && mask(g_pe.wear)==M59 && mask(g_wear)==0 && g_cc_note.find("each page")!=std::string::npos);
-    run(0.5); assert(g_sup.on && mask(g_pe.wear)==M59);
-    puts("PASS person of the world: Surprise refused, their try-on kept, the story set untouched");
+    run(0.5); assert(g_sup.on && mask(g_pe.wear)==M59 && g_cc.search=="Mascot");
+    puts("PASS person of the world: Surprise refused, their try-on and search kept, the story set untouched");
     fflush(stdout);
-    assert(!stale && !control && !hidden && !close_bad && !latest_bad);
+    assert(!stale && !control && !hidden && !close_bad && !latest_bad && !search_bad && !search_kept && !people_bad && !filter_bad);
     puts("PASS Surprise me over a try-on or a chosen row on Jason and Lucia");
 }
 '''
