@@ -1314,6 +1314,7 @@ WearSet g_wd_copy_skip_set;  // the set at that time (wd_skip_keep: a change els
 bool g_wd_copy_left_due = false;       // the set changed: clothing it left on the copy comes off with the next put-on (wd_cross_left)
 std::vector<uint32_t> g_wd_copy_kept;  // such pieces that stayed on through a put-on: the game's own on this copy
 bool su_tryon_on();  // creator.inc: a piece is only tried on now
+const WearSet* su_before_preview();
 // rv7e (12-11): the card pictures' bake (thumbs.inc, build B) puts pieces on the copy through the set itself; while it has
 // changed the set this points at the set from before the bake (else null). Such a piece is only put on for its picture -
 // never a list the copy settled in, never what goes on the played one at the close.
@@ -1545,6 +1546,13 @@ void wd_copy_tick(CcDoll& d)
     }
     std::string why;
     if (g_wd_copy.ask(want, &why)) {
+        // A first try-on or thumbnail can beat the second outfit sample.
+        // The copy still wears its starting outfit until the request is polled.
+        if (!g_pe.on && !rec && d.who == g_cc_who && g_wd_copy_last.empty() && settled.items.empty()) {
+            const WearSet* saved = su_before_preview();
+            if (saved && wd_satisfied(cur, *saved, wd_bare_for(d.who)))
+                g_wd_copy_settled = {d.who, cur, *saved, g_now};
+        }
         if (w.has(19))
             for (const auto& x : w.kinds.at(19))
                 if (g_wd_mask_ids.count(x.h))

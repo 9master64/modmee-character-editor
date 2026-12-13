@@ -114,7 +114,7 @@ Handle real_player_ped(){return {};}
 WearSet g_wear;
 struct {bool enabled=true;}g_cfg;
 struct {bool open=false;}g_cc;
-struct {bool on=false,look=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;}g_pe;
+struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;}g_subj;
 struct {bool pending=false;}g_cc_release;
 bool g_load_now=false,g_load_screen=false,g_hl_transition=false,g_game_cut=false,g_bs_on=false;
@@ -193,7 +193,19 @@ int npc_own_kit(){return 1;}
 Outfit npc_own(){return worn;}
 std::string wd_who(){return "Test";}
 std::string wd_names(const std::vector<uint32_t>&){return {};}
-bool su_tryon_on(){return g_sup.on;}
+struct TbBake {
+    bool on=false,changed=false,pe=false,cross=false,subj_changed=false,pe_dirty=false;
+    uint32_t owner=0;
+    WearSet saved,ours;
+} g_tb;
+double g_tb_pause_at=0;
+void tb_cam_back(const char*){}
+void cc_touch(){}
+const WearSet* tb_file_set();
+""" + section('creator.inc','bool su_tryon_on() {','// Keep suggestion rows') + section(
+    'creator.inc','bool su_wear_for_file(bool begin)\n{','// the kinds worn over') + section(
+    'thumbs.inc','const WearSet* tb_file_set()','double g_tb_pause_at') + section(
+    'thumbs.inc','bool tb_set_same(', '// TIMING (r301)') + r"""
 WearSet& wd_cur(){return g_pe.on?g_pe.wear:g_wear;}
 bool wd_bare_for(uint32_t){return false;}
 bool wd_cross_look(uint32_t){return false;}
@@ -224,7 +236,75 @@ bool apply_request(Handle,Request){
     return true;
 }
 """ + section('wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
-    'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + r"""
+    'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
+    'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
+}
+
+// A hover can finish before the copy's second wardrobe sample. Exercise the
+// first mask on a clean copy, both as a try-on and as a temporary card photo.
+void first_preview(){
+    const Item cap{0xe7cf39d5,WD_BASE};
+    int unsafe=0,missed=0,failedPhotos=0;
+    g_subj.on=true;gate=keep=g_wear_cross=false;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        const Outfit base={{who,7},cap,{0xafd953d3,0x06ab1945}};
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        for(bool photo:{false,true})for(bool picked:{false,true})for(int samples:{0,1}){
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+            worn=base;requests=0;response=Response::OK;
+            if(picked)g_wear.kinds[17]={cap};
+            if(samples)tick(0.01);
+            assert(!requests);
+            const WearSet saved=g_wear;
+            g_wear={};g_wear.kinds[19]={mask};++g_wd_gen;
+            if(photo){
+                g_tb.on=g_tb.changed=true;g_tb.owner=who;
+                g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
+            }else{
+                g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+            }
+            tick(0.31);tick(0.01);
+            assert(worn==trial && requests==1 && !collections);
+            assert(su_wear_for_file(true) && g_wear.kinds==saved.kinds);
+            su_wear_for_file(false);assert(g_wear.has(19));
+            if(photo)tb_stop("closed");
+            else{g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();}
+            assert(!g_wd_bake_saved && g_wear.kinds==saved.kinds);
+            const bool leaked=wd_close_list(d)!=base;
+            tick(0.01);tick(0.01);tick(1.1);tick(1.1);
+            const bool missedRestore=worn!=base || requests!=2 || wd_close_list(d)!=base;
+            if(photo)failedPhotos+=leaked || missedRestore;
+            else{unsafe+=leaked;missed+=missedRestore;}
+            assert(!collections);
+        }
+        // Never associate a read with the previous actor, a different body,
+        // an NPC draft, or a saved cap that is still missing from the copy.
+        for(int mode=0;mode<4;++mode){
+            wd_copy_reset();++g_wd_gen;worn=base;
+            g_sup={true,mode==2,mode==0?who+1:who,mode==1,{}};
+            g_pe.on=mode==2;wd_cur()={};wd_cur().kinds[19]={mask};
+            if(mode==3){g_sup.saved.kinds[17]={cap};std::erase(worn,cap);}
+            tick(0.31);
+            assert(wd_copy_asking() && g_wd_copy_settled.items.empty());
+            if(mode!=3)assert(!su_wear_for_file(true));
+            g_pe.on=false;g_sup={};
+        }
+        // The next copy replaces one with a mask ready to apply.
+        wd_copy_reset();++g_wd_gen;g_wear={};++d.ptr;worn=base;tick(0.01);
+        assert(!collections && worn==base && wd_close_list(d)==base);
+        // A real change while the card is being made takes precedence.
+        g_tb.on=g_tb.changed=true;g_tb.owner=who;g_tb.ours.kinds[19]={mask};
+        g_wd_bake_saved=&g_tb.saved;g_wear.kinds[17]={cap};
+        tb_stop("another choice");
+        assert(!g_wd_cancel_gen && g_wear.has(17) && !g_wd_bake_saved);
+    }
+    printf("First preview: unsafe closes %d/8, missed restores %d/8, thumbnail failures %d/8\n",
+           unsafe,missed,failedPhotos);
+    fflush(stdout);
+    assert(!unsafe && !missed && !failedPhotos);
+}
+
 void preview_restore(){
     const Item cap{0xe7cf39d5,WD_BASE};
     const Outfit base={{33,7},cap,{11,9},{0xafd953d3,0x06ab1945}};
@@ -488,6 +568,7 @@ int main(){
     puts("PASS 12 cancellation paths, one same-shirt apply and no repeat");
     floating_hair();
     preview_restore();
+    first_preview();
 }
 """
 with TemporaryDirectory() as d:

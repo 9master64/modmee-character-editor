@@ -1425,9 +1425,10 @@ void tb_stop(const char* why)
         wd_cur() = b.saved;
         ++g_wd_gen;
         cc_touch();
-        if (!g_pe.on)
+        if (!g_pe.on) {
+            wd_cancel_preview();
             g_wd_changed_in_subj = b.subj_changed;  // looked at, given back: no change of the visit
-        else
+        } else
             g_pe.dirty = b.pe_dirty;
     }
     g_cc_note = b.note;

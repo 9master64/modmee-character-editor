@@ -9406,6 +9406,14 @@ struct SuPrev {
 } g_sup;
 bool su_tryon_on() { return g_sup.on; }  // wear_ui.inc: a piece is only tried on now
 uint32_t su_set_owner() { return g_pe.on ? g_pe.who : g_cc_who; }
+// Both the wardrobe and autosave need the story character's own set before
+// a temporary preview, and only while the same character and body are active.
+const WearSet* su_before_preview()
+{
+    if (const WearSet* bake = tb_file_set())
+        return bake;
+    return g_sup.on && !g_sup.pe && !g_pe.on && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross ? &g_sup.saved : nullptr;
+}
 // Keep suggestion rows stable while hovering, even after the copy redresses.
 uint32_t su_fit_worn(int k)
 {
@@ -9420,10 +9428,10 @@ bool su_wear_for_file(bool begin)
     static WearSet held;
     static bool swapped = false;
     if (begin) {
-        const WearSet* bake = tb_file_set();  // ui2: a bake running - the list from before it (no try-on runs then)
-        swapped = bake || (g_sup.on && !g_sup.pe && !g_pe.on && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross);
+        const WearSet* saved = su_before_preview();
+        swapped = saved != nullptr;
         if (swapped)
-            held = g_wear, g_wear = bake ? *bake : g_sup.saved;
+            held = g_wear, g_wear = *saved;
         return swapped;
     }
     if (swapped)
