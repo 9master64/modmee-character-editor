@@ -235,6 +235,7 @@ void pending(uint32_t who,const List& active,const List& incoming,uint32_t h){
 // Two callbacks can arrive before the next equipped read. Keep the original
 // sample fixed and let the game stream only the newly requested collection.
 int reversals=0,ignored=0,changes=0,rolled_back=0,ordinary=0;
+int ordered=0,reordered=0;
 void rapid(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)[3]){
     auto row=[&](List items,int mask){
         for(int k=0;k<3;++k)if(mask&(1<<k))items.push_back({ids[k],story_body::base});
@@ -266,6 +267,30 @@ void rapid(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)
         unchanged(); // no matching actor
     }
     enum First {Immediate,Loaded,Waiting};
+    // Equipped reads can place gear between clothing pieces. Undo a removal
+    // before the next sample, with only previously loaded outfits available.
+    for(auto h:ids)for(auto mode:{Immediate,Loaded,Waiting}){
+        const Item gear{h,123};
+        auto initial=active,restore=raw;
+        initial.insert(initial.end()-1,gear);
+        restore.push_back(gear);
+        g_wheel={who,8,9,10,11,initial};
+        g_gt_outs={outfit(initial)};g_gt_cur=0;g_gt_pend=-1;
+        g_wheel_picked=false;g_wheel_picks.clear();
+        g_story_dresses=1;ready_through=0;expected_id=1;
+        GtRegs r;
+        fit=mode==Immediate?1:-1;
+        assert(wheel_answer(&r,who,raw,0));
+        if(mode==Loaded){fit=1;tick();}
+        assert(g_gt_cur==(mode==Waiting?0:1));
+        ++g_story_dresses;attempts=0;r.given=-1;
+        ready_through=mode==Waiting?0:1;fit=-1;
+        const bool answered=wheel_answer(&r,who,restore,0);
+        g_now+=5.1;tick();
+        ++ordered;
+        if(!answered || r.given!=0 || g_gt_cur!=0 || g_gt_pend!=-1 || attempts ||
+           g_gt_outs.size()!=2 || !g_wheel_picked || g_wheel_picks!=List{gear})++reordered;
+    }
     for(int mask=0;mask<8;++mask)for(int slot=0;slot<3;++slot){
         const int first=mask^(1<<slot);
         const auto initial=row(active,mask);
@@ -455,6 +480,8 @@ void replay(){
     fprintf(stderr,"%d/%d rapid reversals missed, %d/%d extra changes reverted the first pick while loading\n",
             ignored,reversals,rolled_back,changes);
     assert(!ignored && !rolled_back);
+    fprintf(stderr,"%d/%d interleaved gear reversals missed the cached outfit\n",reordered,ordered);
+    assert(!reordered && ordered==648);
     printf("PASS %d unchanged wardrobe requests left to the game\n",ordinary);
     printf("PASS %d queued changes interrupted by cutscene, sleep, wardrobe edit or load\n",interrupted);
     printf("PASS %d wheel requests across both protagonists and both donor bodies, %d blocked transitions, late slots\n",scenarios,guards);

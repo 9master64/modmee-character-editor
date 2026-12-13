@@ -1543,20 +1543,21 @@ bool wheel_answer(GtRegs* r, uint32_t who, const std::vector<Item>& game, uint64
     const auto body=story_body::inspect(game);
     const bool mixed=body.mixed(who);
     if (!mixed && !story_body::own(who,body) && !story_body::stripped(who,game)) return false;
-    const auto want=wheel::compose(g_wheel.worn,game,mixed);
+    auto want=wheel::compose(g_wheel.worn,game,mixed);
     if (want.empty() || want.size()>GT_MAX || !story_ok(who,want)) return false;
     // A second wheel action can undo the first before the next equipped read.
     // Leave an unchanged stock outfit alone unless a pick really intervened.
-    if (!mixed || story_ok(who,game)) {
-        const auto sampled=wheel::select(g_wheel.worn,true);
-        if (wheel::select(game,true)==sampled) {
-            const bool undoing=g_wheel_picks!=sampled && wheel_recent_pick(who);
-            const bool cancelling=g_gt_pend>=0 && g_story_pending.wheel &&
-                g_story_pending.current(g_wheel.actor,who,g_load_over_gen,g_wd_gen,
-                                        g_story_dresses.load()-1,g_load_had_screen) &&
-                wheel::select(g_gt_outs[size_t(g_gt_pend)].want,true)!=sampled;
-            if (!undoing && !cancelling) return false;
-        }
+    const auto sampled=wheel::select(g_wheel.worn,true);
+    if (wheel::select(game,true)==sampled) {
+        const bool undoing=g_wheel_picks!=sampled && wheel_recent_pick(who);
+        const bool cancelling=g_gt_pend>=0 && g_story_pending.wheel &&
+            g_story_pending.current(g_wheel.actor,who,g_load_over_gen,g_wd_gen,
+                                    g_story_dresses.load()-1,g_load_had_screen) &&
+            wheel::select(g_gt_outs[size_t(g_gt_pend)].want,true)!=sampled;
+        // Composition moves gear to the end. Restore the exact pinned order
+        // on undo so the ready outfit isn't treated as a new streaming request.
+        if (undoing || cancelling) want=g_wheel.worn;
+        else if (!mixed || story_ok(who,game)) return false;
     }
     int hit=gt_out_find(want);
     if (hit<0) {uint32_t refused=0; hit=gt_out_make(want,nullptr,&refused);}
