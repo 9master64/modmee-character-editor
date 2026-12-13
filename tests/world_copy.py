@@ -340,6 +340,49 @@ int main(){
     cancel("prepared order changed",[]{std::swap(built[0],built[1]);});
     printf("%d/%d post-cut cases passed\n",total-failures,total);
     failures+=previous;
+
+    // W1: no face, head, torso or legs. A saved look with different clothes
+    // cannot replace this mission outfit. Check writes even if a later game
+    // update would hide one. A cancelled request must release its collection.
+    const int prior=failures;
+    total=failures=0;
+    const auto bare=lost(ownL);
+    auto outfit=bare;
+    outfit.insert(outfit.begin()+4,mission);
+    outfit.push_back({0x7998a2d4,23});
+    assert(bare.size()==21 && stripped(other,outfit) && !gt_same_clothes(outfit,selected));
+    auto beginMission=[&](List app){
+        scene(outfit);
+        appearance=app;
+        ready=false;
+    };
+    auto unchanged=[&](const char* name){
+        ready=true;
+        ticks(76);
+        check(name,outfit,0,requests<=1 && w.items==selected && g_src_items==selected);
+    };
+    beginMission({});unchanged("missing appearance");
+    beginMission(ownL);unchanged("appearance already complete");
+    beginMission(bare);appearance.pop_back();unchanged("incomplete corroboration");
+    beginMission(bare);++appearance.front().v;unchanged("contradictory stock variant");
+    beginMission(outfit);appearance.push_back(mission);unchanged("extra mission garment in appearance");
+
+    // At 250 ms per tick the seventh sample ends the 1.5 s stability
+    // window. Change one input on the next poll and restore it by load
+    // completion. Equal endpoints alone cannot establish continuity.
+    auto interruptMission=[&](const char* name,auto change,auto restore){
+        beginMission(bare);
+        ticks(7);
+        change();tick();restore();
+        unchanged(name);
+    };
+    interruptMission("complete appearance while loading",[&]{appearance=ownL;},[&]{appearance=bare;});
+    interruptMission("lost appearance while loading",[]{appearance.clear();},[&]{appearance=bare;});
+    interruptMission("mission variant changed while loading",[]{++worn.back().v;},[]{--worn.back().v;});
+    interruptMission("another cut while loading",[]{cut=true;},[]{cut=false;});
+    interruptMission("NPC took ownership while loading",[]{npc=true;},[]{npc=false;});
+    printf("%d/%d mission outfit guards passed\n",total-failures,total);
+    failures+=prior;
     return failures!=0;
 }
 '''
