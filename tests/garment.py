@@ -114,7 +114,7 @@ struct Handle {bool valid(){return true;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 struct {bool enabled=true;}g_cfg;
-struct {bool open=false;}g_cc;
+struct {bool open=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;}g_subj;
 struct {bool pending=false;}g_cc_release;
@@ -165,7 +165,7 @@ std::string g_cc_note;
 bool g_wd_changed_in_subj=false;
 struct {
     bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved;
-    int piece=-1,sel=-1; std::vector<int> uncovered; bool subj_changed=false,pe_dirty=false;
+    int piece=-1,sel=-1,page=0; std::vector<int> uncovered; bool subj_changed=false,pe_dirty=false;
 } g_sup;
 """ + section('creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
 bool g_wheel_picked=false;
@@ -243,7 +243,12 @@ bool apply_request(Handle,Request){
     'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
-""" + section('creator.inc','void su_prev_back(const char* why)\n{','// Undo and the wardrobe:') + r"""
+enum { A_WD_PIECE, A_WD_HAIR_FIT };
+struct CcRow {int act,arg;};
+void su_wd_touched(){assert(false);}  // caps uncover no other layers
+""" + section('thumbs.inc','void tb_on_press(int act)\n{','// Esc while the curtain') + section(
+    'creator.inc','void su_prev_back(const char* why)\n{','// Undo and the wardrobe:') + section(
+    'creator.inc','bool su_prev_press(const CcRow& r)\n{','void su_prev_tick(') + r"""
 
 // A hover can finish before the copy's second wardrobe sample. Exercise the
 // first mask on a clean copy, both as a try-on and as a temporary card photo.
@@ -787,6 +792,96 @@ void switch_during_preview(){
     assert(!immediate && !close && !restore && !second && !kept && !guards);
 }
 
+// The copy starts in the other cut. Hover a cap or take its picture while
+// the requested fit is still loading, has failed, or has a late readback.
+void pending_cap(){
+    const Item cut{hairwear::undercut,WD_BASE},fit{hairwear::choppy,WD_BASE};
+    const Item cap{0xe7cf39d5,WD_BASE},chain{0xafd953d3,0x06ab1945};
+    const auto* piece=wd_find(cap.h);
+    assert(piece && piece->cat==17);
+    const int row=int(piece-wd::PIECES);
+    int close=0,missed=0,photos=0,stuck=0,kept=0,guards=0;
+    g_subj.on=true;gate=keep=false;sex=1;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_wear_cross=who==PERSCHAR_JASON;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        for(bool fitted:{false,true}){
+            const Outfit start={{who,7},fitted?cut:fit,chain};
+            auto preview=[&](Response initial,bool photo,int guard=-1){
+                wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+                g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+                hairwear::enabled(who)=fitted;g_wear.kinds[31]={cut};
+                worn=start;requests=0;response=initial;
+                if(guard==0)++worn[1].v;  // a different variant
+                if(guard==1)g_wear.kinds[22].clear();  // the chain should come off too
+                frames(21);
+                assert(requests==1 && wd_copy_asking()==(initial==Response::Timeout));
+                if(guard==4)++d.ptr;  // the failed request was on another copy
+                const WearSet saved=g_wear;
+                g_wear.kinds[17]={cap};++g_wd_gen;
+                if(photo){
+                    g_tb.on=g_tb.changed=true;g_tb.owner=who;g_tb.cross=g_wear_cross;
+                    g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
+                }else{
+                    g_sup={true,false,who,g_wear_cross,saved};g_sup.piece=row;
+                }
+                response=Response::OK;frames(3);
+                assert(requests==2 && !collections && contains(worn,cap.h));
+                assert(contains(worn,fitted && !photo?fit.h:cut.h));  // thumbnails use the shop cut
+                if(initial==Response::Refuse || initial==Response::Fail)
+                    assert(g_wd_copy_settled.items.empty());  // never settle a declined fit
+                return saved;
+            };
+            for(auto initial:{Response::Timeout,Response::Refuse,Response::Fail,Response::Delayed}){
+                preview(initial,false);
+                assert(su_prev_press({A_WD_PIECE,row}));
+                frames(180);
+                const Outfit expected={{who,7},fitted?fit:cut,chain,cap};
+                kept+=!wd_same(worn,expected) || !wd_same(wd_close_list(d),expected) || !g_wear.has(17) || g_wd_cancel_gen;
+                for(bool photo:{false,true})for(auto result:{Response::OK,Response::Refuse,Response::Delayed}){
+                    const auto saved=preview(initial,photo);
+                    tb_on_press(A_WD_HAIR_FIT);
+                    assert(!su_prev_press({A_WD_HAIR_FIT,0}));
+                    assert(!g_wd_bake_saved && wd_set_same(g_wear,saved));
+                    wd_hair_fit_press(fitted?1:0);
+                    bool bad=orig_sorted(wd_close_list(d))!=orig_sorted(start);
+                    response=result;frames(21);
+                    bad|=orig_sorted(wd_close_list(d))!=orig_sorted(start);
+                    response=Response::OK;frames(180);
+                    const bool wrong=orig_sorted(worn)!=orig_sorted(start) || orig_sorted(wd_close_list(d))!=orig_sorted(start) || g_wd_cancel_gen;
+                    if(photo){photos+=bad;stuck+=wrong;}
+                    else{close+=bad;missed+=wrong;}
+                    assert(!collections && wd_set_same(g_wear,saved) && hairwear::enabled(who)!=fitted);
+                }
+            }
+            for(int guard=0;guard<6;++guard){
+                preview(guard==4?Response::Fail:Response::Refuse,false,guard);
+                if(guard==2)++g_wd_gen;  // a later preview
+                su_prev_back("another row was pressed");
+                if(guard==3)g_wear.kinds[20].clear();  // the set changed
+                if(guard==5){
+                    g_cc_who=who==PERSCHAR_JASON?PERSCHAR_LUCIA:PERSCHAR_JASON;
+                    g_wear_cross=!g_wear_cross;
+                    hairwear::enabled(g_cc_who)=fitted;
+                }
+                wd_hair_fit_press(fitted?1:0);
+                guards+=!g_wd_copy_settled.items.empty() || g_wd_cancel_gen==g_wd_gen;
+                if(guard==5){
+                    hairwear::enabled(g_cc_who)=true;
+                    g_cc_who=who;g_wear_cross=!g_wear_cross;
+                }
+            }
+        }
+        hairwear::enabled(who)=true;
+    }
+    g_wear_cross=false;
+    printf("First cap and fit: wrong close %d/48, missed restore %d/48, thumbnail close %d/48, thumbnail restore %d/48, keep failures %d/16, guard failures %d/24\n",
+           close,missed,photos,stuck,kept,guards);
+    fflush(stdout);
+    assert(!close && !missed && !photos && !stuck && !kept && !guards);
+}
+
 void floating_hair(){
     const Item cut{0x30d31103,WD_BASE}, fit{0x5063c02a,WD_BASE}, cap{0xe7cf39d5,WD_BASE};
     const Item tint{0x1234,WD_BASE};
@@ -993,6 +1088,7 @@ int main(){
     quiet_change();
     hair_preview();
     switch_during_preview();
+    pending_cap();
 }
 """
 with TemporaryDirectory() as d:

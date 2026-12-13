@@ -1334,6 +1334,10 @@ struct WdReal {
     bool asked = false, on = false;
     uint32_t who = 0;
     WearSet set;
+    // The first preview can follow a declined fit. The outfit actually worn
+    // is usable only if the press cancelling this preview selects its cut.
+    uint32_t preview_gen = 0;
+    WdSettled other_fit;
 } g_wd_copy_real;
 bool wd_set_same(const WearSet& a, const WearSet& b);
 uint32_t g_wd_cancel_gen = 0;
@@ -1346,9 +1350,15 @@ void wd_hair_fit_press(int chip)
     // A fit click can cancel a try-on in this same frame. The copy still wears
     // the preview, so switch only the hair in the outfit waiting to go back on.
     auto& settled = g_wd_copy_settled;
-    const bool restoring = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen &&
-                           settled.who == g_cc_who && wd_set_same(settled.set, g_wear) &&
-                           hairwear::switch_fit(settled.items, next);
+    const bool cancelled = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen;
+    bool restoring = cancelled && settled.who == g_cc_who && wd_set_same(settled.set, g_wear) &&
+                     hairwear::switch_fit(settled.items, next);
+    const auto& other = g_wd_copy_real.other_fit;
+    if (cancelled && !restoring && g_wd_copy_real.preview_gen + 1 == g_wd_gen &&
+        other.who == g_cc_who && wd_set_same(other.set, g_wear)) {
+        settled = other;
+        restoring = true;
+    }
     on = next;
     ++g_wd_gen;
     g_wd_changed_in_subj = true;
@@ -1573,6 +1583,7 @@ void wd_copy_tick(CcDoll& d)
         // keep what the copy shows of it, or the accepted list if not read yet.
         // A list settled under the set from before the latest change cannot restore or close.
         const WearSet* saved = !g_pe.on && !rec && d.who == g_cc_who ? su_before_preview() : nullptr;
+        WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
         if (saved && (settled.items.empty() || settled.who != d.who || !wd_set_same(settled.set, *saved))) {
             const bool bare = wd_bare_for(d.who);
             const auto& real = g_wd_copy_real;
@@ -1589,8 +1600,19 @@ void wd_copy_tick(CcDoll& d)
             else if (settled.who == d.who && !settled.items.empty() && wd_same(cur, settled.items) &&
                      wd_satisfied_but(cur, visible, bare, g_wd_copy_skip))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
+            else if (settled.items.empty() && hairwear::available(d.who, *saved) &&
+                     (g_wd_copy_last.empty() || (real.asked && g_wd_request_actor == d.ptr &&
+                                                 real.who == d.who && wd_set_same(real.set, *saved)))) {
+                // Check that only the cut differs. Never promote the refused
+                // request or a previous preview to the settled outfit.
+                auto adjusted = cur;
+                if (hairwear::switch_fit(adjusted, hairwear::enabled(d.who)) && wd_satisfied(adjusted, visible, bare)) {
+                    request.preview_gen = g_wd_gen;
+                    request.other_fit = {d.who, cur, *saved, g_now};
+                }
+            }
         }
-        g_wd_copy_real = {!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
+        g_wd_copy_real = std::move(request);
         if (w.has(19))
             for (const auto& x : w.kinds.at(19))
                 if (g_wd_mask_ids.count(x.h))
