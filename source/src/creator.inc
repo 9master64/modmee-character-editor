@@ -2627,6 +2627,9 @@ struct PeSession {
     bool base_ok = false, saved = false, dirty = false, size_on = false;
     // A second press may confirm only the draft the first press referred to.
     void changed() { dirty = true; apply_until = -1; }
+    // More clicks can arrive before the next copy tick releases this preview.
+    // Zero belongs to the story Save button. A departing NPC accepts neither button.
+    void leave() { if (on) session = -1, apply_until = -1; }
     std::vector<std::pair<uint32_t, float>> base;  // their own body controls, read on the fresh copy
     std::unordered_map<uint32_t, float> base_of;
     float own = 0;                            // their own size
@@ -4102,7 +4105,7 @@ bool pe_persist(const NpcEdit& e, const std::string& label, bool clear)
 bool pe_apply_all(int session)
 {
     PeSession& s = g_pe;
-    if (!s.on || !s.model || !g_cc.open || g_subj.on || session != s.session || !session || !s.dirty || g_npc.model != s.model)
+    if (!s.on || !s.model || !g_cc.open || g_subj.on || session != s.session || session <= 0 || !s.dirty || g_npc.model != s.model)
         return false;
     if (!s.base_ok) {
         g_cc_note = "Still reading " + s.label + "'s body: save again in a moment.";
@@ -6368,7 +6371,8 @@ void cc_doll_tick()
                 }
             }
         }
-        if (!d.want || !g_cc.open || gone || !d.ptr || (d.who && !g_subj.on && !g_pe.on) || d.want_who != d.who || relook) {
+        // Two people of the same model share a who key, but each selection starts a new preview.
+        if (!d.want || !g_cc.open || gone || !d.ptr || (d.who && !g_subj.on && !g_pe.on) || g_pe.session < 0 || d.want_who != d.who || relook) {
             editor_pose::stop();
             su_prev_back("the copy leaves");  // shop-ui (review): given back while its owner is still in place, before anything is saved
             if (g_pe.on) {  // Closing F5 or changing character never commits a draft to the world.
@@ -7315,7 +7319,7 @@ void cc_who_ask(int who)
         g_npc_browse = true;
         g_cc.page = P_PEOPLE, g_cc.sel = 0, g_cc.top = 0;
         g_cc.f_sex = 0;
-        g_cc_note = "Pick anyone from the list: they come into the editor, and what you change stays on them in the world.";
+        g_cc_note = "Pick someone to preview. Only a confirmed Apply to all updates matching NPCs.";
         return;
     }
     if (who == 4 || who >= 100) {  // 4: the nearest person; 100 + i: row i of the list
@@ -7325,9 +7329,10 @@ void cc_who_ask(int who)
         }
         if (who == 4 ? !npc_pick() : !npc_pick_index(who - 100))
             return;
+        g_pe.leave();
         g_ccam_show = 0;
         g_doll.model = g_npc.model, g_doll.up = g_ccam_doll_up, g_doll.want_who = g_npc.who, g_doll.want = true;
-        g_cc_note = g_npc.label + ": what you change here stays on them in the world.";
+        g_cc_note = g_npc.label + ": preview only. Confirm Apply to all to update matching NPCs.";
         return;
     }
     g_npc_browse = false;
@@ -7347,6 +7352,7 @@ void cc_who_ask(int who)
         g_ccam_show = 0;
         g_cc.search.clear();
         g_su_reselect = true;  // (and the page opens on what the next one wears, not on a row to try on)
+        g_pe.leave();
         g_doll.model = 0, g_doll.up = g_ccam_doll_up, g_doll.want_who = want;
         g_doll.want = want != real || g_ccam_doll_auto;
         if (want == real)
@@ -7361,6 +7367,7 @@ void cc_who_ask(int who)
         g_cc_note = "Cannot switch: " + why + ".";
         return;
     }
+    g_pe.leave();
     if (!g_ccwho.home)
         g_ccwho.home = was;
     g_ccwho.state = 2;
@@ -10141,6 +10148,7 @@ void cc_toggle()
     if (g_cc.open) {
         editor_pose::stop();
         su_prev_back("the editor closed");
+        g_pe.leave();
         g_cc.search.clear();  // shop-ui: a shop starts each visit unfiltered
         cc_cmp(false);
         cc_cam_close();
