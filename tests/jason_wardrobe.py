@@ -11,6 +11,10 @@ wait = gate[gate.index("bool ol_recovery_wait()"):].split("\n}", 1)[0] + "\n}\n"
 compose = look[look.index("std::vector<Item> ol_want("):].split("\n}", 1)[0] + "\n}\n"
 layers = gate[gate.index("std::vector<Item> retain_layers("):].split("\n}", 1)[0] + "\n}\n"
 shower = gate[gate.index("struct ShowerOutfit {"):gate.index("ShowerOutfit g_shower;")]
+native = gate[gate.index("std::vector<Item> story_restore("):gate.index("std::string gt_diff(")]
+copy = gate[gate.index("std::vector<Item> gt_copy_want("):gate.index("bool activity_answer(")]
+miss = gate.index("    const auto want = gt_want(who, game);", gate.index("void gt_missed_me()"))
+replay = gate[miss:gate.index("    const char* name =", miss)]
 fixture = (root / "tests/story_visibility.cpp").read_text().split("int main()")[0]
 state = look[look.index("struct OlState {"):look.index("void ol_word_drop(")]
 active = look[look.index("    case OlState::On: {"):look.index("    case OlState::Cached: {")]
@@ -45,15 +49,77 @@ List g_ol_dress;
 std::vector<int> g_wd_kind_slots{1};
 int wd_main_sex(uint32_t){return 2;}
 bool game_layers(uint32_t){return true;}
-bool gt_preview_piece(Item i){return ol_clothing(i.h);}
+constexpr Item watch{0x4fe62ba4,story_body::base};
+bool gt_preview_piece(Item i){return ol_clothing(i.h) || i.h==watch.h;}
 bool full_pending(uint32_t){return false;}
 bool full_pick(uint32_t,uint64_t){return false;}
 void wd_sex_sync(){}
 int skin_mark(uint32_t){return 0;}
 void marks_note(const char*,const std::string&){}
-List wd_on_main(List l,uint32_t,bool){return l;}
+bool changeFace;
+List wd_on_main(List l,uint32_t,bool){
+    if(changeFace) for(auto& i:l) if(i.h==0x90355d25) i.v=0x6fa34840;
+    return l;
+}
 List gt_game_cloth(uint32_t){return {};}
+List retain_layers(uint32_t,List,const List&,const List* = nullptr);
 """ + shower + layers + compose + r"""
+bool g_load_now,g_wheel_picked;
+uint32_t gt_who_of(uintptr_t){return g_who_played;}
+bool gt_active(uint32_t){return true;}
+bool gt_copy_activity(uint32_t){return false;}
+bool shower_active(uint32_t){return false;}
+struct {List outfit;} g_activity;
+List want_from(const List&){assert(false);return {};}
+""" + native + copy + r"""
+// Stop at the decision to build a replacement after a missed player callback.
+bool would_replay(const List& game,const List& shown){
+    const auto who=PERSCHAR_JASON;
+    bool queued=false;
+    [&]{
+""" + replay + r"""
+        queued=true;
+    }();
+    return queued;
+}
+void shop(){
+    const auto who=PERSCHAR_JASON;
+    g_who_played=g_cc_who=who;
+    List body;
+    for(auto p:story_body::jason) body.push_back({p.h,p.variant});
+    for(bool before:{false,true}) for(bool interleaved:{false,true}){
+        auto game=body;
+        game.insert(interleaved?game.begin()+2:game.end(),shirt);
+        if(before) game.push_back(watch);
+        // A later one-piece change may pass through while a full outfit
+        // loads. A reorder alone must never create such a pending outfit.
+        assert(gt_want(who,game)==game);
+        assert(gt_copy_want(who,game)==game);
+        auto shown=game;
+        if(before) shown.back().v=0xb8ccc339;
+        else shown.push_back(watch);
+        assert(!would_replay(game,shown));
+        assert(!would_replay(shown,game)); // native cancellation
+        assert(gt_copy_want(who,shown)==shown);
+        g_game_cut=true;
+        assert(would_replay(game,shown)); // a scripted change still wins
+        g_game_cut=false;
+        auto mixed=shown;
+        mixed.insert(mixed.begin(),{0x144e6ee3,story_body::base});
+        assert(would_replay(game,mixed));
+        assert(gt_copy_want(who,mixed).empty());
+        auto damaged=shown;
+        std::erase_if(damaged,[](Item i){return story_body::essential(story_body::place(i.h));});
+        assert(would_replay(game,damaged));
+        changeFace=true;
+        assert(would_replay(game,shown));
+        assert(story_body::inspect(gt_copy_want(who,game)).f.v==0x6fa34840);
+        changeFace=false;
+        game.push_back({});
+        assert(gt_copy_want(who,game).empty());
+    }
+    puts("Jason shop: native order, watch changes, cancellation and body repairs passed");
+}
 void tick(){
     auto& o=g_ol;
     switch(o.st){
@@ -82,6 +148,7 @@ void init(bool add){
     assert(story_ok(PERSCHAR_JASON,worn));
 }
 int main(){
+    shop();
     int retries=0, retained=0;
     for(bool add:{false,true}){
         init(add);

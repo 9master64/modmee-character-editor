@@ -1040,6 +1040,15 @@ bool ol_recovery_wait()
 }
 std::vector<Item> want_from(const std::vector<Item>& lucia);
 std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, const std::vector<Item>& app);
+// Grouping garments at the end turns an unchanged native outfit into a
+// replacement. While it streams, the shop can change one item (even on a
+// previously bare wrist) without sending another full outfit to the gate.
+bool gt_keep_native_jason(uint32_t who, const std::vector<Item>& game, const std::vector<Item>& selected)
+{
+    return who == PERSCHAR_JASON && selected == game && !g_game_cut && !g_load_now && !g_story_manual &&
+           !g_cc.open && !g_subj.on && !g_wheel_picked && !ol_on() && !full_pending(who) && !orig_due_for(who) &&
+           game_layers(who) && story_body::own(who, story_body::inspect(game));
+}
 // What they wear with the game's outfit: their look machine's own rule, the set laid over it.
 std::vector<Item> gt_compose(uint32_t who, const std::vector<Item>& game)
 {
@@ -1047,7 +1056,9 @@ std::vector<Item> gt_compose(uint32_t who, const std::vector<Item>& game)
         return ol_want(game);
     if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty())
         return want_from(game);
-    return retain_layers(who,wd_on_main(game, who, false),game);
+    auto selected = wd_on_main(game, who, false);
+    if (gt_keep_native_jason(who, game, selected)) return selected;
+    return retain_layers(who, std::move(selected), game);
 }
 // The deferred repair needs two stable reads, so letting a hollow outfit through first
 // exposes it for at least 0.65 + 0.55 seconds. Rebuild only a positively identified
@@ -1443,7 +1454,8 @@ std::vector<Item> gt_copy_want(uint32_t who, const std::vector<Item>& game)
     // A partial body repair without any clothes is not a preview.
     if (story_body::stripped(who,game) && !std::any_of(game.begin(),game.end(),gt_preview_piece))
         return selected;
-    auto result = ShowerOutfit::combine(selected,game,gt_preview_piece);
+    auto result = !held && gt_keep_native_jason(who, game, selected)
+        ? std::move(selected) : ShowerOutfit::combine(selected,game,gt_preview_piece);
     if (result.empty() || result.size() > GT_MAX || !story_ok(who,result)) return {};
     for (const auto& i : result) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return {};
     return result;
@@ -2546,6 +2558,9 @@ void gt_missed_me()
     if (shown.empty() || !current()) return;
     const auto want = gt_want(who, game);
     if (want.empty() || want.size() > GT_MAX || shown == want || !story_ok(who, want)) return;
+    // The missed dress passed through. Keep any newer native preview, but
+    // still repair an incomplete or foreign body.
+    if (gt_keep_native_jason(who, game, want) && story_body::own(who, story_body::inspect(shown))) return;
     const char* name = who == PERSCHAR_JASON ? "Jason" : "Lucia";
     // (what the body shows is not noted as the game's outfit: a tick later it may be half the mod's own already - the
     // game's outfit itself was noted above, from the re-dress)
