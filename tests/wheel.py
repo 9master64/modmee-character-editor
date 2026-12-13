@@ -94,7 +94,15 @@ int gt_out_find(const List& w){
 int gt_out_make(const List& w,void*,uint32_t*){
     int index=int(g_gt_outs.size());g_gt_outs.push_back(outfit(w,uint8_t(index)));return index;
 }
-int gt_fits_raw(const uint8_t* look,uint64_t,uint64_t*){return look[0]<=ready_through?1:fit;}
+void miss_callback();
+bool miss_on_fit=false;
+int gt_fits_raw(const uint8_t* look,uint64_t,uint64_t*){
+    if(miss_on_fit){
+        miss_on_fit=false;
+        miss_callback();
+    }
+    return look[0]<=ready_through?1:fit;
+}
 void gt_hand(GtRegs* r,const uint8_t* look){r->given=look[0];}
 std::string gt_diff(const List&,const List&){return {};}
 void gt_say(const char*,...){}
@@ -141,16 +149,17 @@ void dispatch(){
 """ + section(gate,"    if (uint32_t m = g_gt_me_missed.load();","    wheel_sample();") + r"""
     tick(); // No new equipped sample is due between these callbacks.
 }
-int deferred=0;
+void miss_callback(){
+    gt_miss_note(played,nullptr,++g_story_dresses);
+    g_gt_me_missed.store(g_gt_tick_no.load()+1);
+}
+int deferred=0,ready_checks=0;
 void supersede(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)[3]){
-    auto miss=[](const List& items){
-        callback=items;
-        gt_miss_note(played,nullptr,++g_story_dresses);
-        g_gt_me_missed.store(g_gt_tick_no.load()+1);
-    };
+    auto miss=[](const List& items){callback=items;miss_callback();};
     auto enter=[](){++g_gt_tick_no;g_now+=.01;};
-    enum Next {Undo,Variant,Gear,Wardrobe,Unreadable,Replacement};
-    for(int k=0;k<3;++k)for(auto next:{Undo,Variant,Gear,Wardrobe,Unreadable,Replacement}){
+    enum Next {Undo,Variant,Gear,Wardrobe,Unreadable,Replacement,Ready,ReadyUndo,ReadyVariant};
+    for(int k=0;k<3;++k)for(auto next:{Undo,Variant,Gear,Wardrobe,Unreadable,Replacement,
+                                       Ready,ReadyUndo,ReadyVariant}){
         auto initial=active,undo=raw,newer=raw,expected=active;
         const Item item{ids[k],123},change{next==Gear?ids[(k+1)%3]:ids[k],456};
         initial.insert(initial.end()-1,item);
@@ -166,6 +175,25 @@ void supersede(uint32_t who,const List& active,const List& raw,const uint32_t (&
         assert(wheel_answer(&r,who,raw,0) && r.given==0 && g_gt_pend==1);
         enter();
         const auto old=g_gt_miss_old;
+        if(next==Ready || next==ReadyUndo || next==ReadyVariant){
+            // The removal finishes loading. A newer callback can arrive
+            // after the initial pending check but before the apply.
+            expected_id=next==Ready?1:next==ReadyUndo?0:2;
+            callback=next==ReadyUndo?undo:newer;
+            miss_on_fit=next!=Ready;
+            fit=1;
+            dispatch();
+            assert(!miss_on_fit && g_gt_pend==-1 && attempts==(next==Ready));
+            assert(bool(g_gt_me_missed)==(next!=Ready));
+            enter();dispatch();
+            assert(!g_gt_me_missed && !g_gt_miss_n && g_gt_miss_old==old);
+            assert(attempts==1 && g_gt_cur==expected_id && g_gt_pend==-1);
+            const auto& want=next==Ready?active:next==ReadyUndo?initial:expected;
+            assert(g_gt_outs.at(g_gt_cur).want==want && pass_through.empty());
+            assert(g_wheel_picked && g_wheel_picks==wheel::select(want,true));
+            ++ready_checks;
+            continue;
+        }
         miss(undo);
         dispatch();
         assert(g_gt_me_missed && !attempts && g_gt_pend==-1);
@@ -614,6 +642,8 @@ void replay(){
     fprintf(stderr,"%d/%d missed callbacks failed to restore gear, %d late variants applied\n",
             failed_undo,missed_undo,late_variants);
     assert(!failed_undo && missed_undo==648 && late_variants==648);
+    assert(ready_checks==648);
+    printf("PASS %d wheel readiness checks including late undo and variant callbacks\n",ready_checks);
     assert(deferred==1296);
     printf("PASS %d deferred wheel callbacks including superseding requests and actor changes\n",deferred);
     printf("PASS %d unchanged wardrobe requests left to the game\n",ordinary);

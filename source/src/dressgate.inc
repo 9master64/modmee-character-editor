@@ -2873,15 +2873,18 @@ void gt_tick()
     // A missed callback advances the serial now, but its note is read next
     // tick. Keep only evidence of a different pick for that one missed undo.
     g_story_pending.interrupted_pick=false;
+    const auto discard_pending = [&] {
+        g_story_pending.interrupted_pick=g_story_pending.wheel &&
+            g_story_pending.dresses+1==g_story_dresses.load() &&
+            wheel::select(g_gt_outs[size_t(g_gt_pend)].want,true)!=wheel::select(g_wheel.worn,true);
+        g_gt_pend = -1;
+    };
     // An outfit requested during a cinematic fade belongs to the cutscene
     // opening after it. Never carry a request through a real loading screen.
     if (g_gt_pend >= 0 && (!g_story_pending.current(real_player_ptr(), g_who_played, g_load_over_gen,
         g_wd_gen, g_story_dresses.load(), g_load_had_screen) ||
         !story_ok(g_who_played, g_gt_outs[static_cast<size_t>(g_gt_pend)].want))) {
-        g_story_pending.interrupted_pick=g_story_pending.wheel &&
-            g_story_pending.dresses+1==g_story_dresses.load() &&
-            wheel::select(g_gt_outs[size_t(g_gt_pend)].want,true)!=wheel::select(g_wheel.worn,true);
-        g_gt_pend = -1;
+        discard_pending();
     }
     // the outfit waiting for its files: on as soon as they are in (the mod's own put-on, as its machines do it)
     if (g_gt_pend >= 0) {
@@ -2903,8 +2906,10 @@ void gt_tick()
                 g_story_pending.dresses != g_story_dresses.load();
             gt_say("after fade: %08x %s", g_who_played, superseded ? "kept current outfit" : "verified game clothing and selected body");
         }
-        if (superseded) {
-            g_gt_pend = -1;
+        // A busy callback can advance the dress serial while we check
+        // readiness. Never apply over that request or lose its undo.
+        if (superseded || g_story_pending.dresses != g_story_dresses.load()) {
+            discard_pending();
         } else if (f == 1 && !may) {
             if (g_now - g_gt_pend_at > 5.0) {
                 gt_say("its outfit is in, but it cannot go on now (%s) - left to the look machines", *gt_why_not(g_who_played) ? gt_why_not(g_who_played) : "another character");
