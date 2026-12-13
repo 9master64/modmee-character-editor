@@ -4807,7 +4807,8 @@ bool wself_safe(uintptr_t player, uintptr_t p, vise::NativeHandle h)
 std::vector<Item> story_appearance(vise::NativeHandle me);
 // #40: only the exact native Lucia remnant, plus known wardrobe layers.
 // A missing catalog entry alone is ambiguous (private meshes, streaming).
-// Preserve the entire equipped row, including order, and add only three parts.
+// Keep the entire equipped row in order. Without legs, require independent
+// evidence for every remaining native piece before adding the four gaps.
 struct WorldGap {
     uint64_t event = 0, model = 0;
     uintptr_t player = 0;
@@ -4815,17 +4816,18 @@ struct WorldGap {
     bool meshes = false;
     std::vector<Item> source, appearance, want;
 
-    bool prepare(const std::vector<Item>& row, vise::NativeHandle h)
+    bool prepare(const std::vector<Item>& row, vise::NativeHandle h, bool fullStrip)
     {
         using namespace story_body;
-        if (row.size()+3 > 255 || row.size()+3 < std::size(lucia)) return false;
+        const size_t missing = fullStrip ? 4 : 3;
+        if (row.size()+missing > 255 || row.size()+missing < std::size(lucia)) return false;
         const auto body=inspect(row);
         if (body.mixed(PERSCHAR_LUCIA) || body.h.h || body.u.h || body.f.h ||
-            body.l!=Item{0x07d27af3,base}) return false;
+            (!fullStrip && body.l!=Item{0x07d27af3,base})) return false;
         auto result=row;
         for (const auto& part:lucia) {
             const Item i{part.h,part.variant};
-            if (part.place==face || part.place==head || part.place==upper) {
+            if (essential(part.place) && (fullStrip || part.place!=lower)) {
                 if (contains(row,i.h)) return false;
                 result.push_back(i);
             } else if (std::count(row.begin(),row.end(),i)!=1) return false;
@@ -4838,10 +4840,17 @@ struct WorldGap {
         if (!own(PERSCHAR_LUCIA,inspect(result)) || !gt_same_clothes(row,result)) return false;
         // An independent appearance can supply a head absent from equipped.
         auto app=story_appearance(h);
-        if (!contains(app,body.l.h) || !contains(app,0x9a20772d) || !contains(app,0x343c3d48) ||
+        if (app.size()>row.size()) return false;
+        if (fullStrip) {
+            for (const auto& part:lucia)
+                if (!essential(part.place) && std::count(app.begin(),app.end(),Item{part.h,part.variant})!=1)
+                    return false;
+        } else if (!contains(app,body.l.h) || !contains(app,0x9a20772d) || !contains(app,0x343c3d48) ||
             !contains(app,0x9d40f390)) return false;
+        // Clothing can be absent from appearance. Each reported copy needs
+        // a matching equipped copy with the same variant.
         for (const auto& i:app)
-            if (std::find(row.begin(),row.end(),i)==row.end()) return false;
+            if (std::count(app.begin(),app.end(),i)>std::count(row.begin(),row.end(),i)) return false;
         appearance=std::move(app);
         want=std::move(result);
         since=g_now;
@@ -5009,7 +5018,10 @@ void wself_tick()
                     wself_safe(gap.player,p,h) && gap.event==g_other_dresses.last(p);
             };
             if (coll_valid(sn.pending)) {
-                if (gap.event && (!current() || g_now-sn.at>15 || (!sn.id.first && !sn.id.second))) {
+                // A transient recovery or outfit change invalidates the request
+                // even if both reads match again when streaming finishes.
+                if (gap.event && (!current() || g_now-sn.at>15 || (!sn.id.first && !sn.id.second) ||
+                    capture(h)!=sn.baseline || story_appearance(h)!=gap.appearance)) {
                     logf("world copy: Lucia post-cut request expired or no longer safe");
                     coll_release(sn.pending);
                     sn.pending=0xffffffff;
@@ -5047,8 +5059,15 @@ void wself_tick()
                 const bool damaged = story_body::stripped(other,worn);
                 if (gap.event) {
                     if (gap.want.empty()) {
-                        if (!damaged && current() && gap.prepare(worn,h)) {
-                            sn.baseline=worn;
+                        // Keep the existing full-strip path only when the saved
+                        // look preserves the clothes. Otherwise complete in place.
+                        if (!damaged || !gt_same_clothes(worn,w.items)) {
+                            if (current() && gap.prepare(worn,h,damaged)) {
+                                sn.baseline=worn;
+                            } else {
+                                gap={};
+                                sn.dress.inspect=false;
+                            }
                             continue;
                         }
                         gap={};

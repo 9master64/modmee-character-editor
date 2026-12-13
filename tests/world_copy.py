@@ -383,6 +383,32 @@ int main(){
     interruptMission("NPC took ownership while loading",[]{npc=true;},[]{npc=false;});
     printf("%d/%d mission outfit guards passed\n",total-failures,total);
     failures+=prior;
+
+    const int earlier=failures;
+    total=failures=0;
+    auto filled=outfit;
+    filled.insert(filled.end(),{{0x9b098d4e,base},{0x144e6ee3,base},{0x07d27af3,base},{0x492eee75,base}});
+    for (const auto& app:{bare,outfit}) {
+        beginMission(app);
+        ticks(6);assert(!live && !requests && !applies);
+        ticks(2);assert(live && requests==1 && !applies && built==filled);
+        ready=true;tick();
+        check(app==bare ? "native evidence only" : "native and mission evidence",filled,1,
+            requests==1 && own(other,inspect(worn)) && g_cfg.enabled && w.items==selected && g_src_items==selected);
+        cut=true;tick();++g_other_dresses.seq;worn=outfit;ticks(6);cut=false;ticks(32);
+        check("no second completion on this handle",outfit,1,requests==1);
+    }
+    beginMission(outfit);appearance.back()=mission;
+    unchanged("same length, duplicate of first mission layer");
+    beginMission(outfit);ticks(7);
+    ++appearance.back().v;tick();assert(!live);--appearance.back().v;
+    unchanged("temporary appearance variant change");
+    beginMission(bare);ticks(7);std::swap(built[4],built[5]);
+    unchanged("loaded collection reordered a mission layer");
+    beginMission(bare);ticks(7);++built.back().v;
+    unchanged("loaded stock anatomy variant changed");
+    printf("%d/%d mission completion cases passed\n",total-failures,total);
+    failures+=earlier;
     return failures!=0;
 }
 '''
