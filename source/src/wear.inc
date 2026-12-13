@@ -242,7 +242,7 @@ bool wd_share_place(const std::vector<uint32_t>& a, const std::vector<uint32_t>&
             return true;
     return false;
 }
-// Slots with no shop piece to teach the editor their category. Only fill gaps.
+// Slots with no loaded shop piece to teach the editor their category. Only fill gaps.
 void wd_more_places()
 {
     auto add = [](uint32_t slot, int kind) {
@@ -250,8 +250,10 @@ void wd_more_places()
             g_wd_kind_slots[kind].push_back(slot);
     };
     add(0x485EE834u, 5);   // vests
+    add(0xEABE0032u, 26);  // gloves
     add(0xA0D27180u, 27);  // backpacks
     add(0x9EE0C21Au, 27);  // duffels
+    add(0xF8BB65BEu, 28);  // body armour
     add(0xCB9390D3u, 30);  // beltattachments, kept separate from bags
     // Additional named tattoo slots, verified by hashing their native names.
     for (uint32_t slot : {

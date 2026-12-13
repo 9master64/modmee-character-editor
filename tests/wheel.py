@@ -1,7 +1,8 @@
 """Replay real wheel request shapes through the production gate, without a game.
 
-Run python3 tests/wheel.py. Simulate the catalogue, native callbacks, streaming
-and apply results. Never ship user outfits or game log files.
+Run python3 tests/wheel.py. Use the real shop catalogue and category lookup.
+Simulate loaded slots, native callbacks, streaming and apply results.
+Never ship user outfits or game log files.
 """
 from pathlib import Path
 import subprocess
@@ -16,6 +17,7 @@ def section(text, first, after):
     return text[start:text.index(after, start)]
 
 head = (Path(__file__).parent / "story_visibility.cpp").read_text().split("namespace vise")[0]
+head = head.replace("uint32_t wd_slot(uint32_t) { return 0; }", "uint32_t wd_slot(uint32_t);")
 code = head + r"""
 #include <cstring>
 #include <unordered_map>
@@ -24,20 +26,22 @@ std::unordered_map<uint32_t,uint32_t> g_wd_slot;
 bool g_wd_slots_done=true;
 uint32_t g_wd_slot_at=4096;
 """ + section(wear, "bool g_wd_refresh =", "void wd_slots_tick(") + r"""
-int wd_kind_of(uint32_t h){
-    if(h==0x250779e3) return 1;
-    if(h==0x29f12aa7) return 10;
-    if(h==0x49d8ccb5) return 22;
-    if(h==0xe7cf39d5) return 17;
-    if(h==0xc69879c5) return 19;
-    if(h==0x7c0f552b) return 20;
-    if(h==0xabfccb87) return 15;
-    if(h==0x0b33daf3) return 17;
-    if(h==0xc514d9f1) return 13;
-    if(h==0xee3464f3) return 6;
-    if(h==0xea01734b) return 20;
-    if(h==0xf7c0504c && g_wd_slot.count(h)) return 20;
-    return -1;
+#include "wardrobe.inc"
+std::unordered_map<uint32_t,int> g_wd_slot_kind;
+std::vector<std::vector<uint32_t>> g_wd_kind_slots(std::size(wd::CATS));
+int wd_kind_by_page(uint32_t){return -1;}
+""" + section(wear,"const wd::Piece* wd_find(","// the name of each catalog") + section(
+    wear,"uint32_t wd_slot(","// the catalog piece a worn"
+) + section(wear,"void wd_more_places(","void wd_places_build(") + section(
+    wear,"std::unordered_set<uint32_t> g_wd_mask_ids;", "// A hair style"
+) + r"""
+void slots(){
+    g_wd_slot_kind={{0x284f1925,22},{0x7505ef42,19},{0xaa762282,20},{0x768bc00a,13},
+                    {0xa997270c,6}};
+    wd_more_places();
+    g_wd_slot={{0x49d8ccb5,0x284f1925},{0xc69879c5,0x7505ef42},{0xc514d9f1,0x768bc00a},
+               {0xee3464f3,0xa997270c},{0xfe000001,0xf8bb65be},{0xfe000002,0xa0d27180},
+               {0xfe000003,0x9ee0c21a},{0xfe000004,0xeabe0032},{0xfe000005,0xcb9390d3}};
 }
 #include "wheel.inc"
 constexpr size_t GT_MAX=255;
@@ -107,14 +111,15 @@ void tick(){
 """ + section(gate,"    if (g_gt_pend>=0 && g_story_pending.wheel","    // copies of the played character: gone") + r"""
 }
 int early=0,leaked=0,finished=0,refused=0,interrupted=0;
-void pending(uint32_t who,const List& active,const List& incoming){
-    // Start with a saved hat, or a different hat variant chosen on the wheel.
-    const Item hat{0x0b33daf3,story_body::base},previous{hat.h,123};
-    saved.kinds[17]={hat};
+void pending(uint32_t who,const List& active,const List& incoming,uint32_t h){
+    // Start with a saved item, or a different variant chosen on the wheel.
+    const int k=wd_kind_of(h);
+    const Item item{h,story_body::base},previous{h,123};
+    saved.kinds[k]={item};
     enum Outcome {Ready,Timeout,Missing,Refusal,Superseded,InvalidToken};
     for(bool prior:{false,true}) for(bool missed:{false,true}){
         for(auto outcome:{Ready,Timeout,Missing,Refusal,Superseded,InvalidToken}){
-            auto worn=active;worn.push_back(prior?previous:hat);
+            auto worn=active;worn.push_back(prior?previous:item);
             g_wheel={who,8,9,10,11,worn};
             g_wheel_picked=prior;g_wheel_picks=prior?List{previous}:List{};
             g_gt_outs={outfit(worn)};g_gt_pend=-1;
@@ -139,19 +144,19 @@ void pending(uint32_t who,const List& active,const List& incoming){
             assert(g_gt_pend==-1 && attempts==(outcome==Ready || outcome==Refusal));
             const auto after=gt_main_set(who).kinds;
             if(!held)++early;
-            if(outcome==Ready)assert(after.at(17)==wheel::select(incoming,true));
+            if(outcome==Ready)assert(after.at(k)==wheel::select(incoming,true));
             else {
                 ++refused;
                 if(after!=before)++leaked;
             }
-            assert(saved.kinds.at(17)==List{hat});
+            assert(saved.kinds.at(k)==List{item});
             ++finished;
         }
     }
     // The activity can start between an accepted request and its ready tick.
     enum Interruption {Cutscene,Bed,Wardrobe,Loading};
     for(auto reason:{Cutscene,Bed,Wardrobe,Loading}){
-        auto worn=active;worn.push_back(hat);
+        auto worn=active;worn.push_back(item);
         g_wheel={who,8,9,10,11,worn};
         g_gt_outs={outfit(worn)};g_gt_pend=-1;
         g_wheel_picked=false;fit=-1;attempts=0;
@@ -173,8 +178,7 @@ void pending(uint32_t who,const List& active,const List& incoming){
 // Two callbacks can arrive before the next equipped read. Keep the original
 // sample fixed and let the game stream only the newly requested collection.
 int reversals=0,ignored=0,changes=0,rolled_back=0,ordinary=0;
-void rapid(uint32_t who,const List& active,const List& raw){
-    const uint32_t ids[]={0x0b33daf3,0x7c0f552b,0xc69879c5};
+void rapid(uint32_t who,const List& active,const List& raw,const uint32_t (&ids)[3]){
     auto row=[&](List items,int mask){
         for(int k=0;k<3;++k)if(mask&(1<<k))items.push_back({ids[k],story_body::base});
         return items;
@@ -200,7 +204,7 @@ void rapid(uint32_t who,const List& active,const List& raw){
         g_gt_pend=-1;g_gt_cur=1;g_wheel_picked=true;
         g_wheel_picks=wheel::select(previous,true);
         g_gt_outs[1].want[0].v=123;
-        unchanged(); // same hat, different head
+        unchanged(); // same item, different head
         g_gt_outs[1].want=previous;g_gt_outs[1].who=0;
         unchanged(); // no matching actor
     }
@@ -209,7 +213,6 @@ void rapid(uint32_t who,const List& active,const List& raw){
         const int first=mask^(1<<slot);
         const auto initial=row(active,mask);
         for(auto mode:{Immediate,Loaded,Waiting})for(bool undo:{true,false}){
-            if(!undo && mode==Waiting)continue;
             g_wheel={who,8,9,10,11,initial};
             g_gt_outs={outfit(initial)};g_gt_cur=0;g_gt_pend=-1;
             g_wheel_picked=false;g_wheel_picks.clear();
@@ -229,10 +232,11 @@ void rapid(uint32_t who,const List& active,const List& raw){
                    !g_wheel_picked || g_wheel_picks!=wheel::select(initial,true))++ignored;
             }else{
                 const int second=first^(1<<((slot+1)%3));
-                ready_through=1;fit=-1;expected_id=2;
+                ready_through=mode==Waiting?0:1;fit=-1;expected_id=2;
                 assert(wheel_answer(&r,who,row(raw,second),0) && g_gt_pend==2);
                 ++changes;
-                if(r.given!=1 || g_gt_outs.at(1).want!=row(active,first))++rolled_back;
+                if(r.given!=ready_through || g_gt_outs.at(r.given).want!=
+                   (mode==Waiting?initial:row(active,first))) ++rolled_back;
                 fit=1;tick();
                 assert(attempts==1 && g_gt_cur==2 && g_gt_outs.at(2).want==row(active,second));
             }
@@ -240,14 +244,46 @@ void rapid(uint32_t who,const List& active,const List& raw){
     }
     ready_through=0;expected_id=1;g_story_dresses=1;fit=1;
 }
+void catalogue(){
+    using namespace story_body;
+    const List worn{{0xcfc08679,base},{0x3cd54088,base},{0x0eafad52,base},
+                    {0x250779e3,base},{0x29f12aa7,base},{0x49d8ccb5,base}};
+    const List clothes{worn[3],worn[4],worn[5]};
+    int checked=0,failures=0;
+    auto check=[&](uint32_t h){
+        List in=clothes,on=worn;
+        in.push_back({h,base});on.push_back({h,base});
+        auto variant=in,changed=on;
+        variant.back().v=changed.back().v=123;
+        ++checked;
+        if(wheel::compose(worn,in)!=on || wheel::compose(on,variant)!=changed ||
+           wheel::compose(changed,clothes)!=worn) ++failures;
+    };
+    for(const auto& p:wd::PIECES){
+        if((17<=p.cat && p.cat<=21) || (26<=p.cat && p.cat<=28))check(p.h);
+        else if(p.cat<=30){
+            List in=clothes;
+            in.push_back({p.h,123});
+            assert(wheel::compose(worn,in).empty());
+        }
+    }
+    for(uint32_t h=0xfe000001;h<=0xfe000005;++h)check(h);
+    fprintf(stderr,"%d/%d shop and unlisted gear items missed add, style or remove\n",failures,checked);
+    assert(!failures && checked>=923);
+}
 void replay(){
     using namespace story_body;
     const Item shirt{0x250779e3,base},pants{0x29f12aa7,base},chain{0x49d8ccb5,base};
     const List male{{0xcfc08679,base},{0x3cd54088,base},{0x0eafad52,base}};
     const List female{{0x9ab7ebb0,base},{0x6675a3a8,base},{0x06bed6f8,base}};
-    const uint32_t ids[]={0x0b33daf3,0x7c0f552b,0xc69879c5};
-    int scenarios=0, guards=0;
-    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(const auto& donor:{male,female}) {
+    const uint32_t groups[][3]={{0x0b33daf3,0x7c0f552b,0xc69879c5},  // hat, glasses, mask
+        {0x2a434c52,0x916416e4,0x51a1206f},  // armour, parachute bag, gloves
+        {0xfe000002,0xfe000001,0xfe000005},  // unlisted backpack, armour, belt attachment
+        {0x63eebfa8,0x0b33daf3,0xc69879c5},  // armour, hat, mask
+        {0x7c0f552b,0x916416e4,0x2a434c52},  // glasses, parachute bag, armour
+        {0x4e50a4a8,0x14cfc80d,0x2b6ba4b2}}; // parachute bag, helmet, headphones
+    int scenarios=0, guards=0, dropped=0, checked=0;
+    for(const auto& ids:groups) for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(const auto& donor:{male,female}) {
         g_who_played=g_cc_who=who;
         g_ol.items=g_src_items=donor;
         List active=donor;
@@ -258,7 +294,17 @@ void replay(){
             auto add=[&](const auto& parts){for(auto p:parts)
                 if(kind!=2||!essential(p.place))raw.push_back({p.h,p.variant});};
             if((who==PERSCHAR_JASON)==(kind==0)) add(jason); else add(lucia);
-            rapid(who,active,raw);
+            // A stale full outfit arrives for a single new piece. Count all
+            // missed actions before exercising the streaming and undo paths.
+            for(auto h:ids){
+                auto in=raw;in.push_back({h,base});
+                g_wheel={who,8,9,10,11,active};g_wheel_picked=false;
+                g_gt_outs={outfit(active)};g_gt_pend=-1;fit=1;
+                GtRegs r;++checked;
+                if(!wheel_answer(&r,who,in,0) || r.given!=1)++dropped;
+            }
+            if(dropped)continue;
+            rapid(who,active,raw,ids);
             for(int mask=0;mask<8;++mask) for(int slot=0;slot<3;++slot) for(int style=0;style<2;++style){
                 if(style && !(mask&(1<<slot)))continue;
                 auto worn=active,request=raw,expected=active;
@@ -288,13 +334,19 @@ void replay(){
                         assert(attempts==1 && g_gt_cur==1 && g_gt_pend==-1);
                     }
                     assert(g_wheel_picked && g_wheel_picks==wheel::select(expected,true));
+                    const auto& effective=gt_main_set(who).kinds;
+                    for(auto h:ids){
+                        const auto k=wd_kind_of(h);
+                        assert((effective.count(k) && contains(effective.at(k),h))==contains(expected,h));
+                    }
                     assert(story_ok(who,expected) && !foreign_anatomy(who,expected));
                     ++scenarios;
                 }
             }
         }
+        if(dropped)continue;
         List incoming{pants,chain,shirt,{ids[0],456},{who==PERSCHAR_JASON?0x9a20772du:0x1ffa54dcu,base}};
-        pending(who,active,incoming);
+        pending(who,active,incoming,ids[0]);
         g_wheel={who,8,9,10,11,active};
         auto blocked=[&](uintptr_t actor=11){
             GtRegs r{actor};g_gt_pend=-1;g_gt_outs={outfit(active)};
@@ -318,6 +370,18 @@ void replay(){
         MissedDress old{11,who,0,0,10};
         assert(!wheel_answer(nullptr,who,incoming,0,&old));
     }
+    fprintf(stderr,"%d/%d stale accessory changes dropped\n",dropped,checked);
+    assert(!dropped);
+    const Item other{0xf31883a7,base},belt{0xfe000005,base};
+    // A belt shares Other with non-wheel pieces. Preserve those and the
+    // saved jewellery when applying or removing a belt.
+    saved.kinds[30]={other,belt};saved.was[30]={other,belt};saved.kinds[22]={chain};
+    g_wheel={g_who_played,8,9,10,11,male};
+    wheel_applied({other,chain});
+    const auto& view=gt_main_set(g_who_played);
+    assert(view.kinds.at(30)==List{other} && view.was.at(30)==List{other} && view.kinds.at(22)==List{chain});
+    wheel_applied({other,chain,belt});
+    assert(gt_main_set(g_who_played).kinds.at(30)==saved.kinds.at(30));
     const Item glasses{0xf7c0504c,base};
     assert(!wheel::accessory(glasses));
     wd_refresh_equipped({glasses});assert(g_wd_refresh && g_wd_slot_at==0);
@@ -335,7 +399,9 @@ void replay(){
     printf("PASS %d wheel requests across both protagonists and both donor bodies, %d blocked transitions, late slots\n",scenarios,guards);
 }
 int main(){
+    slots();
     replay();
+    catalogue();
     using namespace story_body;
     const List source{{0xc98dae8b,base},{0x8c352341,base},{0x6326fdcb,base}};
     const Item shirt{0x250779e3,0x4d27f6a9},pants{0x29f12aa7,base},chain{0x49d8ccb5,base};
@@ -390,6 +456,6 @@ int main(){
 """
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "wheel"
-    subprocess.run(["clang++","-std=c++20","-O0","-fsanitize=address,undefined",
+    subprocess.run(["clang++","-std=c++20","-O1","-fsanitize=address,undefined",
                     "-I",src,"-x","c++","-","-o",exe],input=code,text=True,check=True)
     subprocess.run([exe],check=True)

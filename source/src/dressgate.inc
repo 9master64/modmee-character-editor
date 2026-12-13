@@ -823,10 +823,14 @@ const WearSet& gt_main_set(uint32_t who)
     if (!g_wheel_picked || who!=g_who_played || g_subj.on || g_cc.open || g_pe.on ||
         g_bs_on || g_game_cut || !wheel_current(who) || shower_active(who)) return base;
     if (&base!=&g_gt_eff) g_gt_eff=base;
-    for (int k=17;k<=21;++k) {
+    for (int k : wheel::kinds) {
         g_gt_eff.was.erase(k);
         g_gt_eff.kinds[k].clear();
     }
+    // Preserve unrelated entries in Other when changing a belt attachment.
+    for (auto* group : {&g_gt_eff.kinds,&g_gt_eff.was})
+        if (auto it=group->find(30); it!=group->end())
+            std::erase_if(it->second,wheel::accessory);
     for (const auto& i:g_wheel_picks) g_gt_eff.kinds[wd_kind_of(i.h)].push_back(i);
     return g_gt_eff;
 }

@@ -2,19 +2,25 @@
 // wheel. Never learn that list as an original or copy anatomy from it.
 namespace wheel {
 using Row = std::vector<Item>;
-bool accessory(const Item& i)
+// Headwear, gloves, bags (including parachutes) and body armour. Keep the
+// jewellery, clothes and uniform checks independent of these wheel slots.
+constexpr int kinds[] = {17,18,19,20,21,26,27,28};
+bool gear(int k, uint32_t h)
 {
-    const int k = wd_kind_of(i.h);
-    return k >= 17 && k <= 21 && !story_body::essential(story_body::place(i.h)) &&
-           !story_body::identity_piece(story_body::jason,i.h) &&
-           !story_body::identity_piece(story_body::lucia,i.h);
+    // Only the belt attachment slot is gear in the mixed "Other" category.
+    const bool known = k == 30 ? wd_slot(h) == 0xCB9390D3u :
+        std::find(std::begin(kinds),std::end(kinds),k) != std::end(kinds);
+    return known && !story_body::essential(story_body::place(h)) &&
+           !story_body::identity_piece(story_body::jason,h) &&
+           !story_body::identity_piece(story_body::lucia,h);
 }
+bool accessory(const Item& i) { return gear(wd_kind_of(i.h),i.h); }
 Row select(const Row& row, bool accessories)
 {
     Row result;
     for (const auto& i : row) {
         const int k = wd_kind_of(i.h);
-        if (accessories ? accessory(i) : (k >= 0 && k <= 16) || (k >= 22 && k <= 30)) result.push_back(i);
+        if (k >= 0 && k <= 30 && gear(k,i.h) == accessories) result.push_back(i);
     }
     std::sort(result.begin(),result.end(),[](Item a,Item b){return a.h==b.h ? a.v<b.v : a.h<b.h;});
     return result;
