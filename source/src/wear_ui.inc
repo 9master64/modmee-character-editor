@@ -1334,8 +1334,8 @@ struct WdReal {
     bool asked = false, on = false;
     uint32_t who = 0;
     WearSet set;
-    // The first preview can follow a declined fit. The outfit actually worn
-    // is usable only if the press cancelling this preview selects its cut.
+    // If a fit was declined, keep the actual outfit from before this run
+    // of previews. Only switching back to its cut can make it settled.
     uint32_t preview_gen = 0;
     WdSettled other_fit;
 } g_wd_copy_real;
@@ -1470,9 +1470,24 @@ void wd_copy_tick(CcDoll& d)
     // request can precede its readback. Keep the settled outfit for retries
     // and for closing the editor until it is back or the selection changes.
     const auto& settled = g_wd_copy_settled;
-    const bool restoring = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen && !su_tryon_on() &&
-                           !g_pe.on && !g_wd_bake_saved && settled.who == d.who && !settled.items.empty() &&
-                           wd_set_same(settled.set, w) && !wd_same(cur, settled.items);
+    const bool cancelled = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen && !su_tryon_on() && !g_pe.on && !g_wd_bake_saved;
+    const WearSet* saved = !g_pe.on && !rec && d.who == g_cc_who ? su_before_preview() : nullptr;
+    auto& real = g_wd_copy_real;
+    // The next hover shares the first hover's saved set. A thumbnail can
+    // also end a tick before the fit click. Neither makes the cap our base.
+    const WearSet* preview_set = cancelled && !rec ? &w : saved;
+    const bool same_preview = preview_set && settled.items.empty() && !real.other_fit.items.empty() &&
+                              g_wd_request_actor == d.ptr && real.other_fit.who == d.who &&
+                              (real.preview_gen + 1 == g_wd_gen || (saved && real.preview_gen == g_wd_gen)) &&
+                              hairwear::available(d.who, *preview_set) && wd_set_same(real.other_fit.set, *preview_set);
+    std::vector<Item> want;
+    if (cancelled && same_preview) {
+        want = real.other_fit.items;
+        if (!hairwear::switch_fit(want, hairwear::enabled(d.who)))
+            want.clear();
+    } else if (cancelled && settled.who == d.who && wd_set_same(settled.set, w))
+        want = settled.items;
+    const bool restoring = !want.empty() && !wd_same(cur, want);
     if (!restoring)
         g_wd_cancel_gen = 0;
     if (!changed && !just_put && !restoring && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved)
@@ -1517,9 +1532,7 @@ void wd_copy_tick(CcDoll& d)
             said = gone;
         }
     }
-    std::vector<Item> want;
     if (restoring) {
-        want = settled.items;
         if (changed)
             logf("wardrobe: restoring %zu equipped pieces after cancelling preview", want.size());
     } else if (g_pe.on) {
@@ -1575,6 +1588,8 @@ void wd_copy_tick(CcDoll& d)
             logf("wardrobe: the copy of %s does not take all of the set after three tries - left as it is until the next change", wd_who().c_str());
         return;
     }
+    if (same_preview && saved)
+        real.preview_gen = g_wd_gen;  // even a refused second try-on leaves the first on the copy
     std::string why;
     if (g_wd_copy.ask(want, &why)) {
         // A first try-on or thumbnail can beat the second outfit sample.
@@ -1582,11 +1597,12 @@ void wd_copy_tick(CcDoll& d)
         // If the saved outfit needed its own request, the game has applied it:
         // keep what the copy shows of it, or the accepted list if not read yet.
         // A list settled under the set from before the latest change cannot restore or close.
-        const WearSet* saved = !g_pe.on && !rec && d.who == g_cc_who ? su_before_preview() : nullptr;
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
-        if (saved && (settled.items.empty() || settled.who != d.who || !wd_set_same(settled.set, *saved))) {
+        if (same_preview) {
+            request.preview_gen = real.preview_gen;
+            request.other_fit = std::move(real.other_fit);
+        } else if (saved && (settled.items.empty() || settled.who != d.who || !wd_set_same(settled.set, *saved))) {
             const bool bare = wd_bare_for(d.who);
-            const auto& real = g_wd_copy_real;
             // Check the mesh worn before the preview, even for an unmodified shop thumbnail.
             // Keep the original cut in the saved set so cancellation still matches it.
             WearSet fit;
