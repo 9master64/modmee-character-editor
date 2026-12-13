@@ -56,8 +56,8 @@ void cr_default(int k)
             return;
         }
         w.kinds.erase(k);
-        wd_changed(std::string(WD_SHORT[k]) + ": " + who + "'s own again" +
-                   (!known && !g_pe.on ? " (their default outfit is not known yet: it is taken the first time the editor makes their copy)" : ""));
+        wd_kind_changed(k, std::string(WD_SHORT[k]) + ": " + who + "'s own again" +
+                           (!known && !g_pe.on ? " (their default outfit is not known yet: it is taken the first time the editor makes their copy)" : ""), true);
         logf("ui2: Default for %s - %s's own (%s)", WD_SHORT[k], who.c_str(), known ? "none of the kind in the default outfit" : g_pe.on ? "a person" : "no default outfit known");
         return;
     }
@@ -68,7 +68,7 @@ void cr_default(int k)
     wd_note_was(w, k);
     gt_note_pick(w, k, g_cc_who);
     w.kinds[k] = d;
-    wd_changed(std::string(WD_SHORT[k]) + ": " + who + "'s original" + (d.empty() ? " (nothing of it)" : ""));
+    wd_kind_changed(k, std::string(WD_SHORT[k]) + ": " + who + "'s original" + (d.empty() ? " (nothing of it)" : ""), true);
     logf("ui2: Default for %s - %zu piece(s) from %s's default outfit", WD_SHORT[k], d.size(), who.c_str());
 }
 // The kind goes to its default without a note: the shared "Return to Defaults" row (creator.inc) calls it for the kind in

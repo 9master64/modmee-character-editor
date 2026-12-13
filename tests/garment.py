@@ -115,7 +115,7 @@ Handle real_player_ped(){return {};}
 WearSet g_wear;
 struct {bool enabled=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
-struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;void changed(){assert(false);}}g_pe;
+struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;}g_subj;
 struct {bool pending=false;}g_cc_release;
 bool g_load_now=false,g_load_screen=false,g_hl_transition=false,g_game_cut=false,g_bs_on=false;
@@ -258,7 +258,10 @@ void orig_match_close(const WdExact&){}
     'dressgate.inc','void finish_outfit(', '// Removing a look') + '\n#include "garment.inc"\n' + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
-enum { A_WD_PIECE, A_WD_HAIR_FIT };
+enum { A_WD_PIECE, A_WD_HAIR_FIT, A_WD_NONE, A_WD_DEFAULT };
+struct OrigKeep { Outfit deflt; } defaults;
+const OrigKeep& orig_read(uint32_t){return defaults;}
+void cr_default(int);
 struct CcRow {int act,arg;bool on=false;};
 struct CcView {int sel;std::vector<CcRow> rows;};
 struct {double used=0,kb=0;}g_cpad;
@@ -270,10 +273,11 @@ uint32_t wd_slot(uint32_t){return 0;}
     'wear_ui.inc','std::string wd_lower(', '// the body in the editor') + section(
     'wear_ui.inc','uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + section(
     'wear_ui.inc','void wd_changed(', '    case A_WD_JUMP:') + section(
-    'wear_ui.inc','    case A_WD_HAIR_FIT:', '    case A_WD_NONE:') + r"""
+    'wear_ui.inc','    case A_WD_HAIR_FIT:', '    case A_WD_OWN:') + r"""
     default:assert(false);
     }
 }
+#include "cat_reset.inc"
 """ + section('creator.inc','std::vector<int> su_covers(', 'void su_prev_back(const char* why)\n{') + section(
     'thumbs.inc','void tb_on_press(int act)\n{','// Esc while the curtain') + section(
     'creator.inc','void su_prev_back(const char* why)\n{','// Undo and the wardrobe:') + section(
@@ -1595,7 +1599,63 @@ void cross_wrist_edits(){
     applies=requests=0;
 }
 
+// Default on a different category must not cancel a pending watch removal.
+// A deliberate wrist reset must still be able to put that same watch back.
+void wrist_defaults(){
+    enum Reset {NoHat,OriginalHat,Unknown,RestoreWatch,ClearWrist};
+    unsigned cases=0,stale=0,closed=0;
+    auto row=[](Item x){const auto* p=wd_find(x.h);assert(p);return int(p-wd::PIECES);};
+    mirrorNative=true;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool paired:{false,true})
+    for(int wait:{0,1,2,80})for(auto reset:{NoHat,OriginalHat,Unknown,RestoreWatch,ClearWrist}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        const Item old{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},watch{sex==1?0x5bee36d9u:0x4fe62ba4u,WD_BASE};
+        const Item bracelet{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
+        const Item hat{sex==1?0xe7cf39d5u:0xa630830fu,WD_BASE},original{sex==1?0x938996b3u:0x4bfbc724u,WD_BASE};
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto click=[&](Item x){wd_press(A_WD_PIECE,row(x),-1);};
+        Outfit expected={{who,7},{0x95955ccb,WD_BASE}};
+        if(paired)expected.push_back(bracelet);
+        worn=expected;worn.push_back(old);
+        frames(80);click(hat);frames(80);click(watch);frames(80);
+        assert(contains(worn,hat.h) && contains(worn,watch.h) && !contains(worn,old.h));
+        click(watch);frames(wait);
+        const bool wrist=reset==RestoreWatch || reset==ClearWrist;
+        if(wrist)expected.push_back(hat);
+        if(reset==RestoreWatch)expected.push_back(watch);
+        if(reset==ClearWrist)std::erase(expected,bracelet);
+        if(reset==OriginalHat)expected.push_back(original);
+        defaults.deflt={{who,7}};
+        if(reset==Unknown)defaults.deflt.clear();
+        if(reset==OriginalHat)defaults.deflt.push_back(original);
+        if(reset==RestoreWatch){
+            defaults.deflt.push_back(watch);
+            if(paired)defaults.deflt.push_back(bracelet);
+        }
+        // Resetting an already empty wrist is a no-op.
+        const bool unchanged=cr_default_on(g_wear,23) && wd_wrist_pending(d);
+        wd_press(A_WD_DEFAULT,wrist?23:17,-1);
+        if(wrist)assert(wd_wrist_pending(d)==unchanged);
+        for(int n:{0,1,1,80}){
+            frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        stale+=!wd_exact_same(worn,expected);++cases;
+    }
+    printf("Category defaults: wrong copy %u/%u, wrong close %u/%u\n",stale,cases,closed,cases*4);
+    fflush(stdout);assert(!stale && !closed);
+    defaults={};mirrorNative=false;g_game_open_who=0;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
+    wrist_defaults();
     remove_watch_with_bracelet();
     native_wrist();
     cross_wrist_edits();

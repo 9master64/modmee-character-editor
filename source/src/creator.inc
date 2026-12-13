@@ -8982,10 +8982,15 @@ void cc_defaults(int arg)
     const std::string who = wd_who();
     what[0] = static_cast<char>(toupper(static_cast<unsigned char>(what[0])));
     size_t n = 0;  // how many things went back
+    bool wrist_reset = cc_is_wd(pg) && k == 23;
     auto outfit_kinds = [&](size_t& cnt) {  // an outfit: what the Clothes and the Jewellery and accessories pages show
         for (int page : {3, 4})
             for (int x : WD_PAGES[page].kinds)
-                cnt += cr_apply(x) ? 1 : 0;
+                if (cr_apply(x)) {
+                    ++cnt;
+                    if (x == 23)
+                        wrist_reset = true;
+                }
     };
     if (g_pe.on) {  // a person of the world: their copy and their record (Save keeps it for everyone of them; no Undo there)
         PeSession& s = g_pe;
@@ -9082,9 +9087,12 @@ void cc_defaults(int arg)
     g_cc_redo.clear();
     g_cc_undo_key = 0;
     const std::string note = what + ": back at " + who + "'s defaults (Undo brings it back).";
-    if (wd)
-        wd_changed(note);  // the copy follows at once, the played one when the editor closes
-    else
+    if (wd) {
+        wd_changed(note);
+        // An outfit reset can leave the wrist selection unchanged while a removal is still loading.
+        if (!wrist_reset)
+            wd_follow_wrist_removal();
+    } else
         cc_touch();
     g_cc_note = note;
     logf("creator: Return to Defaults - %s (page %d kind %d): %zu put back, the other categories untouched (Undo brings it back)", what.c_str(), pg, k, n);
