@@ -1469,6 +1469,7 @@ struct WdReal {
     std::vector<Item> wrist_before;
     bool retry_wrist = false;
     std::vector<Item> undo_before;
+    Item displaced_helmet;
 } g_wd_copy_real;
 // Enter can keep a second cap while the copy still wears the first try-on.
 // Remember only that exact readback until the game accepts its replacement.
@@ -1510,7 +1511,7 @@ uint32_t g_wd_cancel_gen = 0;
 struct WdCapUndo {
     uintptr_t actor = 0;
     uint32_t who = 0, gen = 0;
-    Item cap, trial;
+    Item cap, trial, helmet;
     std::vector<Item> wrist;
 } g_wd_cap_undo;
 bool wd_cap_owner(const CcDoll& d)
@@ -1535,6 +1536,7 @@ void wd_note_applied_cap(const CcDoll& d)
         return;
     auto& u = g_wd_cap_undo;
     u = {d.ptr, d.who, 0, cap};
+    u.helmet = g_wd_copy_real.displaced_helmet;
     const auto* saved = su_before_preview();
     if (!saved || wd_wrist_stack(*saved) || !g_wear.has(23) || !g_wear.was.count(23))
         return;
@@ -1564,15 +1566,23 @@ void wd_undo_picks(const std::map<int, std::vector<Item>>& before)
             u.trial = {};
     }
 }
-bool wd_apply_cap_undo(std::vector<Item>& items)
+bool wd_apply_cap_undo(std::vector<Item>& items, const std::vector<Item>& cur)
 {
     const auto& u = g_wd_cap_undo;
     bool edited = false;
-    if (u.cap.h && !g_wear.has(17) && g_wear.was.count(17) && std::erase(items, u.cap)) {
+    // With another kind still edited, the merge can already have removed
+    // the cap. Require the exact applied variant on the copy in that case.
+    if (u.cap.h && !g_wear.has(17) && g_wear.was.count(17) &&
+        (std::erase(items, u.cap) || (u.helmet.h && std::find(cur.begin(), cur.end(), u.cap) != cur.end()))) {
         edited = true;
         if (wd_worn_in(items, 17).empty() && wd_worn_in(items, 18).empty()) {
             WearSet original;
             original.was[17] = g_wear.was.at(17);
+            if (u.helmet.h && original.was.at(17).empty() && !g_wear.has(18)) {
+                const auto* p = wd_find(u.helmet.h);
+                if (p && p->cat == 18 && wd_fits(*p, wd_main_sex(u.who)) && wd_usable(*p))
+                    original.was[18] = {u.helmet};
+            }
             items = wd_merge(items, original, wd_bare_for(u.who));
         }
     }
@@ -1927,7 +1937,7 @@ void wd_copy_tick(CcDoll& d)
         if (pending)
             wd_apply_wrist(want);
         if (wd_cap_pending(d)) {
-            undoing_cap = wd_apply_cap_undo(want);
+            undoing_cap = wd_apply_cap_undo(want, cur);
             if (!undoing_cap) g_wd_cap_undo = {};
         }
         static std::vector<uint32_t> sw_said;
@@ -1973,6 +1983,16 @@ void wd_copy_tick(CcDoll& d)
         // A list settled under the set from before the latest change cannot restore or close.
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
         if (undoing_cap) request.undo_before = cur;
+        // A cap also removes a helmet, which is outside the saved hat kind.
+        // Carry its variant through a wrist try-on while the same cap is on.
+        if (wd_cap_owner(d) && w.has(17) && !w.has(18) && wd_worn_in(want, 18).empty()) {
+            const auto helmets = wd_worn_in(cur, 18);
+            const auto& u = g_wd_cap_undo;
+            if (helmets.size() == 1 && !(real.set.has(18) && !real.asked))
+                request.displaced_helmet = helmets.front();
+            else if (helmets.empty() && u.helmet.h && std::find(cur.begin(), cur.end(), u.cap) != cur.end())
+                request.displaced_helmet = u.helmet;
+        }
         if (request.asked && removing && w.has(23) && w.kinds.at(23).empty() && g_wd_copy_tries == 3) {
             auto without = cur;
             std::erase_if(without, wd_omit_wrist);
@@ -2070,9 +2090,8 @@ bool wd_same_kinds(const std::map<int, std::vector<Item>>& a, const std::map<int
     return true;
 }
 bool wd_set_same(const WearSet& a, const WearSet& b) { return wd_same_kinds(a.kinds, b.kinds) && wd_same_kinds(a.was, b.was); }
-std::vector<Item> wd_close_outfit(const CcDoll& d)
+std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
 {
-    auto cur = capture(d.h);
     const char* why = su_tryon_on()        ? "a piece only tried on"
                       : g_wd_bake_saved     ? "a piece only put on for its picture"
                       : g_wd_copy.st == 1   ? "a put-on on its way"
@@ -2110,11 +2129,12 @@ std::vector<Item> wd_close_outfit(const CcDoll& d)
 // Closing before the removal finishes can return an older snapshot.
 std::vector<Item> wd_close_list(const CcDoll& d)
 {
-    auto out = wd_close_outfit(d);
+    const auto cur = capture(d.h);
+    auto out = wd_close_outfit(d, cur);
     if (wd_wrist_pending(d))
         wd_apply_wrist(out);
     if (wd_cap_pending(d))
-        wd_apply_cap_undo(out);
+        wd_apply_cap_undo(out, cur);
     return out;
 }
 

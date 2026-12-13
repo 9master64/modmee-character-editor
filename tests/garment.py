@@ -1924,12 +1924,13 @@ void wrist_history_during_preview(){
 // cap. A wrist hover can apply both pieces in a single request.
 void cap_history(){
     using Picks=decltype(g_wear.kinds);
-    enum Step {Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing};
+    enum Step {Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing,KeepGlassesOff};
     unsigned cases=0,bad=0,closed=0,late=0,outgoing=0;
-    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool hat:{false,true})
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(int originalKind:{-1,17,18})
     for(bool hover:{false,true})for(int delay:{2,85})
     for(auto result:{Response::OK,Response::Refuse,Response::Delayed,Response::Timeout,Response::Fail})
-    for(auto step:{Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing}){
+    for(auto step:{Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing,KeepGlassesOff}){
+        if(step==KeepGlassesOff && originalKind!=18)continue;
         if(step==Unapplied && (hover || result==Response::OK || result==Response::Delayed))continue;
         if(step==ChangeWhileLoading && result!=Response::Timeout)continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
@@ -1942,8 +1943,12 @@ void cap_history(){
         const Item cap{sex==1?0xe7cf39d5u:0x4bfbc724u,WD_BASE},old{sex==1?0x938996b3u:0x858a9b93u,0x33220101};
         const Item arm{sex==1?0x887bdc26u:0xd6ee987eu,0x33220102},trial{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
         Outfit original={{who,7},arm},chosen=original;chosen.push_back(cap);
-        if(hat)original.push_back(old);
+        const Item helmet{sex==1?0x14cfc80du:0x17af82e7u,0x33220104};
+        assert(wd_kind_of(helmet.h)==18 && wd_fits(*wd_find(helmet.h),sex));
+        if(originalKind==17)original.push_back(old);
+        if(originalKind==18)original.push_back(helmet);
         worn=original;frames(80);
+        if(step==KeepGlassesOff){wd_press(A_WD_NONE,20,-1);frames(80);}
         Picks before,after;uint32_t owner=0;bool cross=true;
         assert(su_undo_wd_take(before,owner,cross));
         if(step==Unapplied)response=result;
@@ -1978,7 +1983,7 @@ void cap_history(){
         ++cases;bad+=!wd_exact_same(worn,expected);
         if(step==Undo){worn=chosen;frames(140);late+=!wd_exact_same(worn,chosen) || !wd_exact_same(wd_close_list(d),chosen);}
     }
-    printf("Cap history: wrong preview %u/%u, wrong close %u/%u, blocked later picks %u, outgoing failures %u/80\n",
+    printf("Cap history: wrong preview %u/%u, wrong close %u/%u, blocked later picks %u, outgoing failures %u/120\n",
            bad,cases,closed,4*cases,late,outgoing);
     fflush(stdout);assert(!bad && !closed && !late && !outgoing);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
