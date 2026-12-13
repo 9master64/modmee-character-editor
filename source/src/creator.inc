@@ -11551,14 +11551,19 @@ void cc_tick()
                     if (g_cc.search.empty()) {
                         su_prev_back("the search was emptied");  // (else the piece tried on counts as the worn row and stays on)
                         g_su_reselect = true;  // shop-ui: emptied: back on the worn row; the first piece would be tried on
-                    }
-                    else
+                    } else {
                         for (size_t i = 0; i < now.rows.size(); ++i)
                             if (now.rows[i].act == A_PERSON || now.rows[i].act == A_NPC || (now.rows[i].act == A_PE_LOOK && now.rows[i].arg >= 0) || now.rows[i].act == A_WD_PIECE || now.rows[i].act == A_PP_OUTFIT ||
                                 now.rows[i].act == A_WD_JUMP || now.rows[i].act == A_WHO_CARD || (g_cc.page == P_WHO && (now.rows[i].act == A_SLOT || now.rows[i].act == A_PE_SLOT))) {  // Enter puts the first one found on (or takes the first kind that has it)
                                 g_cc.sel = static_cast<int>(i);
                                 break;
                             }
+                        // The first result can change in place. Restore the outfit
+                        // during the new item's dwell, even within the same category.
+                        if (g_sup.on && (!row_ok(g_cc.sel) || now.rows[g_cc.sel].act != A_WD_PIECE ||
+                                         now.rows[g_cc.sel].arg != g_sup.piece))
+                            su_prev_back("search moved off the preview");
+                    }
                 }
             }
         } else if (e.type == 23) {  // shop-ui: "Remove" clicked on a saved character

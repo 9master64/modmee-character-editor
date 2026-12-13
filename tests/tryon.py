@@ -36,10 +36,10 @@ code = r'''
 ) + part('creator.inc', 'enum CcPage {', 'constexpr int A_WHO_CARD') + part(
     'creator.inc', 'bool cc_is_wd(int pg)', 'enum CcAct {'
 ) + r'''
-enum { A_WD_PIECE=1 };
-struct CcRow { int act,arg; bool on=false; };
+enum { A_WD_PIECE=1, A_PERSON, A_NPC, A_PE_LOOK, A_PP_OUTFIT, A_WD_JUMP, A_WHO_CARD, A_SLOT, A_PE_SLOT };
+struct CcRow { int act,arg; bool on=false; int kind=0; };
 struct CcView { int sel; std::vector<CcRow> rows; };
-struct { bool open=true,cmp=false; int page=P_WD-4; } g_cc;
+struct { bool open=true,cmp=false; int page=P_WD-4,sel=0,top=0; std::string search; } g_cc;
 struct { bool on=false,dirty=false; uint32_t who=3; WearSet wear; void changed(){dirty=true;} } g_pe;
 struct { double used=0,kb=0; } g_cpad;
 std::string g_cc_note;
@@ -68,7 +68,24 @@ void wd_press(int act,int arg,int chip){
     wd_changed(wd_arg_label(arg));
 }
 ''' + part('wear_ui.inc','uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + part(
-    'creator.inc', 'bool g_su_preview = true;', '// shop logic: a wardrobe page') + r'''
+    'creator.inc', 'bool g_su_preview = true;', '// shop logic: a wardrobe page') + part(
+    'creator.inc', 'bool cc_has_search(', '// shop-ui: the person\'s Save row') + r'''
+// Keep the search box and the first two masks. The first result can change
+// without changing row number, category, or the character being edited.
+void cc_build(CcView& view){
+    view.rows={{0,0,false,3}};
+    for(int arg:{WD_XARG, WD_XARG+1})
+        if(wd_lower(wd_arg_label(arg)).find(wd_lower(g_cc.search))!=std::string::npos)
+            view.rows.push_back({A_WD_PIECE,arg});
+}
+void type_key(CcView& now,int key){
+    struct {int a;} e{key};
+    auto row_ok = [&](int i){return i>=0 && i<int(now.rows.size());};
+''' + part('creator.inc','            if (cc_has_search(now)) {','        } else if (e.type == 23)') + r'''
+    cc_build(now);
+    now.sel=g_cc.sel;
+    su_prev_tick(now);
+}
 uint32_t mask(const WearSet& w) {
     if(!w.has(19)) return 0;
     assert(w.kinds.at(19).size()==1);
@@ -129,6 +146,35 @@ int main(){
     tick(1,.31);assert(g_sup.on && mask(g_wear)==m59 && saved(true)==other);
     tick(2);assert(!g_sup.on && mask(g_wear)==other);
     puts("PASS Mascot 060/059 preview, leaving, keeping, autosave isolation, stale owner, NPC draft and invalid extra rows");
+    int stale=0;
+    for(bool npc:{false,true}) for(bool backspace:{false,true}){
+        g_pe.on=npc;
+        g_pe.dirty=false;
+        g_wd_changed_in_subj=false;
+        wd_cur().kinds[19]={{old,WD_BASE}};
+        g_cc.search=backspace ? "Mascot 05" : "Mascot 0";
+        cc_build(v);
+        hover(1);
+        assert(g_sup.on && mask(wd_cur())==(backspace ? m59 : m60));
+        type_key(v,backspace ? 8 : '5');
+        const auto next=backspace ? m60 : m59;
+        assert(v.sel==1 && wd_arg_item(v.rows[1].arg).h==next);
+        tick(1,.29);
+        if(g_sup.on || mask(wd_cur())!=old || g_pe.dirty || g_wd_changed_in_subj) ++stale;
+        assert(saved(!npc && g_sup.on)==old);
+        tick(1,.02);
+        assert(g_sup.on && mask(wd_cur())==next && saved(!npc)==old);
+        // Narrowing to the same piece keeps it. No results or Esc return it.
+        const auto gen=g_wd_gen;
+        type_key(v,backspace ? '6' : '9');
+        assert(g_sup.on && mask(wd_cur())==next && g_wd_gen==gen);
+        type_key(v,backspace ? 'x' : 27);
+        assert(!g_sup.on && mask(wd_cur())==old && !g_pe.dirty && !g_wd_changed_in_subj);
+        if(!npc) assert(cancelled==g_wd_gen);
+    }
+    printf("Stale mask previews during a changed search: %d/4\n",stale);
+    fflush(stdout);
+    assert(!stale);
 }
 '''
 with tempfile.TemporaryDirectory() as root:
