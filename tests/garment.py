@@ -1865,7 +1865,63 @@ void wrist_undo(){
     applies=requests=0;
 }
 
+// A try-on can displace the other wrist between taking a snapshot and
+// restoring it. Checking just the two saved selections misses that change.
+void wrist_history_during_preview(){
+    using Picks=decltype(g_wear.kinds);
+    enum Step {Undo,CancelUndo,Redo,UndoRedo,NewColour};
+    unsigned count=0,bad=0,closed=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true})
+    for(bool replace:{false,true})for(int delay:{2,85})
+    for(auto result:{Response::OK,Response::Refuse,Response::Delayed,Response::Timeout,Response::Fail})
+    for(auto step:{Undo,CancelUndo,Redo,UndoRedo,NewColour}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        g_wd_changed_in_subj=false;mirrorNative=true;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        Item pick{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},other{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        Item old{sex==1?0x5bee36d9u:0x4fe62ba4u,WD_BASE},trial{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
+        if(reverse){std::swap(pick,other);std::swap(old,trial);}
+        other.v=0x22330001;old.v=0x22330002;
+        Outfit before={{who,7},other},after={before.front(),other,pick};
+        if(replace)before.push_back(old);
+        worn=before;frames(80);
+        Picks base,chosen,hovered;uint32_t owner=0;bool cross=true;
+        assert(su_undo_wd_take(base,owner,cross));
+        wd_press(A_WD_PIECE,int(wd_find(pick.h)-wd::PIECES),-1);frames(85);
+        assert(wd_exact_same(worn,after) && su_undo_wd_take(chosen,owner,cross));
+        if(step==Redo){su_undo_wd_put(base,owner,cross);frames(85);}
+        CcView view{};view.rows={{A_WD_PIECE,int(wd_find(trial.h)-wd::PIECES)}};
+        su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(delay);
+        assert(g_sup.on && contains(worn,trial.h) && !contains(worn,other.h));
+        assert(su_undo_wd_take(hovered,owner,cross) && hovered==(step==Redo?base:chosen));
+        if(step==CancelUndo)su_prev_back("cancel");
+        response=result;
+        su_undo_wd_put(step==Redo?chosen:base,owner,cross);
+        if(step==UndoRedo)su_undo_wd_put(chosen,owner,cross);
+        assert(!g_sup.on);
+        auto expected=step==Redo||step==UndoRedo?after:before;
+        if(step==NewColour){
+            for(auto& item:worn)if(item.h==trial.h)item.v=0x22330003;
+            expected[1]={trial.h,0x22330003};
+        }
+        for(int n:{0,1,1,20}){frames(n);closed+=!wd_exact_same(wd_close_list(d),expected);}
+        response=Response::OK;frames(440);
+        ++count;bad+=!wd_exact_same(worn,expected);
+    }
+    printf("Wrist history during try-on: wrong preview %u/%u, wrong close %u/%u\n",bad,count,closed,count*4);
+    fflush(stdout);assert(!bad && !closed);
+    g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
+    applies=requests=0;
+}
+
 int main(){
+    wrist_history_during_preview();
     wrist_undo();
     kept_wrist_pair();
     wrist_default_retry();

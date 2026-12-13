@@ -1329,7 +1329,7 @@ struct WdWristRemoval {
     uintptr_t actor = 0;
     uint32_t who = 0, gen = 0;
     std::unordered_set<uint32_t> items;
-    std::map<uint32_t, uint32_t> undone;  // exact variants removed by an Undo or Redo
+    std::map<uint32_t, uint32_t> undone;  // exact variants from history or an applied try-on
     std::vector<Item> restore;
 } g_wd_wrist;
 bool wd_editing_wrist()
@@ -1342,6 +1342,7 @@ void wd_note_wrist_removal(uint32_t h)
     if (!wd_editing_wrist())
         g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, {}, {}, {}};
     g_wd_wrist.items.insert(h);
+    g_wd_wrist.undone.erase(h);  // a direct toggle removes the item as worn
 }
 // When the last pick is removed the original stack lives only in was.
 const std::vector<Item>* wd_wrist_stack(const WearSet& w)
@@ -1366,9 +1367,12 @@ void wd_undo_wrist(const std::map<int, std::vector<Item>>& before)
     if (g_pe.on || !g_subj.on || !g_subj.ptr || g_subj.cross || g_cc.cmp || g_subj.real_who != g_cc_who)
         return;
     wd_follow_wrist_removal();
-    const auto previous = before.find(23);
+    // Redo can start on the native stack. Then the original variant is
+    // recorded in was, even though there is no explicit wrist selection.
+    const auto& prior = before.count(23) ? before : g_wear.was;
+    const auto previous = prior.find(23);
     const auto* restored = wd_wrist_stack(g_wear);
-    if (previous == before.end() || !restored || (g_wear.has(23) && previous->second == *restored))
+    if (previous == prior.end() || !restored || previous->second == *restored)
         return;
     if (!wd_editing_wrist())
         g_wd_wrist = {g_subj.ptr, g_cc_who, g_wd_gen, {}, {}, {}};
@@ -1378,9 +1382,15 @@ void wd_undo_wrist(const std::map<int, std::vector<Item>>& before)
     // Keep the missing part of the snapshot until readback. Returning to
     // the game's outfit can leave no active pick to restore a displaced item.
     g_wd_wrist.restore.clear();
-    for (const auto& item : *restored)
-        if (!wd_item_in(previous->second, item.h))
+    for (const auto& item : *restored) {
+        // Both snapshots can list the same bracelet while a try-on has
+        // displaced it on the copy. Only an applied piece in its slot counts.
+        const bool displaced = std::any_of(g_wd_wrist.items.begin(), g_wd_wrist.items.end(), [&](uint32_t id) {
+            return item.h != id && wd_share_place(wd_places(item.h), wd_places(id));
+        });
+        if (!wd_item_in(previous->second, item.h) || displaced)
             g_wd_wrist.restore.push_back(item);
+    }
 }
 bool wd_wrist_pending(const CcDoll& d)
 {
@@ -1391,10 +1401,9 @@ bool wd_wrist_pending(const CcDoll& d)
 bool wd_omit_wrist(const Item& i)
 {
     // The active preview or a kept choice of the same watch always wins.
-    if (!g_wd_wrist.items.count(i.h)) {
-        const auto it = g_wd_wrist.undone.find(i.h);
-        if (it == g_wd_wrist.undone.end() || it->second != i.v) return false;
-    }
+    const auto exact = g_wd_wrist.undone.find(i.h);
+    if (exact != g_wd_wrist.undone.end() ? exact->second != i.v : !g_wd_wrist.items.count(i.h))
+        return false;
     const auto* stack = wd_wrist_stack(g_wear);
     return stack && !wd_item_in(*stack, i.h);
 }
@@ -1543,6 +1552,7 @@ void wd_note_wrist_preview(const CcDoll& d)
         if (wd_item_in(*before, x.h) || contains(g_wd_seen, x.h) || !contains(g_wd_copy_last, x.h))
             continue;
         wd_note_wrist_removal(x.h);
+        g_wd_wrist.undone[x.h] = x.v;  // a later colour of this same piece belongs to the game
     }
 }
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
