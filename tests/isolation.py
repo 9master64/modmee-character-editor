@@ -12,6 +12,7 @@ def extract(first, end, source=creator):
     return source[start:source.index(end, start)]
 
 
+plugin = (src / 'plugin.cpp').read_text()
 skin = (src / 'skin.inc').read_text()
 wear = (src / 'wear.inc').read_text()
 wardrobe = (src / 'wear_ui.inc').read_text()
@@ -29,6 +30,8 @@ code = r'''
 #include <cassert>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
+#include <cctype>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
@@ -40,7 +43,7 @@ code = r'''
 #include <vector>
 struct Item { uint32_t h, v=0; };
 ''' + extract('struct WearSet {', 'int wd_hold_set(', wear) + extract('void wd_write(FILE*', '// one line of a file:', wear) + r'''
-struct CtlFight {};
+''' + extract('struct CtlFight {','extern uint64_t g_src_active', plugin) + r'''
 struct IdOut {};
 ''' + extract('struct PeSession {', 'extern bool g_npc_browse') + extract('struct CcNpc {', '// The pieces that make the body') + extract('struct NpcEdit {', 'bool g_npc_loaded') + r'''
 struct NpcRestore {
@@ -65,9 +68,8 @@ std::vector<Item> wd_merge(const std::vector<Item>& game,const WearSet& w,bool){
 void npc_look_split(NpcEdit&){}
 bool npc_worn_foreign(){return false;}
 bool model_child(uint64_t){return false;}
-bool pe_offered(uint32_t){return true;}
-float pe_base_val(uint32_t){return 0;}
-struct {bool open=true,cmp=false; std::string search; int page,sel,top,f_sex; uint32_t ver; std::string last_sig;} g_cc;
+''' + extract('struct CcCtl {','bool g_cc_dirty') + extract('std::string cc_lower(', '// the measured names') + extract('bool pe_offered(', 'void pe_begin()') + r'''
+struct {bool open=true,cmp=false,loaded=true; std::string search; int page,sel,top,f_sex; uint32_t ver; std::string last_sig;} g_cc;
 struct {bool on=false; uint32_t real_who;} g_subj;
 double g_now=11;
 constexpr float CC_MIN_SIZE=.5f, CC_MAX_SIZE=2.f;
@@ -76,7 +78,10 @@ void logf(const char*,...){}
 constexpr int MOVEFILE_REPLACE_EXISTING=1, MOVEFILE_WRITE_THROUGH=8, ERROR_FILE_NOT_FOUND=2;
 enum Fault { OK, OPEN, WRITE, CLOSE, REPLACE, REMOVE } fault=OK;
 std::filesystem::path npc_file(uint64_t){return "npc.txt";}
-FILE* _wfopen(const char* p,const wchar_t*){return fault==OPEN ? nullptr : fopen(p,"wb");}
+FILE* _wfopen(const char* p,const wchar_t* mode){
+    if(*mode==L'r') return fopen(p,"rb");
+    return fault==OPEN ? nullptr : fopen(p,"wb");
+}
 int checked_close(FILE* f){return fclose(f) || fault==CLOSE;}
 bool MoveFileExW(const char* a,const char* b,int flags){
     assert(flags==(MOVEFILE_REPLACE_EXISTING|MOVEFILE_WRITE_THROUGH));
@@ -101,7 +106,8 @@ int cc_sex(std::string,int){return 0;}
 ''' + extract('void pe_begin()', 'void pe_reset()') + r'''
 // Model discovery and the game camera are simulated. Use the editor's actual
 // selection, close, copy departure and queued Save handlers.
-constexpr int P_PEOPLE=7, PERSCHAR_LUCIA=1, PERSCHAR_JASON=2;
+''' + extract('enum CcPage {','constexpr int A_WHO_CARD') + r'''
+constexpr int PERSCHAR_LUCIA=1, PERSCHAR_JASON=2;
 uint32_t g_who_played=PERSCHAR_LUCIA;
 struct CcDoll {
     enum {Off, On} st=On;
@@ -150,9 +156,12 @@ void tb_stop(const char*){} void wd_cancel_preview(){} void cc_touch(){}
 decltype(g_wear.kinds) g_game_open_set;
 int wardrobe_clothes(){return 0;}
 bool wd_hair_fitted(){return false;}
-void cc_menu_controls(){} void cc_ui_start(){} void cc_ctl_load(){}
-''' + extract('struct CcCtl {','std::vector<std::string> g_cc_groups;') + r'''
-bool cc_hidden(const CcCtl&){return false;}
+void cc_menu_controls(){} void cc_ui_start(){}
+std::filesystem::path lists[3];
+std::filesystem::path cc_ctl_file(){return lists[g_cc_who];}
+''' + extract('std::string trim(', 'uint64_t parse_hex(', plugin) + extract('// the measured names','// ---- the panel:') + extract(
+    'bool cg_has(', 'float cg_val(') + extract('struct CcPair {','// the "whole body" sliders:') + extract(
+    'std::vector<const CcCtl*> cc_page_ctls()', '// ---- undo, redo') + r'''
 constexpr float CC_MIN_CTL=-.5f, CC_MAX_CTL=1.5f;
 double g_cc_slots_at;
 void cc_guard(bool){} void cc_pad_toggle(){} void cc_publish(){}
@@ -261,7 +270,7 @@ struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
 struct {Grab p; bool dirty;} g_cgw;
 ''' + extract('struct CcWin {', 'std::vector<std::string> cc_chips(') + r'''
 bool cc_face_wait(){return false;}
-''' + extract('float pe_val(', 'void pe_begin()') + extract('void pe_set_row(', '// "Their look"') + extract(
+''' + extract('void pe_set_row(', '// "Their look"') + extract(
     'void cc_set_row(', '    cc_mark(r.act') + r'''
     assert(false);
 }
@@ -275,15 +284,23 @@ void cc_press(const CcRow& r,int){
     default: assert(false);
     }
 }
-constexpr int P_BODY=-1, P_HATS=-11;
-int cc_page_of(int tab){assert(tab==3);return P_BODY;}
-std::string cc_upper(std::string s){return s;}
-''' + extract('void cc_row_slider(', '// clothmesh.inc: no shape') + extract('std::string su_pe_save_text()', '// shop-ui: the names') + r'''
+constexpr int P_HATS=-11, WD_NPAGES=5, FS_N=0;
+''' + extract('constexpr int P_SETTINGS =', 'bool cc_fs_scale(') + extract('struct SuNames {', '// shop-ui: this page') + r'''
+// The engine reports a confirmed story handoff while the NPC copy stays up.
+// Stub the story settings and rig, but reload the shipped lists through cc_who_sync.
+bool g_cc_dirty=false,g_cc_retry_all=false;
+int g_shape_hold=0;
+const std::vector<std::pair<uint32_t,float>>* g_shape_base;
+std::vector<int> g_cc_undo,g_cc_redo;
+void cc_load(){} void cc_save(){assert(false);}
+std::filesystem::path cc_char_file(){return {};}
+''' + extract('void cc_who_sync()\n{', '// ---- SMOOTH') + extract(
+    'void cc_row_slider(', '// clothmesh.inc: no shape') + extract('std::string su_pe_save_text()', '// shop-ui: the names') + r'''
 void cc_defaults_row(CcView& v){cc_row(v,0,"Defaults",A_DEFAULTS);}
 int hat=93;
 void cc_build(CcView& v){
     v.rows.clear();
-    v.tab=g_cc.page==P_BODY ? 3 : 9;
+    v.tab=cc_tab_of(g_cc.page);
     char b[96];
 ''' + extract('    v.npc_session =', '    v.can_save =') + r'''
     if(g_cc.page==P_HATS){
@@ -294,7 +311,8 @@ void cc_build(CcView& v){
         bool g_wd_all=false;
 ''' + extract('        cc_row(v, 7, "Show pieces', '\n', wardrobe) + r'''
         cc_row(v,6,"Hat",A_WD_PIECE,hat);
-''' + extract('    } else if (g_cc.page == P_BODY && g_pe.on)', '    } else if (g_cc.page == P_BODY)') + r'''
+''' + extract('    } else if (g_cc.page == P_BODY && g_pe.on)', '    } else if (g_cc.page == P_BODY)') + extract(
+    '    } else if (g_pe.on) {  // a person of the world, part by part', '    } else {\n        if (!cc_page_ctls().empty())') + r'''
     }
 }
 void dispatch(){
@@ -308,23 +326,23 @@ void dispatch(){
 ) + '        }\n' + extract('        else if (e.type == 4) {\n            g_cc.sel', '    bool up = cc_key(') + r'''
 }
 // Fake Win32 capture and hit testing. Exercise the panel's slider branches
-// on the NPC Body page with a 100-pixel track and the pointer on Skin tone.
+// on the NPC Body page with a 100-pixel track and a chosen slider row.
 enum {WM_LBUTTONDOWN, WM_MOUSEMOVE, WM_LBUTTONUP, WM_CAPTURECHANGED};
 constexpr int wnd=1, skin_row=6;
 int capture=0;
 int GetCapture(){return capture;}
 void SetCapture(int h){assert(!capture);capture=h;}
 void ReleaseCapture();
-int mouse(int m,int x=0){
+int mouse(int m,int x=0,int row=skin_row){
     auto& w=g_ccw;
-    const int h=wnd,x0=0,x1=100,row=skin_row,ry=0,y=40;
+    const int h=wnd,x0=0,x1=100,ry=0,y=40;
     if(m==WM_CAPTURECHANGED){
 ''' + extract('        w.drag = -1;\n        w.sdrag', '    case WM_RBUTTONDOWN:') + '    }\n' + extract(
     '        const float frac = std::clamp(static_cast<float>(x - x0)', '        if (w.sdrag >= 0)'
 ) + extract('        if (m == WM_LBUTTONUP) {\n            if (w.drag', '        int idx = -1;') + extract(
     '        if (m != WM_LBUTTONDOWN)', '        logf("panel: click') + r'''
     const CcRow& r=w.v.rows.at(row);
-    assert(r.kind==1 && r.act==A_PE_SKIN);
+    assert(r.kind==1 && (r.act==A_PE_SKIN || r.act==A_PE_CTL));
 ''' + extract('                cc_ev(6, row);\n                if (y >= ry', '\n            }\n        }\n        return 0;') + r'''
     return 0;
 }
@@ -501,7 +519,115 @@ void queued_rows(){
     fflush(stdout);
     assert(!selected && !armed && !writes && !kept && fresh==4);
 }
-int main(){
+// Replay the copy writes from pe_tick and the bystander's saved controls.
+using Body=std::map<uint32_t,float>;
+Body copy;
+void set_param(uintptr_t st,uint32_t id,float v){assert(st==10);copy.at(id)=v;}
+void update_copy(){
+    auto& s=g_pe;
+    const auto st=g_doll.ptr;
+    const auto cur=copy;
+''' + extract('    auto now_of = [&](uint32_t id, float& out)', '    float pm[16];') + r'''
+}
+Body world_body(){
+    Body body;
+    for(const auto& e:g_npc_edits) if(e.model==31){
+        auto put=[&](uint32_t id,float v,bool){body[id]=v;};
+''' + extract('            for (const auto& [id, v] : e.ctl)\n                put(', '            if (e.size > 0 && sn.own') + r'''
+    }
+    return body;
+}
+void rebuilt_sliders(){
+    int held=0,queued=0,wrong=0,draft=0,world=0,disk=0,fresh=0;
+    enum Case { ToBiceps, NewIndex, ToTriceps, Missing };
+    for(auto mode:{ToBiceps,NewIndex,ToTriceps,Missing}) for(bool prior:{false,true}){
+        const bool fromJason=mode==ToTriceps || mode==Missing;
+        // A body with both arm controls. Only Jason's list includes Biceps.
+        constexpr uint32_t biceps=0xc0fd5915u,triceps=0xa981e727u;
+        g_npc_edits.clear();
+        std::ofstream("npc.txt")<<"original";
+        g_doll=CcDoll{};
+        npc_pick_index(0); pe_begin();
+        const int session=g_pe.session;
+        g_who_played=PERSCHAR_JASON; cc_who_sync();
+        copy.clear();
+        for(const auto& c:g_cc_ctls) copy[c.id]=0;
+        assert(copy.size()>=20 && copy.count(biceps) && copy.count(triceps));
+        g_pe.base.assign(copy.begin(),copy.end());
+        g_pe.base_of.insert(copy.begin(),copy.end());
+        g_pe.base_ok=true; g_pe.own=1;
+        if(prior){
+            g_pe.over[triceps]=.25f; g_pe.changed();
+            save(session); save(session);
+            assert(world_body().at(triceps)==.25f);
+        }
+        const auto before=contents();
+        assert(!prior || before.find("ctl a981e727 0.250000")!=std::string::npos);
+        const auto approved=world_body();
+        const auto gen=g_npc_gen;
+        g_who_played=fromJason ? PERSCHAR_JASON : PERSCHAR_LUCIA;
+        cc_who_sync();
+        // The Neck rows look identical across the handoff but index different lists.
+        const char* group=mode==NewIndex ? "Neck and head" : "Arms and shoulders";
+        const auto page=std::find(g_cc_groups.begin(),g_cc_groups.end(),group);
+        assert(page!=g_cc_groups.end());
+        g_cc.page=int(page-g_cc_groups.begin());
+        publish(); refresh();
+        const auto& v=g_ccw.v;
+        const int tab=v.tab;
+        const int row=mode==NewIndex ? 2 : mode==Missing ? int(v.rows.size())-1 : 6;
+        const auto old=v.rows.at(row);
+        assert(old.act==A_PE_CTL);
+        const auto id=g_cc_ctls.at(old.arg).id;
+        mouse(WM_LBUTTONDOWN,50,row); dispatch(); update_copy();
+        assert(g_pe.over.count(id) && copy.at(id)==.5f);
+        publish(); refresh();
+        mouse(WM_MOUSEMOVE,55); mouse(WM_MOUSEMOVE,60); dispatch(); update_copy();
+        assert(capture==wnd && g_pe.over.at(id)==.7f && copy.at(id)==.7f);
+        if(prior){save(session); assert(g_pe.apply_until>g_now);}
+        const auto over=g_pe.over;
+        const auto preview=copy;
+        const auto until=g_pe.apply_until;
+        publish(); refresh();
+        mouse(WM_MOUSEMOVE,70); // old move still queued as the control list reloads
+        assert(g_ccui.ev.size()==1 && g_ccui.ev.front().arg==old.arg);
+        g_who_played=fromJason ? PERSCHAR_LUCIA : PERSCHAR_JASON;
+        cc_who_sync();
+        dispatch(); update_copy();
+        assert(g_pe.over==over && copy==preview && g_pe.apply_until==until);
+        publish(); refresh();
+        assert(v.tab==tab && v.npc_session==session);
+        const bool gone=row>=int(v.rows.size());
+        const int next=gone ? row-1 : row;
+        const auto& r=v.rows.at(next);
+        const auto target=g_cc_ctls.at(r.arg).id;
+        assert(gone==(mode==Missing) && r.act==A_PE_CTL && (gone || r.arg!=old.arg));
+        if(mode==ToBiceps) assert(id==triceps && target==biceps);
+        if(mode==ToTriceps) assert(id==biceps && target==triceps);
+        if(mode==NewIndex) assert(id==target && old.text==r.text);
+        printf("part row %d: %s (%d) -> %s (%d)\n",row,old.text.c_str(),old.arg,gone?"gone":r.text.c_str(),gone?-1:r.arg);
+        if(capture || g_ccw.drag>=0) ++held;
+        mouse(WM_MOUSEMOVE,75); mouse(WM_MOUSEMOVE,80); mouse(WM_LBUTTONUP);
+        if(!g_ccui.ev.empty()) ++queued;
+        dispatch(); update_copy();
+        if(copy!=preview) ++wrong;
+        if(g_pe.over!=over || !g_pe.dirty || g_pe.apply_until!=until) ++draft;
+        mouse(WM_LBUTTONDOWN,35,next); mouse(WM_MOUSEMOVE,30); mouse(WM_LBUTTONUP);
+        dispatch(); update_copy();
+        if(!capture && g_ccw.drag<0 && copy.at(target)==.1f && g_pe.over.at(target)==.1f && g_pe.apply_until<g_now) ++fresh;
+        if(world_body()!=approved || g_npc_gen!=gen) ++world;
+        if(contents()!=before) ++disk;
+    }
+    printf("rebuilt sliders: captured %d/8, stale queued %d/8, copy changes %d/8, draft changes %d/8, "
+           "world changes %d/8, file changes %d/8, fresh drags %d/8\n",held,queued,wrong,draft,world,disk,fresh);
+    fflush(stdout);
+    assert(!held && !queued && !wrong && !draft && !world && !disk && fresh==8);
+}
+
+int main(int argc,char** argv){
+    assert(argc==3);
+    lists[PERSCHAR_LUCIA]=argv[1];
+    lists[PERSCHAR_JASON]=argv[2];
     std::ofstream("npc.txt")<<"original";
     NpcEdit prior;
     prior.model=31; prior.skin=4; prior.look=91; prior.look_items={{1}};
@@ -543,6 +669,7 @@ int main(){
     switches();
     queued_rows();
     held_sliders();
+    rebuilt_sliders();
 }
 '''
 
@@ -552,4 +679,6 @@ with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / 'npc'
     subprocess.run(['clang++', '-std=c++20', '-O1', '-fsanitize=address,undefined',
                     test, '-o', exe], check=True)
-    subprocess.run([exe], check=True, cwd=tmp)
+    plugins = src.parents[1] / 'plugins'
+    subprocess.run([exe, plugins / 'modmee_controls_default.txt', plugins / 'modmee_controls_default_072b3ff4.txt'],
+                   check=True, cwd=tmp)

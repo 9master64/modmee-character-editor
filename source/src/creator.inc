@@ -731,6 +731,7 @@ struct CcView {
     // ui1: the top bar (SAVE LOOK, RESET) and a wardrobe page's extras
     bool can_save = false, can_reset = false;
     int npc_session = 0;
+    uint32_t npc_controls_who = 0;  // whose measured list the NPC body-part rows index
     std::vector<std::string> worn;  // the "wearing now" chips (a click on a chip's x takes it off: ev 26 a = index)
     std::vector<int> kind_count;    // the pieces of each kind of the kinds strip (-1: not counted)
     std::string hidden;             // what the filter row leaves out, in words ("142 for women hidden"); empty: nothing
@@ -749,11 +750,12 @@ struct CcEv {
                           // 23 remove the saved character of row a, 24 kind a of the kinds strip
     float f = 0;
     int npc_session = 0, tab = -1, act = 0, arg = 0;
+    uint32_t npc_controls_who = 0;
     bool matches_row(const CcView& v) const
     {
         if (tab < 0 || (!npc_session && !v.npc_session))
             return true;  // not a row event, or neither view is an NPC edit
-        return npc_session > 0 && npc_session == v.npc_session && tab == v.tab &&
+        return npc_session > 0 && npc_session == v.npc_session && npc_controls_who == v.npc_controls_who && tab == v.tab &&
                a >= 0 && a < static_cast<int>(v.rows.size()) && act == v.rows[a].act && arg == v.rows[a].arg;
     }
 };
@@ -868,6 +870,7 @@ void cc_ev(int type, int a = 0, float f = 0)
         if (a < 0 || a >= static_cast<int>(v.rows.size()))
             return;
         e.npc_session = v.npc_session, e.tab = v.tab, e.act = v.rows[a].act, e.arg = v.rows[a].arg;
+        e.npc_controls_who = v.npc_controls_who;
     }
     std::lock_guard<std::mutex> lk(g_ccui.mx);
     if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && type == 2 && g_ccui.ev.back().matches_row(v)) {
@@ -1530,6 +1533,7 @@ DWORD WINAPI cc_ui_thread(void*)
             DispatchMessageW(&m);
         }
         const int previous_session = g_ccw.v.npc_session;
+        const uint32_t previous_controls = g_ccw.v.npc_controls_who;
         {
             std::lock_guard<std::mutex> lk(g_ccui.mx);
             if (g_ccui.view.ver != g_ccw.v.ver || g_ccui.view.open != g_ccw.v.open)
@@ -1540,9 +1544,9 @@ DWORD WINAPI cc_ui_thread(void*)
             }
         }
         const CcView& v = g_ccw.v;
-        // A held slider would stamp the next move with the new person's session.
+        // A story handoff can rebuild the part sliders even while the same NPC stays on the copy.
         // Release outside the queue lock because capture changes can send events.
-        if (g_ccw.drag >= 0 && v.npc_session != previous_session) {
+        if (g_ccw.drag >= 0 && (v.npc_session != previous_session || v.npc_controls_who != previous_controls)) {
             g_ccw.drag = -1;
             if (GetCapture() == wnd)
                 ReleaseCapture();
@@ -9328,6 +9332,7 @@ void cc_build(CcView& v)
     v.can_undo = !g_pe.on && !g_cc_undo.empty();
     v.can_surprise = !g_pe.on && !(cc_other() && g_cc_who != PERSCHAR_JASON);
     v.npc_session = g_pe.on ? g_pe.session : 0;
+    v.npc_controls_who = g_pe.on && g_cc.page >= 0 ? g_cc_who : 0;
     v.can_save = g_pe.on ? g_pe.base_ok && g_pe.dirty : !g_npc_browse;
     v.can_reset = g_pe.on ? g_pe.base_ok : !g_npc_browse;  // ui1: RESET (press twice: everything back to the base look)
     v.can_redo = !g_pe.on && !g_cc_redo.empty();
@@ -9836,6 +9841,8 @@ void cc_publish()
     for (auto& r : v.rows)
         sig += r.text + "=" + r.value + (r.changed ? "*" : "") + (r.on ? "!" : "") + (r.frac >= 1.f && r.kind == 8 ? "~" : "") + "@" + r.var + ";";  // (var: the wheel's colour - keys move it with no other change, rel30 12-11)
     sig += "k" + std::to_string(v.kind) + "npc" + std::to_string(v.npc_session);
+    if (v.npc_controls_who)
+        sig += "ctl" + std::to_string(v.npc_controls_who);
     sig += tb_sig(v);
     for (size_t i = 0; i < v.kinds.size(); ++i)
         sig += v.kinds[i] + (i < v.kind_changed.size() && v.kind_changed[i] ? "*" : "") + ",";
