@@ -9825,6 +9825,10 @@ bool su_prev_press(const CcRow& r)
         g_sup.on = false;
         g_sup.piece = -1;
         g_cc_note = wd_arg_label(r.arg) + ": kept";
+        if (!g_pe.on && wd_keep_wrist(r.arg)) {
+            su_wd_touched();
+            g_cc_note += " (the other wrist piece did not fit)";
+        }
         logf("creator: try-on kept");
         return true;  // it is on already
     }

@@ -66,6 +66,7 @@ std::unordered_set<uint32_t> g_wd_mask_ids;
 WearSet g_wear;
 std::vector<Item> g_wd_seen;
 void wd_follow_wrist_removal(){} void wd_cancel_preview(){}
+bool wd_keep_wrist(int arg){assert(wd_arg_kind(arg)!=23);return false;}
 void cc_touch(){}
 void tb_stop(const char*){}
 const WearSet* tb_file_set(){return nullptr;}

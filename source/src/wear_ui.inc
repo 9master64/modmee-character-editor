@@ -1410,6 +1410,9 @@ struct WdReal {
     // for one more request, and only after an explicit Default press.
     std::vector<Item> wrist_before;
     bool retry_wrist = false;
+    // The third try-on attempt still showed just one wrist piece.
+    // This observation belongs only to this request and expires with it.
+    uint32_t missing_wrist = 0;
 } g_wd_copy_real;
 // Enter can keep a second cap while the copy still wears the first try-on.
 // Remember only that exact readback until the game accepts its replacement.
@@ -1497,6 +1500,33 @@ void wd_note_wrist_preview(const CcDoll& d)
     }
 }
 bool wd_copy_asking() { return g_wd_copy.st == 1; }
+// Keeping a long try-on must save the new set even if the old one was
+// autosaved during the preview. Return true only if the set also changed.
+bool wd_keep_wrist(int arg)
+{
+    if (wd_arg_kind(arg) != 23)
+        return false;
+    cc_touch();
+    // The game can accept a pair but equip only the new piece. A repair
+    // after close would put the old one back and displace the new choice.
+    const auto& seen = g_wd_copy_real;
+    const Item pick = wd_arg_item(arg);
+    if (!seen.missing_wrist || seen.missing_wrist == pick.h || !g_subj.on || g_subj.cross ||
+        g_cc.cmp || g_wd_bake_saved || !g_subj.ptr || g_subj.ptr != g_wd_request_actor ||
+        g_cc_who != seen.who || g_subj.real_who != seen.who || g_wd_copy_gen != g_wd_gen ||
+        wd_copy_asking() || !wd_set_same(g_wear, seen.set) || !g_wear.has(23) || !exists(g_subj.h))
+        return false;
+    auto& pair = g_wear.kinds.at(23);
+    if (pair.size() != 2 || !(pair.back() == pick) || pair.front().h != seen.missing_wrist)
+        return false;
+    auto expected = g_wd_copy_last;
+    if (std::erase(expected, pair.front()) != 1 || std::find(expected.begin(), expected.end(), pick) == expected.end() ||
+        !wd_exact_same(capture(g_subj.h), expected))
+        return false;
+    logf("wardrobe: kept %08x alone after the game left %08x off the wrist", pick.h, pair.front().h);
+    pair.erase(pair.begin());
+    return true;
+}
 void wd_copy_reset()
 {
     g_wd_wrist = {};
@@ -1684,6 +1714,15 @@ void wd_copy_tick(CcDoll& d)
         // A mask can temporarily displace a cap and glasses. Do not blacklist
         // those pieces for the real outfit when only the preview omitted them.
         WearSet fit;
+        if (su_tryon_on() && !g_pe.on && !g_wd_bake_saved && g_wd_copy_tries == 3 &&
+            w.has(23) && w.kinds.at(23).size() == 2 && g_wd_copy_last.size() == cur.size() + 1) {
+            for (const auto& item : w.kinds.at(23)) {
+                if (contains(cur, item.h)) continue;
+                auto expected = g_wd_copy_last;
+                if (std::erase(expected, item) == 1 && wd_exact_same(cur, expected))
+                    real.missing_wrist = item.h;
+            }
+        }
         const auto left = su_tryon_on() ? std::vector<uint32_t>{} : g_wd_copy_skip.note(g_wd_copy_last, cur, hairwear::visible(d.who, w, fit));
         if (!left.empty())
             logf("wardrobe: the copy of %s does not show %s - not put on again for it until the next change", wd_who().c_str(), wd_names(left).c_str());

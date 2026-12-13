@@ -116,7 +116,7 @@ WearSet g_wear;
 struct {bool enabled=true;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
-struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;}g_subj;
+struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
 struct {bool pending=false;}g_cc_release;
 bool g_load_now=false,g_load_screen=false,g_hl_transition=false,g_game_cut=false,g_bs_on=false;
 bool g_pool_ok=true,g_req_ok=true;
@@ -211,7 +211,8 @@ struct TbBake {
 } g_tb;
 double g_tb_pause_at=0;
 void tb_cam_back(const char*){}
-void cc_touch(){}
+bool dirty=false;
+void cc_touch(){dirty=true;}
 const WearSet* tb_file_set();
 """ + section('creator.inc','bool su_tryon_on() {','// Keep suggestion rows') + section(
     'creator.inc','bool su_wear_for_file(bool begin)\n{','// the kinds worn over') + section(
@@ -1724,7 +1725,73 @@ void wrist_default_retry(){
     applies=requests=0;
 }
 
+// A preview can be kept after all three requests have settled. If only
+// the new wrist piece survived, repairing the old one can undo that pick.
+void kept_wrist_pair(){
+    enum Mode {Both, NewOnly, Cancel, LateBoth, ChangedBody, ChangedActor, ChangedRevision, ChangedVariant};
+    unsigned total=0, wrong=0, repairs=0, unsaved=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true})
+    for(auto mode:{Both,NewOnly,Cancel,LateBoth,ChangedBody,ChangedActor,ChangedRevision,ChangedVariant}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        Item prior{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE},pick{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE};
+        if(reverse)std::swap(prior,pick);
+        const int row=int(wd_find(pick.h)-wd::PIECES);
+        assert(row>=0 && wd_arg_kind(row)==23 && !wd_share_place(wd_places(prior.h),wd_places(pick.h)));
+        Outfit base={{who,7}};
+        for(unsigned i=1;i<38;++i)base.push_back({0xfb00+i,9});
+        worn=base;worn.push_back(prior);
+        g_wear.kinds[23]={prior};g_wear.was[23]={};
+        auto frames=[&](int n){while(n--){
+            g_now+=1./60;wd_copy_tick(d);
+            if(mode!=Both && contains(worn,pick.h))std::erase(worn,prior);
+        }};
+        frames(90);
+        CcView v{};v.rows={{A_WD_PIECE,row}};
+        su_prev_tick(v);g_now+=.33;su_prev_tick(v);
+        assert(g_sup.on);frames(220);
+        assert(!wd_copy_asking() && contains(worn,pick.h));
+        if(mode!=Both)assert(requests==3 && !contains(worn,prior.h));
+        if(mode==LateBoth)worn.push_back(prior);
+        if(mode==ChangedBody)++worn.front().v;
+        if(mode==ChangedActor)++g_subj.ptr;
+        if(mode==ChangedRevision)++g_wd_gen;
+        if(mode==ChangedVariant)++worn.back().v;
+        // A long preview already autosaved the outfit from before the try-on.
+        assert(su_wear_for_file(true) && g_wear.kinds.at(23)==Outfit{prior});
+        su_wear_for_file(false);dirty=false;
+        if(mode==Cancel){su_prev_back("cancel");frames(100);}
+        else {
+            assert(su_prev_press(v.rows.front()));
+            if(mode==Both || mode==NewOnly)unsaved+=!dirty;
+        }
+        Outfit expected;
+        if(mode!=NewOnly)expected.push_back(prior);
+        if(mode!=Cancel)expected.push_back(pick);
+        wrong+=!wd_exact_same(g_wear.kinds.at(23),expected);
+        if(mode==Both || mode==NewOnly || mode==Cancel){
+            frames(120);
+            base.insert(base.end(),expected.begin(),expected.end());
+            wrong+=!wd_exact_same(wd_close_list(d),base);
+            g_cc.open=g_subj.on=false;
+            repairs+=!garment::missing(g_wear,base,sex).empty();
+        }
+        ++total;
+    }
+    printf("Kept wrist pair: %u cases, wrong selections or closes %u, unwanted repairs %u, missed saves %u\n",total,wrong,repairs,unsaved);
+    fflush(stdout);assert(!wrong && !repairs && !unsaved);
+    g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
+    kept_wrist_pair();
     wrist_default_retry();
     wrist_defaults();
     remove_watch_with_bracelet();
