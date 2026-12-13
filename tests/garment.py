@@ -821,6 +821,7 @@ void pending_cap(){
     assert(second && second->cat==17);
     CcView view{0,{{A_WD_HAIR_FIT,0},{A_WD_PIECE,row},{A_WD_PIECE,int(second-wd::PIECES)}}};
     int repeatClose=0,repeatMiss=0,repeatKeep=0,stale=0,lateClose=0,lateMiss=0,refusedClose=0,refusedMiss=0;
+    int delayedClose=0,delayedMiss=0,delayedKeep=0,cancel=0,readGuards=0;
     g_cc.open=true;g_cc.page=P_WD-4;
     g_subj.on=true;gate=keep=false;sex=1;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -839,11 +840,14 @@ void pending_cap(){
                 }
                 assert(g_sup.on && g_sup.piece==view.rows[index].arg && !collections);
             };
-            auto preview=[&](Response initial,bool photo,int guard=-1){
+            auto begin=[&](Response initial){
                 wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
                 g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
                 hairwear::enabled(who)=fitted;g_wear.kinds[31]={cut};
                 worn=start;requests=0;response=initial;
+            };
+            auto preview=[&](Response initial,bool photo,int guard=-1){
+                begin(initial);
                 if(guard==0)++worn[1].v;  // a different variant
                 if(guard==1)g_wear.kinds[22].clear();  // the chain should come off too
                 frames(photo?21:2);
@@ -886,6 +890,53 @@ void pending_cap(){
                     const auto saved=preview(initial,photo);
                     switchFit(saved,result,photo?photos:close,photo?stuck:missed);
                 }
+            }
+            // The 300 ms dwell crosses the 0.6 s recheck, or starts after
+            // another full sample. The accepted cut still reads as the old one.
+            enum Read { Normal, NoTint, NoHair, Variant, Duplicate, NewCopy, NewSet, NewOwner, WrongRequest };
+            const Item tint{0x1f0805bf,WD_BASE};
+            const Outfit dressed={{who,7},fitted?fit:cut,chain};
+            auto delayed=[&](int idle,Read read=Normal){
+                begin(Response::Delayed);
+                if(read==NoTint)g_wear.kinds[32]={tint};
+                frames(idle);
+                assert(requests==1 && g_wd_copy_real.on && worn==start && g_wd_copy_check==(idle==21));
+                if(read==NoHair)worn.erase(worn.begin()+1);
+                if(read==Variant)++worn[1].v;
+                if(read==Duplicate)worn.push_back(worn[1]);
+                if(read==NewCopy)++d.ptr;
+                if(read==NewSet)g_wd_copy_real.set.was[20]={chain};
+                if(read==NewOwner)++g_wd_copy_real.who;
+                if(read==WrongRequest)
+                    for(auto& item:g_wd_copy_last)if(item==dressed[1])++item.v;
+                const auto saved=g_wear;
+                response=Response::OK;
+                hover(1);
+                assert(requests==2 && contains(worn,cap.h) && g_wd_copy_skip.has(dressed[1].h));
+                return saved;
+            };
+            for(int idle:{21,100}){
+                for(auto result:{Response::OK,Response::Refuse,Response::Delayed})
+                    switchFit(delayed(idle),result,delayedClose,delayedMiss);
+                delayed(idle);
+                assert(su_prev_press(view.rows[1]));
+                frames(180);
+                auto expected=dressed;expected.push_back(cap);
+                delayedKeep+=orig_sorted(worn)!=orig_sorted(expected) || !g_wear.has(17) || g_wd_cancel_gen ||
+                             orig_sorted(wd_close_list(d))!=orig_sorted(expected);
+                for(Read read:{Normal,NoTint}){
+                    const auto saved=delayed(idle,read);
+                    if(read==NoTint)assert(g_wd_copy_skip.has(tint.h) && saved.has(32));
+                    su_prev_back("closed");
+                    const bool wrong=orig_sorted(wd_close_list(d))!=orig_sorted(dressed);
+                    frames(180);
+                    cancel+=wrong || orig_sorted(worn)!=orig_sorted(dressed) || g_wd_cancel_gen ||
+                            !wd_set_same(saved,g_wear) || requests!=3 || collections;
+                }
+            }
+            for(Read read:{NoHair,Variant,Duplicate,NewCopy,NewSet,NewOwner,WrongRequest}){
+                delayed(21,read);
+                readGuards+=contains(g_wd_copy_settled.items,dressed[1].h) || !g_wd_copy_real.other_fit.items.empty();
             }
             for(auto initial:{Response::Refuse,Response::Fail}){
                 // Move straight to the next cap. The first stays on until the second goes on.
@@ -955,7 +1006,10 @@ void pending_cap(){
     printf("Second cap: wrong close %d/24, missed restore %d/24, keep failures %d/8, stale %d/32; photo gap close %d/24, restore %d/24\n",
            repeatClose,repeatMiss,repeatKeep,stale,lateClose,lateMiss);
     printf("Refused second cap: wrong close %d/8, missed restore %d/8\n",refusedClose,refusedMiss);
+    printf("Delayed cut after recheck: wrong close %d/24, missed restore %d/24, keep failures %d/8, cancel failures %d/16, guards %d/28\n",
+           delayedClose,delayedMiss,delayedKeep,cancel,readGuards);
     fflush(stdout);
+    assert(!delayedClose && !delayedMiss && !delayedKeep && !cancel && !readGuards);
     assert(!refusedClose && !refusedMiss && !repeatClose && !repeatMiss && !repeatKeep && !stale && !lateClose && !lateMiss);
 }
 

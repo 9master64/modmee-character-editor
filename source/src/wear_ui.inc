@@ -1598,6 +1598,7 @@ void wd_copy_tick(CcDoll& d)
         // keep what the copy shows of it, or the accepted list if not read yet.
         // A list settled under the set from before the latest change cannot restore or close.
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
+        const bool own_request = saved && real.on && g_wd_request_actor == d.ptr && real.who == d.who && wd_set_same(real.set, *saved);
         if (same_preview) {
             request.preview_gen = real.preview_gen;
             request.other_fit = std::move(real.other_fit);
@@ -1607,7 +1608,7 @@ void wd_copy_tick(CcDoll& d)
             // Keep the original cut in the saved set so cancellation still matches it.
             WearSet fit;
             const WearSet& visible = hairwear::visible(d.who, *saved, fit);
-            if (real.on && real.who == d.who && wd_set_same(real.set, *saved))
+            if (own_request)
                 g_wd_copy_settled = {d.who, wd_satisfied_but(cur, visible, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
             else if (g_wd_copy_last.empty() && wd_satisfied(cur, visible, bare))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
@@ -1627,6 +1628,15 @@ void wd_copy_tick(CcDoll& d)
                     request.other_fit = {d.who, cur, *saved, g_now};
                 }
             }
+        }
+        // The 0.6 s check can skip the requested cut while the copy still
+        // shows its other fit. Correct only that pair in the restore list,
+        // including when a later sample already settled the old cut.
+        if (own_request && !g_wd_copy_skip.skip.empty() && hairwear::available(d.who, *saved) && settled.items == cur) {
+            const bool fitted = hairwear::enabled(d.who);
+            const Item cut{fitted ? hairwear::choppy : hairwear::undercut, WD_BASE};
+            if (g_wd_copy_skip.has(cut.h) && std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), cut) != g_wd_copy_last.end())
+                hairwear::switch_fit(g_wd_copy_settled.items, fitted);
         }
         g_wd_copy_real = std::move(request);
         if (w.has(19))
