@@ -17,23 +17,6 @@ bool story_model(uint32_t who, uintptr_t p)
     return model && ((who == PERSCHAR_LUCIA && (model == 0x6B13B6B43F959856ull || model == g_lucia_model)) ||
                      (who == PERSCHAR_JASON && model == CC_DOLL_JASON));
 }
-// Check the actual collection after insertions, including partial refusals, immediately before apply.
-// Stand-ins and swapped NPC bodies have their own rules. Never carry their exemption to a story ped.
-bool story_collection_ok(vise::NativeHandle ped, uint32_t c)
-{
-    if (!bs_same(ped, real_player_ped()) || bs_is_body(ped))
-        return true;
-    const uint32_t who = g_who_played;
-    if (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) return true;
-    if (g_subj.on || !who_fresh() || !story_model(who, real_player_ptr())) return false;
-    const auto actual = coll_items(c);
-    if (story_ok(who, actual)) {
-        if (!g_gt_on) ++g_story_dresses;
-        return true;
-    }
-    logf("body repair: blocked incomplete or stale outfit for %s (%zu pieces)", orig_name(who), actual.size());
-    return false;
-}
 std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, const std::vector<Item>& app)
 {
     return story_body::rebuild(who, worn, [&](uint32_t h) {
@@ -83,20 +66,49 @@ struct StoryFix {
     uint32_t who = 0, load = 0, dresses = 0, set = 0, outfit = 0, handled = 0;
     uintptr_t ptr = 0;
     vise::NativeHandle on{};
-    bool armed = false, verify = false, blocked = false, returning = false;
+    bool armed = false, verify = false, blocked = false;
+    // Waiting for native recovery after a failed fallback. Keep the look
+    // step yielding on a stripped body without resubmitting the request.
+    bool returning = false;
+    uint64_t source = 0, head = 0;
     double next = 0, check_head_until = 0;
     int attempts = 0;
-    std::vector<Item> observed, appearance;
+    std::vector<Item> observed, appearance, fallback;
     WdPut put;
     void arm(double delay)
     {
         put.drop();
+        returning = false;
+        if (!verify) fallback.clear();
         armed = true;
         next = g_now + delay;
         observed.clear();
         appearance.clear();
     }
 } g_story_fix;
+// Check the actual collection after insertions, including partial refusals, immediately before apply.
+// Stand-ins and swapped NPC bodies have their own rules. Never carry their exemption to a story ped.
+bool story_collection_ok(vise::NativeHandle ped, uint32_t c)
+{
+    if (!bs_same(ped, real_player_ped()) || bs_is_body(ped))
+        return true;
+    const uint32_t who = g_who_played;
+    if (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) return true;
+    if (g_subj.on || !who_fresh() || !story_model(who, real_player_ptr())) return false;
+    const auto actual = coll_items(c);
+    // The selected donor is still valid for ordinary look requests. Only
+    // the requested native body with every garment may complete a fallback.
+    const auto& f = g_story_fix;
+    if (f.put.st && c == f.put.coll && !f.fallback.empty() &&
+        (who != f.who || !story_body::own(who, story_body::inspect(actual)) ||
+         orig_sorted(actual) != orig_sorted(f.fallback))) return false;
+    if (story_ok(who, actual)) {
+        if (!g_gt_on) ++g_story_dresses;
+        return true;
+    }
+    logf("body repair: blocked incomplete or stale outfit for %s (%zu pieces)", orig_name(who), actual.size());
+    return false;
+}
 int story_alpha(vise::NativeHandle h)
 {
     vise::NativeCall nc{};
@@ -125,14 +137,18 @@ void story_repair_tick()
     }
     const auto ptr = real_player_ptr();
     const auto seq = g_story_dresses.load();
+    const uint64_t source = who == PERSCHAR_LUCIA ? g_cfg.src_model : g_ol.model;
+    const uint64_t head = who == PERSCHAR_LUCIA ? g_cfg.head_model : 0;
+    const bool repicked = f.armed && (f.returning || !f.fallback.empty()) &&
+                          (source != f.source || head != f.head ||
+                           (who == PERSCHAR_LUCIA ? !g_cfg.enabled : g_ol.who != who || !ol_on()));
     const bool changed = f.blocked || who != f.who || ptr != f.ptr || f.load != g_load_over_gen;
-    if (changed || f.dresses != seq || f.set != g_wd_gen) {
-        if (who != f.who || ptr != f.ptr || f.load != g_load_over_gen)
-            f.returning = false;
+    if (changed || repicked || f.dresses != seq || f.set != g_wd_gen) {
         if (changed && g_story_manual && g_story_manual != who) {
             logf("body repair: manual request cancelled on character switch");
             g_story_manual = 0;
         }
+        f.verify = false;
         f.arm(changed ? 1.5 : 0.65);
         if (changed) f.check_head_until = g_now + 11.0;
         else if (who == PERSCHAR_JASON && ol_on())
@@ -140,17 +156,16 @@ void story_repair_tick()
         f.blocked = false;
         f.who = who, f.load = g_load_over_gen, f.ptr = ptr, f.dresses = seq, f.set = g_wd_gen;
         f.attempts = 0;
-        f.verify = false;
     }
     // With the gate disabled the equipped outfit ID is the available change event.
-    if (!g_gt_on && ptr && !f.armed) {
+    if (!g_gt_on && ptr && (!f.armed || f.returning)) {
         const auto id = equipped_outfit(real_player_ped());
         if (id != f.outfit) {
             f.arm(0.65);
             if (who == PERSCHAR_JASON && ol_on()) f.check_head_until = g_now + 3.0;
         }
     }
-    if (!f.armed || g_now < f.next || !ptr) return;
+    if (!f.armed || f.returning || g_now < f.next || !ptr) return;
     f.next = g_now + 0.25;
     const auto me = real_player_ped();
     const bool manual = g_story_manual == who;
@@ -180,7 +195,7 @@ void story_repair_tick()
     const bool hollow = story_body::stripped(who, cur);
     // A complete equipped look takes precedence over a stale appearance
     // record. Never let the latter replace the donor's anatomy in this check.
-    const bool equippedLook = !manual && !f.returning && !hollow && cc_look_now()!=-1 &&
+    const bool equippedLook = !manual && !hollow && cc_look_now()!=-1 &&
                               !story_body::own(who,story_body::inspect(cur)) && story_ok(who,cur);
     auto full = cur;
     if (!hollow && !equippedLook)
@@ -200,12 +215,13 @@ void story_repair_tick()
              orig_name(who), native && equipped && visible == 1 && alpha > 0 ? "verified" : "NOT verified", visible, alpha, body.h.h, body.u.h, body.l.h, cur.size());
         if (native && equipped && incoming != g_gt_game.end() && !story_ok(who, incoming->second.pieces))
             gt_note_game(who, cur, false);  // forget an invalid baseline only after a successful native readback
-        f.verify = f.returning = false;
-        f.armed = false;
+        f.verify = false;
+        f.armed = f.returning = !f.fallback.empty() && hollow;
+        f.fallback.clear();
         g_story_manual = 0;
         return;
     }
-    if (!manual && !f.returning && !stripped && !hidden && story_ok(who, full)) {
+    if (!manual && !stripped && !hidden && story_ok(who, full)) {
         if (native && incoming != g_gt_game.end() && incoming->second.stripped_on == ptr &&
             story_body::own(who, story_body::inspect(cur)))
             gt_note_game(who, cur, false);  // Reset or a real clothes change already put the stock outfit back
@@ -219,7 +235,7 @@ void story_repair_tick()
     // A stripped incoming request alone says nothing about the live head.
     // Require both donor meshes on the equipped actor, even if a separate
     // appearance read supplies the selected head. Reject conflicting parts.
-    if (!manual && !f.returning && visible == 1 && alpha > 0 && !body.f.h &&
+    if (!manual && visible == 1 && alpha > 0 && !body.f.h &&
         who == PERSCHAR_JASON && g_ol.who == who && ol_on() &&
         (body.h.h ? stripped && story_body::selected(body,full,g_ol.items,g_cfg.body_meshes,who)
                   : story_body::selected_parts(body,full,g_ol.items,g_cfg.body_meshes,who,true)) &&
@@ -249,7 +265,7 @@ void story_repair_tick()
         bs_vis(me, true);
         logf("body repair: %s visibility restored from visible=%d alpha=%d, now %d/%d",
              orig_name(who), visible, alpha, bs_q(bsn::IS_ENTITY_VISIBLE, me), story_alpha(me));
-        if (!manual && !f.returning && !stripped && story_ok(who, full)) {
+        if (!manual && !stripped && story_ok(who, full)) {
             f.armed = false;
             return;
         }
@@ -266,28 +282,9 @@ void story_repair_tick()
         logf("body repair: %s kept verified equipped look over incomplete game request",orig_name(who));
         return;
     }
-    if (!manual && !f.returning && (stripped || story_body::stripped(who, full)) && cc_look_now() != -1) {
-        // A whole look can be completely healthy while concealing a hollow game outfit on load.
-        // Only this specific failure warrants switching it off. Use the normal own-look path.
-        if (stripped) f.handled = incoming->second.gen;
-        f.returning = true;
-        g_wd_exact = WdExact{};
-        if (who == PERSCHAR_LUCIA) g_bc_want.store(-4);
-        else ol_ask(0, 0, "");
-        logf("body repair: %s has a damaged game outfit under a whole look. Switching to their own look before repair.", orig_name(who));
-        f.arm(1.0);
-        return;
-    }
-    if (f.returning && cc_look_now() != -1) {
-        logf("body repair: own look still pending. Use Repair in free roam if the look stays on.");
-        f.armed = f.returning = false;
-        return;
-    }
-    if (f.returning && native && !manual && story_body::own(who, story_body::inspect(cur))) {
-        f.verify = true;  // the normal own-look path already dressed them, check it without a second write
-        f.next = g_now + 1.25;
-        return;
-    }
+    // Repair the equipped body directly. Only an explicit return to the
+    // original should run the menu path that clears the saved selection.
+    const bool preserve = !manual && (stripped || hollow) && cc_look_now() != -1;
     if (f.put.st == 1) {
         int result = f.put.poll(me);
         if (!result) return;
@@ -300,12 +297,26 @@ void story_repair_tick()
         }
         logf("body repair: %s outfit request failed or timed out", orig_name(who));
     } else {
+        if (preserve) {
+            f.source = source;
+            f.head = head;
+            if (stripped) f.handled = incoming->second.gen;
+        }
         const auto want = story_restore(who, cur, app);
         std::string why;
         logf("body repair: %s %s, head=%08x upper=%08x lower=%08x face=%08x. Restoring own body (%zu -> %zu pieces)",
              manual ? "manual" : "automatic", orig_name(who), body.h.h, body.u.h, body.l.h, body.f.h, cur.size(), want.size());
-        if (!want.empty() && f.put.ask(want, &why)) return;
+        if (!want.empty() && f.put.ask(want, &why)) {
+            if (preserve) f.fallback = want;
+            return;
+        }
         logf("body repair: no partial outfit applied (%s)", want.empty() ? "unsafe or oversized outfit" : why.c_str());
+    }
+    if (preserve || !f.fallback.empty()) {
+        f.fallback.clear();
+        f.armed = f.returning = hollow;
+        logf("body repair: native fallback failed, kept the selection. Retry in free roam.");
+        return;
     }
     if (++f.attempts < 3) f.arm(1.0);
     else {

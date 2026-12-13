@@ -129,7 +129,7 @@ int main(){
         init(add); advance(60); worn.erase(worn.begin()); ++g_story_dresses;
         advance(80); assert(writes==1 && own(PERSCHAR_JASON,inspect(worn)));
         init(add); worn=damaged; app=donor; headSeen=true; ++g_story_dresses;
-        advance(80); assert(!ol_on() && writes==1 && own(PERSCHAR_JASON,inspect(worn)));
+        advance(80); assert(ol_on() && g_ol.items==donor && writes==1 && own(PERSCHAR_JASON,inspect(worn)));
         init(add); worn.erase(worn.begin()); headSeen=true; app={{0x144e6ee3,base}};
         advance(80); assert(writes==1 && own(PERSCHAR_JASON,inspect(worn)));
         init(add); g_gt_on=false; advance(60);

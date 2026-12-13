@@ -32,8 +32,8 @@ uint64_t model;
 double g_now;
 enum class Stage { Ready };
 Stage g_stage = Stage::Ready;
-struct { bool enabled=false, body_meshes=true; } g_cfg;
-struct OlState { enum State { Off, Apply, On } st=Off; uint32_t who=0; List items; } g_ol;
+struct { bool enabled=false, body_meshes=true; uint64_t src_model=0, head_model=0; } g_cfg;
+struct OlState { enum State { Off, Apply, On } st=Off; uint32_t who=0; List items; uint64_t model=0; } g_ol;
 struct BodySwap { enum State { Off, On } st=Off; } g_bs;
 struct { bool on=false; uint32_t real_who=0; } g_subj, g_pe;
 struct { bool open=false; } g_cc;
@@ -97,12 +97,14 @@ void cc_pick_person(int) { g_cfg.enabled=false; }
 bool story_collection_ok(Ped, uint32_t);
 struct WdPut {
     int st=0;
+    uint32_t coll=2;
     void drop(){st=0;}
     bool ask(const List& l,std::string*){ ++asks; if (refused) return false; requested=l; st=1; return true; }
     int poll(Ped p) {
         if (waiting) return 0;
+        const bool ok=story_collection_ok(p,coll);
         drop();
-        if (!story_collection_ok(p,2)) return -1;
+        if (!ok) return -1;
         assert(exists(p)); ++writes; ++g_story_dresses; if (!lost) worn=requested;
         return 1;
     }
