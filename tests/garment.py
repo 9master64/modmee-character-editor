@@ -2114,7 +2114,8 @@ void kept_layers(){
                WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,
                BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
                TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
-               TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,End};
+               TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,
+               CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     const auto previousSlots=g_wd_kind_slots;
@@ -2123,7 +2124,7 @@ void kept_layers(){
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
     for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18,19,20,21,31,35,40})
     for(int step=kind==17?0:TrialKeep;step<End;++step){
-        if((step==TrialParts || step==TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
+        if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
         if(watch==Native && step<BackNow)continue;
         if(step==CapHistory && (watch==Native || kind>=19))continue;
         if(step==TrialJacket && !hood)continue; // jacket already back, hoodie still missing
@@ -2143,7 +2144,8 @@ void kept_layers(){
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
         worn={{who,7},jacket,{0x98761234,6}};
         if(hood)worn.push_back(wd_arg_item(first(3)));
-        Item head{},companion{};
+        const int nextKind=kind==21?35:kind==35?40:21;
+        Item head{},companion{},original{};
         if(step>=TrialKeep){
             const int other=kind==17?18:17;
             head={wd_arg_item(first(watch==Native || kind>=19?kind:other)).h,0x12345679};
@@ -2151,7 +2153,11 @@ void kept_layers(){
             if(step==CapHistory)g_wear.was[other]={head};
             companion=wd_arg_item(first(kind==31?32:31));
             worn.push_back(head);worn.push_back(companion);
-            if(step==TrialParts){
+            if(step>=CrossDone){
+                original={wd_arg_item(first(nextKind)).h,0x1234567b};
+                worn.push_back(original);
+            }
+            if(step==TrialParts || (step>=CrossDone && step!=CrossVariant)){
                 const auto pick=wd_arg_item(first(kind,head.h));
                 auto second=wd_arg_item(first(kind,head.h,pick.h));
                 if(hood)second.v=0x1234567a;
@@ -2218,7 +2224,48 @@ void kept_layers(){
                 const bool queued=step==TrialQueued || step==TrialUndo || step==TrialRedo;
                 hover(queued,step==TrialRefused?Response::Refuse:Response::OK);
                 assert(contains(worn,piece.h)==(!queued && step!=TrialRefused));
-                if(step==TrialAppliedUndo || step==TrialReload || step==TrialBody || step==TrialNpc){
+                if(step>=CrossDone){
+                    // Leave the first rack. Only the control waits for Back to finish.
+                    g_cc.page=nextKind==35?P_WD:P_WD-4;
+                    su_prev_tick(CcView{});assert(!g_sup.on);
+                    if(step==CrossDone){
+                        frames(150);assert(wd_exact_same(worn,target));
+                    }else{
+                        response=Response::Timeout;frames(1);assert(wd_copy_asking());
+                    }
+                    if(step==CrossVariant){
+                        // The same piece in a new state belongs to the game.
+                        std::erase(worn,piece);std::erase(target,head);
+                        worn.push_back({piece.h,piece.v+1});target.push_back(worn.back());
+                    }
+                    int pick=first(nextKind,original.h);
+                    if(step==CrossClick){
+                        wd_press(A_WD_PIECE,pick,-1);response=Response::OK;
+                    }else{
+                        v.rows={{A_WD_PIECE,pick}};
+                        const bool refused=step==CrossRefused || step==CrossRetry;
+                        hover(step==CrossNpc,refused?Response::Refuse:Response::OK);
+                        if(step==CrossNpc){
+                            const auto prior=applies;
+                            const bool pending=wd_copy_asking();
+                            g_pe.on=true;frames(1);g_pe.on=false;
+                            ++interrupted;
+                            leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,piece.h);
+                            continue;
+                        }
+                        if(step==CrossRepeat){
+                            pick=first(nextKind,original.h,wd_arg_item(pick).h);
+                            v.rows={{A_WD_PIECE,pick}};
+                            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+                        }
+                        if(refused)assert(contains(worn,piece.h) && !contains(worn,wd_arg_item(pick).h));
+                        if(step==CrossKeep || step==CrossRetry)assert(su_prev_press(v.rows.front()));
+                        else su_prev_back("cancel second kind");
+                    }
+                    if(step==CrossKeep || step==CrossClick || step==CrossRetry){
+                        std::erase(target,original);target.push_back(wd_arg_item(pick));
+                    }
+                }else if(step==TrialAppliedUndo || step==TrialReload || step==TrialBody || step==TrialNpc){
                     if(kind>=19 && step!=TrialAppliedUndo){
                         // A second hover can arrive after the jacket returns.
                         v.rows={{A_WD_PIECE,first(kind,piece.h,head.h)}};
@@ -2411,7 +2458,7 @@ void kept_layers(){
         }
         wrong+=bad;
         const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
-                         step!=TrialVariant && (step!=RemoveJacket || hood));
+                         step!=TrialVariant && step!=CrossKeep && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
         if(kind==35 && step==TrialKeep){
             // A default outfit without brows means the character's own, never None.
@@ -2426,7 +2473,7 @@ void kept_layers(){
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
     printf("Preview and Undo across load, body or NPC change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==608);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==704);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;

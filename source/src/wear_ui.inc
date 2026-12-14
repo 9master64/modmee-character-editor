@@ -2032,7 +2032,12 @@ struct WdCovers {
     uint32_t next = 0;  // selection that interrupted the return
     uint32_t trial_gen = 0;  // accessory preview that took over this return
     int trial_kind = 0;
-    std::vector<Item> tried;  // pieces from successful requests only
+    struct Trial {
+        int kind;
+        Item piece;
+        bool operator==(const Trial&) const = default;
+    };
+    std::vector<Trial> tried;  // pieces from successful requests only
     bool same_copy() const {
         return actor == g_subj.ptr && g_subj.on && who == g_cc_who && cross == g_wear_cross &&
                load == g_load_over_gen && !g_pe.on && !g_wd_bake_saved && !wd_bare_for(who);
@@ -2044,10 +2049,14 @@ struct WdCovers {
     bool matches(const CcDoll& d) const {
         return actor == d.ptr && who == d.who && same_copy() && own_shirt();
     }
-    bool returning_trial() const { return !trial_gen && !tried.empty(); }
-    bool separate_parts() const {
-        return (trial_kind == 21 || trial_kind == 35 || trial_kind == 40) &&
-               std::count_if(preview.begin(), preview.end(), [&](Item x) { return wd_kind_of(x.h) == trial_kind; }) > 1;
+    // A second kind can start while the first is still coming off.
+    // Keep reversing only the earlier kind until the copy catches up.
+    bool returning_trial() const {
+        return std::any_of(tried.begin(), tried.end(), [&](Trial t) { return !trial_gen || t.kind != trial_kind; });
+    }
+    bool separate_parts(int kind) const {
+        return (kind == 21 || kind == 35 || kind == 40) &&
+               std::count_if(preview.begin(), preview.end(), [&](Item x) { return wd_kind_of(x.h) == kind; }) > 1;
     }
     bool current(const CcDoll& d) const {
         return (!layers.empty() || returning_trial()) && actor == d.ptr && who == d.who &&
@@ -2066,7 +2075,9 @@ struct WdCovers {
                 return;
             }
             layers.clear();
-            std::erase_if(tried, [](Item x) { return !contains(g_wd_copy_last, x.h); });
+            std::erase_if(tried, [](Trial t) {
+                return std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), t.piece) == g_wd_copy_last.end();
+            });
         }
         if (!trying || !matches(d) || !g_wear.has(trial_kind)) return;
         // The fitted cut on the copy can differ from the saved choice.
@@ -2077,12 +2088,13 @@ struct WdCovers {
             if (it == g_wd_copy_last.end()) continue;
             // Trying one original part on its own still displaces its siblings.
             if (contains(preview, x.h)) {
-                if (!separate_parts()) continue;
+                if (!separate_parts(trial_kind)) continue;
                 if (*it != x && std::find(preview.begin(), preview.end(), *it) == preview.end()) continue;
                 x = *it;
             }
-            if (std::find(tried.begin(), tried.end(), x) == tried.end())
-                tried.push_back(x);
+            const Trial trial{trial_kind, x};
+            if (std::find(tried.begin(), tried.end(), trial) == tried.end())
+                tried.push_back(trial);
         }
     }
     bool backing_out(uint32_t selection = g_wd_gen) const {
@@ -2101,35 +2113,35 @@ struct WdCovers {
     }
     // A single choice replaces its own kind even across slots. A stock
     // haircut can be known before the slot map finishes loading.
-    bool replaces(Item item) const {
+    static bool replaces(Item item, int choice) {
         const int kind = wd_kind_of(item.h);
-        if (headwear(trial_kind)) return headwear(kind);
-        if (trial_kind == 31 && hairwear::primary(item.h)) return true;
-        return single_choice(trial_kind) && kind == trial_kind;
+        if (headwear(choice)) return headwear(kind);
+        if (choice == 31 && hairwear::primary(item.h)) return true;
+        return single_choice(choice) && kind == choice;
     }
     // Only restore a different kind (such as a cap under a wrap) on overlap.
-    void restore_displaced(std::vector<Item>& out, Item trial) const {
+    void restore_displaced(std::vector<Item>& out, Item trial, int choice) const {
         const auto places = wd_places(trial.h);
         for (const auto& item : preview) {
             if (contains(out, item.h)) continue;
-            const bool replaced = replaces(item);
+            const bool replaced = replaces(item, choice);
             const auto slots = wd_places(item.h);
             if (!replaced) {
                 if (!wd_share_place(slots, places)) continue;
                 const int kind = wd_kind_of(item.h);
-                if (trial_kind == 23) {
+                if (choice == 23) {
                     if (!wd_in_kind(23, item.h)) continue;
-                } else if (headwear(trial_kind)) {
+                } else if (headwear(choice)) {
                     if (kind != 19) continue;
                 } else if (!headwear(kind) && kind != 19 && kind != 20) continue;
             }
-            const bool cut = replaced && trial_kind == 31;
+            const bool cut = replaced && choice == 31;
             const bool occupied = std::any_of(out.begin(), out.end(), [&](const Item& x) {
                 if (cut && wd_kind_of(x.h) == 32) return false;
                 // A single pick can displace several original parts. A part
                 // already restored in another slot isn't a new choice.
-                if (replaced && replaces(x)) {
-                    if (!separate_parts()) return true;
+                if (replaced && replaces(x, choice)) {
+                    if (!separate_parts(choice)) return true;
                     if (std::find(preview.begin(), preview.end(), x) == preview.end()) return true;
                 }
                 return wd_share_place(slots, wd_places(x.h));
@@ -2145,12 +2157,12 @@ struct WdCovers {
     }
     // Undo only the applied variant. Replaying an outfit would also
     // undo unrelated changes that appeared while the preview loaded.
-    bool undo_trial(std::vector<Item>& out) const {
+    bool undo_trial(std::vector<Item>& out, int keep_kind = 0) const {
         bool removed = false;
-        for (const auto& trial : tried) {
-            if (!std::erase(out, trial)) continue;
+        for (const auto& [kind, trial] : tried) {
+            if (kind == keep_kind || !std::erase(out, trial)) continue;
             removed = true;
-            restore_displaced(out, trial);
+            restore_displaced(out, trial, kind);
         }
         return removed;
     }
@@ -2163,7 +2175,7 @@ struct WdCovers {
     bool restore(const CcDoll& d, std::vector<Item>& out) const {
         if (!current(d)) return false;
         const bool filled = wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
-        return (returning_trial() && undo_trial(out)) || filled;
+        return undo_trial(out, trial_gen ? trial_kind : 0) || filled;
     }
 } g_wd_covers;
 // Keeping a long try-on must save the new set even if the old one was
@@ -2173,8 +2185,8 @@ bool wd_keep_wrist(int arg)
     const int kind = wd_arg_kind(arg);
     // Keep ends this try-on even if the next one starts before a tick.
     if (g_wd_covers.trial_gen && g_wd_covers.trial_gen == g_wd_gen && g_wd_covers.trial_kind == kind) {
+        std::erase_if(g_wd_covers.tried, [kind](auto t) { return t.kind == kind; });
         g_wd_covers.trial_gen = 0;
-        g_wd_covers.tried.clear();
         g_wd_copy_settled = {};
     }
     if (kind != 23) {
@@ -2236,7 +2248,7 @@ bool wd_follow_cancelled_accessory()
     c.next = g_wd_gen;
     // A new pick can arrive before the rack is sampled again.
     if (g_wear.has(c.trial_kind))
-        std::erase_if(c.tried, [&](Item x) { return wd_item_in(g_wear.kinds.at(c.trial_kind), x.h); });
+        std::erase_if(c.tried, [&](auto t) { return wd_item_in(g_wear.kinds.at(c.trial_kind), t.piece.h); });
     c.undo_trial(g_wd_seen);
     return true;
 }
@@ -2246,10 +2258,24 @@ void wd_follow_kept_shirt(int kind, bool reset)
 {
     auto& c = g_wd_covers;
     const bool accessory = !reset && (WdCovers::single_choice(kind) || kind == 23);
-    if ((wd_garment(kind) || (accessory && c.returning_trial())) && wd_follow_cancelled_accessory())
+    const bool switching = !reset && WdCovers::single_choice(kind) && WdCovers::single_choice(c.trial_kind) &&
+                           kind != c.trial_kind && c.backing_out(g_wd_gen - 1);
+    if ((wd_garment(kind) || switching || (accessory && c.returning_trial())) && wd_follow_cancelled_accessory())
         return;
     const auto* saved = su_tryon_on() ? su_before_preview() : nullptr;
     const bool trying = accessory && saved;
+    if (trying && switching && g_cc.open && c.same_copy() && c.own_shirt() && exists(g_subj.h)) {
+        // A refused second request still leaves the first preview visible.
+        // Use the corrected readback as the new baseline for Back.
+        auto base = capture(g_subj.h);
+        if (base.empty()) return;
+        c.undo_trial(base);
+        c.undo_trial(g_wd_seen);
+        c.preview = std::move(base);
+        c.trial_kind = kind;
+        c.trial_gen = c.next = g_wd_gen;
+        return;
+    }
     if (trying && c.trial_kind == kind && c.trial_gen && c.trial_gen + 1 == g_wd_gen &&
         g_cc.open && c.same_copy() && c.own_shirt()) {
         c.trial_gen = c.next = g_wd_gen;
