@@ -37,6 +37,21 @@ bool played(uint32_t who)
            (!g_subj.on || (g_subj.real_who == who && !g_subj.cross));
 }
 
+// A second catalogue cut alongside the exact visible selection is not
+// evidence of a replacement. Leave previews, copies and variants alone.
+bool mixed_cut(uint32_t who, const WearSet& w, const std::vector<Item>& items, Item other)
+{
+    if (!played(who) || g_cc.open || g_subj.on || other.v != WD_BASE) return false;
+    const auto pick = w.kinds.find(31);
+    if (pick == w.kinds.end() || pick->second.size() != 1) return false;
+    const Item cut = active(who, w) ? Item{choppy, WD_BASE} : pick->second.front();
+    const auto* p = wd_find(cut.h);
+    const auto* q = wd_find(other.h);
+    if (!p || p->cat != 31 || !wd_usable(*p) || !q || q->cat != 31 || other.h == cut.h) return false;
+    return std::find(items.begin(), items.end(), cut) != items.end() &&
+           std::none_of(items.begin(), items.end(), [&](Item i) { return i.h == other.h && i.v != other.v; });
+}
+
 // A delayed read can include the selected cut twice, or still include the
 // one cut recorded at selection. Only trim a confirmed catalogue pair.
 // In particular, a different variant or a new barber choice is not stale.

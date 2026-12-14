@@ -695,6 +695,8 @@ bool gt_steps_aside(uint32_t who, int k, const std::vector<Item>& game, const We
             continue;  // the last fitted sample is still ours when switching back to Original
         if (!gt_choice_piece(who, g.h) || !gt_in_related(k, g.h))
             continue;
+        if (k == 31 && hairwear::mixed_cut(who, w, game, g))
+            continue;
         return true;
     }
     return false;

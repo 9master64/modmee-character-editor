@@ -2284,7 +2284,7 @@ void wd_keep_tick()
     static double kick_seen = 0;
     static const char* held_said = nullptr;
     static vise::NativeHandle asked_on{};           // the body the last put-on was asked for
-    static bool asked_exact = false;
+    static bool asked_exact = false, asked_mixed = false;
     static bool left_due = false;                   // the set changed: clothing it left on him comes off with the next put-on (wd_cross_left)
     static std::vector<uint32_t> kept;              // such pieces that stayed on through a put-on: the game's own on this body
     // nopoll N5 (12-11): what the body wore at the first look after each put-on that went through (the game's answer to
@@ -2372,6 +2372,14 @@ void wd_keep_tick()
         if (me.lo != asked_on.lo || me.hi != asked_on.hi) {  // another body is played by now: what was asked is not its
             g_wd_keep.drop();
             logf("wardrobe: the set was asked for another body than the one played now - dropped, not put on");
+            return;
+        }
+        // The barber may have finished the change while the correction
+        // was loading. Never replay a mixed sample over a newer outfit.
+        if (!asked_exact && asked_mixed &&
+            (!wd_exact_same(tried_on, capture(me)) || (gt_active(g_who_played) && !gt_main_set(g_who_played).has(31)))) {
+            g_wd_keep.drop();
+            if (fails > 0) --fails;
             return;
         }
         const int r = g_wd_keep.poll(me);
@@ -2506,6 +2514,10 @@ void wd_keep_tick()
         if (i.h == hairwear::choppy && hairwear::available(g_who_played, g_wear)) continue;
         if (!p || !g_wear.has(p->cat) || wd_item_in(g_wear.kinds.at(p->cat), i.h) || (g_wear.was.count(p->cat) && wd_item_in(g_wear.was.at(p->cat), i.h)))
             continue;
+        if (p->cat == 31 && hairwear::mixed_cut(g_who_played, g_wear, cur, i)) {
+            fresh_since.erase(i.h);  // a later replacement must have its own four seconds
+            continue;
+        }
         auto& since = fresh_since[i.h];
         if (since <= 0)
             since = g_now;
@@ -2602,5 +2614,8 @@ void wd_keep_tick()
     else {
         asked = want;
         asked_on = me;
+        asked_mixed = eff.has(31) && std::any_of(cur.begin(), cur.end(), [&](Item i) {
+            return !contains(want, i.h) && hairwear::mixed_cut(g_who_played, g_wear, cur, i);
+        });
     }
 }

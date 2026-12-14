@@ -7,7 +7,7 @@ src=Path(__file__).resolve().parents[1]/'source/src'
 def section(file,start,stop):
     text=(src/file).read_text()
     index=text.index(start)
-    return text[index:text.index(stop,index)]+'\n'
+    return text[index:text.index(stop,index) if stop is not None else None]+'\n'
 
 code=r"""
 #include <algorithm>
@@ -110,10 +110,10 @@ uint32_t g_who_played=11,g_cc_who=11,g_load_over_gen=0,g_wd_gen=1;
 std::atomic<uint32_t> g_outfit_epoch{0},g_story_dresses{0};
 uintptr_t actor=123;
 uintptr_t real_player_ptr(){return actor;}
-struct Handle {bool valid(){return true;}};
+struct Handle {int lo=1,hi=2;bool valid() const{return true;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
-struct {bool enabled=true;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -2155,7 +2155,88 @@ void hair_history(){
     g_who_played=g_cc_who=PERSCHAR_LUCIA;gate=g_wear_cross=false;applies=requests=0;
 }
 
+// Drive the real keeper with a synthetic clock, native body and shop.
+enum class OlState{Off};
+struct {uint32_t who;OlState st=OlState::Off;uint64_t model=0;Outfit own,items;std::vector<uint32_t> stays,kept;}g_ol;
+namespace vise { struct NativeCall { bool return_bool(){return false;} }; }
+bool call(uint64_t,vise::NativeCall&){return false;}
+Handle player_ped(){return {};}
+bool bs_body_ours_now(){return true;}
+bool ol_on(){return false;}
+bool ol_clothing(uint32_t){return false;}
+bool un_manual_on(){return false;}
+bool game_style_due(uint32_t){return false;}
+void wd_cross_was_fix(uint32_t){}
+std::string gt_diff(const Outfit&,const Outfit&){return "";}
+bool g_ol_back_real=false,g_ol_backing_real=false,g_gt_on=false;
+double g_ol_put_at=0;
+std::vector<int> g_wd_kind_slots={1};
+""" + section('wear_ui.inc','double g_wd_keep_done_at =',None) + r"""
+
+void barber_readback(){
+    const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},tint{0x1f0805bf,37};
+    const Outfit replacement={{0x12345678,7},tint,other,{0xe7cf39d5,WD_BASE}};
+    int gates=0,yields=0,timers=0,early=0,missed=0,repairs=0;
+    auto tick=[](){g_now+=1;wd_keep_tick();};
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        g_who_played=g_cc_who=g_ol.who=who;
+        for(int mode=0;mode<4;++mode)for(bool reverse:{false,true}){
+            sex=mode==2 ? 1 : who==PERSCHAR_JASON ? 2 : 1;
+            g_wear_cross=who==PERSCHAR_JASON && sex==1;
+            hairwear::enabled(who)=mode==2;
+            const Item saved=mode==0 ? pick : mode==3 ? Item{pick.h,73} : Item{hairwear::undercut,WD_BASE};
+            const Item cut=mode==2 ? Item{hairwear::choppy,WD_BASE} : saved;
+            g_wear={};g_wear.kinds[31]={saved};g_wear.base[31]={};
+            auto mixed=replacement;mixed.push_back(cut);
+            if(reverse)std::reverse(mixed.begin(),mixed.end());
+            auto expected=replacement;expected[2]=cut;
+            gate=true;g_gt_game[who].pieces=mixed;
+            ++gates;
+            yields+=!wd_exact_same(wd_on_main(mixed,who,false),expected);
+            assert(gt_steps_aside(who,31,{{cut.h,cut.v+1},other},g_wear));
+            assert(gt_steps_aside(who,31,{cut,{other.h,other.v+1}},g_wear));
+            g_pe.on=true;assert(gt_steps_aside(who,31,mixed,g_wear));g_pe.on=false;
+            g_gt_game[who].pieces=replacement;
+            assert(!gt_main_set(who).has(31) && wd_on_main(replacement,who,false)==replacement);
+            assert(g_wear.kinds.at(31)==Outfit{saved});
+
+            // The replacement arrives while the mixed read's request is loading.
+            for(bool active:{true,false}){
+                if(!active && g_wear_cross)continue;
+                gate=active;++g_load_over_gen;
+                g_gt_game[who].pieces=worn=mixed;tick();
+                g_gt_game[who].pieces=worn=replacement;tick();
+                assert(worn==replacement && !g_wd_keep.st);
+            }
+            g_gt_game.clear();gate=false;
+            if(g_wear_cross)continue;
+
+            ++timers;++g_load_over_gen;
+            const auto gen=g_wd_gen;
+            const auto writes=applies;
+            worn=replacement;tick(); // interrupted before four seconds
+            for(int i=0;i<12;++i){
+                worn=mixed;tick();
+                if(i==1)assert(worn==mixed || wd_exact_same(worn,expected));
+            }
+            repairs+=applies==writes+1;
+            worn=replacement;
+            for(int i=0;i<4;++i)tick();
+            early+=gen!=g_wd_gen || g_wear.kinds.at(31)!=Outfit{saved};
+            tick();
+            missed+=g_wd_gen!=gen+1 || g_wear.kinds.at(31)!=Outfit{other};
+        }
+        hairwear::enabled(who)=true;
+    }
+    printf("Barber readback: wrong yields %d/%d, early changes %d/%d, wrong final changes %d, single repairs %d\n",
+           yields,gates,early,timers,missed,repairs);
+    fflush(stdout);assert(!yields && !early && !missed && repairs==timers);
+    g_wear={};g_wear_cross=dirty=false;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    worn.clear();queue.clear();applies=0;
+}
+
 int main(){
+    barber_readback();
     hair_history();
     primary_hair();
     cap_history();
