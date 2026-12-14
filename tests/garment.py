@@ -2424,7 +2424,89 @@ void salon_follow(){
     puts("PASS salon preview, cancel, buy, release from try-on, Undo/Redo history, pending release and isolation on both leads");
 }
 
+// A save while hovering writes the opening outfit. Keep must request
+// another save even if the copy attached while the preview was active.
+void preview_save_then_keep(){
+    const Item old{0x1d013211,WD_BASE},cut{0x6324c736,WD_BASE},tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
+    const double start=g_now;
+    const auto revision=g_wd_gen;
+    int missedSave=0, missedClose=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool early:{false,true})for(bool accept:{false,true}){
+        g_cc={};g_sup={};g_wear={};g_subj={};g_tb={};g_gt_game.clear();
+        g_cc_who=g_who_played=g_subj.real_who=who;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        g_cc.open=true;g_cc.page=P_WD;g_subj.on=!early;g_wear_cross=false;
+        g_wd_seen={old,tint,cap};g_wd_changed_in_subj=dirty=false;
+        g_wear.kinds[31]={old};g_wear.kinds[32]={tint};g_wear.kinds[17]={cap};
+        const auto opening=g_wear.kinds;
+        CcView v{0,{{A_WD_PIECE,int(wd_find(cut.h)-wd::PIECES)}}};
+        su_prev_tick(v);g_now+=.325;su_prev_tick(v);
+        assert(g_sup.on && dirty && g_wear.kinds.at(31)==Outfit{cut});
+        auto save=[](){
+            su_wear_for_file(true);
+            FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
+            WearSet read;char line[1024];
+            while(fgets(line,sizeof line,f))assert(wd_read_line(line,read));
+            fclose(f);su_wear_for_file(false);dirty=false;
+            return read.kinds;
+        };
+        auto file=save();
+        assert(file==opening && g_wear.kinds.at(31)==Outfit{cut});
+        g_subj.on=true;
+        if(early)g_wd_changed_in_subj=false; // exercise Keep even after a visit flag reset
+        const auto gen=g_wd_gen;
+        if(accept){
+            assert(su_prev_press(v.rows.at(0)) && gen==g_wd_gen);
+            missedClose+=!g_wd_changed_in_subj;
+        }else{
+            su_prev_back("closed");
+            assert(!g_wd_changed_in_subj);
+        }
+        auto expected=opening;
+        if(accept)expected[31]={cut};
+        assert(!g_sup.on && g_wear.kinds==expected);
+        if(dirty)file=save();
+        if(accept)missedSave+=file!=expected;
+        else assert(file==opening);
+    }
+    printf("Keep after preview save: missed save %d/4, missed close %d/4, cancellations ok 4/4\n",missedSave,missedClose);
+    fflush(stdout);assert(!missedSave && !missedClose);
+    g_cc={};g_sup={};g_subj={};g_wear={};g_wd_seen.clear();g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_now=start;g_wd_gen=revision;g_cc_note.clear();
+    sex=1;g_wd_changed_in_subj=dirty=false;
+}
+
+#include <mutex>
+namespace panel {
+""" + section('creator.inc','struct CcRow {','\n// "Drag on the body":') + r"""
+struct {CcView v;} g_ccw;
+struct {std::mutex mx;std::vector<CcEv> ev;} g_ccui;
+""" + section('creator.inc','void cc_ev(int type,','int cc_px(') + r"""
+void haircut_clicks(){
+    auto& v=g_ccw.v;
+    v.who=1;v.ver=1;v.rows.resize(2);
+    auto& r=v.rows[1];r.wk=31;r.key=42;r.act=A_WD_PIECE;r.arg=7;
+    auto& q=g_ccui.ev;
+    cc_ev(6,1);cc_ev(6,1);
+    assert(q.size()==2 && q[0].type==6 && q[1].type==4 && q[1].f==-1.f);
+    for(const auto& e:q){
+        assert(e.matches_row(v));
+        auto now=v;now.rows[1].key++;assert(!e.matches_row(now));
+        now=v;now.rows[1].arg++;assert(!e.matches_row(now));
+        now=v;now.who=2;assert(!e.matches_row(now));
+        now=v;now.tab++;assert(!e.matches_row(now));
+        now=v;now.rows.pop_back();assert(!e.matches_row(now));
+    }
+    cc_ev(6,1);++v.ver;cc_ev(6,1);assert(q.back().type==6);
+    cc_ev(1,2);cc_ev(6,1);assert(q.back().type==6);
+    ++v.ver;r.wk=17;cc_ev(6,1);cc_ev(6,1);assert(q.back().type==6);
+    puts("PASS haircut double click, stale rows, lead and tab changes, unrelated clicks");
+}
+}
+
 int main(){
+    preview_save_then_keep();
+    panel::haircut_clicks();
     salon_follow();
     barber_timer();
     g_wd_kind_slots.assign(1,{});

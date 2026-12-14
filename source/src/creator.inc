@@ -751,8 +751,15 @@ struct CcEv {
     float f = 0;
     int npc_session = 0, tab = -1, act = 0, arg = 0;
     uint32_t npc_controls_who = 0;
+    uint32_t hair_key = 0;
+    int hair_who = 0;
     bool matches_row(const CcView& v) const
     {
+        // A fit suggestion can move the haircut cards between click and dispatch.
+        if (hair_who)
+            return hair_who == v.who && tab == v.tab && !v.npc_session &&
+                   a >= 0 && a < static_cast<int>(v.rows.size()) && v.rows[a].wk == 31 &&
+                   hair_key == v.rows[a].key && act == v.rows[a].act && arg == v.rows[a].arg;
         if (tab < 0 || (!npc_session && !v.npc_session))
             return true;  // not a row event, or neither view is an NPC edit
         return npc_session > 0 && npc_session == v.npc_session && npc_controls_who == v.npc_controls_who && tab == v.tab &&
@@ -871,6 +878,8 @@ void cc_ev(int type, int a = 0, float f = 0)
             return;
         e.npc_session = v.npc_session, e.tab = v.tab, e.act = v.rows[a].act, e.arg = v.rows[a].arg;
         e.npc_controls_who = v.npc_controls_who;
+        if ((type == 6 || type == 4) && (v.who == 1 || v.who == 2) && !v.npc_session && v.rows[a].wk == 31)
+            e.hair_key = v.rows[a].key, e.hair_who = v.who;
     }
     std::lock_guard<std::mutex> lk(g_ccui.mx);
     if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && type == 2 && g_ccui.ev.back().matches_row(v)) {
@@ -881,8 +890,17 @@ void cc_ev(int type, int a = 0, float f = 0)
         g_ccui.ev.back().f += f;
         return;
     }
-    if (g_ccui.ev.size() < 256)
+    if (g_ccui.ev.size() < 256) {
+        // Two clicks can see the same panel before the selection is drawn.
+        // Only a consecutive selection of the same haircut counts as a press.
+        static uint32_t select_view = 0;
+        static int select_row = -1;
+        if (type == 6 && e.hair_key && select_view == v.ver && select_row == a)
+            e.type = 4, e.f = -1.f;
+        select_view = v.ver;
+        select_row = e.type == 6 && e.hair_key ? a : -1;
         g_ccui.ev.push_back(e);
+    }
 }
 int cc_px(float v) { return static_cast<int>(std::lround(v * g_ccw.s)); }
 std::vector<std::string> cc_chips(const std::string& t)
@@ -6534,7 +6552,12 @@ void cc_doll_tick()
                 logf("stand-in: %s wears a look of the other sex - the copy is a body of the look's own person (model %016llx), as %s is played in the world",
                      d.who == PERSCHAR_JASON ? "he" : "she", static_cast<unsigned long long>(d.look), d.who == PERSCHAR_JASON ? "he" : "she");
             if (!d.hinted)  // (a copy made again for another look goes on with the same visit: what was picked and changed still counts at the close)
-                g_wd_changed_in_subj = false, g_ol_picked_in_subj = false;
+            {
+                // A direct pick for this lead can precede the copy's arrival.
+                if (!g_cc.open || d.who != real || real != g_game_open_who || real != g_cc_who)
+                    g_wd_changed_in_subj = false;
+                g_ol_picked_in_subj = false;
+            }
             g_next = g_now;
             g_ccam.held = false;
             if (!d.mirror.empty()) {
@@ -9860,6 +9883,12 @@ bool su_prev_press(const CcRow& r)
         }
         g_sup.on = false;
         g_sup.piece = -1;
+        // Autosave during a preview writes the old set. Save the accepted
+        // set without restarting the copy's in-flight wardrobe request.
+        if (!g_pe.on) {
+            cc_touch();
+            g_wd_changed_in_subj = true;
+        }
         g_cc_note = wd_arg_label(r.arg) + ": kept";
         if (!g_pe.on && wd_keep_wrist(r.arg)) {
             su_wd_touched();
@@ -10471,6 +10500,7 @@ void cc_toggle()
         ch_begin();  // SMOOTH: the close hold starts with the copy still standing
     }
     if (!g_cc.open) {
+        g_wd_changed_in_subj = false;  // the visit starts here, before the copy is ready
         g_game_open_who=g_cc_who;
         g_game_open_clothes=wardrobe_clothes();
         g_game_open_set=g_wear.kinds;
@@ -10852,6 +10882,9 @@ void cc_press(const CcRow& r, int chip)
     uint32_t o = 0;
     bool c = false;
     if (pre.wd && su_undo_wd_take(now, o, c) && o == pre.wowner && c == pre.wcross && (now != pre.wkinds || pre.hair != g_cc_hair || (pre.cut.release && !wd_cut_pending(g_wear)))) {
+        // Follow the equipped card if the haircut changed the fit hint row.
+        if (r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_arg_kind(r.arg) == 31)
+            g_su_reselect = true;
         g_cc_undo.push_back(std::move(pre));
         if (g_cc_undo.size() > 60)
             g_cc_undo.erase(g_cc_undo.begin());
