@@ -815,6 +815,7 @@ void wd_build(CcView& v, int page)
                     row.on = decided ? wd_item_in(w.kinds.at(k), row.key) : contains(g_wd_seen, row.key);
                     row.sub = "Matching fit";
                 }
+                row.garment_pick = fit >= 0 && row.key != 0;
             }
         }
         g_su_col0 = 0;
@@ -903,6 +904,33 @@ void wd_kind_changed(int kind, const std::string& note, bool reset = false)
 }
 bool wd_retry_accessory(int k, uint32_t h, bool yielded);
 void wd_release_cut(WearSet& w);
+// wd_merge can evict a piece from the live outfit, but deliberately preserves
+// explicit picks. Resolve incompatible saved picks while we know which one
+// the player just chose. Keep empty rows so the look and Own history cannot
+// add those pieces back. A cancelled preview restores the entire saved set.
+bool wd_replace_conflicts(WearSet& w, int k, Item pick)
+{
+    if (g_pe.on || !wd_garment(k)) return false;
+    const auto places = wd_places(pick.h);
+    bool changed = false;
+    for (auto& [other, row] : w.kinds) {
+        if (other == k || row.empty() || !wd_garment(other)) continue;
+        const bool incompatible =
+            (wd_full_body(k) && (wd_top_bottom(other) || wd_full_body(other))) ||
+            (wd_top_bottom(k) && wd_full_body(other)) ||
+            ((k == 0 || k == 1) && (other == 0 || other == 1)) ||
+            ((k == 2 || k == 3) && (other == 2 || other == 3)) ||
+            (k >= 10 && k <= 12 && other >= 10 && other <= 12);
+        if (!incompatible && !std::any_of(row.begin(), row.end(), [&](const Item& x) {
+                return wd_share_place(places, wd_places(x.h));
+            })) continue;
+        w.was.try_emplace(other, row);
+        gt_note_pick(w, other, g_cc_who);
+        row.clear();
+        changed = true;
+    }
+    return changed;
+}
 void wd_press(int act, int arg, int chip)
 {
     WearSet& w = wd_cur();
@@ -945,6 +973,7 @@ void wd_press(int act, int arg, int chip)
         const Item p = wd_arg_item(arg);  // a catalog piece in its base variant, or a person's own piece (wear.inc) in theirs
         const int k = wd_arg_kind(arg);
         const std::string& plabel = wd_arg_label(arg);
+        const bool replaced = wd_replace_conflicts(w, k, p);
         if (k == 19 && wd_arg_extra(arg))
             logf("mask pick: %s on %s, slot %08x, state %08x", plabel.c_str(), who.c_str(), wd_slot(p.h), p.v);
         if (!w.has(k)) {
@@ -1003,7 +1032,9 @@ void wd_press(int act, int arg, int chip)
             v.push_back(p);
         } else {
             if (v.size() == 1 && v[0].h == p.h && !wd_state_change(v[0], p)) {
-                if (v[0] == p && wd_retry_accessory(k, p.h, yielded))
+                if (replaced)
+                    wd_kind_changed(k, plabel + ": on " + who);
+                else if (v[0] == p && wd_retry_accessory(k, p.h, yielded))
                     wd_kind_changed(k, plabel + ": trying again");
                 return;
             }

@@ -3712,6 +3712,27 @@ void haircut_clicks(){
     ++v.ver;r.wk=17;cc_ev(6,1);cc_ev(6,1);assert(q.back().type==6);
     puts("PASS haircut double click, stale rows, lead and tab changes, unrelated clicks");
 }
+void garment_clicks(){
+    auto& v=g_ccw.v;
+    auto& q=g_ccui.ev;
+    for(int who:{1,2}) for(int type:{6,4}) {
+        v={};v.who=who;v.tab=14;v.rows.resize(2);q.clear();
+        auto& r=v.rows[1];r.wk=0;r.act=A_WD_PIECE;r.arg=3;r.key=0x7b585c0f;r.garment_pick=true;
+        cc_ev(type,1,-1.f);
+        assert(q.size()==1 && q[0].type==4 && q[0].f==-1.f && q[0].matches_row(v));
+        auto now=v;now.who=3-who;assert(!q[0].matches_row(now));
+        now=v;now.tab++;assert(!q[0].matches_row(now));
+        now=v;now.npc_session=1;assert(!q[0].matches_row(now));
+        now=v;now.rows[1].key++;assert(!q[0].matches_row(now));
+        now=v;now.rows[1].arg++;assert(!q[0].matches_row(now));
+        now=v;now.rows[1].garment_pick=false;assert(!q[0].matches_row(now));
+        now=v;now.rows.pop_back();assert(!q[0].matches_row(now));
+        r.garment_pick=false;cc_ev(6,1);assert(q.back().type==6);
+        cc_ev(4,1);r.garment_pick=true;assert(!q.back().matches_row(v));
+    }
+    v={};q.clear();
+    puts("PASS garment mouse dispatch and character, page, item and fit guards");
+}
 }
 
 // A missing tattoo in an old save is not a request to take it off.
@@ -3993,7 +4014,67 @@ void dyed_layers(){
     g_wd_seen.clear();worn.clear();queue.clear();applies=requests=0;
 }
 
+void dress_to_top(){
+    const Item dress{0x7ddfa321,WD_BASE}, shoes{0xc58c715f,WD_BASE};
+    unsigned cases=0;
+    for(auto h:{0x1a2fc3f7u,0x7b585c0fu,0xcc4c41a7u}) for(int mode:{0,1,2,3,4,5}) for(int wait:{1,80}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;sex=1;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        const int arg=int(wd_find(h)-wd::PIECES);
+        const auto top=wd_arg_item(arg);
+        const auto other=int(wd_find(h==0x1a2fc3f7?0x7b585c0f:0x1a2fc3f7)-wd::PIECES);
+        const Outfit before={{d.who,7},dress,shoes}, after={{d.who,7},shoes,top};
+        g_wear.kinds[8]={dress};g_wear.kinds[15]={shoes};g_wear.kinds[0]={};
+        worn=before;frames(80);
+        CcView v{};v.rows={{A_WD_PIECE,other},{A_WD_PIECE,arg}};
+        auto hover=[&](int i){
+            v.sel=i;su_prev_tick(v);g_now+=.34;su_prev_tick(v);assert(g_sup.on);
+            assert(g_wear.kinds.at(8).empty());
+            frames(wait);
+        };
+        if(mode==5){
+            // Old files can have both the failed shirt and the previous romper.
+            g_wear.kinds[0]={top};
+            auto gen=g_wd_gen;
+            su_wardrobe_press(A_WD_PIECE,arg,-1,g_wd_seen);
+            assert(g_wd_gen!=gen && g_wear.kinds.at(8).empty());
+        }else if(mode==0)su_wardrobe_press(A_WD_PIECE,arg,-1,g_wd_seen);
+        else if(mode==4){
+            hover(0);assert(!su_prev_press(v.rows[1]));
+            su_wardrobe_press(A_WD_PIECE,arg,-1,g_sup.cover_base);
+        }else{
+            if(mode==2)hover(0);
+            hover(1);
+            if(mode==3)su_prev_back("cancel");else assert(su_prev_press(v.rows[1]));
+        }
+        frames(90);
+        const auto& expected=mode==3?before:after;
+        assert(wd_exact_same(worn,expected));
+        assert(wd_exact_same(wd_close_list(d),expected));
+        assert(wd_exact_same(wd_merge(before,g_wear,false),expected));
+        if(mode!=3){
+            WearSet implicit=g_wear;
+            implicit.kinds.erase(8);
+            implicit.was[8]={dress};
+            assert(wd_exact_same(wd_merge(before,implicit,false),after));
+        }
+        if(mode!=3){
+            wd_press(A_WD_PIECE,int(wd_find(dress.h)-wd::PIECES),-1);frames(90);
+            assert(wd_exact_same(worn,before) && wd_exact_same(wd_close_list(d),before));
+        }
+        ++cases;
+    }
+    printf("PASS %u dress, top, switch, cancel, keep, close and reverse sequences\n",cases);
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};
+    g_wd_seen.clear();worn.clear();queue.clear();applies=requests=0;
+}
 int main(){
+    panel::garment_clicks();
+    dress_to_top();
     dyed_layers();
     preview_save_then_keep();
     panel::haircut_clicks();

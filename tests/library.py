@@ -99,7 +99,7 @@ struct CcRow {
     std::string count;
     int gx=0, tag=0, wk=0;
     uint32_t key=0;
-    std::string var,sub; int act=A_NONE; bool on=false;
+    std::string var,sub; int act=A_NONE; bool on=false,garment_pick=false;
 };
 struct View {std::vector<CcRow> rows; std::string keys;};
 void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={},bool=false){

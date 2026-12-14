@@ -33,6 +33,14 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## Fixed in 0.34.2
+
+Click a fitted clothing card or swatch once to wear it on Lucia or Jason. Keyboard and controller navigation still previews items. Press **Enter** or **A** to keep the preview. Undo restores the previous selection.
+
+Picking a separate top or bottom clears a conflicting one-piece outfit. A new dress, swimsuit, coverall or uniform replaces incompatible separates. If an older profile has both saved, choose the piece you want once to resolve the conflict.
+
+F5 reads locally generated preview packs from `plugins/modmee_thumbs/stock.msc`. Use the file from your own offline card generator. The release contains no game pictures. The default `stock_cards=2` uses the pack first and skips captures for those cards. Use `1` to prefer existing photos or `0` to ignore the pack. With **Settings → Pictures → Create preview pictures** off, missing items use placeholders until a saved image is available.
+
 ## Fixed in 0.34.1
 
 Clothes now offers Garment RGB only when an equipped piece has editable colour layers. Shared texture controls have been removed from Clothes.
@@ -308,7 +316,7 @@ The full list is in the [release notes](https://github.com/Modmee/modmee-charact
 | **Wardrobe** | Over 6,000 of the game's own pieces on five pages: hair, beards, eyebrows and chest hair; makeup and nails; tattoos; clothes; jewellery, hats, glasses and accessories. Shown as a grid of picture cards, three a line, with a piece's colours and styles as swatches on its card. Search by name, narrow by kind; every kind starts with a None card and a Default card (new in 0.30.0). Tattoos are grouped by the place they take. Tattoos, makeup, nails, jewellery and piercings stack: click a piece again to take it off. |
 | **Body sliders, properly named** | The game's own body controls: fat and muscle per body part, chest, belly, hips, butt, legs, arms, back and neck. Each one says what it does ("Butt fat: more", "Belly muscle", "Hip width"). |
 | **Skin tone and wet skin** | One slider on the page "Body" makes the skin darker or lighter, through the game's own skin shading (face, body, arms and hands together). It stays on the character in the world and is saved with the character; for a person of the world it goes onto everyone of that person. A second slider makes the skin wet. |
-| **Real pictures** | New in 0.30.0: the cards show pictures taken in your game: of a piece when you try it on, and of a page's missing pieces when you rest on the page. The characters get portraits. Kept in `modmee_thumbs` next to the mod. |
+| **Item pictures** | F5 reads your local card pack and cached previews in `modmee_thumbs`. In-game captures are optional. |
 | **Hair and beard colour wheel** | New in 0.30.0: any colour for hair, beard and eyebrows, with strength and brightness, on a colour wheel (mouse, keys or controller). It stays with the character and works on strand hair. |
 | **Face and head** | Head, jaw, chin, cheeks, eyes, ears, teeth and neck sliders, with a random face and a reset. Jaw, chin, cheeks, nose and lips reshape the face itself (up close: at a distance the game draws a simpler head without the change). |
 | **Whole looks** | Give Lucia the head, skin and body of another adult of the game. Her wardrobe, shops and missions keep working. |
@@ -445,9 +453,8 @@ On every wardrobe page the kinds sit in a strip at the top (click one, or <kbd>L
 with how many pieces it has; a gold mark shows the kinds you picked something in. The pieces are a grid of
 picture cards, three a line: one card per piece, with its colours or styles as swatches on it (up to 6, then
 "+N"; click a swatch for that style). ON NOW marks what is worn, TRYING ON what you rest on, and a band says which
-worn piece it replaces. The pictures are taken in your game (new in 0.30.0): when you try a piece on, and the
-page's missing ones when you rest on a page for a moment, behind a curtain. They are kept in
-`modmee_thumbs` (women's, men's and portraits), and the characters' cards get portraits. Every kind starts with
+worn piece it replaces. Click a fitted garment or swatch once to wear it. Pictures come from the local pack
+and the cache in `modmee_thumbs`. New captures require **Create preview pictures** to be on. Every kind starts with
 two cards: **None** (that kind off; not for Hairstyle, Hair colour, Beard colour and Eyebrows) and **Default**
 (the game's default outfit pieces of that kind for Lucia and Jason, the person's own piece for a person of the
 world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by the

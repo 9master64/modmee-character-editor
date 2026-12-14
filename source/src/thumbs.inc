@@ -1515,6 +1515,7 @@ struct TbQKey {
     uint32_t gen = 0, look = 0;
     bool idle = false, all = false;
     double at = -10;
+    int selected = -1;
 } g_tbq_k;
 std::string tb_page_id()
 {
@@ -1528,6 +1529,8 @@ int tb_need(uint32_t key, int kind)
     if (!key || tb_no_pictures(kind) || tb_own_colour(kind) || g_wd_copy_skip.has(key))
         return 0;
     const uint32_t body = static_cast<uint32_t>(tb_body());
+    if (g_cfg.stock_cards == 2 && su_stock_has(body,key))
+        return 0;
     const int bh = tb_have(body, key);
     if (!g_tbl.cur)
         return bh == 2 ? 1 : 0;
@@ -1586,6 +1589,14 @@ void tb_kind_items(int k, int sex, double band, std::vector<TbItem>& out, size_t
                 add(WD_XARG + static_cast<int>(xi), x.h);
         }
 }
+bool tb_stock_page(const CcView& v)
+{
+    if (g_cfg.stock_cards != 2 || !cc_is_wd(g_cc.page) || !g_stock.load()) return false;
+    const int body = tb_body();
+    return std::any_of(v.rows.begin(), v.rows.end(), [&](const CcRow& r) {
+        return r.act == A_WD_PIECE && r.key && su_stock_has(body,r.key);
+    });
+}
 void tb_queue(const CcView& v)
 {
     if(tb_capture_blocked()){
@@ -1597,10 +1608,11 @@ void tb_queue(const CcView& v)
     const int vg = g_su_vis.gen.load(std::memory_order_relaxed);
     const bool idle = tb_idle() >= g_tbt.retake_idle;
     TbQKey& K = g_tbq_k;
-    if (K.page == pid && K.vis_gen == vg && K.rows == static_cast<int>(v.rows.size()) && K.gen == g_tb_gen && K.look == g_tbl.cur && K.idle == idle &&
+    const int selected = g_cfg.stock_cards == 2 ? v.sel : -1;
+    if (K.page == pid && K.vis_gen == vg && K.selected == selected && K.rows == static_cast<int>(v.rows.size()) && K.gen == g_tb_gen && K.look == g_tbl.cur && K.idle == idle &&
         K.all == g_tb_all && g_now - K.at < 2.0)
         return;
-    K = TbQKey{pid, vg, static_cast<int>(v.rows.size()), g_tb_gen, g_tbl.cur, idle, g_tb_all, g_now};
+    K = TbQKey{pid, vg, static_cast<int>(v.rows.size()), g_tb_gen, g_tbl.cur, idle, g_tb_all, g_now, selected};
     g_tbq.clear();
     if (!g_cc.open || g_su_thumb_dir.empty() || !g_tbl.cur)
         return;
@@ -1628,11 +1640,20 @@ void tb_queue(const CcView& v)
             hlo = hhi = 0;
         const int near_n = std::max(0, g_tbt.near_lines) * SU_GRID_COLS;
         std::unordered_set<uint32_t> seen;
+        // GUESS: an unseen missing piece must not start a rack while browsing pictured stock.
+        // Manual "all" remains exhaustive. A visible import keeps the normal capture path.
+        const bool visible_only = !g_tb_all && tb_stock_page(v);
         int last_head = 0;
         for (size_t i = 0; i < v.rows.size(); ++i) {
             const CcRow& r = v.rows[i];
             if (head[i] >= 0)
                 last_head = head[i];
+            if (visible_only) {
+                const int row = static_cast<int>(i);
+                if (row < lo || row > hi) continue;
+                const int first = su_card_head(v,row);
+                if (su_card_shown(v,first,su_card_end(v,first)) != row) continue;
+            }
             if (r.act != A_WD_PIECE || !r.key || !wd_arg_ok(r.arg) || !seen.insert(r.key).second)
                 continue;
             const int k = wd_arg_kind(r.arg), nd = tb_need(r.key, k);
@@ -1647,7 +1668,8 @@ void tb_queue(const CcView& v)
     }
     // the neighbouring kinds (the page's other kinds by their distance on the strip, then the pages either side): only
     const bool page_left = std::any_of(g_tbq.begin(), g_tbq.end(), [](const TbItem& i) { return !i.retake; });
-    if ((idle && !page_left && wd) || g_tb_all) {
+    // Never start a background rack for another category over a stock page.
+    if ((idle && !page_left && wd && !tb_stock_page(v)) || g_tb_all) {
         const int sex = wd_ui_sex();
         std::vector<int> ks;
         auto push = [&](int k) {
@@ -1746,7 +1768,7 @@ void tb_watch(const CcView& v)
             view = tb_view_for(k, arg, behind);
         }
     }
-    if (!it.key && g_ccam.view == 0 && tb_who_key() && tb_have(SU_TB_PORTRAIT, tb_who_key()) == 2)
+    if (!it.key && !tb_stock_page(v) && g_ccam.view == 0 && tb_who_key() && tb_have(SU_TB_PORTRAIT, tb_who_key()) == 2)
         it = TbItem{-1, tb_who_key(), -1, wd_who() + "'s portrait"}, look = 0, body = SU_TB_PORTRAIT, view = 0;
     if (!it.key || g_ccam.view != view || !tb_cam_front(behind) || std::fabs(g_ccam.lift) > 0.01f || !tb_ready()) {
         g_tb_w = TbWatch{};
@@ -1756,7 +1778,7 @@ void tb_watch(const CcView& v)
         g_tb_w = TbWatch{it.key, g_now, g_ccam.view, g_ccam.head};
     if (g_now - g_tb_w.ready_since < g_tbt.cam_settle * 0.5 + 0.4)
         return;
-    if (tb_studio_only() && it.arg >= 0) {
+    if (it.arg >= 0) {
         if (tb_in_flight(it.key) || !in_owner_script(g_doll.owner))
             return;
         if (!contains(capture(g_doll.h), it.key)) {
@@ -2077,6 +2099,7 @@ void tb_init()  // cc_ui_start, before the panel's thread: where the pictures ar
     if (g_su_thumb_dir.empty())
         g_su_thumb_dir = (g_dir / L"modmee_thumbs").wstring() + L"\\";
     g_su_log = [](const char* s) { logf("%s", s); };
+    su_stock_init(g_cfg.stock_cards);
 }
 void tb_look_tick()
 {
@@ -2142,7 +2165,19 @@ void tb_tick(const CcView& v)
     } else
         g_tb_sup_since = -1;
     tb_look_tick();
+    if (g_stock_mode.load() != g_cfg.stock_cards) {
+        su_stock_init(g_cfg.stock_cards);
+        g_tbq_k = {};
+        tb_stop("picture settings changed");
+        tb_groups_clear("picture settings changed");
+    }
     tb_queue(v);
+    if (g_tbq.empty() && !g_tb_all && tb_stock_page(v)) {
+        tb_stop("stock pictures");
+        tb_groups_clear("stock pictures");
+        g_tbr.want = false;
+        return;
+    }
     {  // TIMING: since when the cards on the screen miss pictures, and the bake's line once they all have one
         static std::string vis_page;
         const TbVis tv = tb_vis(v);
@@ -2284,6 +2319,10 @@ void tb_fill(CcView& v)
         }
         if (r.act != A_WD_PIECE || !r.key)
             continue;
+        if (g_cfg.stock_cards && su_stock_has(body,r.key)) {
+            r.ps = 0;
+            continue;
+        }
         const int bh = tb_have(static_cast<uint32_t>(body), r.key), lh = g_tbl.cur ? tb_have(g_tbl.cur, r.key) : 2;
         r.ps=tb_card_status(bh,lh,r.key);
         missing|=bh!=1 && lh!=1;

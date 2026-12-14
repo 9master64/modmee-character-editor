@@ -718,6 +718,7 @@ struct CcRow {
     bool shareable = false, naming = false, copyClothes = false;
     int tag = 0;  // ui2: 1 the None card of a category, 2 its Default card (kind 6, pic 50/52)
     uint32_t outfitFp = 0;
+    bool garment_pick = false;  // a fitted, selectable clothing card on a story character
 };
 struct CcView {
     bool open = false;
@@ -778,8 +779,14 @@ struct CcEv {
     uint32_t outfitFp = 0;
     uint32_t hair_key = 0;
     int hair_who = 0;
+    uint32_t garment_key = 0;
+    int garment_who = 0;
     bool matches_row(const CcView& v) const
     {
+        if (garment_key || (type == 4 && tab >= 0 && a >= 0 && a < static_cast<int>(v.rows.size()) && v.rows[a].garment_pick))
+            return garment_key && garment_who == v.who && tab == v.tab && !npc_session && !v.npc_session &&
+                   !preset_who && !v.preset_who && a >= 0 && a < static_cast<int>(v.rows.size()) &&
+                   v.rows[a].garment_pick && garment_key == v.rows[a].key && act == v.rows[a].act && arg == v.rows[a].arg;
         // A fit suggestion can move the haircut cards between click and dispatch.
         if (hair_who)
             return hair_who == v.who && tab == v.tab && !v.npc_session && !preset_who && !v.preset_who &&
@@ -1034,6 +1041,15 @@ void cc_ev(int type, int a = 0, float f = 0)
         e.npc_controls_who = v.npc_controls_who;
         e.preset_who = v.preset_who;
         e.outfitFp = v.rows[a].outfitFp;
+        if ((type == 4 || type == 6) && v.rows[a].garment_pick) {
+            if (!v.rows[a].key || v.npc_session || (v.who != 1 && v.who != 2))
+                return;
+            e.garment_key = v.rows[a].key;
+            e.garment_who = v.who;
+            // A mouse click on a clothing card or swatch is an explicit choice.
+            // Arrow and pad navigation still use the cancellable try-on.
+            if (type == 6) e.type = 4, e.f = -1.f;
+        }
         if ((type == 6 || type == 4) && (v.who == 1 || v.who == 2) && !v.npc_session && v.rows[a].wk == 31)
             e.hair_key = v.rows[a].key, e.hair_who = v.who;
     }
@@ -1629,8 +1645,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             } else if (r.shareable && x >= L.list_x1 - cc_px(218)) {
                 cc_ev(4, row, x >= L.list_x1 - cc_px(112) ? 102.f : 101.f);
             } else if (r.kind == 6 && row != w.v.sel)
-                cc_ev(6, row);  // shop-ui: a list row is chosen first (a piece is tried on); a click on the chosen one takes it,
-                                // as Up/Down and then Enter do - one stray click no longer puts on a look or keeps a piece
+                cc_ev(6, row);  // only fitted clothing cards become a press in cc_ev
             else if (r.kind != 1)
                 cc_ev(4, row, -1.f);
             else {

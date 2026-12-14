@@ -57,7 +57,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.34.1"
+#define CORE_VERSION "0.34.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1413,6 +1413,7 @@ struct Config {
     bool f5_session_yield = true;   // FIX3 GUESS B: retain confirmed animation conflicts by model
     bool close_unfreeze = true;    // only if the same player was free at open
     bool pad_lock = true;         // #15: while the editor is open the game takes no control input from the player (the lock shops use; pad_lock=0: as before)
+    int stock_cards = 2;
     bool f5_clean_cards = true;  // shared camera policy for clothed previews and card captures
     bool f5_lamp_tls = true;     // GUESS L1: read the camera thread's title TLS, not the runner's TLS
     bool f5_face_hold = true;    // GUESS F1: bridge brief missing-head reads during same-character editing
@@ -1602,6 +1603,8 @@ const char* DEFAULT_INI =
     "#    go on with its outfit at once; the game's new clothes stay. 0: they are put right a moment later, as before\n"
     "dress_gate=1\n"
     "# Keep the editor camera on your character. Offscreen pictures only. No window captures or still covers.\n"
+    "# stock_cards: 0 off, 1 after captured pictures, 2 first and skip capture for pictured pieces\n"
+    "stock_cards=2\n"
     "f5_clean_cards=1\n"
     "f5_lamp_tls=1\n"
     "f5_face_hold=1\n"
@@ -1714,6 +1717,7 @@ void load_cfg(bool force)
         else if (k == "look_clothes") c.look_clothes = on;
         else if (k == "look_keep") each_token(v, [&](const std::string& t) { c.look_keep.insert(static_cast<uint32_t>(parse_hex(t))); });
         else if (k == "look_drop") each_token(v, [&](const std::string& t) { c.look_drop.insert(static_cast<uint32_t>(parse_hex(t))); });
+        else if (k == "stock_cards") c.stock_cards = v == "2" ? 2 : v == "1" ? 1 : 0;
         else if (k == "f5_clean_cards") c.f5_clean_cards = on;
         else if (k == "f5_lamp_tls") c.f5_lamp_tls = on;
         else if (k == "f5_face_hold") c.f5_face_hold = on;

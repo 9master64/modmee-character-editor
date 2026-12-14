@@ -170,6 +170,14 @@ int su_card_end(const CcView& v, int i)
         ++e;
     return e;
 }
+// Use the exact same swatch for the painter and the stock-first capture queue.
+int su_card_shown(const CcView& v, int i, int end)
+{
+    if (v.sel >= i && v.sel <= end) return v.sel;
+    for (int q=i; q<=end; ++q)
+        if (v.rows[q].on) return q;
+    return i;
+}
 void cc_track(const CcLay& L, int& x0, int& x1)  // a slider's bar, left and right end
 {
     x0 = L.list_x0 + cc_px(18);
@@ -282,11 +290,16 @@ struct SuVis {
     std::atomic<int> lo{-1}, hi{-1}, n{-1}, gen{0};
 } g_su_vis;
 void (*g_su_log)(const char*) = nullptr;  // the game's log (the harness: none)
+#include "stockcards.inc"
+std::unordered_map<uint64_t, SuThumb> g_stock_thumbs;
 void su_thumbs_free()
 {
     for (auto& [k, t] : g_su_thumbs)
         if (t.bm)
             t.bm->Release();
+    for (auto& [k,t] : g_stock_thumbs)
+        su_rel(t.bm);
+    g_stock_thumbs.clear();
     g_su_thumbs.clear();
     g_su_thumbs_have = 0;
 }
@@ -298,6 +311,44 @@ void su_thumbs_gen(uint32_t gen)  // new pictures were taken: the missing ones a
     for (auto& [k, t] : g_su_thumbs)
         if (!t.bm)
             t.tried = 0;
+}
+ID2D1Bitmap* su_decode(ID2D1RenderTarget* rt, SuThumb& t, const wchar_t* f, BYTE* bytes, DWORD n)
+{
+    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    IWICImagingFactory* wf = nullptr;
+    IWICStream* stream = nullptr;
+    UINT width = 0, height = 0;
+    IWICBitmapDecoder* dec = nullptr;
+    IWICBitmapFrameDecode* fr = nullptr;
+    IWICFormatConverter* cv = nullptr;
+    IWICBitmap* mem = nullptr;
+    // decoded into memory first, then the file is let go of (r301, 12-11 in game: the card's bitmap made straight from the
+    // converter kept every picture shown open in the game - 17 files after one page, never closed: a shown picture could
+    // not be taken again or removed)
+    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wf))) &&
+        (bytes ? SUCCEEDED(wf->CreateStream(&stream)) && SUCCEEDED(stream->InitializeFromMemory(bytes,n)) &&
+                 SUCCEEDED(wf->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand,&dec)) :
+                 SUCCEEDED(wf->CreateDecoderFromFilename(f, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec))) &&
+        SUCCEEDED(dec->GetFrame(0, &fr)) &&
+        (!bytes || (SUCCEEDED(fr->GetSize(&width,&height)) && width == 192 && height == 192)) &&
+        SUCCEEDED(wf->CreateFormatConverter(&cv)) &&
+        SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeMedianCut)) &&
+        SUCCEEDED(wf->CreateBitmapFromSource(cv, WICBitmapCacheOnLoad, &mem))) {
+        su_rel(cv);
+        su_rel(fr);
+        su_rel(dec);
+        if (SUCCEEDED(rt->CreateBitmapFromWicBitmap(mem, nullptr, &t.bm)))
+            ++g_su_thumbs_have;
+    }
+    su_rel(mem);
+    su_rel(cv);
+    su_rel(fr);
+    su_rel(dec);
+    su_rel(stream);
+    su_rel(wf);
+    if (SUCCEEDED(co))
+        CoUninitialize();
+    return t.bm;
 }
 ID2D1Bitmap* su_thumb(ID2D1RenderTarget* rt, uint32_t key, int body)
 {
@@ -317,42 +368,40 @@ ID2D1Bitmap* su_thumb(ID2D1RenderTarget* rt, uint32_t key, int body)
         swprintf(f, MAX_PATH, L"%ls%ls\\%08x.png", g_su_thumb_dir.c_str(), su_tb_folder(body), key);
     if (GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES)
         return nullptr;
-    const HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-    IWICImagingFactory* wf = nullptr;
-    IWICBitmapDecoder* dec = nullptr;
-    IWICBitmapFrameDecode* fr = nullptr;
-    IWICFormatConverter* cv = nullptr;
-    IWICBitmap* mem = nullptr;
-    // decoded into memory first, then the file is let go of (r301, 12-11 in game: the card's bitmap made straight from the
-    // converter kept every picture shown open in the game - 17 files after one page, never closed: a shown picture could
-    // not be taken again or removed)
-    if (SUCCEEDED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&wf))) &&
-        SUCCEEDED(wf->CreateDecoderFromFilename(f, nullptr, GENERIC_READ, WICDecodeMetadataCacheOnDemand, &dec)) && SUCCEEDED(dec->GetFrame(0, &fr)) &&
-        SUCCEEDED(wf->CreateFormatConverter(&cv)) &&
-        SUCCEEDED(cv->Initialize(fr, GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeMedianCut)) &&
-        SUCCEEDED(wf->CreateBitmapFromSource(cv, WICBitmapCacheOnLoad, &mem))) {
-        su_rel(cv);
-        su_rel(fr);
-        su_rel(dec);
-        if (SUCCEEDED(rt->CreateBitmapFromWicBitmap(mem, nullptr, &t.bm)))
-            ++g_su_thumbs_have;
+    return su_decode(rt,t,f,nullptr,0);
+}
+ID2D1Bitmap* su_stock_thumb(ID2D1RenderTarget* rt, uint32_t key, int body)
+{
+    if (!rt || !key || body < 0 || body > 2) return nullptr;
+    auto pack = g_stock.load();
+    auto* img = pack ? pack->find(body,key) : nullptr;
+    if (!img) return nullptr;
+    // A complete wardrobe would consume hundreds of MB as D2D bitmaps. Retain a few screens.
+    const auto id = StockCards::id(body,key);
+    if (g_stock_thumbs.size() >= 96 && !g_stock_thumbs.count(id)) {
+        auto old = std::min_element(g_stock_thumbs.begin(),g_stock_thumbs.end(),
+            [](const auto& a,const auto& b) { return a.second.tried < b.second.tried; });
+        if (old->second.bm) --g_su_thumbs_have;
+        su_rel(old->second.bm);
+        g_stock_thumbs.erase(old);
     }
-    su_rel(mem);
-    su_rel(cv);
-    su_rel(fr);
-    su_rel(dec);
-    su_rel(wf);
-    if (SUCCEEDED(co))
-        CoUninitialize();
+    auto& t = g_stock_thumbs[id];
+    t.tried = GetTickCount64();
+    if (!t.bm && !su_decode(rt,t,nullptr,pack->data.data()+img->offset,img->bytes))
+        img->failed.store(true);  // allow the ordinary captured path again
     return t.bm;
 }
 // ui2 B2: a card's picture - the look's own first, else the body's (an older look's, shown until the new one is taken)
 ID2D1Bitmap* su_thumb_lk(ID2D1RenderTarget* rt, uint32_t key, int body, uint32_t look)
 {
+    const int mode = g_stock_mode.load();
+    if (mode == 2)
+        if (auto* bm = su_stock_thumb(rt,key,body)) return bm;
     if (look >= 16)
         if (ID2D1Bitmap* bm = su_thumb(rt, key, static_cast<int>(look)))
             return bm;
-    return su_thumb(rt, key, body);
+    if (auto* bm = su_thumb(rt,key,body)) return bm;
+    return mode == 1 ? su_stock_thumb(rt,key,body) : nullptr;
 }
 void su_free_fmt()
 {
@@ -1511,7 +1560,7 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
         if (v.rows[q].value == "trying on")
             trying = q;
     }
-    const int shown = sel ? v.sel : worn >= 0 ? worn : i;
+    const int shown = su_card_shown(v,i,e);
     const CcRow& r = v.rows[i];
     const CcRow& sr = v.rows[shown];
     const float cw = G.cw, ch = G.h, rr = 12 * s;
