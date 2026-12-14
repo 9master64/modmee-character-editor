@@ -768,8 +768,10 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         if (!contains(out, x.h) && !child(x.h))
             out.push_back(x);
     const uint32_t stale = player_hair && !w.was.empty() ? wd_history_cut(cur, out, w, bare) : 0;
+    // A return to Own must not put the displaced hat back over a helmet
+    // (or vice versa). Keep the history for Undo.
     for (const auto& [k, v] : w.was)
-        if (!w.has(k) && !(bare && wd_cloth(k)))
+        if (!w.has(k) && !(bare && wd_cloth(k)) && !(helmet_on && k == 17) && !(hat_on && k == 18))
             for (const auto& x : v)
                 if ((!stale || x.h != stale) && !contains(out, x.h) && !child(x.h))
                     out.push_back(x);

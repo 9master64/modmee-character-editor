@@ -2113,12 +2113,15 @@ void kept_layers(){
                PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,
                WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,
                BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
-               CapKeep,CapBack,CapClick,CapQueued,CapRefused,CapUndo,CapRedo,CapHair,CapVariant,CapJacket,CapNone,End};
+               CapKeep,CapBack,CapClick,CapQueued,CapRefused,CapUndo,CapRedo,CapHair,CapVariant,CapJacket,CapNone,
+               CapAppliedUndo,CapRetry,CapHistory,CapReload,CapBody,End};
     enum Wrist {Untouched,Removing,Off,Native};
-    int cases=0,wrong=0,close=0,stale=0;
+    int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
-    for(bool hood:{false,true})for(int dwell:{2,80})for(int step=0;step<End;++step){
+    for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18})
+    for(int step=kind==17?0:CapKeep;step<End;++step){
         if(watch==Native && step<BackNow)continue;
+        if(watch==Native && step==CapHistory)continue;
         if(step==CapJacket && !hood)continue; // jacket already back, hoodie still missing
         if((step==BackDelayed || step==BackBracelet) && (watch==Removing || watch==Off))continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
@@ -2128,9 +2131,9 @@ void kept_layers(){
         sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         g_wd_changed_in_subj=false;mirrorNative=true;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
-        auto first=[](int k,uint32_t skip=0){
+        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0){
             for(const auto& p:wd::PIECES)
-                if(p.cat==k && wd_fits(p,sex) && p.h!=skip)return int(&p-wd::PIECES);
+                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2)return int(&p-wd::PIECES);
             std::abort();
         };
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
@@ -2138,7 +2141,9 @@ void kept_layers(){
         if(hood)worn.push_back(wd_arg_item(first(3)));
         Item head{},hair{};
         if(step>=CapKeep){
-            head={wd_arg_item(first(watch==Native?17:18)).h,0x12345679};
+            const int other=kind==17?18:17;
+            head={wd_arg_item(first(watch==Native?kind:other)).h,0x12345679};
+            if(step==CapHistory)g_wear.was[other]={head};
             hair=wd_arg_item(first(31));
             worn.push_back(head);worn.push_back(hair);
         }
@@ -2180,9 +2185,9 @@ void kept_layers(){
             response=Response::OK;
         }
         if(step>=CapKeep){
-            // Keep the shirt request pending until the cap takes over.
+            // Keep the shirt request pending until the cap or helmet takes over.
             const auto kept=g_wear.kinds;
-            const int next=first(17,head.h);
+            const int next=first(kind,head.h);
             const Item cap=wd_arg_item(next);
             if(step==CapClick){
                 wd_press(A_WD_PIECE,next,-1);
@@ -2197,7 +2202,29 @@ void kept_layers(){
                 const bool queued=step==CapQueued || step==CapUndo || step==CapRedo;
                 hover(queued,step==CapRefused?Response::Refuse:Response::OK);
                 assert(contains(worn,cap.h)==(!queued && step!=CapRefused));
-                if(step==CapKeep || step==CapUndo || step==CapRedo){
+                if(step==CapAppliedUndo || step==CapReload || step==CapBody){
+                    assert(su_prev_press(v.rows.front()));
+                    su_undo_wd_put(kept,who,false);
+                    if(step!=CapAppliedUndo){
+                        frames(1);
+                        const bool pending=wd_copy_asking();
+                        const auto prior=applies;
+                        if(step==CapReload)++g_load_over_gen;else ++g_full_model;
+                        frames(1);
+                        if(step==CapBody)--g_full_model;
+                        ++interrupted;
+                        leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,cap.h);
+                        continue;
+                    }
+                }else if(step==CapRetry){
+                    // The first hat is visible when the second request is refused.
+                    const int other=first(kind,cap.h,head.h);
+                    v.rows={{A_WD_PIECE,other}};
+                    su_prev_tick(v);g_now+=.33;su_prev_tick(v);
+                    response=Response::Refuse;frames(1);response=Response::OK;
+                    assert(g_sup.piece==other && contains(worn,cap.h) && su_prev_press(v.rows.front()));
+                    std::erase(target,head);target.push_back(wd_arg_item(other));
+                }else if(step==CapKeep || step==CapHistory || step==CapUndo || step==CapRedo){
                     assert(su_prev_press(v.rows.front()));
                     const auto picked=g_wear.kinds;
                     if(queued)su_undo_wd_put(kept,who,false);
@@ -2344,13 +2371,14 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=CapKeep &&
+        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=CapKeep && step!=CapHistory &&
                          step!=CapVariant && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
     }
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
-    fflush(stdout);assert(!wrong && !close && !stale);
+    printf("Headwear Undo across load or body change: failures %d/%d\n",leaks,interrupted);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==128);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
@@ -2455,8 +2483,8 @@ void shirt_history(bool replace=false){
 }
 
 // Undo can give clothing back to the game while the copy still wears the
-// cap. A wrist hover can apply both pieces in a single request.
-void cap_history(){
+// cap or helmet. A wrist hover can apply both pieces in a single request.
+void cap_history(bool helmets=false){
     using Picks=decltype(g_wear.kinds);
     enum Step {Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing,KeepGlassesOff};
     unsigned cases=0,bad=0,closed=0,late=0,outgoing=0;
@@ -2464,7 +2492,7 @@ void cap_history(){
     for(bool hover:{false,true})for(int delay:{2,85})
     for(auto result:{Response::OK,Response::Refuse,Response::Delayed,Response::Timeout,Response::Fail})
     for(auto step:{Undo,Redo,Recolour,ChangeWhileLoading,Unapplied,Closing,KeepGlassesOff}){
-        if(step==KeepGlassesOff && originalKind!=18)continue;
+        if(step==KeepGlassesOff && originalKind!=(helmets?17:18))continue;
         if(step==Unapplied && (hover || result==Response::OK || result==Response::Delayed))continue;
         if(step==ChangeWhileLoading && result!=Response::Timeout)continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
@@ -2474,10 +2502,16 @@ void cap_history(){
         sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         g_wd_changed_in_subj=false;mirrorNative=true;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
-        const Item cap{sex==1?0xe7cf39d5u:0x4bfbc724u,WD_BASE},old{sex==1?0x938996b3u:0x858a9b93u,0x33220101};
+        const Item helmet{sex==1?0x14cfc80du:0x17af82e7u,0x33220104};
+        const Item old{sex==1?0x938996b3u:0x858a9b93u,0x33220101};
+        Item cap{sex==1?0xe7cf39d5u:0x4bfbc724u,WD_BASE};
+        if(helmets){
+            for(const auto& piece:wd::PIECES)
+                if(piece.cat==18 && piece.h!=helmet.h && wd_fits(piece,sex)){cap=wd_catalog_item(piece.h);break;}
+            assert(wd_kind_of(cap.h)==18);
+        }
         const Item arm{sex==1?0x887bdc26u:0xd6ee987eu,0x33220102},trial{sex==1?0x4275e4afu:0x0aad7ffbu,WD_BASE};
         Outfit original={{who,7},arm},chosen=original;chosen.push_back(cap);
-        const Item helmet{sex==1?0x14cfc80du:0x17af82e7u,0x33220104};
         assert(wd_kind_of(helmet.h)==18 && wd_fits(*wd_find(helmet.h),sex));
         if(originalKind==17)original.push_back(old);
         if(originalKind==18)original.push_back(helmet);
@@ -2517,8 +2551,8 @@ void cap_history(){
         ++cases;bad+=!wd_exact_same(worn,expected);
         if(step==Undo){worn=chosen;frames(140);late+=!wd_exact_same(worn,chosen) || !wd_exact_same(wd_close_list(d),chosen);}
     }
-    printf("Cap history: wrong preview %u/%u, wrong close %u/%u, blocked later picks %u, outgoing failures %u/120\n",
-           bad,cases,closed,4*cases,late,outgoing);
+    printf("%s history: wrong preview %u/%u, wrong close %u/%u, blocked later picks %u, outgoing failures %u/120\n",
+           helmets?"Helmet":"Cap",bad,cases,closed,4*cases,late,outgoing);
     fflush(stdout);assert(!bad && !closed && !late && !outgoing);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
@@ -3320,6 +3354,7 @@ int main(){
     shirt_history();
     shirt_history(true);
     cap_history();
+    cap_history(true);
     wrist_history_during_preview();
     wrist_undo();
     kept_wrist_pair();
