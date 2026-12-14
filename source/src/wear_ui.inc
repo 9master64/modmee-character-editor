@@ -1862,6 +1862,7 @@ struct WdAccessoryHistory {
     bool unread = false;
     Item incoming;
     enum { Ordinary, Rebuilding, Returned } retry = Ordinary;
+    bool waited_for_slot = false;
 
     void follow(const std::map<int, std::vector<Item>>& before) {
         if (!g_subj.on || g_pe.on || g_subj.cross || g_wear_cross || g_cc.cmp ||
@@ -1930,6 +1931,12 @@ struct WdAccessoryHistory {
     bool partial_return(const std::vector<Item>& cur) const {
         return unread && incoming.h && incoming == undone &&
                std::none_of(cur.begin(), cur.end(), [&](Item x) { return wd_in_kind(kind, x.h); });
+    }
+    bool missing_only_pick(const std::vector<Item>& cur, const WearSet& set) const {
+        const auto pick = set.kinds.find(kind);
+        if (pick == set.kinds.end() || pick->second.size() != 1 || !partial_return(cur)) return false;
+        auto requested = g_wd_copy_last;
+        return std::erase(requested, pick->second.front()) == 1 && wd_exact_same(requested, cur);
     }
     bool still_worn(const std::vector<Item>& cur) const {
         return partial_return(cur) || (g_wd_copy_check && needs_retry(cur)) ||
@@ -2628,8 +2635,18 @@ void wd_copy_tick(CcDoll& d)
     if (history && !changed) {
         auto& h = g_wd_accessory_history;
         h.readback(cur);
-        // Allow one incomplete sample before the first Redo request.
-        if (!just_put && !(g_wd_copy_tries == 0 && h.partial_return(cur))) {
+        // A successful Redo may still be waiting for the earlier Undo.
+        // Give an otherwise complete outfit one more scheduled read.
+        const bool first = just_put && g_wd_copy_tries == 1 && g_wd_request_actor == d.ptr;
+        if (first && !h.waited_for_slot && h.missing_only_pick(cur, w)) {
+            h.waited_for_slot = true;
+            return;
+        }
+        // All other pieces already showed. Only a still-empty slot is
+        // evidence of a hidden pick. The exact Undo gets the usual retry.
+        const bool second = first && h.waited_for_slot;
+        if (second) g_wd_copy_check = h.partial_return(cur);
+        if ((second && !h.needs_retry(cur)) || (!just_put && !(g_wd_copy_tries == 0 && h.partial_return(cur)))) {
             h.unread = false;
             // The sample that rebuilds a cancelled request is not a readback.
             if (h.retry != WdAccessoryHistory::Rebuilding || g_wd_copy_tries != 1)

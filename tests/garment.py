@@ -2117,7 +2117,8 @@ void kept_layers(){
                TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,
                CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
                CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
-               RedoQueued,RedoLate,RedoColour,RedoSettled,SecondUndo,SecondColour,SecondUnseen,
+               RedoQueued,RedoLate,RedoColour,RedoSettled,
+               ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2126,6 +2127,7 @@ void kept_layers(){
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     int retries=0,early=0,missed=0,reselected=0;
     int reversals=0,redoClose=0,redoMiss=0;
+    int reads=0,wrongRead=0,wrongReturn=0;
     int partial=0,emptyClose=0,lateClose=0,lostPick=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
@@ -2135,7 +2137,7 @@ void kept_layers(){
     for(int step=kind==17?0:TrialKeep;step<End;++step)for(bool replace:{false,true}){
         if(replace && step<CrossUndo)continue;
         if(!replace && step==CrossRedoChanged)continue;
-        const bool delayedRedo=step>=RedoQueued && step<=RedoSettled;
+        const bool delayedRedo=step>=RedoQueued && step<=ReadQueued;
         const bool secondUndo=step>=SecondUndo && step<=SecondCopy;
         if((delayedRedo || secondUndo) && !replace)continue;
         if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
@@ -2150,9 +2152,9 @@ void kept_layers(){
         sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         g_wd_changed_in_subj=false;mirrorNative=true;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
-        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0){
+        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0,uint32_t skip3=0){
             for(const auto& p:wd::PIECES)
-                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2)return int(&p-wd::PIECES);
+                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2 && p.h!=skip3)return int(&p-wd::PIECES);
             std::abort();
         };
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
@@ -2387,13 +2389,43 @@ void kept_layers(){
                                 const auto restored=target;
                                 std::erase(target,original);target.push_back(wd_arg_item(pick));
                                 const auto start=applies;
-                                response=Response::Delayed;frames(step==RedoQueued?1:2);
+                                const bool queued=step==RedoQueued || step==ReadQueued;
+                                response=Response::Delayed;frames(queued?1:2);
                                 assert(wd_exact_same(queue,restored) && wd_exact_same(worn,target));
-                                assert(wd_copy_asking()==(step==RedoQueued) && applies==start+(step!=RedoQueued));
+                                assert(wd_copy_asking()==queued && applies==start+!queued);
                                 response=Response::OK;
                                 su_undo_wd_put(chosen,who,false);
                                 frames(step==RedoSettled?150:dwell==2?1:40);
                                 assert(!wd_copy_asking() && wd_exact_same(worn,target));
+                                if(step>=ReadLate){
+                                    // Redo succeeds but the slot is empty on the first scheduled read.
+                                    const auto item=wd_arg_item(pick);
+                                    assert(std::erase(worn,item)==1 && !contains(worn,original.h));
+                                    const auto empty=worn;
+                                    response=Response::Delayed;frames(105);response=Response::OK;
+                                    assert(wd_exact_same(queue,target) && applies==start+!queued+1 && !wd_copy_asking());
+                                    const int asked=requests;
+                                    ++reads;
+                                    wrongRead+=g_wd_copy_skip.has(item.h)!=queued ||
+                                               !wd_exact_same(wd_close_list(d),queued?empty:target);
+                                    if(step==ReadLate || step==ReadQueued)worn=restored;
+                                    if(step==ReadColour)worn.push_back({original.h,original.v+1});
+                                    if(step==ReadNative){
+                                        // A new choice must also differ from the opening piece.
+                                        const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,wd_arg_item(first(nextKind)).h));
+                                        gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
+                                        worn.push_back(fresh);
+                                        assert(!gt_main_set(who).has(nextKind));
+                                    }
+                                    if(step!=ReadLate)target=worn;
+                                    frames(75);
+                                    const bool hidden=g_wd_copy_skip.has(item.h);
+                                    frames(165);
+                                    wrongReturn+=!wd_exact_same(worn,target) || !wd_exact_same(wd_close_list(d),target) ||
+                                                 requests!=asked+(step==ReadLate) || applies!=start+!queued+1+(step==ReadLate) ||
+                                                 hidden!=(queued || step==ReadHidden) || g_wear.kinds!=chosen;
+                                    continue;
+                                }
                                 worn=restored;
                                 if(step==RedoQueued || step==RedoSettled){
                                     // With no outstanding result, the game can pick it again.
@@ -2673,7 +2705,10 @@ void kept_layers(){
            redoClose,reversals,redoMiss,reversals);
     printf("Partial Redo: wrong empty close %d/%d, wrong late close %d/%d, wrong return, writes or selection %d/%d\n",
            emptyClose,partial,lateClose,partial,lostPick,partial);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==1472);
+    printf("Delayed Redo: wrong first read %d/%d, wrong return, requests or selection %d/%d\n",
+           wrongRead,reads,wrongReturn,reads);
+    fflush(stdout);assert(!wrongRead && !wrongReturn && reads==480);
+    assert(!wrong && !close && !stale && !leaks && interrupted==1472);
     assert(!emptyClose && !lateClose && !lostPick && partial==288);
     assert(!redoClose && !redoMiss && reversals==480);
     assert(!early && !missed && !reselected && retries==384);
