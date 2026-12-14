@@ -1500,6 +1500,7 @@ struct WdReal {
     bool retry_wrist = false;
     std::vector<Item> undo_before;
     Item displaced_helmet;
+    std::vector<Item> wrist_covers;  // native layers hidden by this try-on during a wrist removal
 } g_wd_copy_real;
 // Enter can keep a second cap while the copy still wears the first try-on.
 // Remember only that exact readback until the game accepts its replacement.
@@ -1711,8 +1712,25 @@ bool wd_copy_asking() { return g_wd_copy.st == 1; }
 // autosaved during the preview. Return true only if the set also changed.
 bool wd_keep_wrist(int arg)
 {
-    if (wd_arg_kind(arg) != 23)
+    const int kind = wd_arg_kind(arg);
+    if (kind != 23) {
+        // Keep puts the covering kinds back in the set, but native layers
+        // have no pick there. Restore only this copy's exact shortened preview.
+        const auto& r = g_wd_copy_real;
+        if (!r.wrist_covers.empty() && r.set.has(kind) && wd_item_in(r.set.kinds.at(kind), wd_arg_item(arg).h) &&
+            wd_editing_wrist() && !g_subj.cross && !g_wear_cross && !wd_bare_for(r.who) && !full_pending(r.who) &&
+            !g_cc.cmp && !g_wd_bake_saved && g_subj.ptr == g_wd_request_actor &&
+            g_cc_who == r.who && g_subj.real_who == r.who && g_wd_copy_gen + 1 == g_wd_gen &&
+            exists(g_subj.h) && wd_exact_same(capture(g_subj.h), g_wd_copy_last)) {
+            auto kept = g_wd_copy_last;
+            kept.insert(kept.end(), r.wrist_covers.begin(), r.wrist_covers.end());
+            if (wd_satisfied(kept, g_wear, false, hairwear::played(r.who))) {
+                g_wd_copy_settled = {r.who, std::move(kept), g_wear, g_now};
+                g_wd_cancel_gen = g_wd_gen;
+            }
+        }
         return false;
+    }
     cc_touch();
     // The game can accept a pair but equip only the new piece. A repair
     // after close would put the old one back and displace the new choice.
@@ -2062,6 +2080,14 @@ void wd_copy_tick(CcDoll& d)
             request.wrist_before = cur;
             request.retry_wrist = true;
         }
+        // A single request can take off the watch and uncover a shirt.
+        // Remember only layers this hover hides, never an explicit None.
+        if (removing && saved && su_tryon_on() && wd_played_copy(d) && !g_wear_cross && !wd_bare_for(d.who))
+            for (const auto& item : cur) {
+                const int k = wd_kind_of(item.h);
+                if (wd_cloth(k) && w.has(k) && w.kinds.at(k).empty() && !saved->has(k) && !contains(want, item.h))
+                    request.wrist_covers.push_back(item);
+            }
         const bool own_request = saved && real.on && g_wd_request_actor == d.ptr && real.who == d.who && wd_set_same(real.set, *saved);
         if (same_preview) {
             request.preview_gen = real.preview_gen;
@@ -2081,11 +2107,16 @@ void wd_copy_tick(CcDoll& d)
             else if (settled.who == d.who && !settled.items.empty() && wd_same(cur, settled.items) &&
                      wd_satisfied_but(cur, visible, bare, g_wd_copy_skip, player_hair))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
-            else if (pending && w.has(23) && !saved->has(23) && saved->was.count(23)) {
-                // An immediate try-on can displace the other wrist before
-                // the copy is sampled without the just-removed watch.
+            else if (pending && ((w.has(23) && !saved->has(23) && saved->was.count(23)) || !request.wrist_covers.empty())) {
+                // Cancellation needs the outfit without the watch but
+                // before the preview displaces a bracelet or hides a layer.
                 auto before = cur;
                 std::erase_if(before, wd_omit_wrist);
+                if (!request.wrist_covers.empty())
+                    std::erase_if(before, [&](const Item& item) {
+                        const int k = wd_kind_of(item.h);
+                        return wd_cloth(k) && visible.has(k) && visible.kinds.at(k).empty();
+                    });
                 if (wd_satisfied(before, visible, bare, player_hair))
                     g_wd_copy_settled = {d.who, std::move(before), *saved, g_now};
             }

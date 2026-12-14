@@ -1355,11 +1355,13 @@ void remove_watch_with_bracelet(){
         std::abort();
     };
     const int shirt=first(1);
-    const Item jacket=wd_arg_item(first(4));
+    const Item jacket=wd_arg_item(first(4)),hoodie=wd_arg_item(first(3));
     unsigned cases=0,staleCopy=0,staleClose=0,blocked=0;
     for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(bool hadWatch:{false,true})
     for(bool bracelet:{false,true})for(bool hover:{false,true})
-    for(int step:{-1,0,1,2,3,4}){
+    for(int step:{-1,0,1,2,3,4})for(int dwell:{1,2,80})
+    for(bool removeJacket:{false,true}){
+        if(step<3 && (dwell!=1 || removeJacket))continue; // only the shirt cases have a preview
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
         g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
         g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
@@ -1368,6 +1370,7 @@ void remove_watch_with_bracelet(){
         response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
         Outfit expected={{who,7},other,jacket};
+        if(removeJacket)expected.push_back(hoodie);
         if(bracelet)expected.push_back(left);
         worn=expected;if(hadWatch)worn.push_back(previous);
         frames(80);
@@ -1383,12 +1386,19 @@ void remove_watch_with_bracelet(){
         // Also try a different piece before the request, during loading,
         // and right after apply. The bracelet must stay, the watch must go.
         if(step>=3){
+            if(removeJacket){
+                // None is intentional. Only the hoodie should come back.
+                wd_press(A_WD_NONE,4,-1);
+                std::erase(expected,jacket);
+            }
             // A shirt preview temporarily hides the jacket. Both keeping
             // and cancelling it must respect the pending watch removal.
             CcView view{};view.rows.push_back({A_WD_PIECE,shirt});
             su_prev_tick(view);g_now+=.33;su_prev_tick(view);
             assert(g_sup.on && !g_sup.uncovered.empty());
-            frames(1);
+            // Before apply, just after it, and after the next sample.
+            frames(dwell);
+            assert(contains(worn,removeJacket?hoodie.h:jacket.h)==(dwell==1));
             if(step==3)su_prev_back("cancel");
             else{
                 assert(su_prev_press(view.rows.front()));
