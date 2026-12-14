@@ -1,3 +1,6 @@
+#include <fstream>
+#include <sstream>
+#include <intrin.h>
 // The core of the mod - a VISE plugin for GTA VI 1.0.2.1.
 // Modmee Character Editor. Lucia keeps her own character (wardrobe, shops, missions) and, by default,
 // her own look. With a look switched on she wears another adult's head, hair, eyes,
@@ -54,7 +57,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.21"
+#define CORE_VERSION "0.32.0"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1361,6 +1364,10 @@ std::string dump(const std::vector<Item>& v)
 // Config
 // ------------------------------------------------------------------------------------------------
 struct Config {
+#ifdef MODMEE_CHARACTER
+    bool additem=true, additem_host=true, additem_host_joaat=true;
+    std::string import_kit;
+#endif
     bool picked = false;       // a person was picked at least once (the look switch needs one)
     bool picked_seen = false;  // the ini has the key
     bool enabled = false;      // false: Lucia stays herself (the default); true: she wears the chosen person's look
@@ -3623,8 +3630,10 @@ void log_new_models(vise::NativeHandle player)
         logf("new ped models in the world: %s", l.c_str());
 }
 
+bool single_spawning=false;
 void dress_copies(vise::NativeHandle player)
 {
+    if(single_spawning)return;
     if (g_src_items.empty() || g_lucia_ident.size() < 2)
         return;
     static double next_scan = 0;
@@ -4561,6 +4570,12 @@ void menu_shutdown()
 #include "twin.inc"  // SMOOTH-c: the editor's twin copy (edit_twin): when the card pictures and portraits are taken (thumbcap.cpp takes them)
 #include "impex.inc"  // 12-11: share characters - export / import of saved characters and people of the world
 #include "vn.inc"
+#ifdef MODMEE_CHARACTER
+#include "characters/trial_stream.inc"
+#include "characters/trial_add.inc"
+#include "characters/validation.inc"
+#include "characters/single.inc"
+#endif
 // The actor and model may already say Lucia while all four equipped parts
 // are still Jason's. Only a verified native body can define slider defaults.
 // Never promote an edited look or the F5 mirror into a character's base.
@@ -4640,9 +4655,12 @@ bool sync_story_actor()
     if (g_cc_who != who) cc_who_sync();
     return true;
 }
+#ifndef MODMEE_CHARACTER
+#include "imported.inc"
+#endif
 bool clothing_rgb::busy()
 {
-    return g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off;
+    return g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off || importRunning || importPending;
 }
 
 bool clothing_rgb::eligibleWorld()
@@ -4656,6 +4674,9 @@ bool clothing_rgb::eligibleWorld()
     return player && player != g_doll_leaving && who_fresh();
 }
 
+#ifdef MODMEE_CHARACTER
+#include "characters/module.inc"
+#else
 void VISE_CALL on_tick(void*, double dt)
 {
     // dressgate.inc: the tick holds the dress gate's lock while it runs - the gate never reads the mod's state while a
@@ -4812,6 +4833,13 @@ void VISE_CALL on_tick(void*, double dt)
     shower_tick();
     gt_tick();       // the dress gate: the game's own outfits for the played one get the look and the set first
     tk_lap("dress gate");
+    if (!bs_hold && imported::playtick(dt)) {
+        rig::stop();
+        hh_clear_targets();
+        if (importRunning && (GetAsyncKeyState(VK_F5)&0x8000 || GetAsyncKeyState(VK_ESCAPE)&0x8000))
+            cancelImport=true;
+        return;
+    }
     if (bs_hold) {
         rig::stop();
         cc_tick();  // the editor's keys (the story body takes the controls back first) and the people of the world; its parts for the played one hold still
@@ -5764,6 +5792,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 
 extern "C" __declspec(dllexport) void core_shutdown()
 {
+    imported::release();
     rig::stop();
     gt_shutdown();  // first: no game thread may be in the dress gate's callback when this DLL goes
     hh_shutdown();  // nor in the hair hook's
@@ -5813,3 +5842,5 @@ extern "C" __declspec(dllexport) void core_shutdown()
     g_log = nullptr;
     g_host = vise::Host(nullptr);
 }
+
+#endif

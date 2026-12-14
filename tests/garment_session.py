@@ -8,7 +8,7 @@ body = (src / "garment_rgb.inc").read_text()
 session = body[body.index("std::vector<Choice> choices;"):body.rindex("} // namespace clothing_rgb")]
 plugin = (src / "plugin.cpp").read_text()
 guard = plugin[plugin.index("bool clothing_rgb::eligibleWorld()"):plugin.index("void VISE_CALL on_tick(")]
-guard = guard.replace("clothing_rgb::eligibleWorld", "eligibleWorld")
+guard = guard.split("#ifdef MODMEE_CHARACTER")[0].replace("clothing_rgb::eligibleWorld", "eligibleWorld")
 code = r"""
 #include "garment_rgb.hpp"
 #include <cassert>
@@ -16,6 +16,7 @@ code = r"""
 #include <string>
 constexpr int P_WHO=1;
 struct {bool open=true; int page=1; bool cmp=false; int top=0,sel=0;std::string search;} g_cc;
+int cc_wd_index(int page){return page;}
 struct CcView {std::string keys;std::vector<std::string> labels;};
 struct Piece {std::string label;};
 Piece hoodie{"Basic zipped hoodie"};
@@ -29,7 +30,7 @@ namespace material_rgb {
 int garmentTrack=17, garmentHost=P_WHO;
 bool garmentPage=true;
 struct {int rgb=0xff0018;void draw(CcView& v,const std::string& name,int){v.labels.push_back(name);}} garment;
-bool clothes(){return g_cc.page==3;}
+bool clothes(){return g_cc.page==3 || g_cc.page==4;}
 bool garmentActive(){return garmentPage && garmentHost==g_cc.page && (g_cc.page==P_WHO||clothes());}
 }
 namespace clothing_rgb {
@@ -98,6 +99,12 @@ void check(){
     memcpy(outer.data()+8,&g.table,8);memcpy(inner.data()+0x7c,&g.size,4);
     memcpy(inner.data()+0x80,&g.colours,8);
     doll.offset=3840;player=doll;player.g.actor=2;player.g.slot=14;
+    g_cc.page=4;open=false;worn={doll};
+    CcView accessories;
+    assert(!clothesPanel(accessories) && accessories.labels.front()=="Accessory RGB");
+    press(toggle,revision);accessories={};
+    assert(clothesPanel(accessories) && accessories.labels.front()=="Back to accessories");
+    press(toggle,revision);assert(!open && !calls);
     g_cc.page=3;open=false;worn={doll};
     CcView menu;
     assert(!clothesPanel(menu) && menu.labels.size()==1 && menu.labels[0]=="Garment RGB");

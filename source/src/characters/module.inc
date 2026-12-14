@@ -1,0 +1,236 @@
+void VISE_CALL on_tick(void*, double dt)
+{
+    // dressgate.inc: the tick holds the dress gate's lock while it runs - the gate never reads the mod's state while a
+    // tick may be changing it (the ticks run on several of the game's threads)
+    const int64_t tk_asked = tk_qpc();
+    if (!gt_tick_enter())
+        return;  // this thread is inside the gate's own work: skipped rather than waiting for itself
+    struct TickLock {
+        ~TickLock()
+        {
+            tk_end();
+            gt_tick_leave();
+        }
+    } tick_lock;
+    tk_begin(tk_asked);
+    if (dt > 0 && dt < 5)
+        g_now += dt;
+    {  // nopoll counters: once a minute
+        static double wc_at = -1;
+        if (wc_at < 0 || g_now < wc_at)
+            wc_at = g_now;
+        if (g_now - wc_at >= 60.0) {
+            logf("writes/min: body controls %ld, size %ld, hair names %ld, outfits applied %ld, look dresses %ld (over %.0f s; editor %s)",
+                 g_wc.body.exchange(0), g_wc.size.exchange(0), g_wc.hair.exchange(0), g_wc.outfit.exchange(0), g_wc.dress.exchange(0), g_now - wc_at,
+                 g_subj.on ? "open" : "closed");
+            wc_at = g_now;
+        }
+    }
+    prog_note();
+    if (g_stage == Stage::Init) {
+        if (!find_image()) {
+            if (static bool said = false; g_now > 30 && !said) {
+                said = true;
+                logf("the game's image is not found yet (no program image of the game's size in the process) - still looking");
+            }
+            return;
+        }
+        g_pool_ok = site_ok(S_OUTFIT_LOOKUP) && site_ok(S_LOCK_ENTER) && site_ok(S_LOCK_LEAVE);
+        g_req_ok = site_ok(S_OUTFIT_REQUEST);
+        g_shape_ok = site_ok(S_ENTITY_FROM_ID) && site_ok(S_SET_FLOAT_PARAM);
+        g_wear_ok = site_ok(S_ARCHETYPE_FROM_HASH) && site_ok(S_MODEL_REQUEST) && site_ok(S_MODEL_REQUEST_LOADED) && site_ok(S_PED_OUTFIT_LIST) &&
+                    site_ok(S_PED_OUTFIT_ID) && site_ok(S_PED_OUTFIT_LOADED);
+        logf("model+outfit request %s", g_wear_ok ? "ok" : "MISMATCH (falls back to the plain model request)");
+        g_spawn_ok = site_ok(S_TASK_PIN) && site_ok(S_TASK_UNPIN) && site_ok(S_ENTITY_TO_GUID);
+        logf("ped spawn %s", g_spawn_ok ? "ok" : "MISMATCH");
+        logf("game image at %p (found by its %s); outfit pool %s, outfit request %s, body controls %s, handle->entity %s", reinterpret_cast<void*>(g_base),
+             g_image_how == 2 ? "code" : g_image_how == 3 ? "largest image, each feature checks its own data" : "header",
+             g_pool_ok ? "ok" : "MISMATCH", g_req_ok ? "ok" : "MISMATCH", g_shape_ok ? "ok" : "MISMATCH", site_ok(S_HANDLE_TO_ENTITY) ? "ok" : "MISMATCH");
+        g_lucia_model = vise::game::model_hash64("player_lucia");
+        g_copy_models = {g_lucia_model, 0x6B13B6B43F959856ull};
+        for (const char* n : {"cs_lucia", "csb_lucia", "ig_lucia", "lucia", "player_lucia_cs", "cs_player_lucia"}) {
+            const uint64_t m = vise::game::model_hash64(n);
+            if (m && std::find(g_copy_models.begin(), g_copy_models.end(), m) == g_copy_models.end())
+                g_copy_models.push_back(m);
+        }
+        logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
+        if (!g_pool_ok) {
+            logf("outfit pool code differs from 1.0.2.1 - stopping");
+            g_stage = Stage::Broken;
+            return;
+        }
+        // No player presets or appearance changes in the import module.
+
+        g_src_active = g_cfg.src_model;
+        g_head_active = g_cfg.head_model;
+        g_src_since = g_now;
+        g_stage = Stage::WaitModel;
+        return;
+    }
+
+    if(!photo::started){
+        static uint64_t nextCheck=0;
+        if(GetTickCount64()<nextCheck)return;
+        nextCheck=GetTickCount64()+150;
+        if(!std::filesystem::exists(ai::mage::path32/L"asked.txt"))return;
+    }
+    if(in_load())return;
+    static bool world=false;
+    if(!world){world=true;logf("Character host already in world");}
+    bs_save_watch();
+    if(g_people.empty())people_load();
+    if(!sync_story_actor())return;
+    static double safeAt=0;
+    if(g_now>=safeAt){
+        safeAt=g_now+1;
+        logf("mat21 observer save flags - a save runs %d, an autosave is queued %d",g_bs_sv,g_bs_sq);
+    }
+    photo::stepLocked();
+}
+} // namespace
+// Core entry points. The loader (loader.cpp) loads this DLL from a copy and swaps it for a new
+// build while the game runs; everything here runs on the script thread (inside the loader's tick).
+// ------------------------------------------------------------------------------------------------
+static int core_init(const vise_host_api_v1* host, const wchar_t* dir)
+{
+    g_host = vise::Host(host);
+    g_dir = dir;
+    // isolated.  // before the log and the ini are opened: both may be among them
+    g_log = _wfopen((g_dir / MM_BASE L".log").c_str(), L"ab");
+    logf("---- " MM_NAME " core %s loaded", CORE_VERSION);
+    g_cfg.enabled=false;
+    return 0;
+}
+
+static void core_tick(double dt)
+{
+    on_tick(nullptr, dt);
+}
+
+static void core_shutdown()
+{
+    rig::stop();
+    gt_shutdown();  // first: no game thread may be in the dress gate's callback when this DLL goes
+    hh_shutdown();  // nor in the hair hook's
+    sk_shutdown();  // and none in our sorter callback
+    hc_shutdown();  // the hair gets the game's own colour names back
+    // Give back what this copy holds; the next copy asks again.
+    probe_shutdown();
+    cm_shutdown();  // clothmesh.inc: the worn pieces' own shape back (only where ours is still exactly in)
+    fm_shutdown();  // the head meshes: the game's own positions back (the face sliders, the research tool)
+    menu_shutdown();
+    become_menu_shutdown();
+    bed_body::reset();
+    g_story_fix.put.drop();
+    ol_shutdown();
+    cc_shutdown();
+    old_release();
+    extra_shutdown();
+    frame_restore();
+    if (g_mped_ours && g_mped.valid() && g_base) {
+        if (in_owner_script(g_mped_owner)) {
+            delete_ped(g_mped);
+            logf("hidden copy deleted on unload");
+        } else
+            logf("unloading outside her script - the hidden copy copy stays (invisible, frozen)");
+    }
+    if (g_head_word && g_base && site_ok(S_MODEL_REQUEST_RELEASE)) {
+        auto f = reinterpret_cast<void (*)(uint16_t*)>(g_base + S_MODEL_REQUEST_RELEASE.rva);
+        f(&g_head_word);
+        g_head_word = 0;
+    }
+    if (g_wear_word && g_base && site_ok(S_MODEL_REQUEST_RELEASE)) {
+        auto f = reinterpret_cast<void (*)(uint16_t*)>(g_base + S_MODEL_REQUEST_RELEASE.rva);
+        f(&g_wear_word);
+        g_wear_word = 0;
+    }
+    if (coll_valid(g_hold)) {
+        coll_release(g_hold);
+        g_hold = 0xFFFFFFFF;
+    }
+    if (coll_valid(g_pending)) {
+        coll_release(g_pending);
+        g_pending = 0xFFFFFFFF;
+    }
+    logf("core unloaded");
+    if (g_log)
+        fclose(g_log);
+    g_log = nullptr;
+    g_host = vise::Host(nullptr);
+}
+
+VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
+    vise::Host api(host);
+    if(api.check()!=VISE_OK||!api.has_hooks()||!api.has_natives()||!api.has_capability("script_tick"))return VISE_ERR_NOT_SUPPORTED;
+    auto status=vise::fill_info(info,"Modmee character","0.32.0","Modmee");
+    if(status!=VISE_OK)return status;
+    HMODULE self{};wchar_t modulePath[512]{};
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&photo::birthNow),&self)||!GetModuleFileNameW(self,modulePath,512))return VISE_ERR_NOT_SUPPORTED;
+    auto leaf=std::filesystem::path(modulePath).filename().wstring();
+    const std::wstring first=L"modmee_character_";
+    if(leaf.find(first)!=0||leaf.size()<=first.size()+1||leaf[first.size()+1]!=L'.')return VISE_ERR_NOT_SUPPORTED;
+    unsigned i=unsigned(leaf[first.size()]-L'0');
+    if(i>=8)return VISE_ERR_NOT_SUPPORTED;
+    namespace m32=ai::mage;
+    auto& v=m32::profiles32[i];m32::index32=i;
+    auto plugins=std::filesystem::path(modulePath).parent_path();
+    if(!_wcsicmp(plugins.filename().c_str(),L".vise-hot"))plugins=plugins.parent_path();
+    const auto dir=plugins/L"modmee_characters"/std::to_wstring(i);
+    if(!std::filesystem::is_regular_file(dir/L"custom.txt"))return VISE_ERR_NOT_FOUND;
+    m32::path32=dir;
+    auto& arm=m32::batch[0];arm.stem=v.stem;arm.kit=v.kit;arm.mesh=v.mesh[0];arm.stock=v.combined;
+    m32::pool::pathStorage32=(dir/L"pack"/L"variants.ttpf").string();
+    m32::pool::kPath=m32::pool::pathStorage32.c_str();
+    memcpy(m32::pool::keys,v.keys,sizeof(v.keys));
+    photo::stream10::names=v.mesh;photo::stream10::atlasKey=v.combined;
+
+    if(core_init(host,dir.c_str())||!g_log)return VISE_ERR_NOT_FOUND;
+    g_cfg.import_kit=(dir/L"kits").string();logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
+    return VISE_OK;
+}
+// Called synchronously by the editor, on the script thread under its dress gate lock.
+// No background thread or independent input. The receiver takes ownership only on success.
+extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double dt,int mode,DWORD idle,photo::Transfer cb,uintptr_t* actor){
+    using namespace photo;
+    if(magic!=0x4d4d434800320001ULL||!g_log||!actor||!cb)return -2;
+    *actor=0;
+    if(mode==0){*actor=ai::mage::current11().kit;return 0;}
+    if(mode==1){
+        g_cfg.import_kit=(ai::mage::path32/L"kits").string();
+        if(delivered){
+            if(!noEntity(trial.life.h)||trial.life.birth.live(trial.actor)||!cameraGone()||!at::drained()||!stream10::off())return -3;
+            trial=Trial{};at::target={};reuse=true;delivered=false;started=false;approved=false;
+        }
+        if(approved||started||!idle)return -4;
+        expectedInput=idle;aborting=false;approved=true;
+        logf("PLAY21 armed replay=%d",reuse);
+    }
+    if(!approved)return -5;
+    if(mode==3)aborting=true;
+    if(!started&&(aborting||!ticket(2)||!identity())){approved=false;return -1;}
+    receive=cb;
+    on_tick(nullptr,dt);
+    receive=nullptr;
+    if(delivered)return 2;
+    if(trial.phase==drain&&!trial.initial&&!trial.actor&&!trial.copy.valid()&&!trial.job.active&&!coll_valid(trial.coll)&&
+       !mg::receipt.pending&&!mg::selected&&!mg::shared&&trial.noLoan()&&cameraGone()&&at::drained()&&ai::g_items.empty())
+        trial.phase=held;
+    if(trial.marked)*actor=trial.actor;
+    if(trial.phase==held){
+        if(!stream10::off() || trial.initial || trial.marked || trial.actor || trial.copy.valid() || trial.job.active ||
+           coll_valid(trial.coll) || mg::receipt.pending || mg::selected || mg::shared || !trial.noLoan() ||
+           !cameraGone() || !at::drained() || !ai::g_items.empty())return -6;
+        logf("PLAY23 no registration, clear for retry");
+        labtrial::row::st=labtrial::row::R_IDLE;
+        trial=Trial{};aborted12=false;started=false;approved=false;aborting=false;
+        return -1;
+    }
+    return 1;
+}
+VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*){
+    photo::stream10::off();
+    ai::mage::atlas::stop();
+    photo::cameraOff();
+    core_shutdown();
+}

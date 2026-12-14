@@ -1,0 +1,250 @@
+"""Fit a user model and generate a separate, selectable Modmee character."""
+from pathlib import Path
+import argparse, hashlib, json, os, re, shutil, struct, sys, tempfile, zlib
+ROOT=Path(__file__).resolve().parent
+sys.path[:0]=[str(ROOT),str(ROOT.parent)]
+from gta6imp import writer as W, wctexture as T
+from gta6imp.name64 import name64
+from tools import wholechar, custom_rig, verify_wholechar, model_palette
+from tools.local_gltf import assembled
+import pool as tx
+from PIL import Image
+import numpy as np
+sha=tx.sha
+def require(ok,msg):
+ if not ok:raise ValueError(msg)
+def atlas(src,here,b):
+ im=Image.open(src)
+ require(im.format=='PNG' and im.size in [(2048,2048),(4096,4096)],'Choose a square 2048 or 4096 PNG texture atlas.')
+ im=im.convert('RGB')
+ if im.width!=2048:im=im.resize((2048,2048),Image.Resampling.LANCZOS)
+ im.save(here/'diffuse.png')
+ desc=tx.Record(0x71ffc7ff,0x200243,1,0)
+ size,ixs,_=tx.surface(desc)
+ raw=np.zeros(size//8,'V8')
+ for l,ix in enumerate(ixs):
+  w=2048>>l
+  raw[ix]=tx.encode(im if l==0 else im.resize((w,w),Image.Resampling.LANCZOS))
+ batch=raw.tobytes()
+ header=bytearray(4096)
+ struct.pack_into('<4sIII',header,0,b'ETPF',634,5,144)
+ chunks=[];page=1
+ for i,k in enumerate(sorted(b['keys'])):
+  struct.pack_into('<4I',header,16+16*i,desc.a,desc.b,page,0)
+  struct.pack_into('<Q',header,96+8*i,k)
+  name=['original','iris','shirt','jeans','combined'][b['keys'].index(k)]
+  header[160+i*32:192+i*32]=hashlib.sha256((b['seed']+'-'+name).encode()).digest()
+  offset=0
+  for count in tx.stream_spans(desc,size):
+   chunks.append((page,zlib.compress(batch[offset:offset+count*4096],6)))
+   offset+=count*4096;page+=count
+  assert offset==size
+ buf=bytearray(256)+header
+ struct.pack_into('<4sIQQ',buf,0,b'RDS5',len(chunks)+2,(22<<56)|page*4096,1)
+ for j,(v,packed) in enumerate(chunks,1):
+  pad=(-len(packed))%256
+  struct.pack_into('<Q',buf,16+j*8,len(buf)//256|(8<<26)|(v<<30)|(pad<<52))
+  buf+=packed+bytes(pad)
+ struct.pack_into('<Q',buf,24+j*8,len(buf)//256|(page<<30)|(pad<<52))
+ p=tx.Pool(buf)
+ assert sorted(b['keys'])==list(p.keys)
+ for i in range(5):
+  r,images,_,_=p.read(i)
+  assert len(images)==10 and images[0].size==(2048,2048)
+ require(131072<len(buf)<16777216,'Texture falls outside supported compressed size.')
+ pack=here/'pack';pack.mkdir()
+ (pack/'variants.ttpf').write_bytes(buf)
+ (pack/'verified.txt').write_text(f'{len(buf)} {zlib.crc32(buf)} CUSTOM MODEL ATLAS')
+def detail_at(s):
+    sh,=[m.start()-4 for m in re.finditer(b'atem',s)]
+    def ptr(i):
+        p=W.u64(s,i)-0x50000000
+        assert 0<=p<len(s)
+        return p
+    pt=ptr(sh+32)
+    # lyr0detailsettings
+    fmt,=[W.u32(s,pt+12+8*i) for i in range(s[pt+1],s[pt+4]) if W.u32(s,pt+8+8*i)==0x6022028b]
+    assert fmt&255==3 and fmt>>22==4
+    return ptr(ptr(sh+8))+((fmt>>8)&0x3fff)
+def kit(src,here,b):
+ info=json.loads((src/'offline.json').read_text())
+ require(info['sex']=='fr1' and 'whole' in info['parts'],'Choose an FR1 whole character with up to 65,535 triangles.')
+ stem=info['parts']['whole']['stem']
+ require(re.fullmatch('[a-zA-Z0-9_]+',stem),'Unexpected model name.')
+ man=json.loads((src/'manifest.txt').read_text())
+ dst=here/'kits/additem-arm3-f'
+ dst.mkdir(parents=True)
+ nm=b['stem']+'_whole'
+ lines=['item f','label character','kit %08x %s'%(b['kit'],b['stem']),'donor 28948af1','sex 2']
+ checks={}
+ for suffix in ('+hi','','+lo'):
+  title=stem+suffix
+  data=(src/(title+'.zdd')).read_bytes()
+  r=man[title];assert sha(data)==r['sha256'] and len(data)==r['bytes']
+  virt=W.u32(data,8)&0x7ffffff0
+  assert data[:16]==W.rsc8_header(virt,len(data)-16-virt)
+  dr=W.Drawable(data[16:],virt,title)
+  buf=data[16:16+virt]
+  slot,_=T.diffuse_slot(buf)
+  carrier=struct.pack('<Q',0x614cf4e0a1a4fa8a)
+  assert buf.count(carrier)==1
+  loc=buf.index(carrier)-8
+  ptr=struct.pack('<Q',0x50000000+loc)
+  assert buf.count(ptr)==1 and W.u32(buf,loc-16)==6
+  ref=buf.index(ptr)-48
+  assert W.u64(buf,ref+24)==0 and W.u32(buf,ref+56)==0
+  out=bytearray(data)
+  offset=16+detail_at(buf)
+  assert 16<=offset<16+virt-16 and struct.unpack_from('<4f',data,offset)==(1.5,1.5,28.,28.)
+  struct.pack_into('<2f',out,offset,0.,0.)
+  assert struct.unpack_from('<4f',out,offset)==(0.,0.,28.,28.)
+  print("Neutral detail",suffix or "base")
+  struct.pack_into('<I',out,r['joaat_at'],b['mesh'])
+  struct.pack_into('<Q',out,16+slot,0x50000000+ref)
+  struct.pack_into('<Q',out,16+loc+8,b['keys'][-1])
+  fields={1:'5b5b10ff',4:'63165f16',12:'101010c8',13:'7e000000',15:'a71db616'}
+  for gi,g in enumerate(dr.geos):
+   u=dr.geometry(gi)
+   for k,off,typ in u['header']['sections']:
+    if k not in fields:continue
+    start=16+virt+dr.bufs[g['vb']].gfx_off+off
+    payload=bytes.fromhex(fields[k])*u['nv']
+    assert data[start:start+len(payload)]==u['raw'][k][1]
+    out[start:start+len(payload)]=payload
+  name=nm+suffix
+  blob=bytes(out)
+  chk=W.Drawable(blob[16:],virt,name)
+  assert T.diffuse_slot(blob[16:16+virt])==(slot,ref)
+  assert len(blob)==len(data) and len(chk.geos)==len(dr.geos)
+  for gi in range(len(dr.geos)):
+   x,y=dr.geometry(gi),chk.geometry(gi)
+   for k in ['pos','normal','tris','uv0','weights0']:assert np.array_equal(x[k],y[k])
+  assert name64(name)==b['names'][('','+hi','+lo').index(suffix)]
+  (dst/(name+'.zdd')).write_bytes(blob)
+  checks[name]=dict(sha256=sha(blob),bytes=len(blob),joaat_at=r['joaat_at'])
+  lines.append('file %s.zdd %d'%(name,len(blob)))
+ lines+=['map c30393e5c8e08503 %s %016x'%(nm,b['names'][0]),'end','']
+ (dst/'additem.txt').write_bytes(('\n'.join(lines)).encode())
+ (dst/'manifest.txt').write_text(json.dumps(checks,indent=1))
+
+def slots():
+    return json.loads((ROOT/'slots.json').read_text())
+
+def select(folder,index):
+    profile=slots()[index]
+    target=folder/str(index)
+    require((target/'custom.txt').is_file() and (target/'pack/verified.txt').is_file(),'Missing character')
+    with tempfile.NamedTemporaryFile('w',dir=folder,delete=False) as f:
+        f.write(f"{index} {profile['kit']}\n")
+    Path(f.name).replace(folder/'selected.txt')
+
+def convert(model,rig,stage,profile,png=None,edits=None,static=False):
+    from material_colours import apply
+    from prepare_character import read,write
+    require(model.suffix.lower() in ('.glb','.gltf','.vrm'),'Choose a GLB, glTF or VRM')
+    require(not (edits and png),'A replacement atlas covers all material edits')
+    pending=dict(edits or {})
+    output=stage/'converted'
+    with assembled(model) as source:
+        if pending:
+            doc,buf=read(source)
+            available=model_palette.catalog(doc,custom_rig.scene_graph(doc)[2])
+            require(pending.keys()<=available.keys(),'Unknown material')
+            changes={int(k):v for k,v in pending.items() if available[k]['texture']}
+            if changes:
+                apply(doc,buf,changes)
+                source=stage/'edited.glb'
+                write(source,doc,buf)
+                for key in changes:del pending[str(key)]
+        obj=custom_rig.prepare(source,None,static,False,None,None,pending or None,None)
+        src=wholechar.build(source,'fr1',rig,output,prepared=obj)
+        verify_wholechar.read_one(src,source)
+        kit(src,stage,profile)
+        atlas(png or src/'diffuse.png',stage,profile)
+        print('Verified',len(obj.faces),'triangles, three model files and five texture mip chains.')
+    (stage/'asked.txt').write_text('CUSTOM MODEL ATLAS')
+    (stage/'custom.txt').write_text(model.stem,encoding='utf-8')
+
+def main():
+    if not __debug__:raise ValueError('Run without -O to enable verification')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('model',nargs='?',type=Path)
+    parser.add_argument('--rig',type=Path,help='Folder with six decoded reference files')
+    parser.add_argument('--plugins',type=Path,help='Installed Modmee plugins folder')
+    parser.add_argument('--check',action='store_true',help='Validate only, without installing')
+    parser.add_argument('--select',type=int,choices=range(8))
+    parser.add_argument('--atlas',type=Path,help='Replace the entire baked atlas with a matching PNG')
+    parser.add_argument('--static',action='store_true',help='Fit an unskinned model in a neutral pose')
+    parser.add_argument('--set',action='append',default=[],metavar='INDEX=RRGGBB')
+    parser.add_argument('--edit',type=Path,metavar='NEW.glb',help='Edit via F5, save a new GLB and import it')
+    parser.add_argument('--region',action='append',default=[],metavar='INDEX:Name=MASK.png')
+    parser.add_argument('--texture',action='append',default=[],metavar='INDEX=PNG')
+    args=parser.parse_args()
+    if args.region and not args.edit:parser.error('Use --region with --edit')
+    if args.edit and (args.set or args.atlas or args.check or args.select is not None):
+        parser.error('--edit needs an install and its own colour selection')
+    if args.texture and (args.atlas or args.check or args.select is not None or args.set):
+        parser.error('Texture replacement needs an install without --atlas, --check, --select or --set')
+    if args.select is None and not (args.model and args.rig):parser.error('Supply MODEL and --rig')
+    if args.check:
+        require(args.select is None,'Choose check or select')
+        with tempfile.TemporaryDirectory() as tmp:
+            convert(args.model.resolve(strict=True),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static)
+        return
+    if not args.plugins:parser.error('Supply --plugins for installation or selection')
+    root=args.plugins.resolve(strict=True)
+    folder=root/'modmee_characters'
+    if args.select is not None:
+        require(not args.model,'Choose import or select')
+        return select(folder,args.select)
+    template=root/'modmee_core'/'character.bin'
+    require(template.is_file() and (root/'modmee.asi').is_file(),'Install the current Modmee release first')
+    folder.mkdir(exist_ok=True)
+    require(not folder.is_symlink() and folder.resolve().parent==root,'Invalid character folder')
+    profile=next((b for b in slots() if not (folder/str(b['i'])).exists() and not (root/f"modmee_character_{b['i']}.asi").exists()),None)
+    require(profile is not None,'All eight slots are occupied. Archive unused slots with the game closed.')
+    i=profile['i']
+    with tempfile.TemporaryDirectory(dir=folder) as tmp:
+        stage=Path(tmp)
+        source=args.model.resolve(strict=True)
+        if args.edit or args.texture:
+            from material_colours import choices, targets, exchange, apply
+            from prepare_character import read, write
+            destination=args.edit or stage/'textures.glb'
+            require(destination.suffix.lower()=='.glb' and not destination.exists(),'Choose a new GLB filename')
+            with assembled(source) as binary:
+                doc,data=read(binary)
+                regions=choices(args.region, named=True)
+                require(all(isinstance(k,tuple) for k in regions),'Specify INDEX:Name=MASK.png')
+                rows=targets(doc,regions)
+                edits=exchange(root,rows) if args.edit else {}
+                apply(doc,data,edits,regions=regions,textures=choices(args.texture))
+                write(destination,doc,data)
+                source=destination.resolve(strict=True)
+        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static)
+        ready=stage/'ready'
+        ready.mkdir()
+        for n in ['asked.txt','kits','pack','diffuse.png','custom.txt']:
+            (stage/n).rename(ready/n)
+        if (root/'modmee_people.txt').is_file():
+            shutil.copyfile(root/'modmee_people.txt',ready/'modmee_people.txt')
+        module=stage/'character.bin'
+        shutil.copyfile(template,module)
+        require(sha(module.read_bytes())==sha(template.read_bytes()),'Incomplete module')
+        ready.rename(folder/str(i))
+        # Publish only complete files. Never overwrite a slot or a loaded module.
+        dest=root/f'modmee_character_{i}.asi'
+        if os.name=='nt':
+            module.rename(dest)  # Windows refuses to rename over an existing file.
+        else:
+            os.link(module,dest)
+        select(folder,i)
+    print('Selected slot',i,'- open F5 > Character > Play imported character as Lucia.')
+
+if __name__=='__main__':
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):stream.reconfigure(errors="backslashreplace")
+    try:
+        main()
+    except (ValueError, OSError, AssertionError, KeyError, TypeError, IndexError, struct.error) as error:
+        raise SystemExit(f'Import failed - {error or "model or texture validation failed"}') from None

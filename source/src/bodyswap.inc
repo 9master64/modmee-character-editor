@@ -100,6 +100,8 @@ struct BodySwap {
     int tries = 0, refusals = 0;
     std::string last;            // the last reason nothing was done (status)
 } g_bs;
+bool importedBody=false;
+uint32_t importedKit=0;
 int g_bs_rt = -1;
 uint64_t g_bs_test = 0;
 bool g_bs_back_ask = false;    // "body back"
@@ -475,6 +477,7 @@ void bs_off(double quiet, const char* why)
     const bool reopen = B.reopen;
     const uint32_t who = B.who;
     const int refusals = B.refusals;
+    if(importedBody){importedBody=false;logf("PLAY21 return to story. %s",why);}
     B = BodySwap{};
     B.quiet_until = g_now + quiet;
     B.refusals = refusals;
@@ -851,7 +854,7 @@ bool bs_tick(int load)
     case BodySwap::Settle: {
         if (bs_same(me, B.body)) {
             if (!here) {
-                if (g_now - B.owner_seen > 3.0) {  // cannot touch the body: back at once
+                if (g_now - B.owner_seen > (importedBody?8.0:3.0)) {  // cannot touch the body: back at once
                     bs_change_to(B.story);
                     logf("body: the body's script stopped running the mod right after the swap - the controls go back");
                     bs_body_drop();
@@ -946,9 +949,20 @@ bool bs_tick(int load)
             bs_back("the character switch was reached for - the game switches from his own body");
             return true;
         }
-        if (!bs_enabled() || (g_bs_test && g_bs_test != B.model) || (!g_bs_test && bs_want(B.who) != B.model)) {
+        if (!importedBody && (!bs_enabled() || (g_bs_test && g_bs_test != B.model) || (!g_bs_test && bs_want(B.who) != B.model))) {
             bs_back("the look changed or the swap was switched off");
             return true;
+        }
+        if(importedBody){
+            static double verifyAt=0;
+            if(g_now>=verifyAt){
+                verifyAt=g_now+.6;
+                const auto pieces=capture(me);
+                bool good=bs_same(me,B.body)&&!bs_same(me,B.story)&&entity_model(me)==CC_DOLL_MODEL&&
+                     pieces.size()==1&&pieces[0].h==importedKit&&pieces[0].v==WD_BASE;
+                logf("PLAY21 controlled=%d actor=%llx story=%llx count=%zu kit=%08x visible=%d",good,real_player_ptr(),ped_ptr_by_handle(B.story),pieces.size(),pieces.empty()?0:pieces[0].h,bs_q(bsn::IS_ENTITY_VISIBLE,me));
+                if(!good){bs_back("Imported outfit changed");return true;}
+            }
         }
         if (const char* u = bs_unsafe(me, false); *u) {
             bs_back(u);

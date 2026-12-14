@@ -13,7 +13,15 @@ add_library(modmee_core MODULE src/plugin.cpp src/thumbcap.cpp)
 set_target_properties(modmee_core PROPERTIES PREFIX "" SUFFIX ".dll")
 target_compile_definitions(modmee_core PRIVATE LOOK_ONLY)
 
-foreach(t modmee modmee_core)
+# One independent runtime per installed character. The importer installs a
+# numbered copy only when its model and texture pack have been verified.
+set(CHARACTER_SDK "${VISE_SDK}" CACHE PATH "VISE SDK with hook support (ABI 1.6)")
+add_library(character MODULE src/plugin.cpp src/thumbcap.cpp)
+set_target_properties(character PROPERTIES PREFIX "" SUFFIX ".bin")
+target_include_directories(character BEFORE PRIVATE ${CHARACTER_SDK})
+target_compile_definitions(character PRIVATE LOOK_ONLY MODMEE_CHARACTER)
+
+foreach(t modmee modmee_core character)
   target_include_directories(${t} PRIVATE ${VISE_SDK} src)
   target_compile_options(${t} PRIVATE /W3 /EHa /utf-8 /bigobj)
   target_compile_definitions(${t} PRIVATE _CRT_SECURE_NO_WARNINGS)

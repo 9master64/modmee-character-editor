@@ -1914,7 +1914,7 @@ bool gt_copy_skip(uintptr_t ped)
 {
     if (bs_is_body_ptr(ped))
         return true;  // the played one's other body (bodyswap.inc): its own person's look, never the gate's
-    if (g_editor_peds.count(ped) || g_wself_peds.count(ped) || (g_subj.on && ped == g_subj.ptr) || ped == g_doll_leaving)
+    if (single_spawning || g_editor_peds.count(ped) || g_wself_peds.count(ped) || (g_subj.on && ped == g_subj.ptr) || ped == g_doll_leaving)
         return true;
     if (!gt_ped_live(ped))
         return true;  // not a person in the pool (any more): nothing to dress, nothing to ask the game about
@@ -2444,7 +2444,7 @@ try {
     // substitute a ready, exact match. Never compose a collection here.
     const auto& evidence=g_copy_recovery.slot(c.who);
     if (!g_game_cut && g_copy_recovery.allowed() && !evidence.bad.empty() &&
-        !g_editor_peds.count(ped) && !bs_is_body_ptr(ped) && ped!=g_doll_leaving &&
+        !single_spawning && !g_editor_peds.count(ped) && !bs_is_body_ptr(ped) && ped!=g_doll_leaving &&
         (!evidence.from_switch || evidence.same_source(c.model,c.source,g_cfg.body_meshes)) &&
         evidence.matches(game) && c.valid(evidence.visible)) {
         const auto wanted=evidence.restore(evidence.visible,game);

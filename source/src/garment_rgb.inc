@@ -417,7 +417,9 @@ void rows(CcView &v)
         return;
     const bool clothes = material_rgb::clothes();
     const bool expanded = material_rgb::garmentActive();
-    const char *labelText = !expanded ? "Garment RGB" : clothes ? "Back to clothes" : "Hide garment RGB";
+    const bool accessories = clothes && cc_wd_index(g_cc.page) == 4;
+    const char *labelText = accessories ? (expanded ? "Back to accessories" : "Accessory RGB") :
+                            !expanded ? "Garment RGB" : clothes ? "Back to clothes" : "Hide garment RGB";
     cc_row(v, 0, labelText, toggle, 0, g_pe.on ? "Preview only" : expanded ? "This session" : "Dye worn pieces");
     if (!expanded)
         return;
@@ -428,7 +430,7 @@ void rows(CcView &v)
     }
     if (worn.empty())
     {
-        cc_row(v, 4, "No layered garments detected on the current copy.");
+        cc_row(v, 4, "No editable colour layers on this copy.");
         return;
     }
     auto &s = worn[current];

@@ -33,3 +33,7 @@ its menu-open flag. No code of it is used.
 Licence of this mod: GPL-3.0-or-later (see `LICENSE`). The full source is in `source/`.
 
 This package contains no game files, no game audio and no game animations.
+
+## Character import
+
+The drawable and texture readers in `tools/characters` follow SixNG (holdmysocks, GPL-3.0) and the format documentation in vicerpf. The texture pool codec in `tools/characters/pool.py` adapts the Xbox 2D BC layout from RageLib / SparkIV revision 3fed303, including TtpfPool.cs and Rpf9TextureDictionary.cs from rpf9-explorer. It is distributed under GPL-3.0-or-later. See [LICENSE](LICENSE). The name hashing implementation follows MurmurHash3 by Austin Appleby.

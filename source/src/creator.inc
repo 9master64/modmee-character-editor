@@ -8182,6 +8182,10 @@ std::string cc_flags(int n, int on)
 }
 #include "wear_ui.inc"
 #include "garment_rgb.inc"
+bool importRunning=false, cancelImport=false, importPending=false;
+#ifndef MODMEE_CHARACTER
+namespace imported { void rows(CcView&); void press(int,int); }
+#endif
 void wd_close_player(const CcDoll& d)
 {
     const auto& opening = g_cc_opening_outfit;
@@ -8200,11 +8204,11 @@ void wd_close_player(const CcDoll& d)
     // confirmed change of selection gives its pieces authority over the player.
     g_wd_exact = {};
     const auto me = real_player_ped();
-    if (!me.valid() || !exists(me) || items.size() < 8 || items.size() >= 255 || 
+    if (!me.valid() || !exists(me) || items.size() < 8 || items.size() >= 255 ||
         !story_ok(d.who, items) || (g_cfg.enabled && g_stage == Stage::Ready && g_src_head && !contains(items, g_src_head)))
         return;
     const auto live = capture(me);
-    if (live.size() < 8 || live.size() >= 255 || !story_ok(d.who, live) || 
+    if (live.size() < 8 || live.size() >= 255 || !story_ok(d.who, live) ||
         !opening.actor || opening.actor != real_player_ptr() || opening.load != g_load_over_gen)
         return;
 
@@ -9539,7 +9543,12 @@ void cc_build(CcView& v)
     if (g_cc.page == P_WHO) {
         clothing_rgb::rows(v);
         if (!g_pe.on && !g_npc_browse && !clothing_rgb::open)
+        {
+#ifndef MODMEE_CHARACTER
+            imported::rows(v);
+#endif
             material_rgb::rows(v);
+        }
         // the whole character's way back: rows of their own, the first of the character's main page (owner 12-11 13:51)
         if (g_pe.on) {
             if (g_pe.base_ok)
@@ -9557,6 +9566,7 @@ void cc_build(CcView& v)
         }
         su_who_build(v);  // ui1: the Character page
     } else if (g_cc.page == P_FACE) {
+        if (!g_pe.on && !g_npc_browse) material_rgb::rows(v);
         // Her own head bones, moved and scaled: nobody's look is copied.
         const bool held = editor_pose::active.load() != 0;
         cc_row(v, 0, held ? "Resume movement" : "Freeze pose", A_FREEZE_POSE, 0,
@@ -10784,6 +10794,7 @@ void cc_pad_toggle()
 }
 void cc_toggle()
 {
+    if (importRunning) { cancelImport=true; return; }
     if (g_cc_release.pending) {
         logf("FIX3 release: open ignored while the previous pad release is pending");
         return;
@@ -11228,6 +11239,12 @@ void cc_press_do(const CcRow& r, int chip)
         ++g_cc.top;
     };
     switch (r.act) {
+#ifndef MODMEE_CHARACTER
+    case 981: case 982: case 983:
+        if (g_cc.page==P_WHO && !g_pe.on && !g_npc_browse && !clothing_rgb::open && !g_cc.cmp)
+            imported::press(r.act,r.arg);
+        return;
+#endif
     case clothing_rgb::toggle: case clothing_rgb::next: case clothing_rgb::prev:
     case clothing_rgb::apply: case clothing_rgb::reset:
         clothing_rgb::press(r.act, r.arg);

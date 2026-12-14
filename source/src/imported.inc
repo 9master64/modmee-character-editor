@@ -1,0 +1,194 @@
+namespace imported {
+bool allowed(){
+    return !in_load()&&!g_pe.on&&!g_bs_on&&!bs_ask(bsn::IS_CUTSCENE_PLAYING)&&!bs_ask(bsn::IS_SAVE_IN_PROGRESS)&&!bs_ask(bsn::IS_AUTOSAVE_QUEUED)&&!bs_ask(bsn::IS_PLAYER_SWITCH_IN_PROGRESS);
+}
+
+namespace row{
+bool lucia() { return g_who_played == PERSCHAR_LUCIA && wd_body_sex() == 1; }
+bool quiet_world() { return !g_cc.open && !g_subj.on && g_doll.st == CcDoll::Off && !g_cc_release.pending && !ch_hold() && !g_bs_on; }
+}
+std::string note;
+uint64_t deadline=0;
+uintptr_t marked=0;
+using H=vise::NativeHandle;
+using Transfer=bool(*)(H,H,uintptr_t,uintptr_t,uint32_t);
+using Step=int(*)(uint64_t,double,int,DWORD,Transfer,uintptr_t*);
+Step entry=nullptr;
+constexpr uint64_t magic=0x4d4d434800320001ULL;
+bool take(H me,H body,uintptr_t actor,uintptr_t prog,uint32_t key){
+    if(!importRunning||cancelImport||g_bs.st!=BodySwap::Off||!bs_same(real_player_ped(),me)||bs_same(me,body)||
+       !actor||actor==real_player_ptr()||ped_ptr_by_handle(body)!=actor||!bs_same(entity_guid(actor),body)||
+       !key||!prog||!bs_in_maker(prog,key)||g_who_played!=PERSCHAR_LUCIA||!who_fresh()||!allowed()||
+       !row::quiet_world()||*bs_unsafe(me,true)||entity_model(body)!=CC_DOLL_MODEL||g_bs_sv||g_bs_sq||
+       bs_hurt_get(me)<0||!exists(body)||bs_is_body(body)||!story_model(PERSCHAR_LUCIA,real_player_ptr()))return false;
+    const auto items=capture(body);
+    if(items.size()!=1||items[0].h!=importedKit||items[0].v!=WD_BASE)return false;
+    auto pos=coords_of(me);
+    if(!std::isfinite(pos.x+pos.y+pos.z)||(!pos.x&&!pos.y))return false;
+    const float head=bs_heading(me);
+    bs_col(body,false);
+    vise::NativeCall nm{},nh{};
+    nm.push_handle(body);nm.push_vec3(pos);nm.push_bool(false);nm.push_bool(false);nm.push_bool(false);
+    nh.push_handle(body);nh.push_f32(head*57.29578f);
+    if(!call(bsn::SET_ENTITY_COORDS_NO_OFFSET,nm)||!call(bsn::SET_ENTITY_HEADING,nh))return false;
+    auto now=coords_of(body);
+    float err=std::abs(now.x-pos.x)+std::abs(now.y-pos.y)+std::abs(now.z-pos.z);
+    logf("PLAY21 transfer actor=%llx position difference %.3f owner=%u",actor,err,key);
+    if(!std::isfinite(err)||err>.6f||!bs_same(me,real_player_ped())||!allowed())return false;
+    auto hurt=bs_hurt_get(me);
+    if(hurt<0)return false;
+    request_model(CC_DOLL_MODEL);
+    if(!bs_change_to(body)){model_unneeded(CC_DOLL_MODEL);logf("PLAY21 handover refused");return false;}
+    auto& B=g_bs;
+    B=BodySwap{};B.who=PERSCHAR_LUCIA;B.model=CC_DOLL_MODEL;B.body=body;B.story=me;B.could_hurt=hurt;
+    B.owner=prog;B.owner_key=key;B.owner_seen=B.t0=g_now;B.at=pos;B.head=head;B.st=BodySwap::Settle;
+    importedBody=true;
+    bs_maker_note(prog,key);
+    bs_env_put();
+    logf("PLAY21 awaiting game confirmation");
+    return true;
+}
+HMODULE heldModule{};
+void release();
+int bank=-1;
+
+bool blocked32[8]{};
+constexpr uint32_t kit32[]={0x590fa1e4u,0x37a05900u,0xdf1798eeu,0xbca869c8u,0x32506004u,0xb45ff43fu,0x98c6e585u,0xc8f4d437u};
+bool attach(){
+    release();
+    if(bank<0||bank>=8)return false;
+    HMODULE h=nullptr;
+    auto name=std::wstring(L"modmee_character_")+std::to_wstring(bank);
+    if(!GetModuleHandleExW(0,(name+L".asi").c_str(),&h))h=nullptr;
+    for(unsigned i=1;!h&&i<=48;++i){
+        std::wstring leaf=name+L"."+std::to_wstring(i)+L"."+std::to_wstring(GetCurrentProcessId())+L".asi";
+        if(!GetModuleHandleExW(0,leaf.c_str(),&h))h=nullptr;
+    }
+    if(!h)return false;
+    auto e=reinterpret_cast<Step>(GetProcAddress(h,"modmee_character_step"));
+    uintptr_t p=0;
+    if(!e||e(magic,0,0,0,take,&p)!=0||p!=kit32[bank]){FreeLibrary(h);return false;}
+    importedKit=uint32_t(p);heldModule=h;entry=e;
+    logf("PLAY21 connected bank=%d kit=%08x",bank,importedKit);return true;
+}
+int choice=-1;
+std::filesystem::path folder(){return g_dir/L"modmee_characters";}
+bool present(int i){
+    if(i<0||i>=8||blocked32[i])return false;
+    std::error_code ec;
+    auto root=folder()/std::to_wstring(i);
+    return std::filesystem::is_regular_file(root/L"custom.txt",ec) &&
+        std::filesystem::is_regular_file(root/L"pack"/L"verified.txt",ec) &&
+        std::filesystem::is_regular_file(root/L"modmee.log",ec);
+}
+int locate(int first){
+    for(int n=0;n<8;n++)if(present((first+n)%8))return (first+n)%8;
+    return -1;
+}
+void fail(const std::string& why){
+    note=g_cc_note=why;
+    logf("Character import: %s",why.c_str());
+}
+void rows(CcView& v){
+    if(g_cc_who!=PERSCHAR_LUCIA || g_subj.cross || g_pe.on)return;
+    static uint64_t due=0;
+    static int last=-1, display=-1, alternative=-1;
+    static std::string name;
+    static bool installed=false;
+    const auto now=GetTickCount64();
+    if(!importPending && (now>=due || display!=choice)) {
+        due=now+500;
+        int i=-1;unsigned kit=0;
+        std::ifstream f(folder()/L"selected.txt");
+        installed=bool(f>>i>>kit);
+        if(installed && present(i) && kit32[i]==kit && i!=last)choice=last=i;
+        else if(!present(choice))choice=locate(0);
+        display=choice;
+        if(choice>=0){
+            alternative=locate(choice+1);
+            std::ifstream label(folder()/std::to_wstring(choice)/L"custom.txt");
+            char buf[64]{};
+            label.getline(buf,sizeof buf);
+            name=buf;
+            for(auto& c:name)if(c<32||c>126||c=='|')c=' ';
+        }
+    }
+    if(choice<0){
+        if(installed)cc_row(v,4,"Character unavailable. Check the import module and log.");
+        return;
+    }
+    cc_row(v,0,importPending?"Cancel character switch":"Play imported character",importPending?983:981,choice,
+           std::to_string(choice)+"   "+name);
+    if(!importPending && alternative>=0 && alternative!=choice)
+        cc_row(v,0,"Next imported character",982,choice);
+    if(!note.empty())cc_row(v,4,note);
+}
+void press(int action,int i){
+    if(action==983){importPending=false;fail("Switch cancelled.");return;}
+    if(importPending||importRunning||!present(i)||i!=choice||g_subj.cross||g_cc_who!=PERSCHAR_LUCIA)return;
+    if(action==982){choice=locate(i+1);note.clear();return;}
+    if(!row::lucia()||g_bs_on||!allowed())return fail("Wait until Lucia is free and saving has finished.");
+    bank=choice;
+    if(!attach())return fail("Character module unavailable. Check your installation.");
+    importPending=true;deadline=GetTickCount64()+100000;
+    fail("Close F5 and stay still through both views. F5 returns to Lucia.");
+}
+void release(){if(entry){entry=nullptr;if(heldModule)FreeLibrary(heldModule);heldModule=nullptr;}}
+
+bool gameFront(){
+    DWORD pid=0;
+    return GetWindowThreadProcessId(GetForegroundWindow(),&pid)&&pid==GetCurrentProcessId();
+}
+bool playtick(double dt){
+    static uint64_t clearSince=0,reported=0;
+    const auto ms=GetTickCount64();
+    if (!importPending&&!importRunning) {clearSince=0;return false;}
+    if(g_bs_sv||g_bs_sq||g_cc.open||g_subj.on||g_bs.st!=BodySwap::Off)clearSince=0;
+    else if(!clearSince)clearSince=ms;
+    bool begin=!importRunning;
+    LASTINPUTINFO li{sizeof(li),0};
+    if(begin){
+        if(ms>=deadline){importPending=false;fail("Import timed out. Try again.");return false;}
+        if(g_cc.open||!clearSince||ms-clearSince<3500)return false;
+        auto why=bs_unsafe(real_player_ped(),true);
+        if(!who_fresh()||!allowed()||!row::quiet_world()||!row::lucia()||
+           g_bs.st!=BodySwap::Off||*why||g_pe.on||g_npc_browse||su_tryon_on()||g_bs_test||
+           g_bs_orphans.size()||g_bs_tasks.size()||coll_valid(g_pending)||
+           !GetLastInputInfo(&li)||!li.dwTime||DWORD(GetTickCount()-li.dwTime)<3000||
+           !gameFront()){
+            if(ms>=reported){reported=ms+2000;logf("PLAY21 waiting: %s fresh=%d quiet=%d lucia=%d fg=%llu idle=%u",why,who_fresh(),row::quiet_world(),row::lucia(),(uintptr_t)GetForegroundWindow(),GetTickCount()-li.dwTime);}
+            return false;
+        }
+        // Yield only our own inactive editor camera to the importer's camera.
+        // The next F5 opening re-acquires the editor view through cc_cam_tick.
+        if(g_cc.open||g_cv.on||g_ccam.held)return false;
+        void* mine=reinterpret_cast<void*>(&cv_frame_cb);
+        for(auto* h:{g_cvh,g_cvh2}){
+            if(!h)continue;
+            if(!h->installed||(h->cb&&h->cb!=mine)||h->busy)return false;
+        }
+        for(auto* h:{g_cvh,g_cvh2}){
+            if(!h)continue;
+            if(InterlockedCompareExchangePointer(&h->cb,nullptr,mine)==mine)
+                logf("PLAY38 yielded the closed editor camera");
+            if(h->cb||h->busy)return false;
+        }
+        importPending=false;importRunning=true;cancelImport=false;deadline=ms+54000;
+        logf("PLAY21 test starting");
+    }
+    if(ms>=deadline||g_bs_sv||g_bs_sq||g_cc.open)cancelImport=true;
+    uintptr_t actor=0;
+    int result=entry(magic,dt,cancelImport?3:begin?1:2,li.dwTime,take,&actor);
+    if(!marked&&actor&&!g_editor_peds.count(actor)){marked=actor;g_editor_peds[actor]=0;}
+    if(result==1&&ms<deadline+15500)return true;
+    if(result==1)logf("PLAY25 preparation timed out; editor resumed");
+    if(marked&&!actor){g_editor_peds.erase(marked);marked=0;}
+    importRunning=false;
+    logf("PLAY21 result=%d",result);
+    if(result==-1)fail("Import paused before loading. Try again.");
+    else if(result==2)fail("F5 returns to Lucia.");
+    else {if(bank>=0)blocked32[bank]=true;fail("Outfit verification failed. Choose another slot.");}
+    return true;
+}
+
+}

@@ -44,7 +44,7 @@ void cc_row(CcView& v,int kind, const string& s,int a=0,int i=0,const string& = 
 void cc_row_slider(CcView& v,const string& label,const string&,float,float,float,float,bool,int a,int i){
     cc_row(v,1,label,a,i);
 }
-enum { A_NONE=0, A_WD_PIECE=1, A_WD_DEFAULT, HC_N=2, P_WHO=-30 };
+enum { A_NONE=0, A_WD_PIECE=1, A_WD_DEFAULT, HC_N=2, P_WHO=-30, P_FACE=-3 };
 std::filesystem::path g_dir;
 string g_cc_note;
 uint64_t GetTickCount64(){return 5000;}
@@ -105,7 +105,18 @@ int main(int argc,char** argv) {
     rgb::wheel(rgb::garmentTrack,120,100,100);
     assert(rgb::garment.rgb==0x00ff00 && !rgb::target(rgb::stockTrack));
     g_cc.page=4;
-    assert(!rgb::target(rgb::garmentTrack));
+    assert(rgb::clothes() && !rgb::target(rgb::garmentTrack));
+    rgb::garmentHost=4;
+    assert(rgb::target(rgb::garmentTrack));
+    g_cc.page=P_FACE;
+    rgb::session.current=1;
+    assert(!rgb::target(rgb::first+1));
+    CcView eyes;
+    rgb::rows(eyes);
+    assert(!eyes.rows.empty() && rgb::target(rgb::first) && !rgb::target(rgb::first+1));
+    rgb::press(rgb::next);
+    assert(rgb::session.current==0);
+    assert(!rgb::iris({"Iriscope"}) && !rgb::iris({"Eyes"}) && rgb::iris({"IRIS (3 head)"}));
     g_cc.page=P_WHO;
     rgb::garmentHost=P_WHO;
     rgb::garmentPage=false;

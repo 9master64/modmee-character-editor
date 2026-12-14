@@ -33,11 +33,15 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.32.0
+
+**[Import a playable character](tools/README.md#import-a-playable-character)** with the included Windows module and Python tools. Fit a compatible GLB, glTF or VRM, replace its textures and select it in F5. This experimental feature requires six local game reference files, the FR1 rig, Lucia and a compatible VISE host on 1.0.2.1.
+
 ## Clothing colours and imported textures
 
 ### Dye an equipped piece
 
-On main after v0.31.21, open **F5 → Clothes → Garment RGB**. The picker starts on a worn piece in the current category when there is a match. **Back to clothes** returns to the catalogue. The same controls are available under **Character → Garment RGB**. Wait for the outfit to settle. Use **Next garment** or **Previous garment** to select an equipped piece, then drag the wheel and square or set Red, Green and Blue between 0 and 255. **Apply and wear** changes the preview. Close F5 and give the player a few seconds to finish dressing. Reopen this panel and use **Restore original colour** on that piece to undo the dye. **Default** on the wheel only resets the colour picker.
+Open **F5 → Clothes → Garment RGB** or **Jewellery and accessories → Accessory RGB**. Both show worn pieces with editable colour layers. The picker starts on a worn piece in the current category when there is a match. **Back to clothes** returns to the catalogue. The same controls are available under **Character → Garment RGB**. Wait for the outfit to settle. Use **Next garment** or **Previous garment** to select an equipped piece, then drag the wheel and square or set Red, Green and Blue between 0 and 255. **Apply and wear** changes the preview. Close F5 and give the player a few seconds to finish dressing. Reopen this panel and use **Restore original colour** on that piece to undo the dye. **Default** on the wheel only resets the colour picker.
 
 - The dye lasts for this session. It is separate from the outfit file. The preview under **Any person** stays on the editor copy and is discarded on close.
 - Only pieces with editable colour layers appear. The wheel sets the layer colour. Lighting, fabric detail and patterns can change how it looks. Some layers have little visible effect. The editor skips ambiguous matches, and pauses changes during saves and character transitions.
@@ -45,7 +49,7 @@ On main after v0.31.21, open **F5 → Clothes → Garment RGB**. The picker star
 
 ### Work on a custom model
 
-Hide **Garment RGB** to see the imported material controls. The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Export writes a new GLB. Loading that copy as a playable character requires a separate importer. Stock eyes do not expose the garment colour layer. The iris mask is for imported textures only.
+Hide **Garment RGB** to see the imported material controls. The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Use **Face → Imported Iris RGB** for materials or regions named Iris. Export writes a new GLB. The included `pack.py --edit` command converts that copy for play. Stock eyes do not expose the garment colour layer. The iris mask is for imported textures only.
 
 ### Wardrobe fixes since v0.31.21
 
@@ -102,7 +106,7 @@ Accessory Undo and Redo now keep the most recent colour when a previous change l
 - On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
 - More wardrobe pieces appear as the game checks them in an empty outfit. In the relevant category, search by name or enter the eight-digit item ID with or without `0x`. For example, **Chase Fox**, `C69879C5` and `0xC69879C5` all find the same mask. Body and outfit restrictions still apply. Belt attachments are under **Clothes → Other**.
 
-F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. F5 cannot equip a GLB file.
+F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Play imported character** in F5.
 
 ## New in 0.31.15
 
@@ -905,7 +909,7 @@ if you like.
 
 ## Build from source
 
-Visual Studio 2022 Build Tools (C++), CMake 3.20+, and the VISE source for its SDK headers:
+Use Visual Studio 2022 Build Tools (C++), CMake 3.20+ and the VISE SDK headers. The character module needs hooks (SDK ABI 1.6). If building the editor against older headers, supply the newer headers separately with `-DCHARACTER_SDK=<path>`. Place the resulting `character.bin` beside `modmee_core.dll`.
 
     cmake -S source -B build -DVISE_SDK=<path to VISE>/sdk/include
     cmake --build build --config Release

@@ -55,10 +55,24 @@ Session session;
 Colour stock, garment;
 bool garmentPage = false;
 int garmentHost = P_WHO;
-bool clothes() { return cc_is_wd(g_cc.page) && cc_wd_index(g_cc.page) == 3; }
+bool clothes() { return cc_is_wd(g_cc.page) && (cc_wd_index(g_cc.page) == 3 || cc_wd_index(g_cc.page) == 4); }
 bool garmentActive() { return garmentPage && garmentHost == g_cc.page && (g_cc.page == P_WHO || clothes()); }
 bool matching = false;
 bool owns(int track) { return track == stockTrack || track == garmentTrack || (track >= first && track < first + limit); }
+
+// Only a dedicated iris material or a user-defined Iris mask is editable on Face.
+// Never infer iris coverage from an eye or head texture.
+bool iris(const Entry& item)
+{
+    auto label=item.name.substr(0,item.name.find_first_of(" (_-"));
+    for(auto& c:label) if(c>='A' && c<='Z') c+=32;
+    return label=="iris" || label=="irises";
+}
+bool materialPage()
+{
+    return g_cc.page==P_WHO || (g_cc.page==P_FACE && size_t(session.current)<session.entries.size()
+                                && iris(session.entries[session.current]));
+}
 
 Colour* target(int track)
 {
@@ -71,7 +85,7 @@ Colour* target(int track)
             g_clothcolour.who != g_cc_who || g_clothcolour.cross != g_wear_cross) return nullptr;
         return &stock;
     }
-    if (g_cc.page != P_WHO || session.sent || track != first + session.current ||
+    if (!materialPage() || session.sent || track != first + session.current ||
         size_t(session.current) >= session.entries.size()) return nullptr;
     return &session.entries[session.current].colour;
 }
@@ -172,9 +186,16 @@ void rows(CcView& view)
         if (fresh.ticket != session.ticket) session = std::move(fresh);
     }
     if (session.sent || session.entries.empty()) return;
-    cc_row(view, 2, "IMPORTED MATERIALS");
+    const bool eyes = g_cc.page == P_FACE;
+    if(eyes) {
+        if(g_pe.on || g_cc.cmp) return;
+        auto i=std::find_if(session.entries.begin(),session.entries.end(),iris);
+        if(i==session.entries.end())return;
+        if(!materialPage())session.current=int(i-session.entries.begin());
+    }
+    cc_row(view, 2, eyes ? "IMPORTED IRIS RGB" : "IMPORTED MATERIALS");
     cc_row(view, 4, "Edits a GLB copy. Choose a material or masked region, then export.");
-    if (session.entries.size() > 1) {
+    if (eyes ? std::count_if(session.entries.begin(),session.entries.end(),iris)>1 : session.entries.size() > 1) {
         cc_row(view, 0, "Next material", next, 0, std::to_string(session.current+1) + " / " + std::to_string(session.entries.size()));
         cc_row(view, 0, "Previous material", previous);
     }
@@ -186,13 +207,16 @@ void rows(CcView& view)
 
 void press(int action)
 {
-    if (g_cc.page != P_WHO || g_pe.on || g_cc.cmp || session.sent || session.entries.empty()) return;
+    if (!materialPage() || g_pe.on || g_cc.cmp || session.sent || session.entries.empty()) return;
     if (action == save) {
         session.sent = publish(g_dir, session);
         g_cc_note = session.sent ? "Colours sent. Check the GLB tool for the output file." : "Could not export. Check the GLB session.";
     } else if (action == next || action == previous) {
         const int n = int(session.entries.size());
-        session.current = (session.current + (action == next ? 1 : n-1)) % n;
+        for(int i=0;i<n;i++) {
+            session.current = (session.current + (action == next ? 1 : n-1)) % n;
+            if (g_cc.page!=P_FACE || iris(session.entries[session.current]))break;
+        }
     }
 }
 }  // namespace material_rgb
