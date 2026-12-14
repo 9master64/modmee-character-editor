@@ -33,7 +33,13 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
-## New in 0.31.20
+## New in 0.31.21
+
+- **Shirts and jackets.** Undo now restores the original shirt on the editor copy after consecutive picks. Keeping a shirt and quickly trying an accessory is less likely to leave your jacket or hoodie hidden.
+- **Accessory previews.** Back now finishes cancelling the previous try-on when you switch categories. Caps and helmets remember the headwear they displaced. Returning a temporary wrist edit to Own lets the game choose your watch again.
+- **Known issue.** Angular Lines can still float above Lucia's scalp.
+
+## Previously in 0.31.20
 
 - **Body presets for Lucia and Jason.** Open **Body presets** from the Body page to preview a different build with your current head, hair, makeup and outfit. Choose **Apply body** or **Cancel preview**. Check the neckline in the preview and adjust skin tone manually if needed.
 - **Haircuts.** Select **Follow game hairstyle** on the Hair page to clear just the cut. Keeping a haircut now saves the choice. Switching colour back to **Own** is less likely to bring a previous haircut back. Modmee pauses fit changes while the game controls sleepwear.
