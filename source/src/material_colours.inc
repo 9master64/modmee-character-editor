@@ -167,7 +167,7 @@ void rows(CcView& view)
     }
     if (session.sent || session.entries.empty()) return;
     cc_row(view, 2, "IMPORTED MATERIALS");
-    cc_row(view, 4, "Edits the GLB copy. All surfaces sharing this material change together.");
+    cc_row(view, 4, "Edits a GLB copy. Choose a material or masked region, then export.");
     if (session.entries.size() > 1) {
         cc_row(view, 0, "Next material", next, 0, std::to_string(session.current+1) + " / " + std::to_string(session.entries.size()));
         cc_row(view, 0, "Previous material", previous);

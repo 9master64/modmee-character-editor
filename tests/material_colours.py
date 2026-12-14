@@ -2,6 +2,7 @@
 from pathlib import Path
 import copy
 import io
+import subprocess
 import sys
 import tempfile
 from unittest.mock import patch
@@ -10,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from material_colours import apply, catalog, choices, exchange, linear, srgb
+from material_colours import apply, catalog, choices, exchange, linear, srgb, targets
 from prepare_character import read, write
 
 
@@ -93,6 +94,45 @@ with tempfile.TemporaryDirectory() as temp:
     assert np.array_equal(eye[m == 0], pixels[m == 0])
     assert np.all(eye[m != 0, 2] > eye[m != 0, 0])
     assert np.array_equal(pixels_of(edited, binary, 1), pixels)
+    # One atlas, three editable regions, a protected pupil, and another material
+    # still sampling the original image through the same sampler.
+    labels = ["Iris", "Shirt", "Denim"]
+    areas = [m != 0, np.indices(m.shape)[0] < 2, np.indices(m.shape)[0] >= 6]
+    regions = {}
+    args = []
+    colours = ["00C8FF", "1FC433", "8652D1"]
+    for label, area, code in zip(labels, areas, colours):
+        path = root / (label + "-area.png")
+        Image.fromarray(area.astype(np.uint8)*255).save(path)
+        regions[0, label] = path
+        args.extend(["--region", f"0:{label}={path}", "--set", f"0:{label}={code}"])
+    output = root / "three.glb"
+    subprocess.run([sys.executable, "-EBs", str(Path(__file__).resolve().parents[1] /
+                    "tools/material_colours.py"), str(source), str(output), *args], check=True)
+    edited, binary = read(output)
+    assert len(edited["images"]) == 2
+    atlas = pixels_of(edited, binary, 0)
+    assert np.array_equal(pixels_of(edited, binary, 1), pixels)
+    assert np.array_equal(atlas[3:5, 3:5], pixels[3:5, 3:5])
+    assert np.array_equal(atlas[:, :, 3], pixels[:, :, 3])
+    for area, code in zip(areas, colours):
+        median = np.median(atlas[area & (pixels[:, :, 3] > 0), :3], axis=0)
+        assert np.array_equal(median, list(bytes.fromhex(code))), median
+    ticket = "ab"*16
+    reply = root / f"modmee_rgb_{ticket}.txt"
+    reply.write_text(ticket + "\n00C8FF\n-\n8652D1\n-\n-\n")
+    with patch("material_colours.secrets.token_hex", return_value=ticket):
+        assert exchange(root, targets(doc, regions)) == {(0, "Iris"): "00C8FF", (0, "Denim"): "8652D1"}
+    rejects(lambda: apply(*read(source), {0: "112233"}, regions=regions))
+    rejects(lambda: apply(*read(source), {(0, "A"): "123456", (0, "B"): "AAAAAA"},
+                          regions={(0, "A"): mask, (0, "B"): mask}))
+    replacement = root / "base.png"
+    Image.new("RGBA", (8, 8), (1, 2, 3, 128)).save(replacement)
+    edited, binary = read(source)
+    apply(edited, binary, {}, textures={1: replacement})
+    assert np.all(pixels_of(edited, binary, 1) == [1, 2, 3, 128])
+    assert np.array_equal(pixels_of(edited, binary, 0), pixels)
+    rejects(lambda: apply(*read(source), {}, textures={2: replacement}))
     rejects(lambda: write(source, doc, data))
     rejects(lambda: choices(["1=000000", "01=ffffff"]))
     rejects(lambda: apply(doc, data, {3: "FFFFFF"}))

@@ -40,7 +40,7 @@ def pick(items, index):
     return items[index]
 
 
-def dye(doc, buf, pbr, rgb, mask):
+def dye(doc, buf, pbr, regions, replacement=None):
     """Clone a base map for one material, retaining UV transforms, sampler and alpha."""
     import numpy as np
     from PIL import Image
@@ -53,31 +53,43 @@ def dye(doc, buf, pbr, rgb, mask):
     off, size = view.get("byteOffset", 0), view["byteLength"]
     check(view["buffer"] == 0 and type(off) is type(size) is int and off >= 0 and
           0 < size <= 32 << 20 and off + size <= doc["buffers"][0]["byteLength"], "Invalid image range")
-    with Image.open(io.BytesIO(buf[off:off + size]), formats=["PNG", "JPEG"]) as im:
+    if replacement is not None:
+        check(0 < Path(replacement).stat().st_size <= 32 << 20, "Texture exceeds 32 MiB")
+    source = replacement if replacement is not None else io.BytesIO(buf[off:off + size])
+    with Image.open(source, formats=["PNG", "JPEG"]) as im:
         check(max(im.size) <= 4096 and getattr(im, "n_frames", 1) == 1, "Use a single image up to 4096 square")
         pixels = np.array(im.convert("RGBA"))
-    active = pixels[:, :, 3] > 0
-    if mask is not None:
-        with Image.open(mask, formats=["PNG"]) as m:
-            check(m.size == (pixels.shape[1], pixels.shape[0]) and m.mode in ("L", "1"),
-                  "Use a matching grayscale PNG mask")
-            active &= np.asarray(m.convert("L")) >= 128
-    check(active.any(), "No visible pixels selected")
+    used = np.zeros(pixels.shape[:2], dtype=bool)
+    for rgb, mask in regions:
+        active = pixels[:, :, 3] > 0
+        if mask is not None:
+            with Image.open(mask, formats=["PNG"]) as m:
+                check(m.size == (pixels.shape[1], pixels.shape[0]) and m.mode in ("L", "1")
+                      and m.n_frames == 1, "Use a matching grayscale PNG mask")
+                active &= np.asarray(m.convert("L")) >= 128
+        check(active.any(), "No visible pixels selected")
+        check(not (used & active).any(), "Region masks overlap on visible pixels")
+        used |= active
+        samples = pixels[active, :3]
+        delta = samples[:, 0] * np.float32(.299)
+        delta += samples[:, 1] * np.float32(.587)
+        delta += samples[:, 2] * np.float32(.114)
+        # Anchor both middle samples. Averaging them first shifts the median
+        # after clipping, especially for black, white and saturated colours.
+        lo, hi = (delta.size - 1) // 2, delta.size // 2
+        middle = np.partition(delta, (lo, hi))
+        delta -= np.clip(delta, middle[lo], middle[hi])
+        del samples, middle
+        for channel, target in enumerate(rgb):
+            pixels[:, :, channel][active] = np.clip(np.rint(target + delta), 0, 255)
     # Bake the original linear multiplier into the untouched area of a masked map.
     # Without this, setting the factor to neutral also changes the rest of the face.
     factor = pbr.get("baseColorFactor", [1.] * 4)
     for channel in range(3):
         plane = pixels[:, :, channel]
-        if mask is not None and factor[channel] != 1:
+        if replacement is None and factor[channel] != 1:
             lut = np.array([srgb(linear(x) * factor[channel]) for x in range(256)], dtype=np.uint8)
-            plane[~active] = lut[plane[~active]]
-    y = pixels[:, :, 0] * np.float32(.299)
-    y += pixels[:, :, 1] * np.float32(.587)
-    y += pixels[:, :, 2] * np.float32(.114)
-    delta = y[active]
-    delta -= np.median(delta)
-    for channel, target in enumerate(rgb):
-        pixels[:, :, channel][active] = np.clip(np.rint(target + delta), 0, 255)
+            plane[~used] = lut[plane[~used]]
     stream = io.BytesIO()
     Image.fromarray(pixels).save(stream, format="PNG")
     raw = stream.getvalue()
@@ -93,29 +105,59 @@ def dye(doc, buf, pbr, rgb, mask):
     pbr["baseColorFactor"] = [1., 1., 1., factor[3]]
 
 
-def apply(doc, data, edits, masks=None):
-    masks = masks or {}
+def targets(doc, regions):
     rows = catalog(doc)
-    check(edits and edits.keys() <= rows.keys() and masks.keys() <= edits.keys(), "Unknown or missing edit")
-    for i, value in edits.items():
+    grouped = {}
+    for key in regions:
+        index, name = key
+        check(index in rows and re.fullmatch(r"[A-Za-z0-9 _-]{1,32}", name)
+              and name == name.strip(), "Use INDEX:Name for each region")
+        check("baseColorTexture" in doc["materials"][index].get("pbrMetallicRoughness", {}),
+              "Regions require a base texture")
+        grouped.setdefault(index, []).append(key)
+    result = {}
+    for i, (value, label) in rows.items():
+        if i in grouped:
+            for key in grouped[i]:
+                result[key] = (value, f"{key[1]} ({i} {label})"[:52])
+        else:
+            result[i] = (value, label)
+    return result
+
+
+def apply(doc, data, edits, masks=None, regions=None, textures=None):
+    masks = masks or {}
+    regions = regions or {}
+    textures = textures or {}
+    rows = targets(doc, regions)
+    check((edits or textures) and edits.keys() <= rows.keys() and masks.keys() <= edits.keys()
+          and textures.keys() <= catalog(doc).keys(), "Unknown or missing edit")
+    grouped = {}
+    for key, value in edits.items():
         check(re.fullmatch("[0-9A-Fa-f]{6}", value), "Use six sRGB hex digits")
-        rgb = bytes.fromhex(value)
+        i = key[0] if key in regions else key
+        grouped.setdefault(i, []).append((bytes.fromhex(value), regions.get(key, masks.get(i))))
+    for i in sorted(grouped.keys() | textures.keys()):
         pbr = doc["materials"][i].setdefault("pbrMetallicRoughness", {})
         if "baseColorTexture" in pbr:
-            dye(doc, data, pbr, rgb, masks.get(i))
+            dye(doc, data, pbr, grouped.get(i, []), textures.get(i))
         else:
-            check(i not in masks, "Masks require a base texture")
+            check(i not in masks and i not in textures, "Masks and replacements require a base texture")
+            rgb, _ = grouped[i][0]
             alpha = pbr.get("baseColorFactor", [1.] * 4)[3]
             pbr["baseColorFactor"] = [linear(x) for x in rgb] + [alpha]
 
 
-def choices(items):
+def choices(items, named=False):
     result = {}
     for arg in items:
         key, sep, value = arg.partition("=")
-        check(sep and re.fullmatch("[0-9]{1,6}", key) and int(key) not in result and value,
-              "Use one INDEX=VALUE per material")
-        result[int(key)] = value
+        number, colon, name = key.partition(":")
+        check(sep and re.fullmatch("[0-9]{1,6}", number) and value and (not colon or named and name),
+              "Use INDEX=VALUE or INDEX:Name=VALUE")
+        slot = (int(number), name) if colon else int(number)
+        check(slot not in result, "Duplicate target")
+        result[slot] = value
     return result
 
 
@@ -136,7 +178,7 @@ def exchange(folder, rows, timeout=900):
                     lines = f.read(4097).splitlines()
                 check(len(lines) == len(rows) + 1 and lines[0] == ticket and
                       all(re.fullmatch("-|[0-9A-F]{6}", v) for v in lines[1:]), "Invalid colour response")
-                result = {i: value for i, value in enumerate(lines[1:]) if value != "-"}
+                result = {key: value for key, value in zip(rows, lines[1:]) if value != "-"}
                 reply.unlink()
                 return result
             time.sleep(.25)
@@ -154,13 +196,21 @@ def main():
     mode.add_argument("--plugins", type=Path, help="Open a session in the F5 Character tab")
     mode.add_argument("--set", dest="edits", metavar="INDEX=RRGGBB", action="append")
     parser.add_argument("--mask", metavar="INDEX=FILE.png", action="append", default=[])
+    parser.add_argument("--region", metavar="INDEX:Name=MASK.png", action="append", default=[],
+                        help="Give one area of a shared texture its own wheel. Repeat for other areas.")
+    parser.add_argument("--texture", metavar="INDEX=IMAGE", action="append", default=[],
+                        help="Replace a base map with a PNG or JPEG in the output copy")
     args = parser.parse_args()
     try:
         doc, data = read(args.model)
-        rows = catalog(doc)
+        regions = choices(args.region, named=True)
+        check(all(isinstance(key, tuple) for key in regions), "Use INDEX:Name=MASK.png")
+        rows = targets(doc, regions)
         for i, (code, name) in rows.items():
-            print(f"{i:3}  #{code}  {name}")
-        if not args.output and not (args.plugins or args.edits or args.mask):
+            key = f"{i[0]}:{i[1]}" if isinstance(i, tuple) else str(i)
+            print(f"{key:>3}  #{code}  {name}")
+        textures = choices(args.texture)
+        if not args.output and not (args.plugins or args.edits or args.mask or textures):
             return
         check(args.output and not args.output.exists(), "Choose a new output GLB")
         masks = choices(args.mask)
@@ -168,9 +218,8 @@ def main():
         if args.plugins:
             edits = exchange(args.plugins, rows)
         else:
-            edits = choices(args.edits or [])
-        check(edits, "No changes selected")
-        apply(doc, data, edits, masks)
+            edits = choices(args.edits or [], named=True)
+        apply(doc, data, edits, masks, regions, textures)
         write(args.output, doc, data)
         print(f"Wrote {args.output}")
     except (ValueError, OSError, TypeError, KeyError, IndexError, AttributeError, struct.error, ImportError) as exc:
