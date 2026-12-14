@@ -2122,7 +2122,8 @@ void kept_layers(){
                ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
                WatchReclose,WatchStable,ClickRetry,ClickMissing,ClickNew,ClickColour,
                ClickGame,ClickLater,ClickVisible,ClickExact,ClickAccepted,
-               ClickJacket,ClickPartial,ClickBoth,ClickSuperseded,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
+               ClickJacket,ClickPartial,ClickReady,ClickGap,ClickDouble,ClickRemoved,
+               ClickBoth,ClickSuperseded,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2448,7 +2449,7 @@ void kept_layers(){
                                             ++clicks;
                                             const bool visible=step==ClickVisible || step==ClickExact || step==ClickAccepted;
                                             const bool recolour=step>=ClickJacket && step<=ClickSuperseded;
-                                            const bool rebuild=recolour && step!=ClickBoth;
+                                            const bool rebuild=recolour && step!=ClickBoth && step!=ClickRemoved;
                                             if(step==ClickAccepted)response=Response::Delayed;
                                             for(int ticks:{0,1,2,180}){
                                                 frames(ticks);
@@ -2458,13 +2459,25 @@ void kept_layers(){
                                                         assert(std::erase(*list,jacket)==1);
                                                         list->push_back({jacket.h,jacket.v+1});
                                                     }
-                                                    if(step==ClickPartial){
-                                                        // A partial read must not seed the replacement request.
+                                                    if(step>=ClickPartial && step<=ClickRemoved){
+                                                        // Simulate an incomplete read, including when the request is ready.
                                                         const auto complete=worn;
-                                                        assert(std::erase(worn,wd_arg_item(watchRow))==1);
-                                                        response=Response::Timeout;frames(2);response=Response::OK;
-                                                        wrongClick+=!wd_copy_asking() || requests!=asked+2;
-                                                        worn=complete;
+                                                        if(step==ClickDouble)worn.push_back(jacket);
+                                                        else if(step==ClickGap || step==ClickRemoved)worn.pop_back();
+                                                        else assert(std::erase(worn,wd_arg_item(watchRow))==1);
+                                                        if(step==ClickPartial)response=Response::Timeout;
+                                                        frames(2);response=Response::OK;
+                                                        if(step==ClickRemoved){
+                                                            // A lasting removal must neither resurrect the jacket
+                                                            // nor queue another whole outfit from this read.
+                                                            target=prior;
+                                                            assert(std::erase(target,jacket)==1);
+                                                            g_now+=10.1;frames(1);
+                                                            assert(!wd_copy_asking() && !collections);
+                                                        }else{
+                                                            assert(wd_copy_asking() && requests==asked+2 && applies==start+3);
+                                                            worn=complete;
+                                                        }
                                                     }
                                                     if(step==ClickBoth){
                                                         assert(std::erase(worn,prior.back())==1);
@@ -2500,7 +2513,7 @@ void kept_layers(){
                                                         requests!=asked+1+retry+rebuild ||
                                                         applies!=start+3+(step==ClickRetry || step==ClickMissing || step==ClickGame ||
                                                                           step==ClickExact || step==ClickAccepted ||
-                                                                          step==ClickJacket || step==ClickPartial);
+                                                                          (step>=ClickJacket && step<=ClickDouble));
                                             continue;
                                         }
                                         const bool loading=step!=WatchEarly;
@@ -2858,7 +2871,7 @@ void kept_layers(){
            badClose,edits*4,badEdit,edits);
     printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
            clickClose,clicks*4,wrongClick,clicks);
-    fflush(stdout);assert(!clickClose && !wrongClick && clicks==336);
+    fflush(stdout);assert(!clickClose && !wrongClick && clicks==432);
     assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);
