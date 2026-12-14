@@ -1878,16 +1878,19 @@ struct WdAccessoryHistory {
                 !std::all_of(before.begin(), before.end(), [&](const auto& p) {
                     return p.first == k || (after.count(p.first) && after.at(p.first) == p.second);
                 })) return;
-            // Redo before the copy even saw Undo has no old preview to
-            // protect. The intervening pick was never requested.
+            // A reversal that never reached the copy usually has no preview to protect.
             const bool reversed = to.h && undone == to && kind == k && actor == g_subj.ptr &&
                                   who == g_cc_who && load == g_load_over_gen && gen + 1 == g_wd_gen;
             const bool skipped = reversed && gen != g_wd_copy_gen;
+            // A second Undo can skip Redo while the first Undo is still
+            // unread. The copy already wore that pick before the first Undo.
+            const auto& prior = g_wd_copy_real.undo_before;
+            const bool was_worn = skipped && unread && std::find(prior.begin(), prior.end(), from) != prior.end();
             // Redo can already look satisfied while the successful Undo
             // is still on its way. A queued request alone cannot arrive late.
             const bool pending = reversed && !skipped && from.h && g_wd_copy_check && g_wd_request_actor == actor &&
                                  std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), from) != g_wd_copy_last.end();
-            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, skipped ? Item{} : from, pending};
+            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, skipped && !was_worn ? Item{} : from, pending};
             return;
         }
     }
