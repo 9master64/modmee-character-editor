@@ -9741,8 +9741,6 @@ void cc_build(CcView& v)
         }
     } else if (cc_is_wd(g_cc.page)) {
         if (!clothing_rgb::clothesPanel(v)) {
-            if (material_rgb::clothes() && !g_pe.on && !g_npc_browse)
-                material_rgb::rows(v);
             wd_build(v, cc_wd_index(g_cc.page));
         }
     } else if (g_cc.page == P_OUTFITS) {  // shop-ui (12-10): saved outfits

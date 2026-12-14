@@ -17,6 +17,8 @@ code = r"""
 constexpr int P_WHO=1;
 struct {bool open=true; int page=1; bool cmp=false; int top=0,sel=0;std::string search;} g_cc;
 int cc_wd_index(int page){return page;}
+int g_wd_sel[5]{};
+int wd_kind_of(uint32_t){return 0;}
 struct CcView {std::string keys;std::vector<std::string> labels;};
 struct Piece {std::string label;};
 Piece hoodie{"Basic zipped hoodie"};
@@ -99,7 +101,15 @@ void check(){
     memcpy(outer.data()+8,&g.table,8);memcpy(inner.data()+0x7c,&g.size,4);
     memcpy(inner.data()+0x80,&g.colours,8);
     doll.offset=3840;player=doll;player.g.actor=2;player.g.slot=14;
-    g_cc.page=4;open=false;worn={doll};
+    g_cc.page=4;open=false;worn.clear();
+    CcView missing;
+    assert(!clothesPanel(missing) && missing.labels.empty());
+    press(toggle,revision);assert(!open);
+    worn={player};
+    assert(!clothesPanel(missing) && missing.labels.empty());
+    worn={doll};fault=true;
+    assert(!clothesPanel(missing) && missing.labels.empty());
+    fault=false;
     CcView accessories;
     assert(!clothesPanel(accessories) && accessories.labels.front()=="Accessory RGB");
     press(toggle,revision);accessories={};

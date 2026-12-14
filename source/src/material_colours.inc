@@ -70,10 +70,8 @@ bool iris(const Entry& item)
 }
 bool visible(const Entry& item)
 {
-    if (g_cc.page == P_WHO) return true;
-    if (g_cc.page == P_FACE) return iris(item);
-    return clothes() && session.stockCopy && !iris(item) && !garmentActive()
-        && g_cc.search.empty() && g_clothcolour.kind < 0;
+    if (g_cc.page == P_WHO) return !session.profile;
+    return g_cc.page == P_FACE && iris(item);
 }
 bool materialPage()
 {
@@ -275,7 +273,7 @@ void rows(CcView& view)
     if (!materialPage()) session.current = int(firstVisible - begin);
     const bool pack = session.stockCopy;
     if (session.profile) {
-        cc_row(view, 2, eyes ? "SHARED IRIS RGB" : "SHARED TEXTURE RGB");
+        cc_row(view, 2, "SHARED IRIS RGB");
         cc_row(view, 4, "Everyone using this map. Apply the profile before the next launch.");
     } else {
     cc_row(view, 2, pack ? (eyes ? "STOCK IRIS RGB - EXPORT" : "STOCK TEXTURE RGB - EXPORT")

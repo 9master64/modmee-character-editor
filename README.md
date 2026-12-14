@@ -35,11 +35,13 @@ If an interface or data layout differs, the affected feature can be unavailable.
 
 ## Fixed in 0.34.1
 
+Clothes now offers Garment RGB only when an equipped piece has editable colour layers. Shared texture controls have been removed from Clothes.
+
 Choosing a new item in Tops takes off a hoodie or sweatshirt. Picking a top or shirt also takes off a custom-dyed outer layer that would cover it. Cancelling the preview puts your outfit back. You can put the outer layer on again with its session colour.
 
 ## New in 0.34.0
 
-[Save shared colours in F5](tools/README.md#shared-colours-in-f5). Set up the profile once, pick eye or fabric colours, then apply it to a separate test installation with the game closed. Shared maps load at startup and affect matching NPCs. The helper keeps backups and supports restoring the originals. Live Garment RGB remains available for editable layers.
+[Save shared colours in F5](tools/README.md#shared-colours-in-f5). Set up the profile once, pick eye colours in Face or set fabric colours in the helper, then apply it to a separate test installation with the game closed. Shared maps load at startup and affect matching NPCs. The helper keeps backups and supports restoring the originals. Live Garment RGB remains available for editable layers.
 
 ## New in 0.33.0
 

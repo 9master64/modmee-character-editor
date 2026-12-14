@@ -93,11 +93,16 @@ void refresh()
     static uintptr_t last = 0;
     if (open && !material_rgb::garmentActive())
         open = false;
-    auto p = open ? actor() : 0;
+    // Discover editable pieces before offering the button. Avoid moving
+    // the catalogue rows under the cursor while a temporary outfit is on.
+    auto p = g_cc.open && (g_cc.page == P_WHO || material_rgb::clothes()) ? actor() : 0;
+    if (!open && p && last == p && su_tryon_on())
+        return;
     if (!g_cc.open)
         edits.clear();
     if (!p)
     {
+        open = false;
         if (last || !worn.empty())
         {
             worn.clear();
@@ -121,6 +126,7 @@ void refresh()
             if (sample(p, i, s))
                 now.push_back(std::move(s));
         }
+    if (now.empty()) open = false;
     if (changed || now != worn)
     {
         edits.erase(std::remove_if(edits.begin(), edits.end(),
@@ -130,17 +136,6 @@ void refresh()
                     edits.end());
         if (current >= now.size())
             current = 0;
-        if (changed && material_rgb::clothes())
-        {
-            // Prefer the worn piece from the category the player was browsing.
-            const int kind = g_wd_sel[cc_wd_index(g_cc.page)];
-            for (size_t i = 0; i < now.size(); ++i)
-                if (wd_kind_of(now[i].g.item) == kind)
-                {
-                    current = i;
-                    break;
-                }
-        }
         worn = std::move(now);
         ++revision;
     }
@@ -296,10 +291,18 @@ void press(int action, int rev)
         return;
     if (action == toggle)
     {
+        if (!open && (fault || worn.empty() || worn.front().g.actor != actor()))
+            return;
         open = !material_rgb::garmentActive();
         material_rgb::garmentHost = g_cc.page;
         if (material_rgb::clothes())
         {
+            if (open)
+            {
+                const int kind = g_wd_sel[cc_wd_index(g_cc.page)];
+                for (size_t i = 0; i < worn.size(); ++i)
+                    if (wd_kind_of(worn[i].g.item) == kind) { current = i; break; }
+            }
             g_cc.top = g_cc.sel = 0;
             g_cc.search.clear();
             g_clothcolour.kind = -1;
@@ -413,7 +416,7 @@ void press(int action, int rev)
 }
 void rows(CcView &v)
 {
-    if (!actor())
+    if (!actor() || (!open && (fault || worn.empty() || worn.front().g.actor != actor())))
         return;
     const bool clothes = material_rgb::clothes();
     const bool expanded = material_rgb::garmentActive();

@@ -170,7 +170,7 @@ def exchange(folder, rows, timeout=900, *, stock=False):
     with request.open("x", encoding="ascii", newline="\n") as f:
         f.write(content)
     try:
-        print("F5 > Face or Clothes > Stock RGB. Export writes shared copies only." if stock else
+        print("F5 > Face or Character > Stock RGB. Export writes shared copies only." if stock else
               "Open F5 > Character > Imported materials, edit colours and choose Export colours.", flush=True)
         end = time.monotonic() + timeout
         while time.monotonic() < end:

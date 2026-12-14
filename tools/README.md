@@ -55,7 +55,7 @@ The last command waits for **F5 → Character → Imported materials**. Use the 
 
 # Shared colours in F5
 
-Save a reusable colour profile in **Face** and **Clothes**. A shared change affects everyone using that texture, including NPCs. **The game loads these textures at startup.** The wheel shows your selection immediately. For a live change on a layered piece use **Clothes → Garment RGB** instead.
+Save a reusable iris colour profile in **Face**. Set fabric colours with the helper using `--set`. A shared change affects everyone using that texture, including NPCs. **The game loads these textures at startup.** The wheel shows your selection immediately. For a live change on a layered piece use **Clothes → Garment RGB** instead.
 
 Use game build 1.0.2.1, Python 3.12 x64, NumPy 2 and Pillow 12 or newer. The example uses two separate installations. Keep your original game folder untouched. The test installation must have independent copies of the pedestrian texture banks. Never point the test path at your original installation. Back up saves and reserve about 1 GB per changed bank per revision for backups, plus space for staging. No game data comes with Modmee.
 
@@ -68,8 +68,8 @@ $test = "D:\Test\Game\data\ttdb\peds"
 py -3.12 -IB tools/shared_colours.py init $plugins
 ```
 
-1. Open F5 on the player. Under **Face → Shared Iris RGB** or **Clothes → Shared Texture RGB**, choose the map with **Next material** or **Previous material**. The map name identifies a texture, not the character in view. **Character** shows both sets. Close Garment RGB, search or the preset picker if open. One-time export requests temporarily take priority.
-2. Set the wheel or RGB sliders. **Save shared colours** records all selections in the local profile, including edits to the other page. Use the wheel's default action to clear a map, then save again.
+1. Open F5 on the player. Under **Face → Shared Iris RGB**, choose the map with **Next material** or **Previous material**. The map name identifies a texture, not the character in view. Close Garment RGB, search or the preset picker if open. One-time export requests temporarily take priority.
+2. Set the wheel or RGB sliders. **Save shared colours** records all selections in the local profile, including existing fabric settings. Use the wheel's default action to clear a map, then save again.
 3. Close the game fully. Run the following command and launch the test installation after it succeeds.
 
 ```powershell
@@ -98,7 +98,7 @@ py -3.12 -IB tools/stock_colours.py $peds D:\Models\MyColours --plugins $plugins
 ```
 
 1. Leave the command running. Open F5 on the player. Close any open Garment RGB panel, search or preset picker.
-2. Open **Face → Stock Iris RGB** or **Clothes → Stock Texture RGB**. **Character** shows all requested maps together. Choose a map and adjust the wheel or the three RGB sliders. **Default** clears an edit.
+2. Open **Face → Stock Iris RGB** or **Character → Stock Texture RGB**. **Character** shows all requested maps together. Choose a map and adjust the wheel or the three RGB sliders. **Default** clears an edit.
 3. Choose **Export colours** once for all edits. The command waits up to 15 minutes. Check the terminal for completion. Untouched maps keep their original bytes. Only one stock or imported material session can run at a time.
 4. The new folder contains `checksums.json` and the affected files under `data/ttdb/peds`. Check the original SHA-256 against the receipt before trying a copy. Keep the output local because it contains game data. No game data comes with Modmee.
 
