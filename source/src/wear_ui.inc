@@ -1863,14 +1863,28 @@ struct WdAccessoryHistory {
     void follow(const std::map<int, std::vector<Item>>& before) {
         if (!g_subj.on || g_pe.on || g_subj.cross || g_wear_cross || g_cc.cmp ||
             g_wd_bake_saved || g_subj.real_who != g_cc_who) return;
-        const bool undo = before.size() > g_wear.kinds.size();
-        const auto& on = undo ? before : g_wear.kinds;
-        const auto& off = undo ? g_wear.kinds : before;
-        if (on.size() != off.size() + 1 || !std::all_of(off.begin(), off.end(),
-            [&](const auto& p) { return on.count(p.first) && on.at(p.first) == p.second; })) return;
-        for (int k : {21, 35, 40})
-            if (on.count(k) && !off.count(k) && on.at(k).size() == 1)
-                *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, undo ? on.at(k).front() : Item{}};
+        // Replacing a saved pick leaves the number of categories unchanged.
+        // Follow exactly one addition, removal or swap, never a whole outfit.
+        const auto& after = g_wear.kinds;
+        for (int k : {21, 35, 40}) {
+            const auto old = before.find(k), next = after.find(k);
+            if ((old != before.end() && old->second.size() != 1) ||
+                (next != after.end() && next->second.size() != 1)) continue;
+            const Item from = old == before.end() ? Item{} : old->second.front();
+            const Item to = next == after.end() ? Item{} : next->second.front();
+            if (from.h == to.h) continue;
+            if (before.size() - before.count(k) != after.size() - after.count(k) ||
+                !std::all_of(before.begin(), before.end(), [&](const auto& p) {
+                    return p.first == k || (after.count(p.first) && after.at(p.first) == p.second);
+                })) return;
+            // Redo before the copy even saw Undo has no old preview to
+            // protect. The intervening pick was never requested.
+            const bool reversed = to.h && undone == to && kind == k && actor == g_subj.ptr &&
+                                  who == g_cc_who && load == g_load_over_gen &&
+                                  gen + 1 == g_wd_gen && gen != g_wd_copy_gen;
+            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, reversed ? Item{} : from};
+            return;
+        }
     }
     bool current(const CcDoll& d) const {
         return actor && actor == d.ptr && who == d.who && gen == g_wd_gen && load == g_load_over_gen &&
@@ -1884,9 +1898,11 @@ struct WdAccessoryHistory {
     // Only the exact pick belongs to Undo. A newer variant must survive
     // both the copy merge and an immediate close, without editing history.
     void preserve(const std::vector<Item>& cur, WearSet& set) const {
-        if (undone.h && !set.has(kind) && std::any_of(cur.begin(), cur.end(),
-            [&](Item x) { return x.h == undone.h && x.v != undone.v; }))
+        if (undone.h && std::any_of(cur.begin(), cur.end(),
+            [&](Item x) { return x.h == undone.h && x.v != undone.v; })) {
+            set.forget(kind);
             set.was.erase(kind);
+        }
     }
 } g_wd_accessory_history;
 bool wd_follow_cancelled_accessory();

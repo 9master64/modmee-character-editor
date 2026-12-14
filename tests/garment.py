@@ -2116,7 +2116,7 @@ void kept_layers(){
                TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
                TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,
                CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
-               CrossUndo,CrossRedo,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
+               CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     const auto previousSlots=g_wd_kind_slots;
@@ -2124,7 +2124,9 @@ void kept_layers(){
     assert(!wd_can_none(35));
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
     for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18,19,20,21,31,35,40})
-    for(int step=kind==17?0:TrialKeep;step<End;++step){
+    for(int step=kind==17?0:TrialKeep;step<End;++step)for(bool replace:{false,true}){
+        if(replace && step<CrossUndo)continue;
+        if(!replace && step==CrossRedoChanged)continue;
         if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
         if(watch==Native && step<BackNow)continue;
         if(step==CapHistory && (watch==Native || kind>=19))continue;
@@ -2177,6 +2179,15 @@ void kept_layers(){
             worn.push_back(bracelet);target.push_back(bracelet);
         }
         frames(90);
+        if(replace){
+            // Undo must return the saved pick, not the native one underneath.
+            const int saved=first(nextKind,original.h);
+            wd_press(A_WD_PIECE,saved,-1);frames(90);
+            std::erase(target,original);
+            original=wd_arg_item(saved);
+            target.push_back(original);
+            assert(g_wear.kinds.at(nextKind)==Outfit{original} && contains(worn,original.h));
+        }
         if(watch==Removing || watch==Off){
             int w=first(23);
             wd_press(A_WD_PIECE,w,-1);frames(85);
@@ -2239,14 +2250,14 @@ void kept_layers(){
                         std::erase(worn,piece);std::erase(target,head);
                         worn.push_back({piece.h,piece.v+1});target.push_back(worn.back());
                     }
-                    int pick=first(nextKind,original.h);
+                    int pick=first(nextKind,original.h,replace?wd_arg_item(first(nextKind)).h:0);
                     if(step==CrossClick){
                         wd_press(A_WD_PIECE,pick,-1);response=Response::OK;
                     }else{
                         v.rows={{A_WD_PIECE,pick}};
                         const bool refused=step==CrossRefused || step==CrossRetry || step==CrossRefusedUndo || step==CrossRefusedRedo;
                         const bool late=step==CrossLate || step==CrossReadback;
-                        const bool queuedPick=step==CrossNpc || step==CrossUndo || step==CrossRedo || late;
+                        const bool queuedPick=step==CrossNpc || step==CrossUndo || step==CrossRedo || step==CrossRedoChanged || late;
                         hover(queuedPick,refused?Response::Refuse:Response::OK);
                         if(queuedPick)assert(wd_copy_asking() && contains(worn,piece.h));
                         if(step>=CrossUndo){
@@ -2258,8 +2269,14 @@ void kept_layers(){
                             assert(su_prev_press(v.rows.front()));
                             const auto chosen=g_wear.kinds;
                             su_undo_wd_put(kept,who,false);
-                            if(step==CrossRedo || step==CrossRefusedRedo){
+                            if(step==CrossRedo || step==CrossRefusedRedo || step==CrossRedoChanged){
                                 su_undo_wd_put(chosen,who,false);
+                                if(step==CrossRedoChanged){
+                                    // Undo never reached the copy. A variant of the
+                                    // earlier saved piece must not cancel Redo.
+                                    assert(std::erase(worn,original)==1);
+                                    worn.push_back({original.h,original.v+1});
+                                }
                                 std::erase(target,original);target.push_back(wd_arg_item(pick));
                             }else if(late){
                                 // The preview becomes visible only after Undo was accepted.
@@ -2514,7 +2531,7 @@ void kept_layers(){
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
     printf("Preview and Undo across load, body or NPC change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==992);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==1280);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
