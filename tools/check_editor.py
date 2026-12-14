@@ -8,7 +8,8 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("wheel", "jason_wardrobe", "bed_body", "world_copy", "garment", "tryon", "surprise", "palettes", "isolation", "editor_pose")
+CHECKS = ("wheel", "jason_wardrobe", "bed_body", "world_copy", "garment", "tryon", "surprise",
+          "palettes", "isolation", "editor_pose", "clothcolour")
 
 
 def run(name):

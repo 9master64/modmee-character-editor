@@ -11,13 +11,14 @@ struct ClothColourView {
 bool clothcolour_available(int k)
 {
     return !g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
-           ((k >= 0 && k <= 16) || (k >= 26 && k <= 28));
+           ((k >= 0 && k <= 28) || k == 30 || k == 39 || k == 40);
 }
 
 void clothcolour_press(int k, int chip)
 {
-    if (!clothcolour_available(k) || !cc_is_wd(g_cc.page) || cc_wd_index(g_cc.page) != 3 ||
-        g_wd_sel[3] != k || chip > 1)
+    const int page = (k >= 17 && k <= 25) || k == 39 || k == 40 ? 4 : 3;
+    if (!clothcolour_available(k) || !cc_is_wd(g_cc.page) || cc_wd_index(g_cc.page) != page ||
+        g_wd_sel[page] != k || chip > 1)
         return;
     const bool show = chip < 0 ? g_clothcolour.kind != k : chip == 1;
     g_clothcolour = {show ? k : -1, g_cc_who, g_wear_cross};
@@ -41,6 +42,25 @@ const wd::Piece* clothcolour_current(const WearSet& w, int k, int sex)
         result = p;
     }
     return result;
+}
+
+#include "material_colours.inc"
+
+// Preserve catalogue order until the first wheel edit. Unknown names stay at
+// the end. A colour query must never apply a different design automatically.
+float clothcolour_score(uint16_t index)
+{
+    const auto& p = wd::PIECES[index];
+    SuCol a{}, b{};
+    bool two = false;
+    if (!p.var || p.var >= std::size(wd::STR) || !su_var_cols(wd::STR[p.var], a, b, two))
+        return 2.f;
+    const auto delta = [](SuCol c) {
+        const int x = material_rgb::stock.rgb;
+        const float r = c.r - float(x >> 16)/255, g = c.g - float(x >> 8 & 255)/255, b = c.b - float(x & 255)/255;
+        return .30f*r*r + .52f*g*g + .18f*b*b;
+    };
+    return two ? .75f*delta(a) + .25f*delta(b) : delta(a);
 }
 
 bool clothcolour_rows(CcView& v, int k, int sex, const WearSet& w)
@@ -96,6 +116,18 @@ bool clothcolour_rows(CcView& v, int k, int sex, const WearSet& w)
         }), presets.end());
     cc_row(v, 2, cc_upper(wd::STR[base->name]) + " - " + std::to_string(presets.size()) +
              (presets.size() == 1 ? " GAME PRESET" : " GAME PRESETS"));
+    if (presets.size() > 1) {
+        std::vector<std::pair<float, uint16_t>> rank;
+        for (auto i : presets) rank.emplace_back(clothcolour_score(i), i);
+        if (std::any_of(rank.begin(), rank.end(), [](const auto& item) { return item.first < 2.f; })) {
+            cc_row(v, 4, "Sort existing presets by colour name. Select a preset below to wear it.");
+            material_rgb::stock.draw(v, "Match presets", material_rgb::stockTrack);
+            if (material_rgb::matching) {
+                std::stable_sort(rank.begin(), rank.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+                for (size_t i = 0; i < rank.size(); ++i) presets[i] = rank[i].second;
+            }
+        }
+    }
     const WdSearch q(g_cc.search);
     size_t visible = 0;
     for (uint16_t i : presets) {

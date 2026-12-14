@@ -9374,6 +9374,8 @@ void cc_build(CcView& v)
                          (g_cc.page == P_BODY ? "height, shape and skin tone here do not change it (wet skin does)." : "the sliders here do not change it.") +
                          " On " + who + "'s own look they work again.");
     if (g_cc.page == P_WHO) {
+        if (!g_pe.on && !g_npc_browse)
+            material_rgb::rows(v);
         // the whole character's way back: rows of their own, the first of the character's main page (owner 12-11 13:51)
         if (g_pe.on) {
             if (g_pe.base_ok)
@@ -10785,6 +10787,10 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     if (r.act == A_FS && cc_face_wait()) return;
     if (r.kind != 1 || g_cc.cmp)
         return;
+    if (r.act == material_rgb::slider) {
+        if (!g_pe.on) material_rgb::channel(r.arg, have_frac, frac, step, reset);
+        return;
+    }
     if (r.act == A_PE_SIZE || r.act == A_PE_CTL || r.act == A_PE_SKIN) {  // a person of the world: their own record, not the played character's
         pe_set_row(r.act, r.arg, have_frac, frac, step, reset);
         return;
@@ -11057,6 +11063,9 @@ void cc_press_do(const CcRow& r, int chip)
         ++g_cc.top;
     };
     switch (r.act) {
+    case material_rgb::next: case material_rgb::previous: case material_rgb::save:
+        material_rgb::press(r.act);
+        return;
     case A_HC_ON:
     case A_HC_TIP: {  // any colour for hair and beard: on or off, tips of their own or not
         if (r.arg < 0 || r.arg >= HC_N || g_pe.on)
@@ -12134,9 +12143,16 @@ void cc_tick()
                 cc_reset_all();
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
         } else if (e.type == 29) {  // ui1 snap 2: the any-colour wheel (a: track, hue, strength, brightness; f 1: let go)
-            su_hc_wheel(e.a, e.f > 0.5f);
+            const int track = (e.a >> 24) & 255;
+            if (material_rgb::owns(track))
+                material_rgb::wheel(track, e.a >> 14 & 1023, e.a >> 7 & 127, e.a & 127);
+            else
+                su_hc_wheel(e.a, e.f > 0.5f);
         } else if (e.type == 30) {  // B2: the wheel's Default (a: track) - the game's own colour
-            hc_wheel_default(e.a, cc_is_wd(g_cc.page) ? g_wd_sel[cc_wd_index(g_cc.page)] : -1);
+            if (material_rgb::owns(e.a))
+                material_rgb::wheel(e.a, 0, 0, 0, true);
+            else
+                hc_wheel_default(e.a, cc_is_wd(g_cc.page) ? g_wd_sel[cc_wd_index(g_cc.page)] : -1);
         } else if (e.type == 28) {
             if (g_pe.on && e.a == g_pe.session) {
                 su_prev_back("apply NPC edits");
@@ -12302,7 +12318,7 @@ void cc_tick()
                     pad_a_at = g_now, pad_moved = false;
                 if (!ph.a_down)
                     pad_a_at = -1;
-                if ((lf || rt || (sh && (up || dn))) && t >= 0 && t < HC_N && !g_pe.on) {  // (Up/Down alone: the rows, below)
+                if ((lf || rt || (sh && (up || dn))) && t >= 0 && (t < HC_N || material_rgb::owns(t)) && !g_pe.on) {
                     int h = 0, sv = 0, vv = 0;
                     if (sscanf(now.rows[wrow].var.c_str(), "%d,%d,%d", &h, &sv, &vv) != 3)
                         return;
@@ -12312,12 +12328,18 @@ void cc_tick()
                         sv = std::clamp(sv + (rt ? 4 : -4), 0, 100);
                     else
                         vv = std::clamp(vv + (up ? 4 : -4), 0, 100);
-                    su_hc_wheel(t << 24 | h << 14 | sv << 7 | vv, false);
-                    g_hc_keys.h = h, g_hc_keys.s = sv, g_hc_keys.v = vv;
-                    key_dirty = g_cc_hair.t[t].on, key_at = g_now, key_t = t, pad_moved = true;
+                    if (material_rgb::owns(t)) {
+                        material_rgb::wheel(t, h, sv, vv);
+                    } else {
+                        su_hc_wheel(t << 24 | h << 14 | sv << 7 | vv, false);
+                        g_hc_keys.h = h, g_hc_keys.s = sv, g_hc_keys.v = vv;
+                        key_dirty = g_cc_hair.t[t].on, key_at = g_now, key_t = t;
+                    }
+                    pad_moved = true;
                 }
                 if (home || (pad_a_at >= 0 && !pad_moved && g_now - pad_a_at >= 0.6)) {
-                    hc_wheel_default(t, wk);
+                    if (material_rgb::owns(t)) material_rgb::wheel(t, 0, 0, 0, true);
+                    else hc_wheel_default(t, wk);
                     pad_a_at = -1;
                     g_cpad.mute |= cpad::A;
                 }

@@ -4,9 +4,6 @@ import json
 from pathlib import Path
 import struct
 
-import numpy as np
-from scipy.spatial.transform import Rotation
-
 
 def check(ok, message):
     if not ok:
@@ -30,6 +27,9 @@ def read(path):
 
 
 def transform(node):
+    import numpy as np
+    from scipy.spatial.transform import Rotation
+
     check("matrix" not in node, "Use translation, rotation and scale for attachments")
     q = np.asarray(node.get("rotation", [0, 0, 0, 1]), float)
     t = np.asarray(node.get("translation", [0, 0, 0]), float)
@@ -45,6 +45,8 @@ def transform(node):
 
 def prepare(doc, data):
     """Handle one humanoid with optional rigid headwear, cape and hand slots."""
+    import numpy as np
+
     nodes = doc["nodes"]
     check(len(doc["scenes"]) == len(doc["skins"]) == 1 and len(nodes) <= 8192,
           "Expected one scene and one skeleton")
@@ -147,9 +149,7 @@ def prepare(doc, data):
     return report
 
 
-def convert(source, dest):
-    doc, data = read(source)
-    report = prepare(doc, data)
+def write(dest, doc, data):
     meta = json.dumps(doc, separators=(",", ":"), allow_nan=False).encode()
     meta += b" " * (-len(meta) % 4)
     size = 28+len(meta)+len(data)
@@ -159,6 +159,12 @@ def convert(source, dest):
         output.write(meta)
         output.write(struct.pack("<I4s", len(data), b"BIN\0"))
         output.write(data)
+
+
+def convert(source, dest):
+    doc, data = read(source)
+    report = prepare(doc, data)
+    write(dest, doc, data)
     return report
 
 
