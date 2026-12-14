@@ -2120,7 +2120,7 @@ void kept_layers(){
                RedoQueued,RedoLate,RedoColour,RedoSettled,
                ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,
                ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
-               WatchReclose,WatchStable,WatchSame,SecondUndo,SecondColour,SecondUnseen,
+               WatchReclose,WatchStable,ClickRetry,ClickMissing,ClickNew,ClickColour,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2131,6 +2131,7 @@ void kept_layers(){
     int reversals=0,redoClose=0,redoMiss=0;
     int reads=0,wrongRead=0,wrongReturn=0;
     int edits=0,badClose=0,badEdit=0;
+    int clicks=0,wrongClick=0,clickClose=0;
     int partial=0,emptyClose=0,lateClose=0,lostPick=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
@@ -2418,6 +2419,39 @@ void kept_layers(){
                                         if(undo)su_undo_wd_put(kept,who,false);
                                         else wd_press(A_WD_PIECE,watchRow,-1);
                                         const auto edited=g_wear.kinds;
+                                        if(step>=ClickRetry && step<=ClickColour){
+                                            // Only the accessory changes after the watch goes on.
+                                            response=Response::OK;frames(3);
+                                            target.push_back(wd_arg_item(watchRow));
+                                            assert(wd_exact_same(worn,target));
+                                            std::erase(worn,item);
+                                            if(step==ClickColour)worn.push_back({item.h,item.v+1});
+                                            else if(step!=ClickMissing)worn.push_back(original);
+                                            const auto prior=worn;
+                                            frames(180);
+                                            assert(wd_exact_same(worn,prior) && requests==asked+1);
+                                            assert(g_wd_copy_skip.has(item.h)==(step!=ClickColour));
+                                            g_cc.page=nextKind==35?P_WD:P_WD-4;
+                                            wd_press(A_WD_PIECE,pick,-1);
+                                            if(step==ClickColour)target=prior;
+                                            ++clicks;
+                                            for(int ticks:{0,1,2,180}){
+                                                frames(ticks);
+                                                if(step==ClickNew && ticks==1){
+                                                    // A new game choice during the retry still wins.
+                                                    const auto base=wd_arg_item(first(nextKind));
+                                                    const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,base.h));
+                                                    gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
+                                                    std::erase(worn,original);worn.push_back(fresh);
+                                                    target=worn;
+                                                }
+                                                clickClose+=!wd_exact_same(wd_close_list(d),target);
+                                            }
+                                            wrongClick+=!wd_exact_same(worn,target) || wd_copy_asking() || g_wear.kinds!=edited ||
+                                                        requests!=asked+1+(step!=ClickColour) ||
+                                                        applies!=start+3+(step==ClickRetry || step==ClickMissing);
+                                            continue;
+                                        }
                                         const bool loading=step!=WatchEarly;
                                         response=Response::Timeout;
                                         if(loading)frames(dwell==2?1:10);
@@ -2771,7 +2805,10 @@ void kept_layers(){
            wrongRead,reads,wrongReturn,reads);
     printf("Edit during delayed Redo: wrong close %d/%d, wrong result or requests %d/%d\n",
            badClose,edits*4,badEdit,edits);
-    fflush(stdout);assert(!badClose && !badEdit && edits==240);
+    printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
+           clickClose,clicks*4,wrongClick,clicks);
+    fflush(stdout);assert(!clickClose && !wrongClick && clicks==96);
+    assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);
     assert(!emptyClose && !lateClose && !lostPick && partial==288);
