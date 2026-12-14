@@ -2579,9 +2579,8 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_next = 0;
         g_wd_copy_gen = 0;
     }
-    // A whole outfit queued for another edit (e.g. a watch) can put
-    // back an accessory the game has just replaced. Rebuild from the
-    // copy only when the saved pick has yielded to the game's choice.
+    // A queued request writes the whole outfit. Check for a newer game
+    // choice before polling, even on the tick the request becomes ready.
     if (g_wd_copy.st == 1 && g_wd_copy_real.asked && wd_played_copy(d) && !g_wear_cross &&
         !wd_bare_for(d.who) && !full_look_edited() && gt_active(d.who)) {
         for (int k : {21, 35, 40}) {
@@ -2589,20 +2588,36 @@ void wd_copy_tick(CcDoll& d)
             if (pick == g_wear.kinds.end() || pick->second.size() != 1) continue;
             const auto h = pick->second.front().h;
             if (gt_main_set(d.who).has(k)) {
-                // A missing accessory can reappear in another colour while
-                // loading. If that is the only difference, the copy already
-                // satisfies the request. Polling would overwrite its colour.
+                // A missing accessory may return in a compatible colour.
+                // A jacket the set leaves alone can also change colour
+                // while the same accessory request is loading.
                 if (contains(g_wd_seen, h) || !contains(g_wd_copy_last, h)) continue;
                 auto live = capture(d.h);
                 const auto now = wd_worn_in(live, k);
-                if (now.size() != 1 || now.front().h != h || now.front() == pick->second.front() ||
-                    !wd_same(now, pick->second)) continue;
-                *std::find(live.begin(), live.end(), now.front()) = pick->second.front();
-                if (!wd_exact_same(live, g_wd_copy_last)) continue;
+                if (now.size() != 1) continue;
+                const bool returned = now.front().h == h;
+                if (returned ? !wd_same(now, pick->second) : now != wd_worn_in(g_wd_seen, k)) continue;
+
+                auto expected = g_wd_copy_last;
+                const auto jacket = wd_worn_in(live, 4);
+                const auto queued = wd_worn_in(expected, 4);
+                if (!g_wear.has(4) && jacket.size() == 1 && queued.size() == 1 &&
+                    jacket.front().h == queued.front().h && jacket != queued && queued == wd_worn_in(g_wd_seen, 4)) {
+                    *std::find(expected.begin(), expected.end(), queued.front()) = jacket.front();
+                } else if (!returned || now == pick->second) continue;
+                // Require every other piece and state, including duplicates.
+                const auto wanted = std::find(expected.begin(), expected.end(), pick->second.front());
+                if (wanted == expected.end()) continue;
+                *wanted = now.front();
+                if (!wd_exact_same(live, expected)) continue;
                 g_wd_copy.drop();
                 g_wd_copy_real = {};
                 g_wd_copy_next = 0;
+                // Rebuild only if the click still needs to go on. Closing
+                // in the meantime merges it over this exact readback.
                 g_wd_pending_preview = {};
+                if (!returned)
+                    g_wd_pending_preview = {d.ptr, d.who, g_wd_gen, g_wear, std::move(live), true};
                 return;
             }
             auto cur = capture(d.h);

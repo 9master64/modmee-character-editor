@@ -2121,7 +2121,8 @@ void kept_layers(){
                ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,
                ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
                WatchReclose,WatchStable,ClickRetry,ClickMissing,ClickNew,ClickColour,
-               ClickGame,ClickLater,ClickVisible,ClickExact,ClickAccepted,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
+               ClickGame,ClickLater,ClickVisible,ClickExact,ClickAccepted,
+               ClickJacket,ClickPartial,ClickBoth,ClickSuperseded,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2446,15 +2447,41 @@ void kept_layers(){
                                             if(game)assert(gt_main_set(who).has(nextKind)==retry);
                                             ++clicks;
                                             const bool visible=step==ClickVisible || step==ClickExact || step==ClickAccepted;
+                                            const bool recolour=step>=ClickJacket && step<=ClickSuperseded;
+                                            const bool rebuild=recolour && step!=ClickBoth;
                                             if(step==ClickAccepted)response=Response::Delayed;
                                             for(int ticks:{0,1,2,180}){
                                                 frames(ticks);
-                                                if((step==ClickNew || step==ClickLater) && ticks==1){
+                                                if(recolour && ticks==1){
+                                                    assert(wd_copy_asking());
+                                                    for(auto* list:{&worn,&target}){
+                                                        assert(std::erase(*list,jacket)==1);
+                                                        list->push_back({jacket.h,jacket.v+1});
+                                                    }
+                                                    if(step==ClickPartial){
+                                                        // A partial read must not seed the replacement request.
+                                                        const auto complete=worn;
+                                                        assert(std::erase(worn,wd_arg_item(watchRow))==1);
+                                                        response=Response::Timeout;frames(2);response=Response::OK;
+                                                        wrongClick+=!wd_copy_asking() || requests!=asked+2;
+                                                        worn=complete;
+                                                    }
+                                                    if(step==ClickBoth){
+                                                        assert(std::erase(worn,prior.back())==1);
+                                                        worn.push_back({item.h,item.v+1});
+                                                        target=worn;
+                                                    }
+                                                }
+                                                if(((step==ClickNew || step==ClickLater) && ticks==1) ||
+                                                   (step==ClickSuperseded && ticks==2)){
                                                     // A new game choice during the retry still wins.
                                                     const auto prev=prior.back();
                                                     const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,base.h,prev.h));
                                                     gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
-                                                    assert(std::erase(worn,prev)==1);worn.push_back(fresh);
+                                                    if(step==ClickSuperseded)
+                                                        assert(std::erase_if(worn,[&](Item x){return wd_in_kind(nextKind,x.h);})==1);
+                                                    else assert(std::erase(worn,prev)==1);
+                                                    worn.push_back(fresh);
                                                     target=worn;
                                                 }
                                                 if(visible && ticks==(step==ClickAccepted?2:1)){
@@ -2470,9 +2497,10 @@ void kept_layers(){
                                                 clickClose+=!wd_exact_same(wd_close_list(d),target);
                                             }
                                             wrongClick+=!wd_exact_same(worn,target) || wd_copy_asking() || g_wear.kinds!=edited ||
-                                                        requests!=asked+1+retry ||
+                                                        requests!=asked+1+retry+rebuild ||
                                                         applies!=start+3+(step==ClickRetry || step==ClickMissing || step==ClickGame ||
-                                                                          step==ClickExact || step==ClickAccepted);
+                                                                          step==ClickExact || step==ClickAccepted ||
+                                                                          step==ClickJacket || step==ClickPartial);
                                             continue;
                                         }
                                         const bool loading=step!=WatchEarly;
@@ -2830,7 +2858,7 @@ void kept_layers(){
            badClose,edits*4,badEdit,edits);
     printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
            clickClose,clicks*4,wrongClick,clicks);
-    fflush(stdout);assert(!clickClose && !wrongClick && clicks==240);
+    fflush(stdout);assert(!clickClose && !wrongClick && clicks==336);
     assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);
