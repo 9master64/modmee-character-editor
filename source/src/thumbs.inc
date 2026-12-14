@@ -1582,7 +1582,7 @@ void tb_kind_items(int k, int sex, double band, std::vector<TbItem>& out, size_t
             if (out.size() >= cap)
                 return;
             const WdExtra& x = g_wd_extra[xi];
-            if (k == 19 || wd_fits_sex(x.sex, sex))
+            if (!x.stock && (k == 19 || wd_fits_sex(x.sex, sex)))
                 add(WD_XARG + static_cast<int>(xi), x.h);
         }
 }
@@ -1736,11 +1736,11 @@ void tb_watch(const CcView& v)
     uint32_t look = 0, body = 0;
     int view = -1;
     bool behind = false;
-    if (arg >= 0 && wd_arg_ok(arg) && g_tbl.cur) {
+    if (arg >= 0 && wd_arg_ok(arg) && g_tbl.cur && !(wd_arg_extra(arg) && g_wd_extra[arg - WD_XARG].stock)) {
         const int k = wd_arg_kind(arg);
         const uint32_t h = wd_arg_item(arg).h;
         const WearSet& w = wd_cur();
-        if (tb_need(h, k) && ((w.has(k) && wd_item_in(w.kinds.at(k), h)) || (!w.has(k) && wd_item_in(wd_worn_in(g_wd_seen, k), h)))) {
+        if (tb_need(h, k) && ((w.has(k) && wd_marked(w.kinds.at(k), wd_arg_item(arg))) || (!w.has(k) && wd_marked(wd_worn_in(g_wd_seen, k), wd_arg_item(arg))))) {
             it = TbItem{arg, h, k, wd_arg_label(arg)};
             look = g_tbl.cur, body = static_cast<uint32_t>(tb_body());
             view = tb_view_for(k, arg, behind);

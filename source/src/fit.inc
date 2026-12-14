@@ -175,13 +175,16 @@ const CfBone CF_BONES[] = {
 };
 struct CfEnt {
     int slot = -1, grp = 0, pslot = -1, fol = -1;  // fol: the jiggle spring this bone goes along with, fw: how much of it
+    int bone = -1, parent = -1;
     float fw = 0;
     float bt[3] = {}, lt[3] = {};
-    bool seen = false;
+    bool seen = false, release = false;
 };
 struct CfSet {
     uintptr_t skel = 0;
-    int n = 0, slots = 0;
+    uintptr_t actor = 0;
+    int n = 0, slots = 0, count = 0;
+    bool retire = false;
     float off[CF_N] = {};  // metres
     CfEnt e[std::size(CF_BONES)];
 };
@@ -219,6 +222,18 @@ bool cf_need()
             return true;
     return jg_any();
 }
+// Wardrobe swaps can reuse a skeleton with the same slot count. Check
+// the whole binding, including spring parents, before touching any slot.
+bool cf_mapping(const CfSet& set, int count, const int16_t* map)
+{
+    if (count != set.count || count <= 0 || count > 4096 || !map) return false;
+    for (int i = 0; i < set.n; ++i) {
+        const auto& e = set.e[i];
+        if (e.bone < 0 || e.bone >= count || map[e.bone] != e.slot ||
+            (e.fol >= 0 && (e.parent < 0 || e.parent >= count || map[e.parent] != e.pslot))) return false;
+    }
+    return true;
+}
 // Called by the pose hook on whatever thread posed this skeleton.
 void cf_pose(uintptr_t skel)
 {
@@ -227,7 +242,8 @@ void cf_pose(uintptr_t skel)
         return;
     const uintptr_t buf = *reinterpret_cast<uintptr_t*>(skel);
     const int n = *reinterpret_cast<int32_t*>(skel + 0x1D8);
-    if (!buf || n != S->slots)
+    if (!buf || n != S->slots || !cf_mapping(*S, *reinterpret_cast<int32_t*>(skel + 0x1D4),
+            reinterpret_cast<const int16_t*>(buf + size_t(2*n + 1)*48)))
         return;
     uint32_t wrote = 0;
     const JgSet* J = g_jg_live.load(std::memory_order_acquire);
@@ -236,6 +252,17 @@ void cf_pose(uintptr_t skel)
         CfEnt& e = S->e[i];
         if (e.slot < 0 || e.slot >= n)
             continue;
+        float* local = reinterpret_cast<float*>(buf + static_cast<size_t>(e.slot) * 48);
+        if (e.release) {
+            // A held preview pose can still contain the previous slider output.
+            // Restore only a complete match, once. Never overwrite new animation.
+            if (e.seen && !memcmp(local + 4, e.lt, sizeof e.lt)) {
+                memcpy(local + 4, e.bt, sizeof e.bt);
+                ++wrote;
+            }
+            e.seen = false;
+            continue;
+        }
         float jl[3] = {0, 0, 0};  // the swing of the body under this bone, in the bone's own parent space
         if (swing && e.fol >= 0 && e.pslot >= 0 && e.pslot < n) {
             const float* P = reinterpret_cast<const float*>(buf + static_cast<size_t>(n + 1 + e.pslot) * 48);
@@ -247,12 +274,12 @@ void cf_pose(uintptr_t skel)
             if (!std::isfinite(jl[0] + jl[1] + jl[2]))
                 jl[0] = jl[1] = jl[2] = 0;
         }
-        float* d = reinterpret_cast<float*>(buf + static_cast<size_t>(e.slot) * 48);
+        float* d = local;
         if (!pose_base(e.seen, d + 4, e.lt, e.bt, 3))
             continue;
         if (e.grp >= CF_AXIAL) {  // longer along its own line; the arm length is shared by upper arm and forearm
             const float al = std::sqrt(e.bt[0] * e.bt[0] + e.bt[1] * e.bt[1] + e.bt[2] * e.bt[2]);
-            const float ao = std::max(0.f, S->off[e.grp]) * (e.grp == 7 ? 0.5f : 1.f);
+            const float ao = std::max(0.f, S->off[e.grp]) * (e.grp == CF_AXIAL + 1 ? 0.5f : 1.f);
             if (!std::isfinite(al) || al < 0.01f)
                 continue;
             const float k = 1.f + ao / al;
@@ -281,6 +308,7 @@ void cf_pose(uintptr_t skel)
         reinterpret_cast<void (*)(uintptr_t)>(g_base + S_SKEL_UPDATE.rva)(skel);
     g_cf_wrote.store(wrote, std::memory_order_relaxed);
     g_cf_hits.fetch_add(1, std::memory_order_relaxed);
+    if (S->retire) g_cf_live.compare_exchange_strong(S, nullptr);
 }
 bool cf_any()
 {
@@ -294,23 +322,21 @@ uint32_t g_cf_proof_hits = 0;
 void cf_bind(bool say)
 {
     CfSet* live = g_cf_live.load();
-    if (!cf_need()) {
-        if (live) {
-            g_cf_live.store(nullptr, std::memory_order_release);  // the game writes its own values again on the next pose
-            if (say)
-                logf("clothes fit: off - the game's own fit");
-        }
-        return;
-    }
+    const bool need = cf_need();
+    if (!need && !live) return;
     StSkel s;
     const uintptr_t pp = player_ptr();
-    if (!pp || !site_ok(S_BONE_ID_TO_IDX) || !st_open(pp, s))
+    if (!pp || !site_ok(S_BONE_ID_TO_IDX) || !st_open(pp, s)) {
+        cf_fault();
         return;
+    }
     CfSet* S = live == &g_cf_sets[0] ? &g_cf_sets[1] : &g_cf_sets[0];
     *S = {};
-    S->skel = s.obj, S->slots = s.n;
+    S->actor = pp, S->skel = s.obj, S->slots = s.n, S->count = int(s.count);
     for (int c = 0; c < CF_N; ++c)
-        S->off[c] = std::clamp(g_cf_v[c], CF_CTLS[c].lo, FIT_HI) * 0.01f;
+        S->off[c] = std::isfinite(g_cf_v[c]) ? std::clamp(g_cf_v[c], CF_CTLS[c].lo, FIT_HI) * 0.01f : 0.f;
+    const bool reuse = live && live->actor == pp && live->skel == S->skel && live->count == S->count && live->slots == S->slots;
+    bool taken[2048] = {};
     int per[CF_N] = {};
     int followers = 0;
     for (const CfBone& b : CF_BONES) {
@@ -324,20 +350,37 @@ void cf_bind(bool say)
         int16_t slot = -1, pslot = -1;
         if (bi < 0 || bi >= static_cast<int>(s.count) || !rd(s.slot_tab() + size_t(bi) * 2, slot) || slot < 0 || slot >= s.n)
             continue;
-        if (const int pb = fs_parent(s, bi); fol >= 0 && (pb < 0 || pb >= static_cast<int>(s.count) || !rd(s.slot_tab() + size_t(pb) * 2, pslot) || pslot < 0 || pslot >= s.n))
+        const int pb = fol >= 0 ? fs_parent(s, bi) : -1;
+        if (fol >= 0 && (pb < 0 || pb >= static_cast<int>(s.count) || !rd(s.slot_tab() + size_t(pb) * 2, pslot) || pslot < 0 || pslot >= s.n))
             fol = -1, pslot = -1;
         if (S->off[b.grp] == 0 && fol < 0)
             continue;
+        if (taken[slot]) { cf_fault(); return; } // two named bones alias the same transform
+        taken[slot] = true;
         CfEnt& e = S->e[S->n++];
-        e.slot = slot, e.grp = b.grp;
+        e.slot = slot, e.grp = b.grp, e.bone = bi;
         followers += fol >= 0;
         ++per[b.grp];
-        if (live && live->skel == S->skel)  // keep what is known about the game's own values
+        if (reuse)  // keep what is known about the game's own values
             for (int i = 0; i < live->n; ++i)
-                if (live->e[i].slot == slot)
-                    e = live->e[i], e.grp = b.grp;
-        e.pslot = pslot, e.fol = fol, e.fw = fw;
+                if (live->e[i].slot == slot && live->e[i].bone == bi && live->e[i].grp == b.grp)
+                    e = live->e[i];
+        e.release = false;
+        e.parent = pb, e.pslot = pslot, e.fol = fol, e.fw = fw;
     }
+    if (reuse) {
+        for (int i = 0; i < live->n && S->n < int(std::size(S->e)); ++i) {
+            const auto& old = live->e[i];
+            int16_t slot = -1;
+            if (!old.seen || taken[old.slot] || !rd(s.slot_tab() + size_t(old.bone)*2, slot) || slot != old.slot) continue;
+            auto& restore = S->e[S->n++];
+            restore = old;
+            restore.release = true;
+            restore.fol = -1;
+        }
+    }
+    S->retire = !need;
+    if (!need && !S->n) { cf_fault(); return; }
     static int said_fol = -1;
     if (followers != said_fol) {
         said_fol = followers;
@@ -363,9 +406,7 @@ void cf_bind(bool say)
 }
 void cf_tick()
 {
-    if (g_bs_on)
-        return;  // bodyswap.inc: the played one is on another body
-    if (g_subj.on && g_subj.cross) {  // the editor's stand-in is the body of the look's own person: her clothes fit as they are
+    if (g_bs_on || g_load_now || (g_subj.on && g_subj.cross)) {  // the editor's stand-in is the body of the look's own person: her clothes fit as they are
         if (g_cf_live.load()) {
             g_cf_live.store(nullptr, std::memory_order_release);  // the game writes its own values again on the next pose
             g_cf_dirty = true;                                    // bound again once his own body is the one worked on
@@ -373,7 +414,6 @@ void cf_tick()
         return;
     }
     static uintptr_t last_skel = 0;
-    static int last_slots = 0;
     static double next_look = 0;
     CfSet* live = g_cf_live.load();
     static float jg_was[2] = {-1, -1};
@@ -385,13 +425,24 @@ void cf_tick()
     }
     if (!cf_need() && !live && !g_cf_dirty)
         return;
-    bool again = g_cf_dirty;
+    bool again = g_cf_dirty || (live && live->actor != player_ptr());
     if (g_now >= next_look) {  // another body or other clothes (the garment bones come and go with them): bind again
         next_look = g_now + 1.0;
         StSkel s;
-        if (cf_need() && st_open(player_ptr(), s) && (s.obj != last_skel || s.n != last_slots || !live)) {
-            last_skel = s.obj, last_slots = s.n;
-            again = true;
+        if (live && live->retire && !again) {
+            cf_fault(); // no pose arrived during the reset
+            return;
+        }
+        if (cf_need()) {
+            int16_t map[4096];
+            if (!st_open(player_ptr(), s) || !safe_read(s.slot_tab(), map, s.count * sizeof(*map))) {
+                cf_fault();
+                return;
+            }
+            if (!live || !live->n || s.obj != last_skel || s.obj != live->skel || s.n != live->slots ||
+                !cf_mapping(*live, int(s.count), map))
+                again = true;
+            last_skel = s.obj;
         }
     }
     if (again) {

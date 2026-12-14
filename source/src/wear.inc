@@ -68,6 +68,7 @@ const std::string& wd_label(const wd::Piece& p)
 // game's own pieces (a hair mesh with its colour, a shirt with its parts), and what a body is read to wear are those.
 // Each catalog piece is put once into an empty outfit that nobody wears and read back (a few hundred a tick).
 constexpr uint32_t WD_BASE = 0x44E21C90u;
+#include "stock_states.inc"
 // Character kit 028f536d (shirtcrop_fr1_008) defines 4d27f6a9 and
 // 823a5278, but no base state. A base request is accepted and hides the
 // midriff. Resolve only the six catalogue colours of this kit. Preserve
@@ -386,6 +387,8 @@ struct WdExtra {
     uint64_t model = 0;  // whose it is
     std::string label, low;
     uint8_t featured = 0;  // zero for ordinary items
+    const WdState* stock = nullptr;
+    std::string title;  // for alternate rows, separate from their state caption
 };
 std::vector<WdExtra> g_wd_extra;                       // made once the places are known (wd_extra_build, wear_ui.inc)
 std::unordered_map<uint32_t, uint32_t> g_wd_extra_of;  // piece -> its entry
@@ -396,6 +399,15 @@ const WdExtra* wd_extra(uint32_t h)
 {
     const auto it = g_wd_extra_of.find(h);
     return it == g_wd_extra_of.end() ? nullptr : &g_wd_extra[it->second];
+}
+// The item definition may not be resident yet. Only named catalogue
+// garments and entries admitted by the wardrobe are evidence of clothing.
+bool wd_recorded_clothing(uint32_t h)
+{
+    if (const auto* p = wd_find(h))
+        return p->cat <= 29;
+    const auto* x = wd_extra(h);
+    return x && x->kind >= 0 && x->kind <= 29;
 }
 // The game takes a put-on whole or not at all, and a person's own piece only while its owner is in memory (some not
 // even then: a piece of another outfit of theirs). One such piece must not keep the rest of a set off the body: a
@@ -479,8 +491,13 @@ inline bool wd_fits_sex(uint8_t piece_sex, int sex) { return piece_sex == 0 || s
 // is a worn piece in kind k (its own kind, or in one of k's places)
 bool wd_in_kind(int k, uint32_t h)
 {
-    if (wd_kind_of(h) == k)
+    const int kind = wd_kind_of(h);
+    if (kind == k)
         return true;
+    // Caps and wraps share a slot. Clear and history belong to their
+    // own category. Putting on a replacement still uses physical places.
+    if ((kind == 19 && k == 17) || (kind == 17 && k == 19))
+        return false;
     if (k < 0 || k >= static_cast<int>(g_wd_kind_slots.size()))
         return false;
     return wd_share_place(wd_places(h), g_wd_kind_slots[k]);
@@ -530,7 +547,11 @@ bool wd_item_in(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.b
 bool wd_restore_cut(Item i)
 {
     const auto* p = wd_find(i.h);
-    return p && p->cat == 31 && i.v == WD_BASE;
+    if (i.v != WD_BASE) return false;
+    if (p) return p->cat == 31;
+    // The observed character bob is outside the shop catalogue. Only its
+    // confirmed primary state in colour restore history follows this action.
+    return i.h == 0x10f8fbb0u && wd_slot(i.h) == 0x864b03aeu && wd_kind_of(i.h) == 31;
 }
 bool wd_cut_pending(const WearSet& w)
 {
@@ -562,7 +583,8 @@ Item wd_salon_cut(const std::vector<Item>& items, bool allow_slot_colour = false
 }
 
 // Giving back another kind (e.g. hair colour) can also restore its old
-// cut. Check for a single stale base cut before deduplicating by ID.
+// cut. Suppress only one confirmed catalogue base cut from history.
+// Check before the merge deduplicates history by ID.
 uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& out, const WearSet& w, bool bare)
 {
     const auto pick = w.kinds.find(31);
@@ -581,13 +603,20 @@ uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& o
             if (!q || q->cat != 31 || i.h == cut.h) continue;
             if (i.v != WD_BASE || (old && old != i.h)) return 0;
             if (contains(cur, i.h)) {
-                // Own for colour can restore the still-worn kit. Require
-                // its primary to match both hairstyle records and the
-                // live list before skipping it in the colour restore.
+                // Colour Own can remember the exact cut being replaced.
+                // Only skip its re-add when both histories agree and no
+                // other primary, variant or duplicate is present.
                 const auto base = w.base.find(31), was = w.was.find(31);
                 if (k != 32 || cut.v != WD_BASE || base == w.base.end() || was == w.was.end() ||
                     wd_salon_cut(base->second, true) != i || wd_salon_cut(was->second, true) != i ||
                     wd_salon_cut(items, true) != i || wd_salon_cut(cur, true) != i) return 0;
+                const auto opening = w.was.find(31);
+                if (bare || k != 32 || opening == w.was.end() ||
+                    std::count(opening->second.begin(), opening->second.end(), i) != 1 ||
+                    std::count(items.begin(), items.end(), i) != 1 ||
+                    std::count(cur.begin(), cur.end(), i) != 1 ||
+                    std::count_if(cur.begin(), cur.end(), [](Item x) { return wd_kind_of(x.h) == 31; }) != 1)
+                    return 0;
             }
             old = i.h;
         }
@@ -601,7 +630,7 @@ uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& o
 //  - a kind of one piece (hair, a shirt): the other pieces of that kind come off
 //  - a one-piece and a top or bottom, a hat and a helmet: one or the other
 //  - a kind given back ("<who>'s own"): what they wore in it before goes on again, the catalog's pieces come off
-std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool bare, bool player_hair = false)
+std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool bare, bool player_hair = false, bool stock = true)
 {
     if (w0.empty())
         return cur;
@@ -674,7 +703,11 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     for (const auto& i : cur) {
         auto pick=std::find_if(picked.begin(),picked.end(),[&](const Item& p){return p.h==i.h;});
         if (pick!=picked.end()) {
-            out.push_back(wd_needs_state(i) ? *pick : i);
+            // Replace only a known single occurrence. Unrecognised live
+            // states (and ambiguous duplicate layers) still belong to the game.
+            const bool change = stock && wd_state_change(i, *pick) &&
+                std::count_if(cur.begin(), cur.end(), [&](Item x) { return x.h == i.h; }) == 1;
+            out.push_back(wd_needs_state(i) || change ? *pick : i);
             continue;
         }
         const int k = wd_kind_of(i.h);
@@ -717,6 +750,12 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         if (!off && k >= 0 && (wd_find(i.h) || (wd_extra(i.h) && !wd_look_piece(i.h))) && !w.has(k) && w.was.count(k) && !(bare && wd_cloth(k))) {
             const auto& was = w.was.at(k);
             off = std::none_of(was.begin(), was.end(), [&](const Item& x) { return x.h == i.h; });
+            // An implicit opening piece has no explicit pick to return to on Undo.
+            if (!off && stock && was.size() == 1 && wd_state_change(i, was.front()) &&
+                std::count_if(cur.begin(), cur.end(), [&](Item x) { return x.h == i.h; }) == 1) {
+                out.push_back(was.front());
+                continue;
+            }
         }
         if (!off)
             out.push_back(i);
@@ -744,15 +783,15 @@ bool wd_same(const std::vector<Item>& a, const std::vector<Item>& b)
         return false;
     for (const auto& i : a)
         if (std::none_of(b.begin(),b.end(),[&](const Item& j){
-                return i.h==j.h && wd_needs_state(i)==wd_needs_state(j);
+                return i.h==j.h && wd_needs_state(i)==wd_needs_state(j) && !wd_state_change(i,j);
             }))
             return false;
     return true;
 }
 // the body wears what the set asks for
-bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare, bool player_hair = false)
+bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare, bool player_hair = false, bool stock = true)
 {
-    return w.empty() || wd_same(wd_merge(cur, w, bare, player_hair), cur);
+    return w.empty() || wd_same(wd_merge(cur, w, bare, player_hair, stock), cur);
 }
 // what a body wears in kind k now
 std::vector<Item> wd_worn_in(const std::vector<Item>& cur, int k)
@@ -769,6 +808,60 @@ std::vector<Item> wd_tattoos(const std::vector<Item>& seen, const WearSet& w)
     auto items = wd_merge(seen, w, false);
     std::erase_if(items, [](Item i) { return wd_kind_of(i.h) != 38; });
     return items;
+}
+bool wd_garment(int k) { return (k >= 0 && k <= 16) || (k >= 26 && k <= 29); }
+// The same garment can have separate catalogue entries for the two rigs.
+// Only an unambiguous name, colour and category match is interchangeable.
+int wd_garment_arg(int arg, int body)
+{
+    if (!wd_arg_ok(arg)) return -1;
+    if (!wd_garment(wd_arg_kind(arg))) return arg;
+    if (wd_arg_extra(arg)) {
+        const auto& x = g_wd_extra[arg - WD_XARG];
+        return wd_fits_sex(x.sex, body) && wd_extra_usable(x.h) ? arg : -1;
+    }
+    const auto& p = wd::PIECES[arg];
+    if (wd_fits(p, body)) return wd_usable(p) ? arg : -1;
+    if (!p.name) return -1;
+    static const auto matches = [] {
+        std::map<uint64_t, int> index;
+        for (const auto& q : wd::PIECES) {
+            if (!wd_garment(q.cat) || !q.name) continue;
+            for (int sex : {1, 2}) if (wd_fits(q, sex)) {
+                const auto key = (uint64_t(sex) << 48) | (uint64_t(q.cat) << 32) | (uint64_t(q.name) << 16) | q.var;
+                if (!index.emplace(key, int(&q - wd::PIECES)).second) index[key] = -1;
+            }
+        }
+        return index;
+    }();
+    const auto key = (uint64_t(body) << 48) | (uint64_t(p.cat) << 32) | (uint64_t(p.name) << 16) | p.var;
+    const auto it = matches.find(key);
+    return it != matches.end() && it->second >= 0 && wd_usable(wd::PIECES[it->second]) ? it->second : -1;
+}
+// Only fill unoccupied, compatible clothing slots. Never replace a new
+// choice, restore a deliberate None or infer fit for unknown body parts.
+bool wd_fill_garments(std::vector<Item>& out, const std::vector<Item>& source, const WearSet& edits, int body)
+{
+    if (!body) return false;
+    const auto n = out.size();
+    for (const auto& x : source) {
+        const int k = wd_kind_of(x.h);
+        if (!wd_garment(k) || edits.has(k) || contains(out, x.h)) continue;
+        if (const auto* p = wd_find(x.h)) {
+            if (!wd_fits(*p, body) || !wd_usable(*p)) continue;
+        } else {
+            const auto* e = wd_extra(x.h);
+            if (!e || !wd_fits_sex(e->sex, body) || !wd_extra_usable(x.h)) continue;
+        }
+        const auto places = wd_places(x.h);
+        if (places.empty() || std::any_of(out.begin(), out.end(), [&](Item i) {
+            const int other = wd_kind_of(i.h);
+            return k == other || (wd_full_body(k) && wd_top_bottom(other)) ||
+                   (wd_top_bottom(k) && wd_full_body(other)) || wd_share_place(places, wd_places(i.h));
+        })) continue;
+        out.push_back(x);
+    }
+    return out.size() != n;
 }
 void wd_write(FILE* f, const WearSet& w, const char* pre = "")
 {

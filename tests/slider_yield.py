@@ -27,6 +27,8 @@ namespace vise { struct NativeHandle {}; }
 ''' + part("struct Subj {", "vise::NativeHandle real_player_ped();") + part(
     "struct Dof {", "uintptr_t slot_of("
 )
+preset=(src/"body_presets.inc").read_text()
+shape_fn=preset[preset.index("const Shape* shape("):preset.index("int skin_of(")]
 shape_code = r'''
 using Map=std::unordered_map<uint32_t,float>;
 uint64_t g_src_active=0;
@@ -35,6 +37,17 @@ Map g_cc_over, foreign_values;
 std::unordered_set<uint32_t> g_cc_retry;
 std::vector<std::pair<uint32_t,float>> g_src_dofs,shape_base;
 auto* g_shape_base=&shape_base;
+namespace body_preset {
+#ifdef SLIDER_YIELD_STANDALONE
+using Shape=decltype(shape_base);
+struct TestId { uint32_t body=0,who=0;bool operator==(const TestId&) const=default; };
+struct { TestId id; Shape controls; } active;
+TestId current(uint32_t body){return {body,g_who_played};}
+#else
+Choice current(uint64_t body){return {g_who_played,0,0,body};}
+#endif
+''' + shape_fn + r'''
+}
 const Map& lucia_over(){return foreign_values;}
 uintptr_t store_of(uintptr_t ped){return ped;}
 void logf(const char*,...){}
@@ -52,7 +65,9 @@ code = shape_head + r'''
 constexpr uint32_t PERSCHAR_LUCIA=1, JASON=2;
 uint32_t g_who_played=1,g_cc_who=1,g_load_over_gen=0;
 std::atomic<uint32_t> g_story_dresses{};
-struct { bool f5_session_yield=true, f5_body_calm=true; } g_cfg;
+#define SLIDER_YIELD_STANDALONE
+struct { bool f5_session_yield=true, f5_body_calm=true, body_meshes=true; } g_cfg;
+struct {bool on=false;} g_pe;
 double g_now=1;
 bool g_bs_on=false,pending=false;
 int g_gt_pend=-1;
@@ -70,6 +85,18 @@ int restored(){
     return n;
 }
 int main(){
+    {
+        using namespace body_preset;
+        Shape base{{1,0.5f},{2,0.3f}};
+        active.id={7,1};active.controls={{2,0.8f}};
+        assert(shape(&base,1)->at(1).second==0.8f && base.at(1).second==0.3f);
+        assert(shape(&base,2)==&base);
+        for(bool* blocked:{&g_pe.on,&g_subj.cross,&g_bs_on}){
+            *blocked=true;assert(shape(&base,1)==&base);*blocked=false;
+        }
+        active={};assert(shape(&base,1)==&base);
+        puts("PASS body preset shape overlay and actor guards");
+    }
     // 33 edits, two animated defaults already yielded. Later 21 edited and
     // four unedited values reset in two batches. All ids and values synthetic.
     for(int i=1;i<=33;++i) g_cc_over[i]=body[1][i]=0.75f;

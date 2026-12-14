@@ -1509,6 +1509,59 @@ bool activity_answer(GtRegs* r, uint32_t who, uint64_t token, bool copy, const s
     gt_say("activity %08x %s preserved head %08x instead of %08x", a.slot,copy?"copy":"player",to.h.h,from.h.h);
     return true;
 }
+// game_layers() is also false for deliberate edits, copies and transitions.
+// Only compensate for an unavailable gate on a settled, already worn full
+// look. The ini switch and the normal gate (including an edited close) win.
+extern story_body::WornLook g_played_look;
+bool keep_whole_layers(uint32_t who, const std::vector<Item>& look, const std::vector<Item>& game)
+{
+    if (look.size() >= game.size() || game.size() > GT_MAX ||
+        who != g_who_played || who != g_cc_who || *gt_why_not(who) ||
+        !g_cfg.custom_looks || !g_cfg.look_clothes ||
+        g_pe.on || g_bs_on || g_gt_test || g_game_cut || g_load_now || g_story_manual ||
+        g_story_editor_hide || orig_due_for(who) || g_gt_pend >= 0 || g_wheel_picked ||
+        g_lc.on || g_sup.on || body_preset::saved.body || g_cc_marks || !g_wear.empty() ||
+        !gt_main_set(who).empty() || g_wd_keep.st == 1 || g_wd_exact.who || wardrobe_edited(who))
+        return false;
+
+    const auto actor = real_player_ptr();
+    const bool jason = who == PERSCHAR_JASON;
+    if (!actor || !story_model(who,actor) || !full_pick(who,jason ? g_ol.model : g_cfg.src_model))
+        return false;
+    if (jason) {
+        if (!ol_on() || g_ol.who != who || g_ol_real_model != g_ol.model || g_ol_kick ||
+            g_ol_kick_real || g_ol_kick_force || g_ol_back_real || g_ol_backing_real ||
+            g_ol.played.actor != actor || g_ol.played.load != g_load_over_gen ||
+            g_ol.played.source != g_ol.items) return false;
+    } else if (!g_cfg.enabled || g_src_active != g_cfg.src_model || g_head_active != g_cfg.head_model ||
+               g_src_force || g_bc_want.load() != -1 || coll_valid(g_pending) || g_own_back_real ||
+               g_played_look.actor != actor || g_played_look.load != g_load_over_gen) return false;
+
+    const auto& source = jason ? g_ol.items : g_src_items;
+    if (!body_preset::complete(game) || !body_preset::complete(look) ||
+        !story_body::selected(story_body::inspect(game),game,source,g_cfg.body_meshes,who)) return false;
+
+    // Check the full difference before keeping anything. A new item, changed
+    // variant, duplicate hash or filtered piece is not a simple omission.
+    std::unordered_set<uint32_t> seen;
+    for (auto item : game)
+        if (!seen.insert(item.h).second) return false;
+    auto extra = game;
+    for (auto item : look) {
+        const auto it = std::find(extra.begin(),extra.end(),item);
+        if (it == extra.end()) return false;
+        extra.erase(it);
+    }
+    for (auto item : extra) {
+        const auto* piece = wd_find(item.h);
+        if (!piece || (piece->cat != 38 && (!wd_cloth(piece->cat) || piece->cat == 30 ||
+                                           wheel::gear(piece->cat,item.h))) ||
+            contains(source,item.h) || g_cfg.remove.count(item.h) || g_cfg.skip.count(item.h) ||
+            g_cfg.look_drop.count(item.h) || g_cfg.look_drop.count(wd_slot(item.h)))
+            return false;
+    }
+    return true;
+}
 std::vector<Item> companion_clothes(const std::vector<Item>& row) {
     std::vector<Item> clothes;
     for (const auto& i:row) if (gt_preview_piece(i)) clothes.push_back(i);
@@ -1526,6 +1579,15 @@ bool gt_same_clothes(const std::vector<Item>& a,const std::vector<Item>& b)
 std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std::vector<Item>& game,
                                 const std::vector<Item>* pending)
 {
+    // Leave a verified body-only outfit intact if this unchanged look
+    // omits layers on its next rebuild. No effect on normal whole picks.
+    const auto& preset = body_preset::active;
+    const auto& receipt = preset.receipt;
+    if (!pending && preset.id.body && who == g_cc_who && who == g_who_played && !g_pe.on && !g_bs_on &&
+        !full_pending(who) && receipt.wardrobe == g_wd_gen && receipt.load == g_load_over_gen &&
+        receipt.marks == g_cc_marks && receipt.copy == g_subj.on && receipt.owner &&
+        receipt.owner == real_player_ptr() && preset.retains(who,look,game)) return game;
+    if (!g_gt_on && !pending && !preset.id.body && keep_whole_layers(who,look,game)) return game;
     if (!game_layers(who) || game.empty() || wd_main_sex(who)!=(who==PERSCHAR_JASON?2:1) ||
         story_body::stripped(who,game)) return look;
     if (g_wd_kind_slots.empty()) return pending ? std::vector<Item>{} : game;

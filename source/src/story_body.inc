@@ -115,6 +115,28 @@ bool own(uint32_t who, const Seen& s)
     return who == 0x072b3ff4 && s.h.h == 0x1ffa54dc && s.u.h == 0xb9bab173 && s.l.h == 0x25789079 &&
            s.f.h == 0x90355d25 && (s.f.v == base || s.f.v == 0x6fa34840 || s.f.v == 0xb8ccc339);
 }
+// Fitness is part of the live appearance. Never replace it with the kit
+// worn on the day the default tables were captured. A donor, conflicting
+// slots or incomplete anatomy cannot supply a new story kit.
+constexpr uint32_t shape_slot=0x1e047664;
+bool keep_shape(uint32_t who,const std::vector<Item>& source,std::vector<Item>& out)
+{
+    if (!own(who,inspect(source)) || !own(who,inspect(out))) return false;
+    const Item* shape=nullptr;
+    for (const auto& i:source) if (place(i.h)==shape_slot) {
+        if (shape || !i.h || in(zt::CHILD_ITEMS,i.h)) return false;
+        shape=&i;
+    }
+    if (!shape) return false;
+    Item* dst=nullptr;
+    for (auto& i:out) if (place(i.h)==shape_slot) {
+        if (dst) return false;
+        dst=&i;
+    }
+    if (!dst) return false;
+    *dst=*shape;
+    return true;
+}
 // A very specific damaged base can be hidden underneath a complete, selected whole look.
 // Require story remnants as well as three empty slots. A clothing-only delta, a bare head,
 // a deliberate NPC look or one missing salon item is insufficient evidence to clear a choice.
@@ -224,3 +246,87 @@ std::vector<Item> rebuild(uint32_t who, const std::vector<Item>& worn, Keep keep
     return out;
 }
 }  // namespace story_body
+
+// An independently selected body is a pair of meshes, never a second outfit.
+// Only the exact verified pair may stand in for the base during story checks.
+// In particular it can never prove native defaults or a player switch.
+namespace body_preset {
+using Items = std::vector<Item>;
+using Shape = std::vector<std::pair<uint32_t,float>>;
+struct Choice {
+    uint32_t who = 0;
+    uint64_t look = 0, head = 0, body = 0;
+    bool operator==(const Choice&) const = default;
+};
+constexpr uint64_t original = ~uint64_t(0);
+bool complete(const Items& items)
+{
+    using namespace story_body;
+    int heads = 0, torsos = 0, legs = 0, faces = 0;
+    if (items.size() > 255) return false;
+    for (const auto& i : items) {
+        if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
+        switch (place(i.h)) {
+        case head: ++heads; break;
+        case face: ++faces; break;
+        case upper: ++torsos; break;
+        case lower: ++legs; break;
+        }
+    }
+    return heads == 1 && torsos == 1 && legs == 1 && faces <= 1;
+}
+void replace(Items& items, const story_body::Seen& pair)
+{
+    for (auto& i : items) {
+        const uint32_t slot = story_body::place(i.h);
+        if (slot == story_body::upper) i = pair.u;
+        if (slot == story_body::lower) i = pair.l;
+    }
+}
+struct Checked {
+    Choice id;
+    story_body::Seen base, pair;
+    Shape controls;
+    // Receipt of the exact body-only application. An ordinary whole-look
+    // rebuild can have a shorter clothing list than the actor actually wears.
+    struct Receipt {
+        Items items;
+        uintptr_t owner = 0;
+        uint32_t load = 0, wardrobe = 0;
+        int marks = 0;
+        bool copy = false;
+        // Last verified copy for colour only. Never change layer ownership on reopen.
+        uintptr_t colourCopy = 0;
+        double colourVisit = 0;
+    } receipt;
+    bool worn(uint32_t who, const Items& items) const {
+        if (!id.body || who != id.who || !complete(items) || story_body::foreign_anatomy(who,items)) return false;
+        const auto seen = story_body::inspect(items);
+        return seen.h == base.h && seen.u == pair.u && seen.l == pair.l;
+    }
+    bool retains(uint32_t who, const Items& look, const Items& live) const {
+        if (look.size() >= live.size() || !worn(who,look) || !worn(who,live) ||
+            !std::is_permutation(live.begin(),live.end(),receipt.items.begin(),receipt.items.end())) return false;
+        // Only a strict omission. A new ID, variant, or duplicate is an edit.
+        auto rest = live;
+        for (const auto& item : look) {
+            const auto i = std::find(rest.begin(),rest.end(),item);
+            if (i == rest.end()) return false;
+            rest.erase(i);
+        }
+        return true;
+    }
+    void compose(uint32_t who, Items& items) const {
+        if (!id.body || who != id.who || !complete(items) || story_body::foreign_anatomy(who,items)) return;
+        const auto seen = story_body::inspect(items);
+        if (seen.h == base.h && seen.u == base.u && seen.l == base.l) replace(items,pair);
+    }
+};
+Checked active;
+// A subsequent whole look must never learn a preset as story anatomy.
+Items before_look(uint32_t who, Items worn)
+{
+    if (!active.id.look && active.worn(who,worn)) replace(worn,active.base);
+    return worn;
+}
+} // namespace body_preset

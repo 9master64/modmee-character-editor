@@ -58,6 +58,9 @@ std::vector<Item> coll_items(uint32_t c){
 void coll_release(uint32_t c){assert(c==1 && held); held=false; ++releases;}
 void logf(const char*,...){}
 #include "wardrobe_more.inc"
+std::string wd_lower(std::string);
+int wd_body_sex(){return 1;}
+#include "stock_rows.inc"
 ''' + part('wear_ui.inc', 'std::string wd_lower(', '// the body in the editor') + r'''
 void build_search(){
 ''' + part('wear_ui.inc', '    auto add = [&](uint32_t h, uint32_t v,', '    // Lucia\'s own hair:') + part(
@@ -74,7 +77,13 @@ int tabs(int page, int kind, int sex){
     const auto list=wd_page_kinds(page,sex);
     return std::count(list.begin(),list.end(),kind);
 }
-enum { A_WD_JUMP=1, A_WD_KIND, A_WD_DEFAULT, A_WD_NONE, A_WD_PIECE };
+double g_now=10;
+''' + part('wear.inc','struct WdOff {','void wd_extra_refused(') + part('wear.inc','bool wd_extra_usable(', '// A row of a wardrobe list') + r'''
+uint32_t g_cc_who=11;
+int simulated_body=1;
+int wd_main_sex(uint32_t){return simulated_body;}
+''' + part('wear.inc','bool wd_garment(int k)','// Only fill unoccupied, compatible clothing slots.') + r'''
+enum { A_NONE=0, A_WD_JUMP=1, A_WD_KIND, A_WD_DEFAULT, A_WD_NONE, A_WD_PIECE };
 bool g_hc_game_list=false, g_wd_keep_search=false;
 int g_wd_sel[WD_NPAGES]{};
 struct {int top=0; std::string search;} g_cc;
@@ -90,7 +99,7 @@ struct CcRow {
     std::string count;
     int gx=0, tag=0, wk=0;
     uint32_t key=0;
-    std::string var;
+    std::string var,sub; int act=A_NONE; bool on=false;
 };
 struct View {std::vector<CcRow> rows; std::string keys;};
 void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={},bool=false){
@@ -101,7 +110,7 @@ bool contains(const std::vector<Item>& items,uint32_t h){return wd_item_in(items
 bool hc_kind_on(int){return false;}
 bool cr_default_on(const WearSet&,int){return false;}
 std::string cr_default_word(){return "Default";}
-constexpr int SU_GRID_COLS=4;
+constexpr int SU_GRID_COLS=3;
 int g_su_col0=0;
 void su_wd_cards(View&,int,const std::vector<uint16_t>&,const std::vector<uint32_t>&,size_t,const std::vector<Item>*){}
 ''' + part('wear_ui.inc','bool hc_wheel_only(', '\n') + r'''
@@ -111,6 +120,7 @@ std::vector<uint32_t> search(int page,int k,int sex,const std::string& text,View
     g_cc.search=text;
     const WearSet w;
     const bool decided=false, none=false, wheel=hc_wheel_only(k);
+    const std::vector<Item>* selection=nullptr;  // This search fixture opens with no picks.
 ''' + part(
     'wear_ui.inc', '    const WdSearch q(g_cc.search);', '    char b[128];'
 ) + r'''

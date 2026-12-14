@@ -254,7 +254,7 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
 {
     static std::map<int, int> cache;
     static int cache_key = -1;
-    const int key = sex * 4 + (wd_kits_ready() ? 1 : 0) + (g_pe.on ? 2 : 0) + (static_cast<int>(g_wd_extra.size()) << 4);
+    const int key = (sex ? sex : 3 + wd_body_sex()) * 4 + (wd_kits_ready() ? 1 : 0) + (g_pe.on ? 2 : 0) + (static_cast<int>(g_wd_extra.size()) << 5);
     if (key != cache_key)
         cache.clear(), cache_key = key;
     for (int k : kinds) {
@@ -448,7 +448,8 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
         const wd::Piece& p = wd::PIECES[i];
         const char* nm = p.name < std::size(wd::STR) ? wd::STR[p.name] : "";
         const char* vr = p.var && p.var < std::size(wd::STR) ? wd::STR[p.var] : "";
-        Ent e{static_cast<int>(i), p.h, 0, {}, {}, on_now(p.h)};
+        Ent e{static_cast<int>(i), p.h, 0, {}, {}, g_wd_states.count(p.h)
+            ? wd_marked(picked ? *picked : g_wd_seen, wd_catalog_item(p.h)) : on_now(p.h)};
         if (tat && vr && *vr)  // a tattoo: the design is its name, Outline / Shaded / Colored its styles
             e.base = vr, e.chip = nm ? nm : "";
         else if (nm && *nm)
@@ -477,10 +478,15 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
     int col = std::clamp(g_su_col0, 0, SU_GRID_COLS - 1);  // ui1 snap 2b: the cards stand in a grid of SU_GRID_COLS; the first of a line carries the line's height (ui2: after the None / Default cards)
     auto extra_card = [&](uint32_t xi) {
         const WdExtra& x = g_wd_extra[xi];
-        const bool on = on_now(x.h);
-        cc_row(v, 6, x.label, A_WD_PIECE, WD_XARG + static_cast<int>(xi), on ? "on now" : "", on);
+        const bool on = g_wd_states.count(x.h)
+            ? wd_marked(picked ? *picked : g_wd_seen, {x.h, x.v}) : on_now(x.h);
+        cc_row(v, 6, x.stock ? x.title : x.label, A_WD_PIECE, WD_XARG + static_cast<int>(xi), on ? "on now" : "", on);
         CcRow& r = v.rows.back();
         r.pic = col == 0 ? 50 : 52, r.gx = col, r.key = x.h, r.wk = k;
+        if (x.stock) {
+            r.var = x.stock->caption;
+            r.key = 0;  // the image cache only identifies the item, never its state
+        }
         r.sub = replaces(x.h, on);
         col = (col + 1) % SU_GRID_COLS;
     };

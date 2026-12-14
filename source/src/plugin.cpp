@@ -35,6 +35,10 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>
+#include <charconv>
+#include <type_traits>
+#include <string_view>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -44,12 +48,13 @@
 #include <thread>
 #include <shellapi.h>
 #include <shlobj.h>
+#include "outfitlib.h"
 #include "impex_fmt.h"  // (12-11: here, outside the file's namespace - impex.inc uses it)
 
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.31.19"
+#define CORE_VERSION "0.31.20"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -615,8 +620,9 @@ struct Item {
 };
 bool g_pool_ok = false, g_req_ok = false;
 
-std::vector<Item> coll_items(uint32_t c)
+std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr)
 {
+    if(complete)*complete=false;
     std::vector<Item> out;
     if (!g_pool_ok || !coll_valid(c))
         return out;
@@ -629,11 +635,14 @@ std::vector<Item> coll_items(uint32_t c)
     if (e) {
         uint32_t n = 0;
         uintptr_t p = 0;
-        if (rd(e + OUTFIT_ITEM_COUNT, n) && rd(e + OUTFIT_ITEMS, p) && p) {
-            n = std::min(n, OUTFIT_MAX_ITEMS);
-            out.resize(n);
-            if (!safe_read(p, out.data(), n * sizeof(Item)))
-                out.clear();
+        if (rd(e + OUTFIT_ITEM_COUNT, n) && rd(e + OUTFIT_ITEMS, p)) {
+            if(complete && !n)*complete=true;
+            if(p && n && (!complete || n<=OUTFIT_MAX_ITEMS)){
+                n = std::min(n, OUTFIT_MAX_ITEMS);
+                out.resize(n);
+                if (!safe_read(p, out.data(), n * sizeof(Item)))out.clear();
+                else if(complete)*complete=true;
+            }
         }
     }
     leave(lock);
@@ -1066,31 +1075,43 @@ bool exists(vise::NativeHandle h)
     nc.push_handle(h);
     return h.valid() && call(nat::DOES_ENTITY_EXIST, nc) && nc.return_bool();
 }
-// Peds of a model in the ped pool: {CPed*, handle}; skip = a handle to leave out (the player).
-std::vector<std::pair<uintptr_t, vise::NativeHandle>> peds_of_model(uint64_t model, vise::NativeHandle skip)
+// Peds of a model or several models, visited in pool order.
+template<class Visit>
+void visit_ped_pool(Visit visit)
 {
-    std::vector<std::pair<uintptr_t, vise::NativeHandle>> out;
     uintptr_t pp = 0;
     RawPool raw{};
     if (!rd(g_base + RVA_PED_POOL, pp) || pp < 0x10000 || !rd(pp, raw) || raw.storage < 0x10000 || raw.slots < 0x10000 ||
         raw.stride < 0x40 || raw.stride > 0x4000 || !raw.capacity || raw.capacity > 16384 || !raw.mask)
-        return out;
+        return;
     std::vector<uint32_t> st(raw.capacity);
     if (!readable(raw.slots, st.size() * 4) || !safe_read(raw.slots, st.data(), st.size() * 4))
-        return out;
+        return;
     for (size_t i = 0; i < st.size(); ++i) {
         if ((st[i] & raw.mask) != raw.mask)
             continue;
         const uintptr_t p = raw.storage + i * raw.stride;
         uintptr_t arch = 0;
         uint64_t m = 0;
-        if (!rd(p + 0x20, arch) || arch < 0x10000 || !rd(arch + 0x60, m) || m != model)
+        if (!rd(p + 0x20, arch) || arch < 0x10000 || !rd(arch + 0x60, m))
             continue;
-        const auto g = entity_guid(p);
-        if (!g.valid() || (g.lo == skip.lo && g.hi == skip.hi) || !exists(g))
-            continue;
-        out.emplace_back(p, g);
+        visit(raw, i, st[i], p, m);
     }
+}
+using ModelPeds = std::vector<std::pair<uintptr_t, vise::NativeHandle>>;
+void add_model_ped(ModelPeds& out, uintptr_t p, vise::NativeHandle skip)
+{
+    const auto g = entity_guid(p);
+    if (g.valid() && !(g.lo == skip.lo && g.hi == skip.hi) && exists(g))
+        out.emplace_back(p, g);
+}
+ModelPeds peds_of_model(uint64_t model, vise::NativeHandle skip)
+{
+    ModelPeds out;
+    visit_ped_pool([&](const RawPool&, size_t, uint32_t, uintptr_t p, uint64_t m) {
+        if (m == model)
+            add_model_ped(out, p, skip);
+    });
     return out;
 }
 uintptr_t ped_ptr_of(vise::NativeHandle h, uint64_t model)
@@ -2991,6 +3012,8 @@ const std::unordered_map<uint32_t, float>& lucia_over()
 }
 // copy: a copy of Lucia (mirror, short film), not the player.
 // nopoll N2: a fight over one body control - set-backs since t, the game's last value, how often that value moved
+std::vector<std::pair<uint32_t,float>> g_jason_dofs;
+namespace body_preset { const Shape* shape(const Shape* base,uint32_t who); }
 struct CtlFight {
     int n = 0;
     double t = 0;
@@ -3132,7 +3155,8 @@ void do_shape(uintptr_t ped, bool copy = false, uint32_t copy_who = PERSCHAR_LUC
     // stand-in instead belongs to the current player, including Jason.
     if (copy && copy_who != PERSCHAR_LUCIA && copy_who != g_who_played) return;
     const bool foreign = copy && copy_who == PERSCHAR_LUCIA && g_who_played && g_who_played != copy_who;
-    const std::vector<std::pair<uint32_t, float>>* const base = foreign ? &g_src_dofs : g_shape_base;
+    const std::vector<std::pair<uint32_t, float>>* const base =
+        foreign ? &g_src_dofs : copy ? g_shape_base : body_preset::shape(g_shape_base,g_who_played);
     // Until the readback commits a full pick, the sliders belong to the
     // outgoing actor. Retain them for Undo without writing them to the donor.
     static const std::unordered_map<uint32_t, float> no_edits;
@@ -4079,7 +4103,8 @@ bool person_load(uint64_t model, PersonRead& r, std::string* why_out = nullptr)
 uint64_t g_src_active = 0;       // the model the look in use was read from
 bool g_src_force = false;        // read the look again although the model is the same (another person of it)
 double g_src_since = 0;
-vise::NativeHandle g_pick{};     // The person picked in the world: read this one, not just anyone of the model
+void live_begin(bool jason, bool editor);
+void live_cancel();
 uint16_t g_old_word = 0;         // the look used before stays in memory until the new one is on her
 uint32_t g_old_hold = 0xFFFFFFFF;
 void old_release()
@@ -4102,7 +4127,6 @@ void become_back(const char* why)
 {
     logf("become: back to the built-in person (%s)", why);
     g_cc_note = std::string("Back to the first look: ") + why + ".";
-    g_pick = {};
     ini_set("source_model", "0");
 }
 // A person's look could not be put on (refused, did not load, could not be read): Lucia's own look.
@@ -4110,7 +4134,6 @@ void become_fail(const char* why)
 {
     logf("become: back to Lucia (%s)", why);
     g_cc_note = std::string("Back to Lucia: ") + why + ".";
-    g_pick = {};
     ini_set("source_model", "0");
     ini_set("enabled", "0");
 }
@@ -4363,6 +4386,8 @@ void become_tick()
     const int w = g_bc_want.exchange(-1);
     if (w == -1)
         return;
+    live_cancel();
+    if (w == -2) { live_begin(false, false); return; }
     if (bc_other()) {  // a click that was on its way while the character changed
         logf("become: ignored - not playing Lucia");
         return;
@@ -4378,7 +4403,6 @@ void become_tick()
     }
     if (w == -4) {  // Lucia herself: the look is switched off (ini: enabled=0), the game puts her own look back
         logf("become: Lucia's own look (chosen in the menu)");
-        g_pick = {};
         if (g_cfg.enabled)
             ini_set("enabled", "0");
         return;
@@ -4391,39 +4415,6 @@ void become_tick()
         become_back("chosen in the menu");
         return;
     }
-    if (w == -2) {
-        const auto me = player_ped();
-        uintptr_t p = 0;
-        vise::NativeHandle g{};
-        uint64_t m = 0;
-        float d = 0;
-        if (!me.valid() || !nearest_person(me, p, g, m, d)) {
-            logf("become: nobody within 4 m");
-            g_cc_note = "Nobody within 4 m: stand closer to the person.";
-            return;
-        }
-        std::string why;
-        const auto worn = capture(g);
-        if (m != DEFAULT_SOURCE_MODEL && !src_adult(worn, p, m, why)) {
-            logf("become: the person %.1f m away (model %016llx) is refused - %s", d, (unsigned long long)m, why.c_str());
-            g_cc_note = "The nearest person is refused (adults only): the look stays as it was.";
-            return;
-        }
-        full_target(PERSCHAR_LUCIA, m);
-        const uint32_t kit = equipped_outfit(g);
-        logf("become: the person %.1f m away, model %016llx, outfit %08x, %zu items worn", d, (unsigned long long)m, kit, worn.size());
-        g_pick = g;
-        g_src_force = true;
-        const uint64_t was = g_cfg.src_model;
-        g_cfg.src_model = m;  // for the file name
-        DeleteFileW(look_file().c_str());
-        g_cfg.src_model = was;
-        snprintf(hex, sizeof hex, "%08x", kit);
-        ini_set("source_kit", hex);
-        snprintf(hex, sizeof hex, "%016llx", (unsigned long long)m);
-        ini_set("source_model", m == DEFAULT_SOURCE_MODEL ? "0" : hex);
-        return;
-    }
     if (w >= 0 && static_cast<size_t>(w) < g_people.size()) {
         const uint64_t m = vise::game::model_hash64(g_people[w].first.c_str());
         if (!m || model_id_of(m) == INVALID_MODEL_ID) {
@@ -4432,7 +4423,6 @@ void become_tick()
         }
         full_target(PERSCHAR_LUCIA, m);
         logf("become: '%s' (%s), model %016llx", g_people[w].second.c_str(), g_people[w].first.c_str(), (unsigned long long)m);
-        g_pick = {};
         g_src_force = true;
         ini_set("source_kit", "0");
         snprintf(hex, sizeof hex, "%016llx", (unsigned long long)m);
@@ -4543,6 +4533,8 @@ void menu_shutdown()
 #include "other_look.inc"
 #include "haircol.inc"
 #include "creator.inc"
+#include "local_observations.inc"
+#include "exact_pick.inc"
 #include "skin.inc"
 #include "haircol_game.inc"
 #include "dressgate.inc"
@@ -4553,6 +4545,7 @@ void menu_shutdown()
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
 #include "garment.inc"
 #include "story_repair.inc"
+#include "body_presets.inc"
 #include "bed_body.inc"
 #include "cat_reset.inc"  // ui2: a category's Default card (reads orig.inc's lists)
 #include "thumbs.inc"  // ui2 build B
@@ -4804,6 +4797,8 @@ void VISE_CALL on_tick(void*, double dt)
     become_tick();
     tk_lap("become");
     cc_tick();
+    body_preset::tick();
+    live_tick();
     tk_lap("editor: the rest");
     hh_tick();  // after the editor has resolved the current preview, actor and file
     rigcheck::tick();
@@ -4935,12 +4930,7 @@ void VISE_CALL on_tick(void*, double dt)
                     return;
                 }
             }
-            // A person picked in the world ("Become the nearest person") is read from that person: the saved read of the model
-            // is another person of it (issue #7: a second pick of the same model put the first one's look on again)
-            const bool picked = g_pick.valid() && !head_on();
-            if (picked)
-                logf("become: the person picked in the world is read, not the saved look of model %016llx", (unsigned long long)g_cfg.src_model);
-            if (!have && !picked && (!src_default() || head_on())) {  // read once before (by either character, or by "Read everyone")
+            if (!have && (!src_default() || head_on())) {  // read once before (by either character, or by "Read everyone")
                 PersonRead r;
                 if (person_load(g_cfg.src_model, r) && (r.sure || head_on())) {
                     g_src_items = r.items;
@@ -5033,14 +5023,6 @@ void VISE_CALL on_tick(void*, double dt)
         switch (g_build) {
         case Build::Find: {
             auto found = peds_of_model(g_cfg.src_model, ped);
-            if (g_pick.valid()) {  // The person picked in the world, not just anyone of that model
-                const auto it = std::find_if(found.begin(), found.end(), [](const auto& f) { return f.second.lo == g_pick.lo && f.second.hi == g_pick.hi; });
-                if (it != found.end())
-                    std::swap(*it, found.front());
-                else
-                    logf("become: the person picked is gone - reading another of the same model, or a hidden copy");
-                g_pick = {};
-            }
             if (!found.empty()) {
                 g_mped = found.front().second;
                 g_mped_ours = false;
@@ -5270,7 +5252,8 @@ void VISE_CALL on_tick(void*, double dt)
         dress_copies(ped);  // cutscene / NPC copies of Lucia, also while playing Jason
     if (!is_lucia) {
         // Another story character (Jason): the creator's body sliders on top of his own body, never Lucia's or the look's.
-        static std::vector<std::pair<uint32_t, float>> other;
+        static std::vector<std::pair<uint32_t, float>> other_story;
+        auto& other = who == PERSCHAR_JASON ? g_jason_dofs : other_story;
         static uint32_t other_who = 0;
         const uintptr_t op = player_ptr();
         // (Never on a stand-in that is the body of the look's own person, g_subj.cross: his sliders and his size are not
@@ -5505,7 +5488,7 @@ void VISE_CALL on_tick(void*, double dt)
     if (!g_subj.on && g_story_fix.armed && story_body::stripped(PERSCHAR_LUCIA, now))
         return;
     if (g_lucia_orig.empty()) {
-        g_lucia_orig = now;
+        g_lucia_orig = body_preset::before_look(who,now);
         {
             // Lucia's own body/identity items, measured 12-06 on a fresh Lucia (prison prologue): the
             // items the swap drops. Plus whatever this session drops, unless she already wore the person's
@@ -5732,6 +5715,18 @@ extern "C" __declspec(dllexport) int core_init(const vise_host_api_v1* host, con
         logf("files of an earlier version (lucia_mandy*): %d taken over under the new names, %d left alone (the new one exists), %d could not be renamed",
              g_adopted[0], g_adopted[1], g_adopted[2]);
     g_adopted[0] = g_adopted[1] = g_adopted[2] = 0;
+    // Read once, before ticks or card creation. Neither file is part of the plugin.
+    static const bool observations = [] {
+        wchar_t home[32768];
+        const auto n = GetEnvironmentVariableW(L"LOCALAPPDATA", home, 32768);
+        if (!n || n >= 32768 || !std::filesystem::path(home).is_absolute()) return false;
+        const auto root = std::filesystem::path(home) / L"Modmee" / L"observations";
+        auto colours = local_obs::load(root / L"skin.dat", UN_SKIN);
+        auto states = local_obs::load(root / L"states.dat", WD_STATES);
+        logf("local measurements %zu (%s), wardrobe states %zu (%s)", UN_SKIN.size(), colours, WD_STATES.size(), states);
+        return true;
+    }();
+    if (!observations) logf("Local observations disabled, no local app data directory");
     load_cfg(true);
     return 0;
 }

@@ -69,7 +69,8 @@ bool g_ol_own_asked;
 void ol_base_load(){}
 std::string hv_status(){return {};}
 Ped player_ped(){return me;}
-Ped g_pick;
+void live_cancel(){}
+void live_begin(bool,bool){assert(false);} // own look never starts a live pickup
 void reset_layers(uint32_t){}
 void cc_head_pick_end(){}
 void cc_pick_hold(){}

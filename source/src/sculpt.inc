@@ -75,6 +75,7 @@ struct FsSet {
     int n = 0, slots = 0;
     FsEnt e[FS_MAX_ENT];
     int count = 0;
+    bool pending = false;  // a nonzero request could not bind yet
 };
 // The face can be streamed into an existing skeleton without changing the
 // slot count. Never steer a slot after it has become another facial joint.
@@ -403,6 +404,8 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         if (switching || gap || g_who_played != who_seen) {
             g_fs_seen_actor = 0;
             confirmed = slider.head = 0;
+            for (auto& h : g_fmh)
+                if (h.display.actor) h.display.pending = true;
             absent_since = -1;
             if (g_now >= quiet_until && (g_fmh[0].at || g_fmh[1].at))
                 logf("face mesh: %s - the heads are left alone until 8 s after it, then looked for again",
@@ -442,6 +445,18 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     const bool any = fs_mesh_any();
     if (w < 0)
         return;
+    const auto release_shared = [&](uintptr_t at) {
+        if (!at || !shared || !shared(at)) return false;
+        static double next_report = 0;
+        if (mf_editor_open() && g_now >= next_report) {
+            logf("face mesh: %s's close-up head is shared or its model is unknown - mesh edits paused", FM_WHO[w]);
+            next_report = g_now + 5.0;
+        }
+        fm_head_route(w, 0);
+        next_find = std::max(next_find, next_check);  // a listed shared head needs no new scan
+        g_fs_seen_actor = 0;
+        return true;
+    };
     const bool check = g_now >= next_check;
     if (check)
         next_check = g_now + 1.0;
@@ -481,11 +496,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         }
         // A borrowed head may still be the donor's live resource. Release our
         // deformation if they now share it. Per-skeleton controls remain local.
-        if (at && (any || held.mine) && shared && shared(at)) {
-            fm_head_route(w, 0);
-            g_fs_seen_actor = 0;
-            return;
-        }
+        if ((any || held.mine) && release_shared(at)) return;
         fm_head_route(w, at);
         g_fs_seen_actor = at && !g_subj.on ? ped : 0;
         g_fs_seen_at = g_now;
@@ -521,6 +532,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
                 }
                 h.mine = false;
                 h.applied.clear();
+                h.display = {};
             }
         }
     }
@@ -529,10 +541,21 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         logf("face mesh: the game put %s's own head back %d times (put on again each time)", FM_WHO[w], puts_back);
         puts_back = 0;
     }
-    static uintptr_t pending_display = 0;
-    if (pending_display && check && pending_display == h.at && want == h.applied && fm_ped_head(player_ptr()) == h.at &&
-        fm_present(h, h.mine ? h.cur : h.orig))
-        pending_display = 0;
+    // The CPU stream can outlive the renderer's copy. Re-submit a verified
+    // edit or reset once for a new actor/visit, without rewriting positions.
+    const double visit = g_subj.on ? g_subj.since : 0;
+    const auto present = [&](const std::vector<uint64_t>& words) {
+        h.display = {player_ptr(), visit, g_load_over_gen, !fm_present(h, words)};
+    };
+    if (check && want == h.applied && h.display.actor) {
+        const uintptr_t actor = player_ptr();
+        const bool changed = actor != h.display.actor || visit != h.display.visit || g_load_over_gen != h.display.load;
+        if ((changed || h.display.pending) && fm_ped_head(actor) == h.at) {
+            present(h.mine ? h.cur : h.orig);
+            if (changed)
+                logf("face mesh: rechecked %s's unchanged stream after handoff or load (editor copy %d)", FM_WHO[w], int(g_subj.on));
+        }
+    }
     const bool editing = g_subj.on && mf_editor_open() && h.mine && !h.applied.empty() && want != h.applied;
     if (slider.wait(editing ? h.at : 0, g_subj.since, want, g_now, g_cfg.f5_slider_ms) || want == h.applied)
         return;
@@ -554,7 +577,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         if (h.mine) {
             if (!fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), bytes))
                 return;  // Keep the original and the pending reset until a verified write succeeds.
-            pending_display = fm_present(h, h.orig) ? 0 : h.at;
+            present(h.orig);
             logf("face mesh: %s's face is back as the game made it", FM_WHO[w]);
         }
         g_fm_ours.erase(h.at);
@@ -596,6 +619,9 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         h.applied = want;  // same quantized vertices, no refresh
         return;
     }
+    // The periodic check can predate the first edit or a new bystander.
+    // Only check off-cycle for a change that would actually be written.
+    if (!check && release_shared(h.at)) return;
     // The drawable or stream may have changed while computing the new positions.
     if (fm_ped_head(player_ptr()) != h.at || !fm_holds(h, h.mine ? h.cur : h.orig))
         return;
@@ -609,7 +635,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     h.mine = true;
     h.applied = want;
     g_fm_ours[h.at] = FmOurs{h.orig, h.cur};
-    pending_display = fm_present(h, h.cur) ? 0 : h.at;
+    present(h.cur);
     static double next_log = 0;
     if (g_now >= next_log) {
         next_log = g_now + 2.0;
@@ -663,6 +689,7 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
             // A slot can exist before its pose is readable. Count this control as
             // missing so the partial bind retries it without a second slider edit.
             ++missing;
+            S->pending = true;
             return false;
         }
         q[0] = p.x, q[1] = p.y, q[2] = p.z, q[3] = p.w;
@@ -720,6 +747,7 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
         FsEnt* e = entry(bone);
         if (!e) {
             ++missing;
+            if (v != 0) S->pending = true;
             return;
         }
         if (v == 0)
@@ -964,9 +992,9 @@ void fs_x_off()  // all other bodies back at the game's own values (before this 
 }
 void fs_tick(FsSharedHead shared = nullptr)
 {
-    if (g_bs_on)
-        return;  // bodyswap.inc: the played one is on another body
-    if (g_subj.on && g_subj.cross) {  // the editor's stand-in is the body of the look's own person: her face is not his to shape
+    // The pose hook runs separately. A skipped tick alone leaves it steering
+    // the previous skeleton throughout a body swap.
+    if (g_bs_on || (g_subj.on && g_subj.cross)) {
         if (g_fs_live.load()) {
             g_fs_live.store(nullptr, std::memory_order_release);  // the game writes its own values again on the next pose
             g_fs_dirty = true;                                    // bound again once his own body is the one worked on
@@ -990,9 +1018,17 @@ void fs_tick(FsSharedHead shared = nullptr)
         if (g_fs_failed)  // retry a pending reset too: a live set can still carry the old values
             again = true;
         if (!g_fs_failed && g_fs_partial_since > 0 && fs_any()) {  // a partial bind: once a second for 60 s
+            static double next_partial = 0;
             if (g_now - g_fs_partial_since < 60)
                 again = true;
-            else {
+            else if (live && live->pending) {
+                // A face can stream into previously absent slots with the
+                // same skeleton and counts. fs_current only sees bound slots.
+                if (g_now >= next_partial) {
+                    again = true;
+                    next_partial = g_now + 5.0;
+                }
+            } else {
                 logf("face shape: still %d of the list not on this body after 60 s - kept as it is", g_fs_missing);
                 g_fs_partial_since = 0;
             }

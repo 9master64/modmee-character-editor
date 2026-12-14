@@ -62,6 +62,8 @@ List wd_on_main(List l,uint32_t,bool){
     return l;
 }
 List gt_game_cloth(uint32_t){return {};}
+// This active-look fixture has no confirmed full pick. body_presets.py exercises both real retention branches.
+bool keep_whole_layers(uint32_t,const List&,const List&){return false;}
 List retain_layers(uint32_t,List,const List&,const List* = nullptr);
 """ + shower + layers + compose + r"""
 bool g_load_now,g_wheel_picked;

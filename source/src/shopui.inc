@@ -99,6 +99,7 @@ SuGrid su_grid()
     g.h = g.pic + static_cast<float>(cc_px(14 + 58));
     return g;
 }
+int su_measure_line(const std::vector<CcRow>& rows, size_t first);
 int su_card_line_h()
 {
     const SuGrid g = su_grid();
@@ -137,7 +138,8 @@ int cc_row_y(int i)
         ver = g_ccw.v.ver, cnt = rows.size(), sc = g_ccw.s, ww = g_ccw.W, wh = g_ccw.H, op = g_ccw.v.open, rd = ready;
         top.assign(rows.size() + 1, 0);
         for (size_t k = 0; k < rows.size(); ++k)
-            top[k + 1] = top[k] + cc_row_h(rows[k]);
+            top[k + 1] = top[k] + (rows[k].kind == 6 && rows[k].pic == 50
+                ? su_measure_line(rows, k) : cc_row_h(rows[k]));
     }
     return top[static_cast<size_t>(std::clamp(i, 0, static_cast<int>(rows.size())))];
 }
@@ -151,12 +153,14 @@ int su_card_head(const CcView& v, int i)
 // where row i's line starts in the list: a card further along a line of the grid stands at the top of the line
 int su_row_top(const CcView& v, int i)
 {
-    const int y = cc_row_y(i);
-    return i >= 0 && i < static_cast<int>(v.rows.size()) && v.rows[i].kind == 6 && v.rows[i].pic == 52 ? y - su_card_line_h() : y;
+    while (i > 0 && i < int(v.rows.size()) && su_is_card(v.rows[i]) && v.rows[i].pic != 50) --i;
+    return cc_row_y(i);
 }
 int su_row_hh(const CcView& v, int i)
 {
-    return i >= 0 && i < static_cast<int>(v.rows.size()) && su_is_card(v.rows[i]) ? su_card_line_h() : cc_row_h(v.rows[i]);
+    if (i < 0 || i >= int(v.rows.size())) return 0;
+    if (!su_is_card(v.rows[i])) return cc_row_h(v.rows[i]);
+    return cc_row_y(i + 1) - su_row_top(v, i);
 }
 // the last line of the card that starts at row i
 int su_card_end(const CcView& v, int i)
@@ -236,7 +240,7 @@ std::string su_tab_name(const std::string& raw, bool shortname)
 }
 
 // ---- Direct2D / DirectWrite: made once per panel thread, the bitmap per size ----
-enum SuFont { SF_EYEBROW, SF_TITLE, SF_SUB, SF_TAB, SF_SUBTAB, SF_ROW, SF_ROW_B, SF_VALUE, SF_HEAD, SF_HELP, SF_PROMPT, SF_GLYPH, SF_ICON, SF_COUNT, SF_NOTE, SF_HELPW, SF_NOTEW, SF_EMOJI, SF_BIGICON, SF_RAIL, SF_RAILT, SF_N };
+enum SuFont { SF_EYEBROW, SF_TITLE, SF_SUB, SF_TAB, SF_SUBTAB, SF_ROW, SF_ROW_B, SF_VALUE, SF_HEAD, SF_HELP, SF_PROMPT, SF_GLYPH, SF_ICON, SF_COUNT, SF_NOTE, SF_HELPW, SF_NOTEW, SF_EMOJI, SF_BIGICON, SF_RAIL, SF_RAILT, SF_CARD, SF_CARD_B, SF_STYLE, SF_N };
 struct SuGfx {
     ID2D1Factory* f = nullptr;
     IDWriteFactory* dw = nullptr;
@@ -432,13 +436,16 @@ bool su_fonts(float s)
         {L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 40},  // ui1 snap 2: an empty list's picture
         {L"Segoe UI Emoji", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 27},     // ui1 snap 2b: a category's icon on the rail
         {L"Bahnschrift", DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_CONDENSED, 12.5f},  // ui1 snap 2b: its name under it
+        {L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 17},
+        {L"Segoe UI", DWRITE_FONT_WEIGHT_SEMI_BOLD, DWRITE_FONT_STRETCH_NORMAL, 17},
+        {L"Segoe UI", DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STRETCH_NORMAL, 15.5f},
     };
     for (int i = 0; i < SF_N; ++i) {
         if (FAILED(g_su.dw->CreateTextFormat(d[i].fam, nullptr, d[i].w, DWRITE_FONT_STYLE_NORMAL, d[i].st, d[i].px * s, L"en-us", &g_su.fmt[i]))) {
             su_free_fmt();
             return false;
         }
-        if (i == SF_HELPW || i == SF_NOTEW) {  // words wrap; no "..."
+        if (i == SF_HELPW || i == SF_NOTEW || i == SF_CARD || i == SF_CARD_B || i == SF_STYLE) {  // words wrap; no "..."
             g_su.fmt[i]->SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP);
             g_su.fmt[i]->SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR);
             continue;
@@ -1397,6 +1404,95 @@ void su_rail(SuDraw& d, const CcView& v, const CcWin& w, int now_tab, float s, f
         g_suh.boxes.push_back({0, y, RW, y + ch, 1, t});
     }
 }
+// Use the same translated string for layout and painting. Some DirectWrite
+// implementations allow a single long word to overflow a wrapping layout.
+// Add line breaks only at shaping cluster boundaries in such words.
+struct SuCardLabel {
+    std::wstring text;
+    int height = 0;
+};
+SuCardLabel su_card_label(SuFont font, const std::string& text, float width)
+{
+    if (text.empty()) return {};
+    SuCardLabel label{cc_w(text), cc_px(24)};
+    if (!g_su.dw || !g_su.fmt[font] || width < 1) return label;
+    static float lastWidth = 0, scale = 0;
+    static std::map<std::pair<int, std::wstring>, SuCardLabel> cache;
+    if (width != lastWidth || g_ccw.s != scale || cache.size() > 16384) {
+        cache.clear();
+        lastWidth = width;
+        scale = g_ccw.s;
+    }
+    auto key = std::make_pair(int(font), label.text);
+    if (auto it = cache.find(key); it != cache.end()) return it->second;
+    IDWriteTextLayout* layout = nullptr;
+    auto measure = [&](DWRITE_TEXT_METRICS& m) {
+        return SUCCEEDED(g_su.dw->CreateTextLayout(label.text.c_str(), UINT32(label.text.size()),
+                         g_su.fmt[font], width, 8192.f, &layout)) && SUCCEEDED(layout->GetMetrics(&m));
+    };
+    DWRITE_TEXT_METRICS m{};
+    bool ok = measure(m);
+    if (ok && m.width > width) {
+        std::vector<DWRITE_CLUSTER_METRICS> groups(label.text.size());
+        UINT32 count = 0;
+        if (SUCCEEDED(layout->GetClusterMetrics(groups.data(), UINT32(groups.size()), &count))) {
+            std::wstring wrapped;
+            float used = 0;
+            size_t pos = 0;
+            for (UINT32 i = 0; i < count; ++i) {
+                const auto& g = groups[i];
+                if (used > 0 && !g.isWhitespace && used + g.width > width - 1) {
+                    wrapped += L'\n';
+                    used = 0;
+                }
+                wrapped.append(label.text, pos, g.length);
+                pos += g.length;
+                used = g.canWrapLineAfter || g.isWhitespace || g.isNewline ? 0 : used + g.width;
+            }
+            if (pos == label.text.size() && wrapped.size() > pos) {
+                label.text = std::move(wrapped);
+                su_rel(layout);
+                ok = measure(m);
+            }
+        }
+    }
+    su_rel(layout);
+    if (!ok) return label;
+    label.height = int(std::ceil(m.height)) + 1;
+    cache.emplace(std::move(key), label);
+    return label;
+}
+int su_caption_h(SuFont font, const std::string& text, float width)
+{
+    return su_card_label(font, text, width).height;
+}
+std::string su_caption(const CcRow& r)
+{
+    return r.var.empty() ? std::string(su_kind_word(r.wk)) : r.var;
+}
+int su_title_h(const CcRow& r, float width)
+{
+    return std::max(su_caption_h(SF_CARD, r.text, width), su_caption_h(SF_CARD_B, r.text, width));
+}
+int su_measure_line(const std::vector<CcRow>& rows, size_t first)
+{
+    const SuGrid g = su_grid();
+    const float s = g_ccw.s, width = g.cw - 20*s;
+    float height = g.h;
+    // Reserve the tallest style of each card, including the selected font.
+    // Swatches have their own line, even when the entire width is needed.
+    for (size_t i = first; i < rows.size() && su_is_card(rows[i]) && (i == first || rows[i].pic != 50);) {
+        const auto& r = rows[i++];
+        int sub = su_caption_h(SF_STYLE, su_caption(r), width);
+        const auto start = i;
+        while (i < rows.size() && su_is_card(rows[i]) && rows[i].pic == 51) {
+            sub = std::max(sub, su_caption_h(SF_STYLE, su_caption(rows[i]), width));
+            ++i;
+        }
+        height = std::max(height, g.pic + (i > start ? 56 : 28)*s + su_title_h(r, width) + sub);
+    }
+    return int(std::ceil(height + g.gap));
+}
 // ---- ui1 snap 2b: a piece card of the grid - its picture, a badge when on, its name, its styles as swatches ----
 void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin& w, int i, float x, float y, const SuGrid& G, float s, float lt, float lb)
 {
@@ -1448,10 +1544,17 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
     else if (worn >= 0)
         d.frame(x, y, cw, ch, rr, su_a(SU_GOLD, 0.7f), 1.5f * s);
     const float ty = py + ps + 7 * s;
-    d.text(sel ? SF_ROW_B : SF_ROW, r.text, x + 10 * s, ty, cw - 20 * s, 26 * s, sel || hov ? SU_WHITE : su_a(SU_WHITE, 0.9f));
-    const float ly = ty + 28 * s, lh = 24 * s;
+    const float width = cw - 20*s;
+    const float title = float(su_title_h(r, width));
+    const SuFont font = sel ? SF_CARD_B : SF_CARD;
+    const auto name = su_card_label(font, r.text, width);
+    const auto style = su_card_label(SF_STYLE, su_caption(sr), width);
+    d.wtext(font, name.text.c_str(), x + 10*s, ty, width, title, sel || hov ? SU_WHITE : su_a(SU_WHITE, 0.9f), 0);
+    d.wtext(SF_STYLE, style.text.c_str(), x + 10*s, ty + title + 3*s, width, float(style.height), SU_DIM, 0);
+    const float lh = 24*s, ly = y + ch - 33*s;
     if (m > 1) {  // its styles: a swatch each (the colour its name says; else its first letter), the shown one ringed
-        const int nshow = std::min(m, 6);
+        const int capacity = std::clamp(int((width / s - 34) / 24), 1, 6);
+        const int nshow = m <= 6 && m * 24*s <= width ? m : std::min(m, capacity);
         float sx = x + 10 * s;
         for (int q = 0; q < nshow; ++q) {
             const int ri = i + q;
@@ -1466,7 +1569,7 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
                 d.ring(cx, cyy, rad, su_a(SU_WHITE, 0.28f), 1 * s);
             } else {
                 d.dot(cx, cyy, rad, su_a(SU_WHITE, 0.13f));
-                const std::string lt2 = qr.var.empty() || qr.var.rfind("Style ", 0) == 0 ? std::to_string(q + 1) : qr.var.substr(0, 1);
+                const std::string lt2 = qr.var.empty() || static_cast<unsigned char>(qr.var[0]) >= 128 || qr.var.rfind("Style ", 0) == 0 ? std::to_string(q + 1) : qr.var.substr(0, 1);
                 d.text(SF_VALUE, lt2, cx - rad, cyy - rad - 1 * s, 2 * rad, 2 * rad, su_a(SU_WHITE, 0.9f), 1);
             }
             if (ri == shown)
@@ -1478,13 +1581,8 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
         }
         if (m > nshow) {
             d.text(SF_VALUE, "+" + std::to_string(m - nshow), sx + 2 * s, ly, 40 * s, lh, SU_DIM);
-            sx += 36 * s;
         }
-        const float rx = sx + 6 * s, room = x + cw - 10 * s - rx;
-        if (!sr.var.empty() && room > 44 * s)
-            d.text(SF_VALUE, sr.var, rx, ly, room, lh, SU_DIM, 2);
-    } else
-        d.text(SF_VALUE, !sr.var.empty() ? sr.var : su_kind_word(r.wk), x + 10 * s, ly, cw - 20 * s, lh, SU_DIM);
+    }
     box(x, y, x + cw, y + ch, shown);  // (after the swatches: the first box under the mouse wins)
 }
 // an empty list: a big quiet picture and its line of words (never a blank page)
@@ -1689,7 +1787,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     if ((to_top || v.sel != w.last_sel) && v.sel >= 0 && v.sel < n && w.drag < 0) {
         const int y0 = su_row_top(v, vsel), h0 = su_row_hh(v, vsel);
         if (to_top && y0 + h0 > room)  // a page opened on a row far down (what is worn): it stands a third of the way down
-            w.scroll = y0 - room / 3;
+            w.scroll = y0 - (su_is_card(v.rows[vsel]) ? std::min(room / 3, std::max(0, room - h0)) : room / 3);
         else {
             if (y0 < w.scroll)
                 w.scroll = y0 - cc_px(10);
@@ -1800,13 +1898,15 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             continue;
         if (r.kind == 6 && (r.pic == 50 || r.pic == 52)) {  // ui1 snap 2b: a piece card, in its place in the grid
             const float yy = static_cast<float>(L.top + su_row_top(v, i)) - dsc;
-            if (yy + G.h < L.top || yy > L.bot)
+            auto line = G;
+            line.h = float(su_row_hh(v, i)) - line.gap;
+            if (yy + line.h < L.top || yy > L.bot)
                 continue;
             if (vis_lo < 0)
                 vis_lo = i;
             vis_hi = std::max(vis_hi, su_card_end(v, i));
             const float xx = LX0 + static_cast<float>(std::max(0, r.gx)) * (G.cw + G.gap);
-            su_draw_card(d, rt, v, w, i, xx, yy, G, s, static_cast<float>(L.top), static_cast<float>(L.bot));
+            su_draw_card(d, rt, v, w, i, xx, yy, line, s, static_cast<float>(L.top), static_cast<float>(L.bot));
             continue;
         }
         const float y = static_cast<float>(L.top + cc_row_y(i)) - dsc, rh = static_cast<float>(cc_row_h(r));

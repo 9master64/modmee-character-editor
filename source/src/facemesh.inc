@@ -109,6 +109,14 @@ struct FmHead {
     std::vector<double> P;      // orig decoded: model X, Y, Z per vertex
     std::vector<float> applied; // the slider values cur was made from
     bool mine = false;          // cur is in the game's memory
+    // A presentation belongs to this stream and actor, including a reset.
+    // Dropping the head discards any pending request with it.
+    struct {
+        uintptr_t actor = 0;
+        double visit = 0;
+        uint32_t load = 0;
+        bool pending = false;
+    } display;
 };
 FmHead g_fmh[2];
 const char* FM_WHO[2] = {"Lucia", "Jason"};

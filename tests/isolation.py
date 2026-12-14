@@ -61,7 +61,8 @@ bool contains(const std::vector<Item>& v, uint32_t h){
 bool wd_item_in(const std::vector<Item>& v, uint32_t h){ return contains(v,h); }
 // Synthetic outfits have just one occupied slot.
 uint8_t pg_cls(uint32_t){assert(false); return 0;}
-std::vector<Item> wd_merge(const std::vector<Item>& game,const WearSet& w,bool){
+std::vector<Item> wd_merge(const std::vector<Item>& game,const WearSet& w,bool,bool,bool stock){
+    assert(!stock);
     return w.has(17) ? w.kinds.at(17) : game;
 }
 ''' + extract('std::vector<Item> pg_want(', '// The people of the world with a change') + r'''
@@ -154,7 +155,7 @@ bool g_wear_cross=false, g_wd_changed_in_subj=false;
 void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
 bool wd_keep_wrist(int arg){assert(!g_pe.on);return false;}
 ''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('struct SuPrev {', '// Both the wardrobe') + extract('void su_wd_touched()', '// Undo and the wardrobe:') + r'''
-decltype(g_wear.kinds) g_game_open_set;
+decltype(g_wear.kinds) g_game_open_set; struct {void begin(){}} g_cc_opening_outfit;
 int wardrobe_clothes(){return 0;}
 bool wd_hair_fitted(){return false;}
 void cc_menu_controls(){} void cc_ui_start(){}
@@ -167,6 +168,7 @@ constexpr float CC_MIN_CTL=-.5f, CC_MAX_CTL=1.5f;
 double g_cc_slots_at;
 void cc_guard(bool){} void cc_pad_toggle(){} void cc_publish(){}
 void cc_slot_new(){assert(false);}
+void live_cancel() {} // no in-flight story pick in this NPC world fixture
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){
     struct {int type,a;} e{28,session};

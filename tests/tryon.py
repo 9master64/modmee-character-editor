@@ -36,7 +36,7 @@ code = r'''
 ) + part('creator.inc', 'enum CcPage {', 'constexpr int A_WHO_CARD') + part(
     'creator.inc', 'bool cc_is_wd(int pg)', 'enum CcAct {'
 ) + r'''
-enum { A_WD_PIECE=1, A_PERSON, A_NPC, A_PE_LOOK, A_PP_OUTFIT, A_WD_JUMP, A_WHO_CARD, A_SLOT, A_PE_SLOT };
+enum { A_WD_PIECE=1, A_PERSON, A_NPC, A_PE_LOOK, A_PP_OUTFIT, A_WD_JUMP, A_WHO_CARD, A_SLOT, A_PE_SLOT, A_BP_PICK };
 struct CcRow { int act,arg; bool on=false; int kind=0; };
 struct CcView { int sel; std::vector<CcRow> rows; };
 struct { bool open=true,cmp=false; int page=P_WD-4,sel=0,top=0; std::string search; } g_cc;
@@ -63,6 +63,10 @@ std::vector<Item> wd_worn_in(const std::vector<Item>&,int){return {};}
 ''' + part('wear_ui.inc','WearSet& wd_cur()', 'std::string wd_who()') + part(
     'wear_ui.inc','std::string wd_lower(', '// the body in the editor'
 ) + part('wear_ui.inc','void wd_changed(', '// Lucia and Jason: what they wore') + r'''
+int wd_main_sex(uint32_t){assert(false);return 0;}
+uint32_t wd_slot(uint32_t){assert(false);return 0;}
+bool wd_extra_usable(uint32_t){assert(false);return false;}
+''' + part('wear.inc','inline bool wd_fits_sex(', '// is a worn piece') + part('wear_ui.inc','bool wd_stock_ready(', 'void wd_note_wrist_removal(') + r'''
 void wd_press(int act,int arg,int chip){
     assert(act==A_WD_PIECE && chip==-1 && wd_arg_ok(arg) && wd_arg_extra(arg));
     assert(wd_arg_kind(arg)==19 && g_wd_mask_ids.count(wd_arg_item(arg).h));

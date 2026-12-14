@@ -67,6 +67,16 @@ void removals(const WearSet& saved,std::vector<Item>& live)
         return std::find(original.begin(),original.end(),item)!=original.end();
     });
 }
+// A settled repair belongs to one outfit. A native wrist preview or
+// a change to the hands alone must not re-arm it. Require a new garment.
+bool new_clothes(const std::vector<Item>& before,const std::vector<Item>& now)
+{
+    return std::any_of(now.begin(),now.end(),[&](const Item& item){
+        const int k=wd_kind_of(item.h);
+        return ((k>=0 && k<=16) || k==29) &&
+               std::find(before.begin(),before.end(),item)==before.end();
+    });
+}
 struct Repair {
     uint32_t who=0,load=0,revision=0;
     uintptr_t actor=0;
@@ -76,6 +86,8 @@ struct Repair {
     std::vector<Item> initial,wanted;
     double next=0;
     bool asking=false,checking=false,settled=false,fitted=false;
+    unsigned stock_checks=0;
+    bool stock_retried=false;
 } state;
 bool pending()
 {
@@ -102,34 +114,86 @@ void tick(bool preserve)
         cancel();return;
     }
     if(r.actor && !sameActor(r)){cancel();return;}
-    if(r.settled || g_now<r.next)return;
+    if(g_now<r.next)return;
     const Item selected=g_wear.has(1) && g_wear.kinds.at(1).size()==1 ? g_wear.kinds.at(1).front() : Item{};
     const bool shirt=selected.h && wd_needs_state({selected.h,WD_BASE});
     const bool gems=g_wear.has(22)||g_wear.has(23)||g_wear.has(24)||g_wear.has(25);
-    const bool hair=hairwear::active(who,g_wear);
+    if(r.settled && !gems && !r.stock_checks)return;
+    if(r.settled)r.next=g_now+2;
+    const bool hair=hairwear::reload_cut(who,g_wear)!=0;
     if(!shirt && !gems && !hair){cancel();return;}
     if(g_now<3 || bs_game_switching() || !who_fresh() || !real_player_ptr() || !real_player_ped().valid() ||
        ol_busy() || story_saving() || ch_hold() || coll_valid(g_pending) ||
        (who==PERSCHAR_LUCIA && g_cfg.enabled && g_stage!=Stage::Ready)){
-        cancel();return;
+        if(!r.settled)cancel();
+        return;
     }
     const auto me=real_player_ped();
-    if((gems || hair) && *bs_unsafe(me,false)){cancel();return;}
+    if((gems || hair) && *bs_unsafe(me,false)){
+        if(!r.settled)cancel();
+        return;
+    }
     auto current=capture(me);
+    // A second native dress can repeat the exact pre-repair list without a
+    // new dress notification. Only follow a verified single stock removal.
+    if(r.settled && r.stock_checks){
+        --r.stock_checks;
+        if(!hair || !story_ok(who,current))r.stock_checks=0;
+        else if(orig_sorted(current)!=orig_sorted(r.wanted)){
+            r.stock_checks=0;
+            auto clean=current;
+            if(g_wd_keep.st!=1 && orig_sorted(current)==orig_sorted(r.initial) &&
+               hairwear::restore(who,g_wear,clean) && orig_sorted(clean)==orig_sorted(r.wanted)){
+                const auto it=g_gt_game.find(who);
+                if(it!=g_gt_game.end() && g_now-it->second.at<1.0)return;
+                // The normal polling path rechecks the actor, initial list
+                // and full collection before it writes. Never retry a retry.
+                r.stock_retried=true;
+                std::string why;
+                if(g_wd_keep.ask(r.wanted,&why)){
+                    r.asking=true;r.settled=false;r.next=0;
+                    r.collection=g_wd_keep.coll;r.request=g_wd_keep.req;
+                }
+                return;
+            }
+        }
+    }
+    if(r.settled){
+        if(!story_ok(who,current) || !new_clothes(r.wanted,current))return;
+        r={};
+    }
     if(r.checking){
         const bool exact=orig_sorted(current)==orig_sorted(r.wanted);
         logf("garment: readback %08x exact items and states %d count %zu",selected.h,int(exact),current.size());
         r.checking=false;
         r.settled=true;
+        // Four normal two-second observations. Never watch an absent cut,
+        // a changed outfit, an unconfirmed write or an automatic fit.
+        if(exact && r.fitted && !r.stock_retried && !hairwear::active(who,g_wear) &&
+           r.initial.size()==r.wanted.size()+1){
+            auto clean=r.initial;
+            if(hairwear::restore(who,g_wear,clean) && orig_sorted(clean)==orig_sorted(r.wanted))
+                r.stock_checks=4;
+        }
+        r.next=g_now+2;
         return;
     }
     if(r.asking){
         // Recheck actor, live outfit and the complete prepared collection before applying.
-        if(!pending() || (r.fitted && (!hair || !story_ok(who,current))) ||
+        // A new native choice can reach the gate one tick before the
+        // actor shows it. Check the gate directly while game layers are
+        // preserved, since gt_main_set keeps the saved hair in that mode.
+        const auto game=g_gt_game.find(who);
+        const bool replaced=r.fitted && gt_active(who) && game!=g_gt_game.end() &&
+            game->second.at>=g_wd_keep.at && gt_steps_aside(who,31,game->second.pieces,g_wear);
+        if(!pending() || replaced || (r.fitted && (!hair || !story_ok(who,current))) ||
            g_now-g_wd_keep.at>3 || orig_sorted(current)!=orig_sorted(r.initial) ||
            orig_sorted(coll_items(g_wd_keep.coll))!=orig_sorted(r.wanted) || !sameActor(r)){
             logf("garment: changed or incomplete collection, skipped");
             if(pending())g_wd_keep.drop();
+            // No write took place. If a preview interrupted the request,
+            // its cancellation may bring back exactly the initial list.
+            if(gems && !wd_exact_same(current,r.initial))r.initial.clear();
             r.asking=false; r.next=g_now+2; return;
         }
         const int rc=g_wd_keep.poll(me);
@@ -151,7 +215,7 @@ void tick(bool preserve)
     auto want=wd_merge(current,add,false);
     if(gems)removals(g_wear,want);
     const bool accessories=want!=current;
-    const bool fitted=hair && hairwear::repair(want);
+    const bool fitted=hair && hairwear::restore(who,g_wear,want);
     if(want.empty() || want.size()>255 || ((gems || hair) && !story_ok(who,want)))return;
     const bool changed=shirt && wd_repair_present(want,selected);
     if(!changed && want==current){
@@ -159,6 +223,7 @@ void tick(bool preserve)
         if(shirt)for(const auto& item:current)if(item.h==selected.h && !wd_needs_state(item)){
             r.actor=real_player_ptr(); r.who=who; r.load=g_load_over_gen; r.revision=g_wd_gen;
             r.epoch=g_outfit_epoch.load(); r.dresses=g_story_dresses.load(); r.settled=true;
+            r.wanted=current;
             logf("garment: already wearing %08x:%08x among %zu pieces, no change",item.h,item.v,current.size());
             break;
         }
@@ -169,7 +234,7 @@ void tick(bool preserve)
         const auto it=g_gt_game.find(who);
         if(it!=g_gt_game.end() && g_now-it->second.at<1.0){r.next=g_now+.5;return;}
         if(accessories)logf("wardrobe: %08x restoring jewellery edits on %zu live pieces, result %zu",who,current.size(),want.size());
-        if(fitted)logf("wardrobe: %08x fitting the selected mullet to this head",who);
+        if(fitted)logf("wardrobe: %08x repairing the selected hairstyle",who);
     }
     r.actor=real_player_ptr();r.who=who;r.load=g_load_over_gen;r.revision=g_wd_gen;
     r.epoch=g_outfit_epoch.load();r.dresses=g_story_dresses.load();

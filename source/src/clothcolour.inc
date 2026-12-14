@@ -112,7 +112,7 @@ bool clothcolour_rows(CcView& v, int k, int sex, const WearSet& w)
             }
         if (n > 1)
             label += " (" + std::to_string(pos) + "/" + std::to_string(n) + ")";
-        const bool on = p.h == base->h;
+        const bool on = p.h == base->h && wd_marked(w.has(k) ? w.kinds.at(k) : g_wd_seen, wd_catalog_item(p.h));
         // Wear and the click-to-preview path both require a list row (kind 6).
         cc_row(v, 6, label, A_WD_PIECE, i, on ? "on now" : "", on);
         ++visible;

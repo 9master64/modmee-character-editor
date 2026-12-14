@@ -45,7 +45,7 @@ struct CoreStamp {
 CoreStamp g_loaded{}, g_candidate{};
 bool g_observing = false, g_missing = false;
 ULONGLONG g_stable_since = 0, g_retry_after = 0;
-double g_now = 0, g_next_check = 0;
+ULONGLONG g_next_check = 0;
 int g_failures = 0;
 
 void logf(const char* fmt, ...)
@@ -231,10 +231,11 @@ void VISE_CALL on_tick(void*, double dt)
 {
     if (g_stand_down)
         return;
-    if (dt > 0 && dt < 5)
-        g_now += dt;
-    if (g_now >= g_next_check) {
-        g_next_check = g_now + 1.0;
+    // File stability and retry delays are wall time. Some hosts tick with
+    // zero game delta. Keep the original delta for the core itself.
+    const ULONGLONG now = GetTickCount64();
+    if (now >= g_next_check) {
+        g_next_check = now + 1000;
         if (g_base != L"lucia_mandy" && old_running()) {
             logf("the older version (lucia_mandy.asi) got loaded as well: this one stops for this session. Delete lucia_mandy.asi and start the game again.");
             unload_core();
@@ -258,7 +259,6 @@ void VISE_CALL on_tick(void*, double dt)
         } else {
             g_missing = false;
             const CoreStamp current{fa.ftLastWriteTime, fa.nFileSizeHigh, fa.nFileSizeLow};
-            const ULONGLONG now = GetTickCount64();
             if ((g_core && current == g_loaded) || (!current.high && !current.low) || (fa.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) {
                 g_observing = false;
             } else if (!g_observing || g_candidate != current) {

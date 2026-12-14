@@ -33,6 +33,17 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.31.20
+
+- **Body presets for Lucia and Jason.** Open **Body presets** from the Body page to preview a different build with your current head, hair, makeup and outfit. Choose **Apply body** or **Cancel preview**. Check the neckline in the preview and adjust skin tone manually if needed.
+- **Haircuts.** Select **Follow game hairstyle** on the Hair page to clear just the cut. Keeping a haircut now saves the choice. Switching colour back to **Own** is less likely to bring a previous haircut back. Modmee pauses fit changes while the game controls sleepwear.
+- **Tattoos.** Removing one tattoo now leaves the others in place. Individual removals survive closing F5, saving and reloading.
+- **Clothes and accessories.** Cancelling a shirt preview by removing a watch now restores the outer layer, even when another shirt is loading. Undo and Redo handle more wrist, cap and helmet combinations.
+- **Outfits.** Browse saved outfits 40 at a time, with room for up to 99,999 files. If a file changes after you open the list, Modmee refuses to remove the changed file.
+- **Nearby people.** Copying a person now checks that the same person is still there. If Modmee loses track of them, stand beside them and try again. Saved NPC edits share a single search through the character list.
+
+**Known issues.** Angular Lines can still float above Lucia’s head. Check the preview before keeping a cut. Some clothing combinations can clip, and a wrist item can still disappear after a later outfit change. Undo can also miss a previous shirt. Reports of invisible characters in cutscenes and Lucia’s outfit resetting when Jason changes accessories remain open. See the [optional local observations guide](tools/local_observations.md) for colour estimates and alternative states. No measurements are bundled for those options.
+
 ## New in 0.31.19
 
 - **Watches and bracelets.** Remove a watch, then immediately try a bracelet on the other wrist. Cancelling the preview keeps the watch off and restores the original bracelet. You can still pick the watch again.

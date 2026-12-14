@@ -3,7 +3,22 @@
 bool story_saving() { return g_bs_sv == 1 || g_bs_sq == 1; }
 bool story_ok(uint32_t who, const std::vector<Item>& items)
 {
-    const auto s = story_body::inspect(items);
+    auto s = story_body::inspect(items);
+    const auto& preset = body_preset::active;
+    if (preset.worn(who,items)) {
+        // Only the two mesh slots can differ. Run the same native / donor
+        // proof on the original pair, with the actual head and other pieces.
+        s.u = preset.base.u;
+        s.l = preset.base.l;
+        if (!preset.id.look && story_body::own(who,s)) return true;
+        if (preset.id.look && g_cfg.body_meshes) {
+            if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready)
+                return story_body::selected(s,items,g_src_items,true,who);
+            if (who == PERSCHAR_JASON && g_ol.who == who && (ol_on() || g_ol.st == OlState::Apply))
+                return story_body::selected(s,items,g_ol.items,true,who);
+        }
+        return false;
+    }
     if (story_body::own(who, s)) return true;
     if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready)
         return story_body::selected(s, items, g_src_items, g_cfg.body_meshes, who);
@@ -19,7 +34,7 @@ bool story_model(uint32_t who, uintptr_t p)
 }
 std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, const std::vector<Item>& app)
 {
-    return story_body::rebuild(who, worn, [&](uint32_t h) {
+    auto restored=story_body::rebuild(who, worn, [&](uint32_t h) {
         const uint32_t slot = story_body::place(h);
         const int k = wd_kind_of(h);
         // A legitimate salon style can replace a default. A failed whole look's private hair cannot.
@@ -40,6 +55,9 @@ std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, con
         // Keep unclassified story/mission pieces unless identified as anatomy by the game.
         return !contains(app, h) && pg_cls(h) != 2;
     });
+    if (!story_body::keep_shape(who,worn,restored))
+        story_body::keep_shape(who,app,restored);
+    return restored;
 }
 void story_request(uint32_t who)
 {
@@ -195,12 +213,13 @@ void story_repair_tick()
     const bool hollow = story_body::stripped(who, cur);
     // A complete equipped look takes precedence over a stale appearance
     // record. Never let the latter replace the donor's anatomy in this check.
-    const bool equippedLook = !manual && !hollow && cc_look_now()!=-1 &&
+    const bool equippedLook = !manual && !hollow && (cc_look_now()!=-1 || body_preset::active.worn(who,cur)) &&
                               !story_body::own(who,story_body::inspect(cur)) && story_ok(who,cur);
     auto full = cur;
     if (!hollow && !equippedLook)
         for (const auto& i : app)
-            if (!contains(full, i.h)) full.push_back(i);
+            if (!contains(full, i.h) && story_body::place(i.h)!=story_body::upper &&
+                story_body::place(i.h)!=story_body::lower) full.push_back(i);
     const auto body = story_body::inspect(full);
     const bool native = story_body::own(who, body);
     const auto incoming = g_gt_game.find(who);

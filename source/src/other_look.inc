@@ -6,13 +6,19 @@
 // data's list of adult heads, nothing from a child's wardrobe, adult body length), and only for Jason himself.
 // Credit: KLVS and Z-ROX (GPL-3.0) for the item tables and the outfit calls.
 constexpr uint32_t OL_JASON = 0x072B3FF4u;  // joaat32("player_jason")
+bool wd_recorded_clothing(uint32_t h);  // wear.inc
+extern bool g_wd_extra_done;
 bool ol_clothing(uint32_t h)
 {
     if (is_wearable(h) || h == 0x016A3A89u || h == 0xD4E2C10Du || h == 0x08006A1Cu)
         return true;
     if (is_known_identity(h))
         return false;
-    return nk_defined_clothing(h);
+    if (nk_defined_clothing(h))
+        return true;
+    // A missing definition can otherwise put a mask or glove in the
+    // donor's identity. A known excluded definition still wins.
+    return h != NK_JASON_LAYER && !in(zt::CHILD_ITEMS, h) && wd_recorded_clothing(h) && !nk_def_type(h);
 }
 struct OlState {
     enum St { Off, Find, Spawn, WaitSpawn, Hide, Settle, Hold, Apply, On, Back, Cached } st = Off;
@@ -20,7 +26,9 @@ struct OlState {
     bool loaded = false;      // his file was read
     uint64_t model = 0;       // the person's model
     std::string label;        // their name for the panel
-    vise::NativeHandle pick{}, src{};
+    vise::NativeHandle src{};
+    bool exact = false, prev_exact = false;
+    std::vector<Item> exact_clothes, prev_exact_clothes;
     bool ours = false;
     bool kill = false;        // the hidden copy is done with: deleted at the next tick inside its own script
     double keep = 0;          // when the person's model was last asked for (it keeps their pieces usable)
@@ -275,6 +283,8 @@ void ol_prev_drop()
     g_ol.prev_label.clear();
     g_ol.prev_items.clear();
     g_ol.prev_dofs.clear();
+    g_ol.prev_exact = false;
+    g_ol.prev_exact_clothes.clear();
 }
 void ol_fail(const char* why)
 {
@@ -287,7 +297,6 @@ void ol_fail(const char* why)
         g_ol.kill = true;  // deleted from inside its own script (ol_tick)
     else
         g_ol.src = {};
-    g_ol.pick = {};
     g_ol.cached = false;
     if (g_ol.read_only) {
         g_ol.read_result = -1;
@@ -302,6 +311,8 @@ void ol_fail(const char* why)
             g_ol.label = g_ol.prev_label;
             g_ol.items = g_ol.prev_items;
             g_ol.dofs = g_ol.prev_dofs;
+            g_ol.exact = g_ol.prev_exact;
+            g_ol.exact_clothes = g_ol.prev_exact_clothes;
             g_ol.merged.clear();
             if (other) {
                 ol_hold_make();  // their pieces are the ones kept in memory again
@@ -353,6 +364,7 @@ bool ol_try_cached(uint64_t model)
 {
     OlState& o = g_ol;
     PersonRead r;
+    if (o.exact && !o.read_only) return false;  // Find will reuse the pinned pieces
     if (!g_wear_ok || !person_load(model, r) || !r.sure)  // a record without body controls: read from the person again
         return false;
     const auto pieces = ol_pieces(r.items, model);
@@ -384,6 +396,7 @@ void hv_tick();
 // Asked for from the panel. kind 0: his own look back, 1: the nearest person, 2: a person from the list.
 void ol_ask(int kind, uint64_t model, const std::string& label)
 {
+    live_cancel();
     if (g_who_played != OL_JASON || g_ol.who != OL_JASON) {
         g_cc_note = "This page works for Lucia and Jason.";
         return;
@@ -418,34 +431,11 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
     }
     g_ol.was_on = g_ol.st == OlState::On;
     const std::string label_was = g_ol.label;
-    g_ol.pick = {};
     g_ol_own_asked = false;
     if (g_subj.on)
         g_ol_picked_in_subj = true;  // on close the played character gets it too, also the same look again (12-09: after
                                      // waking his look could not be put on again by picking it, only by another one)
     if (kind == 1) {
-        uintptr_t p = 0;
-        vise::NativeHandle g{};
-        uint64_t m = 0;
-        float d = 0;
-        // never himself: the played body (hidden where the editor's copy stands), the copy, or anyone of his model
-        g_near_skip = {real_player_ptr(), cc_doll_ptr(), player_ptr()};
-        g_near_skip_model = 0xFBF1DAE41545B75Dull;  // his model as the game plays him (CC_DOLL_JASON)
-        const bool found = nearest_person(me, p, g, m, d);
-        g_near_skip.clear();
-        g_near_skip_model = 0;
-        if (!found) {
-            g_cc_note = "Nobody within 4 m.";
-            return;
-        }
-        std::string why;
-        if (!src_adult(capture(g), p, m, why)) {
-            logf("whole look: the person %.1f m away (model %016llx) is refused - %s", d, (unsigned long long)m, why.c_str());
-            g_cc_note = "Refused: adults only.";
-            return;
-        }
-        g_ol.pick = g;
-        model = m;
         g_ol.label = "the person next to him";
     } else {
         if (!model || model_id_of(model) == INVALID_MODEL_ID) {
@@ -460,7 +450,11 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
         g_ol.prev_label = label_was;
         g_ol.prev_items = g_ol.items;
         g_ol.prev_dofs = g_ol.dofs;
+        g_ol.prev_exact = g_ol.exact;
+        g_ol.prev_exact_clothes = g_ol.exact_clothes;
     }
+    g_ol.exact = false;
+    g_ol.exact_clothes.clear();
     full_target(OL_JASON, model);
     g_ol.model = model;
     g_ol.st = OlState::Find;
@@ -482,8 +476,11 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
 // other sex brings along. Empty when there is no record yet (looked for again a second later).
 const std::vector<Item>& person_cloth(uint64_t model)
 {
-    static std::map<uint64_t, std::pair<std::vector<Item>, double>> cache;
-    auto& e = cache[model];
+    // A partial early read can precede the adult owner's wardrobe entry.
+    // Re-read once after discovery, keeping earlier references valid.
+    static std::map<std::pair<uint64_t, bool>, std::pair<std::vector<Item>, double>> cache;
+    if (g_ol.exact && !g_ol.read_only && model == g_ol.model) return g_ol.exact_clothes;
+    auto& e = cache[{model, g_wd_extra_done}];
     if (!model || !e.first.empty() || g_now < e.second)
         return e.first;
     e.second = g_now + 1.0;
@@ -794,7 +791,6 @@ void hv_tick()
         h.cur = m;
         o.model = m;
         o.label = label;
-        o.pick = {};
         o.read_only = true;
         o.read_result = 0;
         o.cached = false;
@@ -896,13 +892,17 @@ void ol_tick()
     }
     switch (o.st) {
     case OlState::Find: {
-        auto found = peds_of_model(o.model, me);
-        if (o.pick.valid()) {
-            const auto it = std::find_if(found.begin(), found.end(), [&](const auto& f) { return f.second.lo == o.pick.lo && f.second.hi == o.pick.hi; });
-            if (it != found.end())
-                std::swap(*it, found.front());
-            o.pick = {};
+        // A preview closing or a dress retry must keep the captured person.
+        if (o.exact && !o.read_only) {
+            if (o.items.empty() || (!coll_valid(o.hold) && !ol_hold_make())) {
+                ol_fail("the captured look is unavailable. Please try again");
+                return;
+            }
+            o.st = OlState::Hold;
+            o.at = g_now;
+            return;
         }
+        auto found = peds_of_model(o.model, me);
         if (!found.empty()) {
             o.src = found.front().second;
             o.ours = false;
@@ -1129,7 +1129,7 @@ void ol_tick()
         }
         if ((!o.was_on || o.own.empty()) && !hers) {  // his own pieces, put aside once: never those of a look he already wears
             o.own.clear();
-            for (const auto& i : cur)
+            for (const auto& i : body_preset::before_look(o.who,cur))
                 if (!ol_clothing(i.h))
                     o.own.push_back(i);
         }

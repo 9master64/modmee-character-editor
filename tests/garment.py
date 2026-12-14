@@ -35,6 +35,7 @@ struct WdOff{bool said=false,owner_in=false;double until=0;};
 std::map<uint32_t,WdOff> g_wd_extra_off;
 bool wd_extra_usable(uint32_t){return true;}
 bool wd_look_piece(uint32_t){return false;}
+uint32_t wd_slot(uint32_t);
 int wd_kind_of(uint32_t h){
     if(h==0xafd953d3)return 22;
     if(h==0xfe65abc4)return 24;
@@ -149,7 +150,7 @@ struct Put {
     std::pair<uint64_t,uint64_t> req{};
     void drop(){st=0;}
     bool ask(const Outfit& w,std::string*){st=1;at=g_now;queue=w;++coll;return true;}
-    int poll(Handle){assert(st==1);worn=queue;++applies;++g_story_dresses;drop();return 1;}
+    int poll(Handle,const Outfit* expected=nullptr){assert(st==1);assert(!expected||*expected==queue);worn=queue;++applies;++g_story_dresses;drop();return 1;}
 }g_wd_keep;
 """ + section('orig.inc','std::vector<Item> orig_sorted(','std::string orig_list(')+r"""
 int g_gt_pend=-1,g_story_manual=0,sex=1;
@@ -168,7 +169,7 @@ bool g_wear_cross=false,gate=false,keep=false;
 bool mirrorNative=false;
 uint64_t g_full_model=0;
 uint32_t g_full_edit=0;
-""" + section('creator.inc','std::map<int,std::vector<Item>> g_game_open_clothes,','bool g_wd_changed_in_subj =') + r"""
+""" + section('creator.inc','std::map<int,std::vector<Item>> g_game_open_clothes,','struct CcOpeningOutfit {') + section('creator.inc','bool full_look_edited()','bool g_wd_changed_in_subj =') + '\nnamespace body_preset {void compose(uint32_t,std::vector<Item>&){}}\n' + r"""
 bool game_layers(uint32_t who){
     // With no net change on the played body, the game owns clothing again.
     return keep || (mirrorNative && g_subj.on && g_subj.real_who==who && !wardrobe_edited(who));
@@ -189,7 +190,8 @@ struct {
 """ + section('creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
 bool g_wheel_picked=false;
 bool wheel_current(uint32_t){return true;}
-bool shower_active(uint32_t){return false;}
+bool activity=false;
+bool shower_active(uint32_t){return activity;}
 Outfit g_wheel_picks;
 namespace wheel {
 constexpr int kinds[]={17,18,19,20,21,26,27,28};
@@ -250,6 +252,7 @@ Request coll_request_id(uint32_t c){return {c,0};}
 bool tw_wait(Handle){return false;}
 bool request_loaded(Request){return response!=Response::Timeout;}
 bool wd_preview_complete(const Outfit& a,const Outfit& b){return a==b;}
+bool wd_prepare_close(uint32_t,Outfit&,Outfit&){return true;}
 bool story_collection_ok(Handle,uint32_t){return true;}
 bool apply_request(Handle,Request){
     if(response==Response::Fail)return false;
@@ -1350,12 +1353,10 @@ void remove_watch_with_bracelet(){
     const Item cap{0xe7cf39d5,WD_BASE};
     const int hatArg=int(wd_find(cap.h)-wd::PIECES);
     assert(wd_arg_kind(hatArg)==17);
-    auto first=[](int kind){
-        for(const auto& p:wd::PIECES)if(p.cat==kind)return int(&p-wd::PIECES);
+    auto first=[](int kind,int body){
+        for(const auto& p:wd::PIECES)if(p.cat==kind && wd_fits(p,body))return int(&p-wd::PIECES);
         std::abort();
     };
-    const int shirt=first(1);
-    const Item jacket=wd_arg_item(first(4)),hoodie=wd_arg_item(first(3));
     unsigned cases=0,staleCopy=0,staleClose=0,blocked=0;
     for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(bool hadWatch:{false,true})
     for(bool bracelet:{false,true})for(bool hover:{false,true})
@@ -1365,6 +1366,9 @@ void remove_watch_with_bracelet(){
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
         g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
         g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
+        // Feed the rack a selectable shirt and jacket for this body.
+        const int shirt=first(1,sex);
+        const Item jacket=wd_arg_item(first(4,sex)),hoodie=wd_arg_item(first(3,sex));
         wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
         response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
@@ -2509,89 +2513,72 @@ void salon_follow(){
     puts("PASS salon preview, cancel, buy, release from try-on, Undo/Redo history, pending release and isolation on both leads");
 }
 
-// A cut kit can supply a default colour. A cut-only pick must leave
-// the current separate dye in effect, even if slots arrive after the pick.
-void compound_dye(){
-    g_wd_kind_slots.resize(WD_N);
-    g_wd_kind_slots[31]={cutSlot,tieSlot,colourSlot};
-    g_wd_kind_slots[32]={colourSlot};
-    Item kit{},prior{},tint{},replacement{};
-    for(const auto& p:wd::PIECES){
-        if(p.cat==31 && wd_in_kind(32,p.h))kit={p.h,WD_BASE};
-        if(p.cat==31 && !prior.h && !wd_in_kind(32,p.h))prior={p.h,WD_BASE};
-        if(p.cat==32 && !tint.h)tint={p.h,37};
-        else if(p.cat==32 && !replacement.h)replacement={p.h,WD_BASE};
-    }
-    assert(kit.h && prior.h && tint.h && replacement.h);
-    int cases=0,lost=0,closed=0;
-    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool late:{false,true})for(bool reverse:{false,true}){
-        wd_copy_reset();g_wear={};g_subj={};g_cc={};g_cc.open=g_subj.on=true;
-        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
-        sex=who==PERSCHAR_LUCIA?1:2;
-        worn={{who,7},prior,unknownTie,tint};
-        if(reverse)std::reverse(worn.begin(),worn.end());
-        g_wd_seen=worn;
-        auto slots=g_wd_kind_slots;
-        if(late)g_wd_kind_slots.assign(1,{});
-        wd_press(A_WD_PIECE,int(wd_find(kit.h)-wd::PIECES),-1);
-        g_wd_kind_slots=slots;
-        const auto saved=g_wear;
-        assert(!saved.has(32) && !saved.was.count(32));
-        const Outfit target={{who,7},unknownTie,kit,tint};
-        auto correct=[&](const Outfit& items){
-            return wd_exact_same(items,target) && std::find(items.begin(),items.end(),kit)<std::find(items.begin(),items.end(),tint);
-        };
+// #47: a tattoo can be removed separately from the rest of the stack.
+void tattoo_removal(){
+    using Picks=decltype(g_wear.kinds);
+    int cases=0;
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})
+    for(bool reverse:{false,true})for(bool saved:{false,true})for(int delay:{0,1,2,85}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        g_wd_changed_in_subj=false;mirrorNative=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto press=[](Item x){wd_press(A_WD_PIECE,int(wd_find(x.h)-wd::PIECES),-1);};
+        Item a{0x014e455e,WD_BASE},b{0x0274b368,WD_BASE},extra{0x0366c929,0x12345678};
+        if(reverse)std::swap(a,b);
+        const Outfit start={{who,7},a,b}, kept={{who,7},b};
+        worn=start;
+        if(saved)g_wear.kinds[38]={a,b};
+        frames(85);
+        Picks before,after; Outfit off0,off1; uint32_t owner=0;bool cross=false;
+        assert(su_undo_wd_take(before,owner,cross,&off0));
+        press(a);frames(delay);
+        assert(!wd_satisfied(start,g_wear,false) && wd_satisfied(kept,g_wear,false));
+        assert(wd_exact_same(wd_close_list(d),kept));
+        assert(su_undo_wd_take(after,owner,cross,&off1)&&off1==Outfit{a});
+        frames(85);assert(wd_exact_same(worn,kept));
+        su_undo_wd_put(before,owner,!cross,off0);assert(g_wear.tattoo_off==off1);
+        su_undo_wd_put(before,who==PERSCHAR_JASON?PERSCHAR_LUCIA:PERSCHAR_JASON,cross,off0);
+        assert(g_wear.tattoo_off==off1);
+        su_undo_wd_put(before,owner,cross,off0);frames(85);
+        assert(wd_exact_same(worn,start)&&g_wear.tattoo_off.empty());
+        su_undo_wd_put(after,owner,cross,off1);frames(85);
+        assert(wd_exact_same(worn,kept));
+        FILE* f=tmpfile();assert(f);
+        wd_write(f,g_wear,"x");rewind(f);
+        WearSet reloaded;char line[256];
+        while(fgets(line,sizeof line,f))assert(line[0]=='x' && wd_read_line(line+1,reloaded));
+        fclose(f);assert(wd_set_same(reloaded,g_wear));
+        Outfit incoming=start;incoming.push_back(extra);
+        Outfit expected=kept;expected.push_back(extra);
+        assert(wd_merge(incoming,reloaded,false)==expected);
+        assert(wd_merge(incoming,WearSet{},false)==incoming);
+        WearSet legacy;assert(wd_read_line(reverse?"wear 38 014e455e":"wear 38 0274b368",legacy));
+        assert(wd_merge(incoming,legacy,false)==incoming);
+        press(a);frames(85);assert(wd_exact_same(worn,start)&&g_wear.tattoo_off.empty());
+        press(a);press(b);frames(85);
+        assert(!contains(worn,a.h)&&!contains(worn,b.h));
+        assert(wd_merge(incoming,g_wear,false)==Outfit({{who,7},extra}));
+        wd_press(A_WD_NONE,38,-1);
+        assert(g_wear.tattoo_off.empty()&&wd_merge(incoming,g_wear,false)==Outfit({{who,7}}));
+        su_undo_wd_put(after,owner,cross,off1);
+        wd_press(A_WD_OWN,38,-1);assert(g_wear.tattoo_off.empty()&&!g_wear.has(38));
+        su_undo_wd_put(after,owner,cross,off1);
+        wd_press(A_WD_DEFAULT,38,-1);assert(g_wear.tattoo_off.empty());
+        // Existing save has only B picked. A is present from the game.
+        g_wear={};g_wear.kinds[38]={b};wd_copy_reset();++g_wd_gen;
+        worn=start;frames(85);
+        assert(contains(wd_tattoos(g_wd_seen,g_wear),a.h));
+        press(a);frames(85);
+        assert(wd_exact_same(worn,kept)&&!contains(wd_tattoos(g_wd_seen,g_wear),a.h));
+        assert(wd_merge(incoming,g_wear,false)==expected);
+        press(a);frames(85);assert(wd_exact_same(worn,start)&&g_wear.tattoo_off.empty());
         ++cases;
-        lost+=!correct(wd_on_main(worn,who,false));
-        closed+=!correct(wd_close_list(d));
-        assert(g_wear.kinds==saved.kinds && g_wear.was==saved.was && g_wear.base==saved.base);
-        assert(!contains(wd_merge(worn,g_wear,false),tint.h)); // NPC merge
-        auto check=[&](){
-            assert(wd_exact_same(wd_on_main(worn,who,false),{{who,7},unknownTie,kit,replacement}));
-        };
-        g_wear.kinds[32]={replacement};check();
-        g_wear.kinds.erase(32);g_wear.was[32]={replacement};check();
     }
-    printf("Compound cuts: %d cases, lost dye %d, wrong close %d\n",cases,lost,closed);
-    fflush(stdout);assert(!lost && !closed);
-    // In the other direction, Own for colour remembers both the old kit
-    // and its separate dye. The next cut can arrive before either goes away.
-    int wrong=0,reloaded=0;
-    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true}){
-        wd_copy_reset();g_wear={};g_subj={};g_cc={};g_cc.open=g_subj.on=true;
-        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
-        sex=who==PERSCHAR_LUCIA?1:2;
-        worn={{who,7},kit,tint};
-        if(reverse)std::reverse(worn.begin(),worn.end());
-        g_wd_seen=worn;
-        wd_press(A_WD_PIECE,int(wd_find(replacement.h)-wd::PIECES),-1);
-        wd_press(A_WD_OWN,32,-1);
-        wd_press(A_WD_PIECE,int(wd_find(prior.h)-wd::PIECES),-1);
-        const auto saved=g_wear;
-        assert(!saved.has(32) && wd_exact_same(saved.was.at(32),{kit,tint}));
-        const Outfit target={{who,7},prior,tint};
-        wrong+=!wd_exact_same(wd_on_main(worn,who,false),target) || !wd_exact_same(wd_close_list(d),target);
-        FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
-        g_wear={};char line[1024];
-        while(fgets(line,sizeof line,f))assert(wd_read_line(line,g_wear));
-        fclose(f);
-        assert(wd_set_same(g_wear,saved) && g_wear.base==saved.base);
-        reloaded+=!wd_exact_same(wd_on_main(worn,who,false),target);
-        assert(contains(wd_merge(worn,saved,false),kit.h)); // NPC
-        auto guarded=[&](WearSet w){
-            assert(contains(wd_merge(worn,w,false,true),kit.h));
-        };
-        auto w=saved;w.base.erase(31);guarded(w);
-        w=saved;w.was.erase(31);guarded(w);
-        w=saved;w.base[31].push_back(prior);guarded(w);
-        w=saved;w.was[31]={{kit.h,37}};guarded(w);
-        wd_press(A_WD_OWN,31,-1);
-        assert(!g_wear.has(31) && g_wear.was.at(32)==Outfit{tint});
-    }
-    printf("Colour, Own, new cut: wrong merge or close %d/4, reload %d/4\n",wrong,reloaded);
-    fflush(stdout);assert(!wrong && !reloaded);
-    wd_copy_reset();g_wear={};g_cc={};g_subj={};g_wd_seen.clear();worn.clear();
-    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;dirty=g_wd_changed_in_subj=false;
+    printf("PASS %d tattoo removal, close, undo, redo, reload, new game tattoo and reset sequences\n",cases);
 }
 
 // A save while hovering writes the opening outfit. Keep must request
@@ -2728,10 +2715,167 @@ void tattoo_toggle(){
     fflush(stdout);assert(!retained && !satisfied && !closed && !reloaded && !unsettled);
 }
 
+// A loading copy or a one-second autosave can consume the preview's
+// dirty bit. The file must still get the old choice until explicit Keep.
+void review_save_then_keep(){
+    const Item old{0xfbbf3287,WD_BASE},cut{0xb54c9127,WD_BASE},tint{0x321a31ce,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    const double start=g_now;
+    const auto revision=g_wd_gen;
+    int missedSave=0, missedClose=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool early:{false,true})for(bool accept:{false,true}){
+        g_cc={};g_sup={};g_wear={};g_subj={};g_tb={};g_gt_game.clear();
+        g_cc_who=g_who_played=g_subj.real_who=who;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        g_cc.open=true;g_cc.page=P_WD;g_subj.on=!early;g_wear_cross=false;
+        g_wd_seen={old,tint,cap};g_wd_changed_in_subj=dirty=false;
+        g_wear.kinds[31]={old};g_wear.kinds[32]={tint};g_wear.kinds[17]={cap};
+        const auto opening=g_wear.kinds;
+        CcView v{0,{{A_WD_PIECE,int(wd_find(cut.h)-wd::PIECES)}}};
+        su_prev_tick(v);g_now+=.325;su_prev_tick(v);
+        assert(g_sup.on && dirty && g_wear.kinds.at(31)==Outfit{cut});
+        assert(su_wear_for_file(true) && g_wear.kinds==opening);
+        su_wear_for_file(false);dirty=false;g_subj.on=true;
+        if(early)g_wd_changed_in_subj=false; // simulate an attach resetting visit state
+        const auto gen=g_wd_gen;
+        if(accept){
+            assert(su_prev_press(v.rows.at(0)) && gen==g_wd_gen);
+            missedSave+=!dirty;missedClose+=!g_wd_changed_in_subj;
+        }else{
+            su_prev_back("closed");
+            assert(!g_wd_changed_in_subj);
+        }
+        auto expected=opening;
+        if(accept)expected[31]={cut};
+        assert(!su_wear_for_file(true) && g_wear.kinds==expected);
+        FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
+        WearSet read;char line[1024];
+        while(fgets(line,sizeof line,f))assert(wd_read_line(line,read));
+        fclose(f);su_wear_for_file(false);assert(read.kinds==expected);
+    }
+    printf("Keep after preview save: missed save %d/4, missed close %d/4, cancellations ok 4/4\n",missedSave,missedClose);
+    fflush(stdout);assert(!missedSave && !missedClose);
+    g_cc={};g_sup={};g_subj={};g_wear={};g_wd_seen.clear();g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_now=start;g_wd_gen=revision;g_cc_note.clear();
+    sex=1;g_wd_changed_in_subj=dirty=false;
+}
+
+// A queued wardrobe fit must yield even if the activity starts after the request.
+void activity_fit(){
+ g_wd_kind_slots.assign(1,{});g_cc={};g_subj={};g_sup={};g_gt_game.clear();g_wd_keep.drop();
+
+ const Item cut{0x30d31103,WD_BASE},fit{0x5063c02a,WD_BASE};
+ unsigned during=0,queued=0,restored=0;
+ for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool waiting:{false,true})for(bool hat:{false,true}){
+   garment::tick(false);g_wear={};g_now+=10;
+   g_who_played=g_cc_who=g_ol.who=who;
+   hairwear::enabled(who)=true;g_wear_cross=who==PERSCHAR_JASON;sex=1;keep=true;
+   g_wear.kinds[31]={cut};worn={{33,7},cut,{11,9}};
+   if(hat)worn.push_back({0xe7cf39d5,WD_BASE});
+   auto start=worn,expected=start;expected[1]=fit;
+   auto before=applies;
+   auto tick=[](){g_now+=.25;wd_keep_tick();};
+   if(waiting){tick();assert(garment::pending());}
+   activity=true;
+   for(int i=0;i<12;i++){tick();queued+=garment::pending();}
+   during+=applies-before;
+   assert(g_wear.kinds.at(31)==Outfit{cut});
+   activity=false;
+   for(int i=0;i<16;i++)tick();
+   restored+=worn==expected && applies==before+1;
+ }
+ assert(!during && !queued && restored==8);
+ puts("PASS 8 active outfit cases, no fit writes during activity, one fit after exit");
+}
+// A cut kit can supply a default colour. A cut-only pick must leave
+// the current separate dye in effect, even if slots arrive after the pick.
+void compound_dye(){
+    g_wd_kind_slots.resize(WD_N);
+    g_wd_kind_slots[31]={cutSlot,tieSlot,colourSlot};
+    g_wd_kind_slots[32]={colourSlot};
+    Item kit{},prior{},tint{},replacement{};
+    for(const auto& p:wd::PIECES){
+        if(p.cat==31 && wd_in_kind(32,p.h))kit={p.h,WD_BASE};
+        if(p.cat==31 && !prior.h && !wd_in_kind(32,p.h))prior={p.h,WD_BASE};
+        if(p.cat==32 && !tint.h)tint={p.h,37};
+        else if(p.cat==32 && !replacement.h)replacement={p.h,WD_BASE};
+    }
+    assert(kit.h && prior.h && tint.h && replacement.h);
+    int cases=0,lost=0,closed=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool late:{false,true})for(bool reverse:{false,true}){
+        wd_copy_reset();g_wear={};g_subj={};g_cc={};g_cc.open=g_subj.on=true;
+        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        worn={{who,7},prior,unknownTie,tint};
+        if(reverse)std::reverse(worn.begin(),worn.end());
+        g_wd_seen=worn;
+        auto slots=g_wd_kind_slots;
+        if(late)g_wd_kind_slots.assign(1,{});
+        wd_press(A_WD_PIECE,int(wd_find(kit.h)-wd::PIECES),-1);
+        g_wd_kind_slots=slots;
+        const auto saved=g_wear;
+        assert(!saved.has(32) && !saved.was.count(32));
+        const Outfit target={{who,7},unknownTie,kit,tint};
+        auto correct=[&](const Outfit& items){
+            return wd_exact_same(items,target) && std::find(items.begin(),items.end(),kit)<std::find(items.begin(),items.end(),tint);
+        };
+        ++cases;
+        lost+=!correct(wd_on_main(worn,who,false));
+        closed+=!correct(wd_close_list(d));
+        assert(g_wear.kinds==saved.kinds && g_wear.was==saved.was && g_wear.base==saved.base);
+        assert(!contains(wd_merge(worn,g_wear,false),tint.h)); // NPC merge
+        auto check=[&](){
+            assert(wd_exact_same(wd_on_main(worn,who,false),{{who,7},unknownTie,kit,replacement}));
+        };
+        g_wear.kinds[32]={replacement};check();
+        g_wear.kinds.erase(32);g_wear.was[32]={replacement};check();
+    }
+    printf("Compound cuts: %d cases, lost dye %d, wrong close %d\n",cases,lost,closed);
+    fflush(stdout);assert(!lost && !closed);
+    // In the other direction, Own for colour remembers both the old kit
+    // and its separate dye. The next cut can arrive before either goes away.
+    int wrong=0,reloaded=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true}){
+        wd_copy_reset();g_wear={};g_subj={};g_cc={};g_cc.open=g_subj.on=true;
+        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        worn={{who,7},kit,tint};
+        if(reverse)std::reverse(worn.begin(),worn.end());
+        g_wd_seen=worn;
+        wd_press(A_WD_PIECE,int(wd_find(replacement.h)-wd::PIECES),-1);
+        wd_press(A_WD_OWN,32,-1);
+        wd_press(A_WD_PIECE,int(wd_find(prior.h)-wd::PIECES),-1);
+        const auto saved=g_wear;
+        assert(!saved.has(32) && wd_exact_same(saved.was.at(32),{kit,tint}));
+        const Outfit target={{who,7},prior,tint};
+        wrong+=!wd_exact_same(wd_on_main(worn,who,false),target) || !wd_exact_same(wd_close_list(d),target);
+        FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
+        g_wear={};char line[1024];
+        while(fgets(line,sizeof line,f))assert(wd_read_line(line,g_wear));
+        fclose(f);
+        assert(wd_set_same(g_wear,saved) && g_wear.base==saved.base);
+        reloaded+=!wd_exact_same(wd_on_main(worn,who,false),target);
+        assert(contains(wd_merge(worn,saved,false),kit.h)); // NPC
+        auto guarded=[&](WearSet w){
+            assert(contains(wd_merge(worn,w,false,true),kit.h));
+        };
+        auto w=saved;w.base.erase(31);guarded(w);
+        w=saved;w.was.erase(31);guarded(w);
+        w=saved;w.base[31].push_back(prior);guarded(w);
+        w=saved;w.was[31]={{kit.h,37}};guarded(w);
+        wd_press(A_WD_OWN,31,-1);
+        assert(!g_wear.has(31) && g_wear.was.at(32)==Outfit{tint});
+    }
+    printf("Colour, Own, new cut: wrong merge or close %d/4, reload %d/4\n",wrong,reloaded);
+    fflush(stdout);assert(!wrong && !reloaded);
+    wd_copy_reset();g_wear={};g_cc={};g_subj={};g_wd_seen.clear();worn.clear();
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;dirty=g_wd_changed_in_subj=false;
+}
+
 int main(){
     preview_save_then_keep();
     panel::haircut_clicks();
     compound_dye();
+    review_save_then_keep();
     salon_follow();
     barber_timer();
     g_wd_kind_slots.assign(1,{});
@@ -2850,6 +2994,8 @@ int main(){
     switch_during_preview();
     pending_cap();
     tattoo_toggle();
+    tattoo_removal();
+    activity_fit();
 }
 """
 with TemporaryDirectory() as d:
