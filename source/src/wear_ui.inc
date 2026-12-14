@@ -1860,6 +1860,7 @@ struct WdAccessoryHistory {
     int kind = 0;
     Item undone;
     bool unread = false;
+    Item incoming;
     enum { Ordinary, Rebuilding, Returned } retry = Ordinary;
 
     void follow(const std::map<int, std::vector<Item>>& before) {
@@ -1891,7 +1892,12 @@ struct WdAccessoryHistory {
             // is still on its way. A queued request alone cannot arrive late.
             const bool pending = reversed && !skipped && from.h && g_wd_copy_check && g_wd_request_actor == actor &&
                                  std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), from) != g_wd_copy_last.end();
-            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, skipped && !was_worn ? Item{} : from, pending};
+            // A second Undo can be cancelled and its rebuild refused while
+            // the first Undo is still arriving. Only carry that applied pick
+            // through consecutive reversals on this copy.
+            const Item late = pending ? from : reversed ? incoming : Item{};
+            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, skipped && !was_worn ? Item{} : from,
+                     from.h && late == from, late};
             return;
         }
     }
@@ -1909,7 +1915,10 @@ struct WdAccessoryHistory {
         const bool restored = pick != g_wear.kinds.end() && !pick->second.empty()
             ? std::find(cur.begin(), cur.end(), pick->second.front()) != cur.end()
             : wd_exact_same(cur, g_wd_copy_last);
-        if (restored) retry = Returned;
+        if (restored) {
+            retry = Returned;
+            incoming = {};
+        }
     }
     bool needs_retry(const std::vector<Item>& cur) const {
         return undone.h && (g_wd_copy_tries == 1 || (retry == Rebuilding && g_wd_copy_tries == 2)) &&
@@ -2611,8 +2620,14 @@ void wd_copy_tick(CcDoll& d)
     const bool just_put = !changed && g_wd_copy_check;  // the last put-on went through, and this is the first look at the copy since
     // After the next ordinary sample the game can choose that exact piece again.
     if (history && !changed) {
-        g_wd_accessory_history.readback(cur);
-        if (!just_put) g_wd_accessory_history.unread = false;
+        auto& h = g_wd_accessory_history;
+        h.readback(cur);
+        if (!just_put) {
+            h.unread = false;
+            // The sample that rebuilds a cancelled request is not a readback.
+            if (h.retry != WdAccessoryHistory::Rebuilding || g_wd_copy_tries != 1)
+                h.incoming = {};
+        }
     }
     g_wd_copy_gen = g_wd_gen;
     if ((changed || just_put) && w.has(19))

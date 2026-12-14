@@ -2118,11 +2118,13 @@ void kept_layers(){
                CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
                CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
                RedoQueued,RedoLate,RedoColour,RedoSettled,SecondUndo,SecondColour,SecondUnseen,
-               SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,SecondClosing,SecondCopy,
+               SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
+               RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,SecondClosing,SecondCopy,
                CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     int retries=0,early=0,missed=0,reselected=0;
+    int reversals=0,redoClose=0,redoMiss=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
     assert(!wd_can_none(35));
@@ -2281,16 +2283,18 @@ void kept_layers(){
                                 // Undo applies without a readback. Redo and Undo again before the next tick.
                                 const auto item=wd_arg_item(pick);
                                 const auto start=applies;
-                                response=Response::Delayed;frames(2);response=Response::OK;
-                                assert(applies==start+1 && wd_exact_same(queue,target));
-                                assert(contains(worn,item.h)==(step!=SecondUnseen));
-                                su_undo_wd_put(chosen,who,false);
-                                su_undo_wd_put(kept,who,false);
+                                if(step!=RetryNoApply){
+                                    response=Response::Delayed;frames(2);response=Response::OK;
+                                    assert(applies==start+1 && wd_exact_same(queue,target));
+                                    assert(contains(worn,item.h)==(step!=SecondUnseen));
+                                    su_undo_wd_put(chosen,who,false);
+                                    su_undo_wd_put(kept,who,false);
+                                }
                                 assert(g_wear.kinds==kept);
                                 if(step>=SecondLateColour){
                                     frames(1);
                                     assert(wd_copy_asking() && wd_exact_same(queue,target));
-                                    if(step>=SecondJacket && step<=RetryReselect){
+                                    if(step>=SecondJacket && step<=RetryNoApply){
                                         // Cancel the stale request but keep Undo for a close on this tick.
                                         for(auto list:{&worn,&target}){
                                             assert(std::erase(*list,jacket)==1);
@@ -2301,7 +2305,31 @@ void kept_layers(){
                                             // must not put the undone accessory in the close list.
                                             const auto later=worn;
                                             frames(1);
-                                            assert(!wd_copy_asking() && applies==start+1);
+                                            assert(!wd_copy_asking() && applies==start+(step!=RetryNoApply));
+                                            if(step>=RetryRedoDelayed){
+                                                // Redo before the last retry. Only a successful Undo
+                                                // can deliver the earlier accessory after this tick.
+                                                response=step==RetryRedoDelayed?Response::Delayed:
+                                                         step==RetryRedoFailed?Response::Fail:Response::Refuse;
+                                                frames(2);assert(!wd_copy_asking() && wd_exact_same(worn,later));
+                                                const int writes=applies;
+                                                response=Response::OK;
+                                                su_undo_wd_put(chosen,who,false);
+                                                assert(wd_exact_same(wd_close_list(d),later));
+                                                frames(1);worn=target;++reversals;
+                                                if(step==RetryRedoColour){
+                                                    assert(std::erase(worn,original)==1);
+                                                    worn.push_back({original.h,original.v+1});
+                                                }
+                                                const bool latePick=step!=RetryNoApply && step!=RetryRedoColour;
+                                                redoClose+=!wd_exact_same(wd_close_list(d),latePick?later:worn);
+                                                if(step==RetryNoApply)worn=later;
+                                                const auto wanted=latePick?later:worn;
+                                                frames(200);
+                                                redoMiss+=!wd_exact_same(worn,wanted) || !wd_exact_same(wd_close_list(d),wanted) ||
+                                                          applies!=writes+latePick || g_wear.kinds!=chosen;
+                                                continue;
+                                            }
                                             response=step==RetryDelayed?Response::Delayed:step==RetryRefused?Response::Refuse:
                                                      step==RetryFailed?Response::Fail:Response::OK;
                                             frames(2);++retries;
@@ -2622,7 +2650,10 @@ void kept_layers(){
     printf("Preview and Undo interrupted by close, copy, load, body or NPC change: failures %d/%d\n",leaks,interrupted);
     printf("Accessory Undo retries: wrong close %d/%d, missed return %d/%d, lost later pick %d/%d\n",
            early,retries,missed,retries,reselected,retries);
+    printf("Redo during accessory retry: wrong close %d/%d, wrong return or writes %d/%d\n",
+           redoClose,reversals,redoMiss,reversals);
     fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==1472);
+    assert(!redoClose && !redoMiss && reversals==480);
     assert(!early && !missed && !reselected && retries==384);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
