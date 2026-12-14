@@ -2115,7 +2115,8 @@ void kept_layers(){
                BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
                TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
                TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,
-               CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,End};
+               CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
+               CrossUndo,CrossRedo,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     const auto previousSlots=g_wd_kind_slots;
@@ -2243,24 +2244,64 @@ void kept_layers(){
                         wd_press(A_WD_PIECE,pick,-1);response=Response::OK;
                     }else{
                         v.rows={{A_WD_PIECE,pick}};
-                        const bool refused=step==CrossRefused || step==CrossRetry;
-                        hover(step==CrossNpc,refused?Response::Refuse:Response::OK);
-                        if(step==CrossNpc){
+                        const bool refused=step==CrossRefused || step==CrossRetry || step==CrossRefusedUndo || step==CrossRefusedRedo;
+                        const bool late=step==CrossLate || step==CrossReadback;
+                        const bool queuedPick=step==CrossNpc || step==CrossUndo || step==CrossRedo || late;
+                        hover(queuedPick,refused?Response::Refuse:Response::OK);
+                        if(queuedPick)assert(wd_copy_asking() && contains(worn,piece.h));
+                        if(step>=CrossUndo){
+                            // Keep can beat the second readback. Undo returns the
+                            // original pieces of both kinds, Redo only the second pick.
+                            if(late){response=Response::Delayed;frames(1);}
+                            if(refused)assert(!wd_copy_asking() && contains(worn,piece.h));
+                            const auto preview=queue;
+                            assert(su_prev_press(v.rows.front()));
+                            const auto chosen=g_wear.kinds;
+                            su_undo_wd_put(kept,who,false);
+                            if(step==CrossRedo || step==CrossRefusedRedo){
+                                su_undo_wd_put(chosen,who,false);
+                                std::erase(target,original);target.push_back(wd_arg_item(pick));
+                            }else if(late){
+                                // The preview becomes visible only after Undo was accepted.
+                                if(step==CrossReadback)response=Response::OK;
+                                const auto start=applies;
+                                frames(2);assert(applies==start+1 && contains(preview,wd_arg_item(pick).h));
+                                worn=preview;response=Response::OK;
+                            }else if(step>=CrossChanged){
+                                frames(1);assert(wd_copy_asking());
+                                if(step==CrossChanged){
+                                    const auto item=wd_arg_item(pick);
+                                    std::erase(worn,item);std::erase(target,original);
+                                    worn.push_back({item.h,item.v+1});target.push_back(worn.back());
+                                }else{
+                                    const auto prior=applies;
+                                    if(step==CrossLoad)++g_load_over_gen;
+                                    if(step==CrossBody)++g_full_model;
+                                    if(step==CrossOwner)g_pe.on=true;
+                                    frames(1);++interrupted;
+                                    leaks+=wd_copy_asking() || applies!=prior || !contains(worn,wd_arg_item(pick).h);
+                                    if(step==CrossBody)--g_full_model;
+                                    g_pe.on=false;
+                                    continue;
+                                }
+                            }
+                        }else if(step==CrossNpc){
                             const auto prior=applies;
                             const bool pending=wd_copy_asking();
                             g_pe.on=true;frames(1);g_pe.on=false;
                             ++interrupted;
                             leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,piece.h);
                             continue;
+                        }else{
+                            if(step==CrossRepeat){
+                                pick=first(nextKind,original.h,wd_arg_item(pick).h);
+                                v.rows={{A_WD_PIECE,pick}};
+                                su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+                            }
+                            if(refused)assert(contains(worn,piece.h) && !contains(worn,wd_arg_item(pick).h));
+                            if(step==CrossKeep || step==CrossRetry)assert(su_prev_press(v.rows.front()));
+                            else su_prev_back("cancel second kind");
                         }
-                        if(step==CrossRepeat){
-                            pick=first(nextKind,original.h,wd_arg_item(pick).h);
-                            v.rows={{A_WD_PIECE,pick}};
-                            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
-                        }
-                        if(refused)assert(contains(worn,piece.h) && !contains(worn,wd_arg_item(pick).h));
-                        if(step==CrossKeep || step==CrossRetry)assert(su_prev_press(v.rows.front()));
-                        else su_prev_back("cancel second kind");
                     }
                     if(step==CrossKeep || step==CrossClick || step==CrossRetry){
                         std::erase(target,original);target.push_back(wd_arg_item(pick));
@@ -2458,7 +2499,7 @@ void kept_layers(){
         }
         wrong+=bad;
         const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
-                         step!=TrialVariant && step!=CrossKeep && (step!=RemoveJacket || hood));
+                         step!=TrialVariant && step!=CrossKeep && step!=CrossChanged && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
         if(kind==35 && step==TrialKeep){
             // A default outfit without brows means the character's own, never None.
@@ -2473,7 +2514,7 @@ void kept_layers(){
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
     printf("Preview and Undo across load, body or NPC change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==704);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==992);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;

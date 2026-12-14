@@ -1852,6 +1852,43 @@ void wd_note_applied_cap(const CcDoll& d)
         break;
     }
 }
+// Undo can still be loading after the kept preview has finished and its
+// cover tracking has retired. Bind the history request to the same copy.
+struct WdAccessoryHistory {
+    uintptr_t actor = 0;
+    uint32_t who = 0, load = 0, gen = 0;
+    int kind = 0;
+    Item undone;
+
+    void follow(const std::map<int, std::vector<Item>>& before) {
+        if (!g_subj.on || g_pe.on || g_subj.cross || g_wear_cross || g_cc.cmp ||
+            g_wd_bake_saved || g_subj.real_who != g_cc_who) return;
+        const bool undo = before.size() > g_wear.kinds.size();
+        const auto& on = undo ? before : g_wear.kinds;
+        const auto& off = undo ? g_wear.kinds : before;
+        if (on.size() != off.size() + 1 || !std::all_of(off.begin(), off.end(),
+            [&](const auto& p) { return on.count(p.first) && on.at(p.first) == p.second; })) return;
+        for (int k : {21, 35, 40})
+            if (on.count(k) && !off.count(k) && on.at(k).size() == 1)
+                *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, undo ? on.at(k).front() : Item{}};
+    }
+    bool current(const CcDoll& d) const {
+        return actor && actor == d.ptr && who == d.who && gen == g_wd_gen && load == g_load_over_gen &&
+               wd_played_copy(d) && !g_wear_cross && !su_tryon_on() && !wd_bare_for(who) &&
+               !full_pending(who) && !full_look_edited();
+    }
+    bool still_worn(const std::vector<Item>& cur) const {
+        return undone.h && g_wd_copy_tries == 1 && !contains(g_wd_copy_last, undone.h) &&
+               std::find(cur.begin(), cur.end(), undone) != cur.end();
+    }
+    // Only the exact pick belongs to Undo. A newer variant must survive
+    // both the copy merge and an immediate close, without editing history.
+    void preserve(const std::vector<Item>& cur, WearSet& set) const {
+        if (undone.h && !set.has(kind) && std::any_of(cur.begin(), cur.end(),
+            [&](Item x) { return x.h == undone.h && x.v != undone.v; }))
+            set.was.erase(kind);
+    }
+} g_wd_accessory_history;
 bool wd_follow_cancelled_accessory();
 // Single-piece previews that can interrupt a kept shirt. Undo and Redo
 // must follow the same kinds as a click or hover. Watches have their own stack.
@@ -1861,6 +1898,7 @@ void wd_undo_picks(const std::map<int, std::vector<Item>>& before)
     // Undo and Redo of a clothing edit can arrive before Back is visible.
     if (before.count(1) && g_wear.has(1) && before.at(1) == g_wear.kinds.at(1) &&
         before.count(23) == g_wear.kinds.count(23) && (!before.count(23) || before.at(23) == g_wear.kinds.at(23))) {
+        g_wd_accessory_history.follow(before);
         // The next pick can be undone before it or the jacket is visible.
         if (!wd_follow_cancelled_accessory()) {
             for (int k : WD_SINGLE_PREVIEWS)
@@ -2365,6 +2403,7 @@ void wd_copy_reset()
 {
     g_wd_shirt = {};
     g_wd_covers = {};
+    g_wd_accessory_history = {};
     g_wd_wrist = {};
     g_wd_returned_wrist = {};
     g_wd_cap_undo = {};
@@ -2396,15 +2435,16 @@ void wd_copy_tick(CcDoll& d)
         if (g_wd_copy.st == 1) wd_copy_reset();
         return;  // the incoming donor supplies the preview, including the outfit
     }
+    const bool history = g_wd_accessory_history.current(d);
     // The copy still ticks while closing. Only the close list needs the
     // correction then. Do not send or finish a request on the outgoing copy.
-    if (!g_cc.open && (wd_cap_pending(d) || wd_shirt_pending(d))) {
+    if (!g_cc.open && (wd_cap_pending(d) || wd_shirt_pending(d) || history)) {
         if (g_wd_copy.st == 1) g_wd_copy.drop();
         return;
     }
     // A game change during streaming must win over the old Undo request.
     if (g_wd_copy.st == 1 && !g_wd_copy_real.undo_before.empty() &&
-        ((!wd_cap_pending(d) && !wd_shirt_pending(d)) || !wd_exact_same(g_wd_copy_real.undo_before, capture(d.h)))) {
+        ((!wd_cap_pending(d) && !wd_shirt_pending(d) && !history) || !wd_exact_same(g_wd_copy_real.undo_before, capture(d.h)))) {
         if (g_wd_shirt.step != WdShirtUndo::Idle) g_wd_shirt = {};
         g_wd_copy.drop();
         g_wd_copy_real = {};
@@ -2674,7 +2714,8 @@ void wd_copy_tick(CcDoll& d)
                 if (!contains(base, i.h) && contains(d.mirror, i.h))
                     base.push_back(i);
         const bool bare = wd_bare_for(d.who);
-        const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
+        WearSet we = gt_main_set(d.who);  // a kind the game made a new choice in gives way
+        if (history) g_wd_accessory_history.preserve(cur, we);
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(base, wd_without_swapped(we, sw), bare, player_hair);
         // A different jacket or colour also ends the temporary gap.
@@ -2717,7 +2758,10 @@ void wd_copy_tick(CcDoll& d)
         }
         if (left.empty()) {
             g_wd_copy_left_due = false;
-            if ((!rec || d.look_put) && !removing && !returning && !undoing_cap && !trimmed && !returning_cover &&
+            // A late preview can appear on the first read after Undo.
+            // Give the return one retry before treating missing parts as hidden.
+            const bool late = history && just_put && g_wd_accessory_history.still_worn(cur);
+            if (!late && (!rec || d.look_put) && !removing && !returning && !undoing_cap && !trimmed && !returning_cover &&
                 wd_satisfied_but(cur, we, bare, g_wd_copy_skip, player_hair))
                 return;  // (his record goes on once whatever the set: a fresh copy wears what the game gave it)
         } else if (g_wd_copy_tries == 0 && !(rec && !d.look_put))  // (not what a fresh copy of his wears before his record goes on)
@@ -2746,7 +2790,7 @@ void wd_copy_tick(CcDoll& d)
         // keep what the copy shows of it, or the accepted list if not read yet.
         // A list settled under the set from before the latest change cannot restore or close.
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
-        if (undoing_cap || undoing_shirt) request.undo_before = cur;
+        if (undoing_cap || undoing_shirt || history) request.undo_before = cur;
         // Even the normal merge can remove the trial via a saved wrist.
         if (returning_cover || covers.backing_out() || covers.following_pick(d) ||
             (covers.returning_trial() && covers.current(d)))
@@ -2901,12 +2945,14 @@ bool wd_same_kinds(const std::map<int, std::vector<Item>>& a, const std::map<int
 bool wd_set_same(const WearSet& a, const WearSet& b) { return a.tattoo_off == b.tattoo_off && wd_same_kinds(a.kinds, b.kinds) && wd_same_kinds(a.was, b.was); }
 std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
 {
+    const bool history = g_wd_accessory_history.current(d);
     const char* why = su_tryon_on()        ? "a piece only tried on"
                       : g_wd_bake_saved     ? "a piece only put on for its picture"
                       : g_wd_copy.st == 1   ? "a put-on on its way"
                       : g_wd_copy_gen != g_wd_gen ? "the set changed a moment ago"
                       : g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen ? "a cancelled preview awaiting restore"
                       : g_wd_covers.next && g_wd_covers.current(d) ? "a new pick awaiting its layers"
+                      : history && g_wd_copy_check && g_wd_accessory_history.still_worn(cur) ? "an accessory Undo awaiting readback"
                       : wd_previous_preview(d, cur) ? "a kept piece awaiting retry"
                                             : nullptr;
     const WearSet& set_now = g_wd_bake_saved ? *g_wd_bake_saved : wd_cur();  // (a bake: the set from before it)
@@ -2926,14 +2972,16 @@ std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
     if (g_wd_covers.backing_out()) return g_wd_covers.back(d, cur);
     const WdSettled& s = g_wd_copy_settled;
     // Keep can still be returning a jacket over a newer game outfit.
-    if (!wd_cap_pending(d) && !g_wd_covers.current(d) && s.who == d.who && !s.items.empty() && wd_set_same(s.set, set_now)) {
+    if (!wd_cap_pending(d) && !history && !g_wd_covers.current(d) && s.who == d.who && !s.items.empty() && wd_set_same(s.set, set_now)) {
         logf("wardrobe: the editor closed while the copy's pieces were changing (%s) - the list it settled in %.1f s ago under the same set "
              "goes on her (%zu pieces; against what it wore this moment:%s)", why, g_now - s.at, s.items.size(), diff(s.items).c_str());
         return s.items;
     }
     const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
     const auto& set = g_wd_bake_saved ? *g_wd_bake_saved : gt_main_set(d.who);
-    auto out = wd_merge(cur, wd_without_swapped(set, sw), wd_bare_for(d.who), wd_played_copy(d) && hairwear::played(d.who));
+    auto picks = wd_without_swapped(set, sw);
+    if (history) g_wd_accessory_history.preserve(cur, picks);
+    auto out = wd_merge(cur, picks, wd_bare_for(d.who), wd_played_copy(d) && hairwear::played(d.who));
     logf("wardrobe: the editor closed while the copy's pieces were changing (%s), no settled list under this set - the copy's pieces with the "
          "set laid over them go on her (%zu pieces:%s)", why, out.size(), diff(out).c_str());
     return out;
