@@ -2384,7 +2384,9 @@ void wd_keep_tick()
     // The body that is dressed must be the character the set is for (who_fresh, plugin.cpp). 12-09 23:23, the log: the
     // editor closed on Jason's copy with Lucia played, and in that pass she was still taken for him - his look with his
     // set laid over it, his body hair with them, was asked for and put on her a second later.
+    // A failed read can hide a cancelled preview. Time the next valid choice from scratch.
     if (!who_fresh()) {
+        fresh_since.clear();
         static double said = -1e9;
         if (g_now - said > 10.0)
             said = g_now, logf("wardrobe: the game plays another character than the set is for - nothing is put on until that is read (%s)",
@@ -2401,8 +2403,10 @@ void wd_keep_tick()
         return;
     }
     const auto me = player_ped();
-    if (!me.valid())
+    if (!me.valid()) {
+        fresh_since.clear();
         return;
+    }
     // The same lead can get a new body without a load. Start timing its pieces from its own first read.
     if (me.lo != fresh_on.lo || me.hi != fresh_on.hi) {
         fresh_since.clear();
@@ -2471,8 +2475,10 @@ void wd_keep_tick()
         return;
     }
     const auto cur = capture(me);
-    if (cur.empty())
+    if (cur.empty()) {
+        fresh_since.clear();
         return;
+    }
     if (wd_exact_live(g_who_played)) {  // note 7i: the copy's list from the close, as it is
         WdExact& e = g_wd_exact;
         const bool due = e.puts == 0 || (e.again && e.puts == 1);

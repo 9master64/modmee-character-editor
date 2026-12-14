@@ -119,7 +119,7 @@ uint32_t g_who_played=11,g_cc_who=11,g_load_over_gen=0,g_wd_gen=1;
 std::atomic<uint32_t> g_outfit_epoch{0},g_story_dresses{0};
 uintptr_t actor=123;
 uintptr_t real_player_ptr(){return actor;}
-struct Handle {int lo=1,hi=2;bool valid() const{return true;}};
+struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 struct {bool enabled=true;uint64_t src_model=0;}g_cfg;
@@ -129,7 +129,8 @@ struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}
 struct {bool pending=false;}g_cc_release;
 bool g_load_now=false,g_load_screen=false,g_hl_transition=false,g_game_cut=false,g_bs_on=false;
 bool g_pool_ok=true,g_req_ok=true;
-bool who_fresh(){return true;}
+bool freshLead=true;
+bool who_fresh(){return freshLead;}
 bool ol_busy(){return false;}
 bool story_saving(){return false;}
 bool ch_hold(){return false;}
@@ -2259,10 +2260,12 @@ void barber_timer(){
         sex=who==PERSCHAR_JASON?2:1;
     };
     auto tick=[](){g_now+=1;wd_keep_tick();};
-    enum { uninterrupted, switch_lead, reselect, close_editor, change_lo, change_hi };
+    enum { uninterrupted, delayed, switch_lead, reselect, close_editor, change_lo, change_hi,
+           stale_lead, invalid_body, empty_read, cancelled };
     int early=0,late=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
-        for(auto mode:{uninterrupted,switch_lead,reselect,close_editor,change_lo,change_hi}){
+        for(auto mode:{uninterrupted,delayed,switch_lead,reselect,close_editor,change_lo,change_hi,
+                       stale_lead,invalid_body,empty_read,cancelled}){
             play(who);
             ++g_load_over_gen;
             g_wear={};g_wear.kinds[31]={pick};g_wear.base[31]={};
@@ -2271,15 +2274,31 @@ void barber_timer(){
             assert(g_wear.kinds.at(31)==Outfit{pick});
             switch(mode){
             case uninterrupted: break;
+            case delayed: g_now+=2;break; // no failed read, the next poll is simply late
             case switch_lead: play(who==PERSCHAR_JASON?PERSCHAR_LUCIA:PERSCHAR_JASON);break;
             case reselect: g_wear.kinds[31]={renewed};++g_wd_gen;break;
             case close_editor: g_wd_keep_kick=g_now;break;
             case change_lo: ++playedBody.lo;break;
             case change_hi: ++playedBody.hi;break;
+            case stale_lead: freshLead=false;tick();freshLead=true;break;
+            case invalid_body: {
+                const auto body=playedBody;
+                playedBody={0,0};tick();playedBody=body;
+                break;
+            }
+            case empty_read: {
+                const auto preview=worn;
+                worn.clear();
+                for(int i=0;i<5;++i)tick();
+                worn=preview;
+                break;
+            }
+            case cancelled: worn.back()=pick;tick();worn.back()=other;break;
             }
             const auto saved=g_wear.kinds.at(31);
             const auto start=g_wd_gen;
-            for(int i=0;i<(mode==uninterrupted?1:4);++i)tick();
+            const int remaining=mode==uninterrupted?1:mode==delayed?0:4;
+            for(int i=0;i<remaining;++i)tick();
             early+=g_wd_gen!=start || g_wear.kinds.at(31)!=saved;
             tick();
             late+=g_wd_gen!=start+1 || g_wear.kinds.at(31)!=Outfit{other};
