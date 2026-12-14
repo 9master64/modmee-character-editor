@@ -1925,8 +1925,14 @@ struct WdAccessoryHistory {
                !contains(g_wd_copy_last, undone.h) &&
                std::find(cur.begin(), cur.end(), undone) != cur.end();
     }
+    // Redo can see an empty slot before the earlier Undo arrives. Only
+    // bridge that gap for an applied pick, never for a queued request.
+    bool partial_return(const std::vector<Item>& cur) const {
+        return unread && incoming.h && incoming == undone &&
+               std::none_of(cur.begin(), cur.end(), [&](Item x) { return wd_in_kind(kind, x.h); });
+    }
     bool still_worn(const std::vector<Item>& cur) const {
-        return (g_wd_copy_check && needs_retry(cur)) ||
+        return partial_return(cur) || (g_wd_copy_check && needs_retry(cur)) ||
                ((unread || retry == Rebuilding) && std::find(cur.begin(), cur.end(), undone) != cur.end());
     }
     // A newer variant or a fresh choice of the same piece after the
@@ -2622,7 +2628,8 @@ void wd_copy_tick(CcDoll& d)
     if (history && !changed) {
         auto& h = g_wd_accessory_history;
         h.readback(cur);
-        if (!just_put) {
+        // Allow one incomplete sample before the first Redo request.
+        if (!just_put && !(g_wd_copy_tries == 0 && h.partial_return(cur))) {
             h.unread = false;
             // The sample that rebuilds a cancelled request is not a readback.
             if (h.retry != WdAccessoryHistory::Rebuilding || g_wd_copy_tries != 1)
