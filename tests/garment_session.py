@@ -5,29 +5,59 @@ import subprocess
 
 src = Path(__file__).resolve().parents[1] / "source" / "src"
 body = (src / "garment_rgb.inc").read_text()
-session = body[body.index("std::vector<Choice> choices;"):body.index("void rows(")]
+session = body[body.index("std::vector<Choice> choices;"):body.rindex("} // namespace clothing_rgb")]
+plugin = (src / "plugin.cpp").read_text()
+guard = plugin[plugin.index("bool clothing_rgb::eligibleWorld()"):plugin.index("void VISE_CALL on_tick(")]
+guard = guard.replace("clothing_rgb::eligibleWorld", "eligibleWorld")
 code = r"""
 #include "garment_rgb.hpp"
 #include <cassert>
 #include <cstdio>
 #include <string>
-namespace material_rgb { struct {int rgb=0xff0018;} garment; }
+constexpr int P_WHO=1;
+struct {bool open=true; int page=1; bool cmp=false; int top=0,sel=0;std::string search;} g_cc;
+struct CcView {std::string keys;std::vector<std::string> labels;};
+struct Piece {std::string label;};
+Piece hoodie{"Basic zipped hoodie"};
+Piece* wd_find(uint32_t){return &hoodie;}
+Piece* wd_extra(uint32_t){return nullptr;}
+std::string wd_label(Piece p){return p.label;}
+std::string cc_upper(std::string s){return s;}
+std::vector<int> g_wd_strip_kinds;
+void cc_row(CcView& v,int,const std::string& label,int=0,int=0,const std::string& = {}){v.labels.push_back(label);}
+namespace material_rgb {
+int garmentTrack=17, garmentHost=P_WHO;
+bool garmentPage=true;
+struct {int rgb=0xff0018;void draw(CcView& v,const std::string& name,int){v.labels.push_back(name);}} garment;
+bool clothes(){return g_cc.page==3;}
+bool garmentActive(){return garmentPage && garmentHost==g_cc.page && (g_cc.page==P_WHO||clothes());}
+}
 namespace clothing_rgb {
-constexpr int P_WHO=1, next=973, prev=976, apply=974, reset=975, toggle=972;
+constexpr int next=973, prev=976, apply=974, reset=975, toggle=972;
 uint32_t g_cc_who=7, g_who_played=7;
-struct {bool open=true; int page=1; bool cmp=false;} g_cc;
+struct {int kind=-1;} g_clothcolour;
 struct {bool on=false;} g_pe;
 double g_now=1;
-bool g_load_screen=false, g_load_now=false, saving=false, open=true;
+bool g_load_screen=false, g_load_now=false, saving=false;
+bool& open=material_rgb::garmentPage;
 int revision=1, calls=0;
 std::string g_cc_note;
 std::vector<Snapshot> worn;
 std::vector<Preview> edits;
 size_t current=0;
 bool busy(){return saving;}
-bool eligibleWorld(){return true;}
+
 uintptr_t actor(){return 1;}
 uintptr_t real_player_ptr(){return 2;}
+struct CcDoll {enum State {Off,On} st=Off;} g_doll;
+struct {bool on=false;} g_subj;
+struct {bool pending=false;} g_cc_release;
+bool g_bs_on=false;
+uintptr_t g_doll_leaving=0;
+bool ch_hold(){return false;}
+bool activity_holds_target(uint32_t){return false;}
+bool who_fresh(){return true;}
+""" + guard + r"""
 bool profile(){return true;}
 void logf(const char*,...){}
 bool safe_read(uintptr_t a,void* p,size_t n){memcpy(p,(void*)a,n);return true;}
@@ -68,10 +98,28 @@ void check(){
     memcpy(outer.data()+8,&g.table,8);memcpy(inner.data()+0x7c,&g.size,4);
     memcpy(inner.data()+0x80,&g.colours,8);
     doll.offset=3840;player=doll;player.g.actor=2;player.g.slot=14;
+    g_cc.page=3;open=false;worn={doll};
+    CcView menu;
+    assert(!clothesPanel(menu) && menu.labels.size()==1 && menu.labels[0]=="Garment RGB");
+    press(toggle,revision);menu={};
+    assert(clothesPanel(menu) && menu.labels.size()==6);
+    assert(menu.labels[0]=="Back to clothes" && menu.labels[1]==hoodie.label);
+    assert(menu.labels[4]=="Colour" && menu.labels[5]=="Apply and wear");
+    press(toggle,revision);menu={};
+    assert(!clothesPanel(menu) && !open && calls==0);
+    press(toggle,revision);
     saving=true;edit(apply);assert(!calls);
     saving=false;edit(apply);assert(calls==1 && choices.size()==1);
+    menu={};assert(clothesPanel(menu) && menu.labels.back()=="Restore original colour");
+    g_cc.page=P_WHO;open=false;press(toggle,revision);
+    assert(material_rgb::garmentHost==P_WHO && open);
     g_cc.open=false;
     saving=true;advance();saving=false;
+    // An idle NPC list can retain an unrelated pointer long after the copy goes.
+    g_doll.st=CcDoll::On;advance();g_doll.st=CcDoll::Off;
+    g_cc_release.pending=true;advance();g_cc_release.pending=false;
+    g_doll_leaving=real_player_ptr();advance();assert(calls==1);
+    g_doll_leaving=actor();assert(eligibleWorld());
     g_who_played=9;advance();g_who_played=7;
     player.g.item=11;advance();player.g.item=10;player.g.piece=51;
     advance(1);assert(calls==1);
@@ -96,7 +144,7 @@ void check(){
     player.offset=7680;
     auto before=calls;g_cc.open=false;advance();
     assert(choices.empty()&&player.offset==7680&&calls==before);
-    puts("PASS F5 colour handoff, 12 reopens, repeated edits, NPC isolation, save and stale restore guards");
+    puts("PASS Clothes panel, F5 colour handoff, 12 reopens, repeated edits, NPC isolation, save and stale restore guards");
 }
 }
 int main(){clothing_rgb::check();}

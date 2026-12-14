@@ -54,21 +54,24 @@ struct Session {
 Session session;
 Colour stock, garment;
 bool garmentPage = false;
+int garmentHost = P_WHO;
+bool clothes() { return cc_is_wd(g_cc.page) && cc_wd_index(g_cc.page) == 3; }
+bool garmentActive() { return garmentPage && garmentHost == g_cc.page && (g_cc.page == P_WHO || clothes()); }
 bool matching = false;
 bool owns(int track) { return track == stockTrack || track == garmentTrack || (track >= first && track < first + limit); }
 
 Colour* target(int track)
 {
     if (g_cc.cmp) return nullptr;
-    if (track == garmentTrack) return g_cc.page == P_WHO && garmentPage ? &garment : nullptr;
-    if (g_pe.on) return nullptr;
+    if (track == garmentTrack) return garmentActive() ? &garment : nullptr;
+    if (g_pe.on || garmentActive()) return nullptr;
     if (track == stockTrack) {
         if (!cc_is_wd(g_cc.page) || !clothcolour_available(g_clothcolour.kind) ||
             g_wd_sel[cc_wd_index(g_cc.page)] != g_clothcolour.kind ||
             g_clothcolour.who != g_cc_who || g_clothcolour.cross != g_wear_cross) return nullptr;
         return &stock;
     }
-    if (g_cc.page != P_WHO || garmentPage || session.sent || track != first + session.current ||
+    if (g_cc.page != P_WHO || session.sent || track != first + session.current ||
         size_t(session.current) >= session.entries.size()) return nullptr;
     return &session.entries[session.current].colour;
 }

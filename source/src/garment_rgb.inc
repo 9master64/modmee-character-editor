@@ -91,7 +91,9 @@ void refresh()
 {
     static double due = 0;
     static uintptr_t last = 0;
-    auto p = (open && g_cc.page == P_WHO) ? actor() : 0;
+    if (open && !material_rgb::garmentActive())
+        open = false;
+    auto p = open ? actor() : 0;
     if (!g_cc.open)
         edits.clear();
     if (!p)
@@ -128,6 +130,17 @@ void refresh()
                     edits.end());
         if (current >= now.size())
             current = 0;
+        if (changed && material_rgb::clothes())
+        {
+            // Prefer the worn piece from the category the player was browsing.
+            const int kind = g_wd_sel[cc_wd_index(g_cc.page)];
+            for (size_t i = 0; i < now.size(); ++i)
+                if (wd_kind_of(now[i].g.item) == kind)
+                {
+                    current = i;
+                    break;
+                }
+        }
         worn = std::move(now);
         ++revision;
     }
@@ -279,15 +292,22 @@ void sync()
 
 void press(int action, int rev)
 {
-    if (g_cc.page != P_WHO || !actor() || g_cc.cmp)
+    if ((g_cc.page != P_WHO && !material_rgb::clothes()) || !actor() || g_cc.cmp)
         return;
     if (action == toggle)
     {
-        open = !open;
+        open = !material_rgb::garmentActive();
+        material_rgb::garmentHost = g_cc.page;
+        if (material_rgb::clothes())
+        {
+            g_cc.top = g_cc.sel = 0;
+            g_cc.search.clear();
+            g_clothcolour.kind = -1;
+        }
         ++revision;
         return;
     }
-    if (!open || worn.empty() || current >= worn.size() || rev != revision)
+    if (!material_rgb::garmentActive() || worn.empty() || current >= worn.size() || rev != revision)
         return;
     if (action == next || action == prev)
     {
@@ -395,8 +415,11 @@ void rows(CcView &v)
 {
     if (!actor())
         return;
-    cc_row(v, 0, open ? "Hide garment RGB" : "Garment RGB", toggle, 0, g_pe.on ? "Preview only" : "This session");
-    if (!open)
+    const bool clothes = material_rgb::clothes();
+    const bool expanded = material_rgb::garmentActive();
+    const char *labelText = !expanded ? "Garment RGB" : clothes ? "Back to clothes" : "Hide garment RGB";
+    cc_row(v, 0, labelText, toggle, 0, g_pe.on ? "Preview only" : expanded ? "This session" : "Dye worn pieces");
+    if (!expanded)
         return;
     if (fault || !profile())
     {
@@ -417,9 +440,12 @@ void rows(CcView &v)
     const auto *piece = wd_find(s.g.item);
     const auto *extra = piece ? nullptr : wd_extra(s.g.item);
     const std::string name = piece ? wd_label(*piece) : extra ? extra->label : label;
-    cc_row(v, 0, "Next garment", next, revision, name);
+    if (clothes)
+        cc_row(v, 2, cc_upper(name));
+    const std::string position = std::to_string(current + 1) + " / " + std::to_string(worn.size());
+    cc_row(v, 0, "Next garment", next, revision, clothes ? position : name);
     cc_row(v, 0, "Previous garment", prev, revision);
-    material_rgb::garment.draw(v, "Garment dye", material_rgb::garmentTrack);
+    material_rgb::garment.draw(v, clothes ? "Colour" : "Garment dye", material_rgb::garmentTrack);
     cc_row(v, 0, g_pe.on ? "Preview colour" : "Apply and wear", apply, revision, g_pe.on ? "Copy only" : "This session");
     for (auto &e : edits)
         if (e.matches(s))
@@ -427,5 +453,23 @@ void rows(CcView &v)
             cc_row(v, 0, "Restore original colour", reset, revision);
             break;
         }
+}
+
+// Keep the regular catalogue, colour variants and search intact while collapsed.
+// An expanded panel owns the wheel and never renders try-on cards underneath.
+bool clothesPanel(CcView &v)
+{
+    if (!material_rgb::clothes() || !actor())
+        return false;
+    const bool expanded = material_rgb::garmentActive();
+    if (!expanded && (!g_cc.search.empty() || g_clothcolour.kind >= 0))
+        return false;
+    rows(v);
+    if (expanded)
+    {
+        g_wd_strip_kinds.clear();
+        v.keys = "Choose a worn piece, adjust the wheel or RGB sliders, then apply";
+    }
+    return expanded;
 }
 } // namespace clothing_rgb

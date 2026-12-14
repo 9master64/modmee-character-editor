@@ -37,7 +37,7 @@ If an interface or data layout differs, the affected feature can be unavailable.
 
 ### Dye an equipped piece
 
-On main after v0.31.21, open **F5 → Character → Garment RGB**. Wait for the outfit to settle. Use **Next garment** or **Previous garment** to select an equipped piece, then drag the wheel and square or set Red, Green and Blue between 0 and 255. **Apply and wear** changes the preview. Close F5 and give the player a few seconds to finish dressing. Reopen this panel and use **Restore original colour** on that piece to undo the dye. **Default** on the wheel only resets the colour picker.
+On main after v0.31.21, open **F5 → Clothes → Garment RGB**. The picker starts on a worn piece in the current category when there is a match. **Back to clothes** returns to the catalogue. The same controls are available under **Character → Garment RGB**. Wait for the outfit to settle. Use **Next garment** or **Previous garment** to select an equipped piece, then drag the wheel and square or set Red, Green and Blue between 0 and 255. **Apply and wear** changes the preview. Close F5 and give the player a few seconds to finish dressing. Reopen this panel and use **Restore original colour** on that piece to undo the dye. **Default** on the wheel only resets the colour picker.
 
 - The dye lasts for this session. It is separate from the outfit file. The preview under **Any person** stays on the editor copy and is discarded on close.
 - Only pieces with editable colour layers appear. The wheel sets the layer colour. Lighting, fabric detail and patterns can change how it looks. Some layers have little visible effect. The editor skips ambiguous matches, and pauses changes during saves and character transitions.

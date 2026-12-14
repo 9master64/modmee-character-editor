@@ -7486,7 +7486,7 @@ void cc_orphan_tick()
 }
 // The editor lamps, drawn every game tick (GRAPHICS::DRAW_LIGHT_WITH_RANGE lasts one frame); also in the ticks the rest
 // of the mod skips while the editor works on a stand-in.
-namespace material_rgb { extern bool garmentPage; }
+namespace material_rgb { bool garmentActive(); }
 float g_ccam_doll_light = 8.f;
 float g_ccam_doll_up = 0.f;
 // how the ticks fall on the pictures while the view is on (for the check every few seconds in cc_cam_tick)
@@ -7531,7 +7531,7 @@ void cc_cam_lamp()
         g_cvl.key.store(0.f, std::memory_order_relaxed);
         return;
     }
-    const bool dye = material_rgb::garmentPage && g_cc.page == P_WHO;
+    const bool dye = material_rgb::garmentActive();
     const float strength = dye ? std::min(g_ccam_doll_light, 0.19f) : g_ccam_doll_light;
     const float lamp = g_ccam_light * (g_doll.st == CcDoll::On ? strength : 1.f);
     {  // the view's hook lights every picture when it can (CvLamps): the thread it may do it on, the handler checked once
@@ -9730,7 +9730,8 @@ void cc_build(CcView& v)
             cc_row(v, 4, cross ? "Part by part: Chest, Belly and the other parts in the strip at the top." : "Part by part: Chest, Belly and the other parts in the strip at the top, or drag the dots on the body itself.");
         }
     } else if (cc_is_wd(g_cc.page)) {
-        wd_build(v, cc_wd_index(g_cc.page));
+        if (!clothing_rgb::clothesPanel(v))
+            wd_build(v, cc_wd_index(g_cc.page));
     } else if (g_cc.page == P_OUTFITS) {  // shop-ui (12-10): saved outfits
         v.keys = "Up/Down choose   Enter: put that outfit on   Type a name: find a person's outfit   Delete: remove a saved one   Ctrl+Z undo   Esc or F5 close";
         if (g_now - g_su_outfits_at > 3.0)

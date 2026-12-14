@@ -98,6 +98,16 @@ int main(int argc,char** argv) {
     g_cc.cmp=true;
     assert(!rgb::target(rgb::garmentTrack));
     g_cc.cmp=false;
+    g_cc.page=3;
+    assert(!rgb::target(rgb::garmentTrack));
+    rgb::garmentHost=3;
+    assert(rgb::clothes() && rgb::target(rgb::garmentTrack));
+    rgb::wheel(rgb::garmentTrack,120,100,100);
+    assert(rgb::garment.rgb==0x00ff00 && !rgb::target(rgb::stockTrack));
+    g_cc.page=4;
+    assert(!rgb::target(rgb::garmentTrack));
+    g_cc.page=P_WHO;
+    rgb::garmentHost=P_WHO;
     rgb::garmentPage=false;
     assert(!rgb::target(rgb::garmentTrack) && rgb::session.entries[0].colour.rgb==0x123456);
     for(int h=0;h<360;++h)for(int s:{0,17,40,70,100})for(int v:{0,30,60,100}){

@@ -4647,8 +4647,13 @@ bool clothing_rgb::busy()
 
 bool clothing_rgb::eligibleWorld()
 {
-    return !g_load_now && !g_load_screen && !g_subj.on && !g_pe.on && !g_bs_on && !g_doll_leaving &&
-           !activity_holds_target(g_who_played) && !shower_active(g_who_played) && who_fresh();
+    // The last departing copy can stay recorded while the NPC keeper is idle.
+    // Exclude that copy, and wait for the editor and its release to finish.
+    if (g_load_now || g_load_screen || g_cc.open || g_subj.on || g_pe.on || g_bs_on ||
+        g_doll.st != CcDoll::Off || g_cc_release.pending || ch_hold() || activity_holds_target(g_who_played))
+        return false;
+    const auto player = real_player_ptr();
+    return player && player != g_doll_leaving && who_fresh();
 }
 
 void VISE_CALL on_tick(void*, double dt)
