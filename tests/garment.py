@@ -2113,16 +2113,18 @@ void kept_layers(){
                PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,
                WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,
                BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
-               CapKeep,CapBack,CapClick,CapQueued,CapRefused,CapUndo,CapRedo,CapHair,CapVariant,CapJacket,CapNone,
-               CapAppliedUndo,CapRetry,CapHistory,CapReload,CapBody,End};
+               TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
+               TrialAppliedUndo,TrialRetry,CapHistory,TrialReload,TrialBody,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
+    const auto previousSlots=g_wd_kind_slots;
+    g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
-    for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18})
-    for(int step=kind==17?0:CapKeep;step<End;++step){
+    for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18,19,20,31})
+    for(int step=kind==17?0:TrialKeep;step<End;++step){
         if(watch==Native && step<BackNow)continue;
-        if(watch==Native && step==CapHistory)continue;
-        if(step==CapJacket && !hood)continue; // jacket already back, hoodie still missing
+        if(step==CapHistory && (watch==Native || kind>=19))continue;
+        if(step==TrialJacket && !hood)continue; // jacket already back, hoodie still missing
         if((step==BackDelayed || step==BackBracelet) && (watch==Removing || watch==Off))continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
@@ -2139,13 +2141,14 @@ void kept_layers(){
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
         worn={{who,7},jacket,{0x98761234,6}};
         if(hood)worn.push_back(wd_arg_item(first(3)));
-        Item head{},hair{};
-        if(step>=CapKeep){
+        Item head{},companion{};
+        if(step>=TrialKeep){
             const int other=kind==17?18:17;
-            head={wd_arg_item(first(watch==Native?kind:other)).h,0x12345679};
+            head={wd_arg_item(first(watch==Native || kind>=19?kind:other)).h,0x12345679};
+            if(kind==31 && who==PERSCHAR_LUCIA)head={0xae3555cf,WD_BASE};
             if(step==CapHistory)g_wear.was[other]={head};
-            hair=wd_arg_item(first(31));
-            worn.push_back(head);worn.push_back(hair);
+            companion=wd_arg_item(first(kind==31?32:31));
+            worn.push_back(head);worn.push_back(companion);
         }
         const int row=first(1);
         auto target=worn;target.push_back(wd_arg_item(row));
@@ -2184,62 +2187,74 @@ void kept_layers(){
             assert(wd_copy_asking() && wd_exact_same(queue,target));
             response=Response::OK;
         }
-        if(step>=CapKeep){
-            // Keep the shirt request pending until the cap or helmet takes over.
+        if(step>=TrialKeep){
+            // Change pages while the jacket is still loading. Lucia selects
+            // the undercut but her copy previews the fitted alternative.
+            g_cc.page=kind==31?P_WD:P_WD-4;
+            su_prev_tick(CcView{});
             const auto kept=g_wear.kinds;
-            const int next=first(kind,head.h);
-            const Item cap=wd_arg_item(next);
-            if(step==CapClick){
+            const bool fit=kind==31 && who==PERSCHAR_LUCIA;
+            const int next=fit?int(wd_find(hairwear::undercut)-wd::PIECES):first(kind,head.h);
+            const Item piece=fit?Item{hairwear::choppy,WD_BASE}:wd_arg_item(next);
+            if(step==TrialClick){
                 wd_press(A_WD_PIECE,next,-1);
-                std::erase(target,head);target.push_back(cap);
+                std::erase(target,head);target.push_back(piece);
             }else{
-                if(step==CapJacket){
+                if(step==TrialJacket){
                     std::erase(target,jacket);
                     worn.push_back({jacket.h,jacket.v+1});target.push_back(worn.back());
                 }
                 v.rows={{A_WD_PIECE,next}};
                 response=Response::Timeout;
-                const bool queued=step==CapQueued || step==CapUndo || step==CapRedo;
-                hover(queued,step==CapRefused?Response::Refuse:Response::OK);
-                assert(contains(worn,cap.h)==(!queued && step!=CapRefused));
-                if(step==CapAppliedUndo || step==CapReload || step==CapBody){
-                    assert(su_prev_press(v.rows.front()));
-                    su_undo_wd_put(kept,who,false);
-                    if(step!=CapAppliedUndo){
+                const bool queued=step==TrialQueued || step==TrialUndo || step==TrialRedo;
+                hover(queued,step==TrialRefused?Response::Refuse:Response::OK);
+                assert(contains(worn,piece.h)==(!queued && step!=TrialRefused));
+                if(step==TrialAppliedUndo || step==TrialReload || step==TrialBody){
+                    if(kind>=19 && step!=TrialAppliedUndo){
+                        // A second hover can arrive after the jacket returns.
+                        v.rows={{A_WD_PIECE,first(kind,piece.h,head.h)}};
+                        su_prev_tick(v);g_now+=.33;su_prev_tick(v);
                         frames(1);
+                        if(step==TrialBody)assert(su_prev_press(v.rows.front()));
+                    }else{
+                        assert(su_prev_press(v.rows.front()));
+                        su_undo_wd_put(kept,who,false);
+                        if(step!=TrialAppliedUndo)frames(1);
+                    }
+                    if(step!=TrialAppliedUndo){
                         const bool pending=wd_copy_asking();
                         const auto prior=applies;
-                        if(step==CapReload)++g_load_over_gen;else ++g_full_model;
+                        if(step==TrialReload)++g_load_over_gen;else ++g_full_model;
                         frames(1);
-                        if(step==CapBody)--g_full_model;
+                        if(step==TrialBody)--g_full_model;
                         ++interrupted;
-                        leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,cap.h);
+                        leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,piece.h);
                         continue;
                     }
-                }else if(step==CapRetry){
-                    // The first hat is visible when the second request is refused.
-                    const int other=first(kind,cap.h,head.h);
+                }else if(step==TrialRetry){
+                    // The first preview is visible when the second request is refused.
+                    const int other=first(kind,piece.h,head.h);
                     v.rows={{A_WD_PIECE,other}};
                     su_prev_tick(v);g_now+=.33;su_prev_tick(v);
                     response=Response::Refuse;frames(1);response=Response::OK;
-                    assert(g_sup.piece==other && contains(worn,cap.h) && su_prev_press(v.rows.front()));
+                    assert(g_sup.piece==other && contains(worn,piece.h) && su_prev_press(v.rows.front()));
                     std::erase(target,head);target.push_back(wd_arg_item(other));
-                }else if(step==CapKeep || step==CapHistory || step==CapUndo || step==CapRedo){
+                }else if(step==TrialKeep || step==CapHistory || step==TrialUndo || step==TrialRedo){
                     assert(su_prev_press(v.rows.front()));
                     const auto picked=g_wear.kinds;
                     if(queued)su_undo_wd_put(kept,who,false);
-                    if(step==CapRedo)su_undo_wd_put(picked,who,false);
-                    if(step!=CapUndo){std::erase(target,head);target.push_back(cap);}
+                    if(step==TrialRedo)su_undo_wd_put(picked,who,false);
+                    if(step!=TrialUndo){std::erase(target,head);target.push_back(piece);}
                 }else{
-                    su_prev_back("cancel cap");
-                    if(step==CapNone){
+                    su_prev_back("cancel preview");
+                    if(step==TrialNone){
                         wd_press(A_WD_NONE,4,-1);std::erase(target,jacket);
-                    }else if(step==CapHair || step==CapVariant){
+                    }else if(step==TrialCompanion || step==TrialVariant){
                         // A later change during Back belongs to the game.
                         frames(1);
-                        std::erase(worn,step==CapHair?hair:cap);
-                        std::erase(target,step==CapHair?hair:head);
-                        worn.push_back(step==CapHair?wd_arg_item(first(31,hair.h)):Item{cap.h,cap.v+1});
+                        std::erase(worn,step==TrialCompanion?companion:piece);
+                        std::erase(target,step==TrialCompanion?companion:head);
+                        worn.push_back(step==TrialCompanion?wd_arg_item(first(kind==31?32:31,companion.h)):Item{piece.h,piece.v+1});
                         target.push_back(worn.back());
                     }
                 }
@@ -2356,7 +2371,12 @@ void kept_layers(){
         const auto prior=applies;
         for(int n:{0,1,1,150}){
             if(step==BackDelayed && n==150){worn=queue;response=Response::OK;}
-            frames(n);close+=!wd_exact_same(wd_close_list(d),target);
+            frames(n);
+            const auto out=wd_close_list(d);
+            bool mismatch=!wd_exact_same(out,target);
+            if(kind==31 && who==PERSCHAR_LUCIA && step==TrialBack)
+                mismatch|=std::find(out.begin(),out.end(),head)>std::find(out.begin(),out.end(),companion);
+            close+=mismatch;
         }
         bool bad=!wd_exact_same(worn,target);
         if(step==BackDelayed){
@@ -2371,14 +2391,15 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=CapKeep && step!=CapHistory &&
-                         step!=CapVariant && (step!=RemoveJacket || hood));
+        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
+                         step!=TrialVariant && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
     }
+    g_wd_kind_slots=previousSlots;
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
-    printf("Headwear Undo across load or body change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==128);
+    printf("Preview and Undo across load or body change: failures %d/%d\n",leaks,interrupted);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==320);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
