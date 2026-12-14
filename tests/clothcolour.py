@@ -1,7 +1,12 @@
 """Exercise the native wardrobe picker with the real catalogue, without a game."""
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
+from material_colours import exchange
 
 src = Path(__file__).resolve().parents[1] / "source/src"
 
@@ -14,6 +19,10 @@ def part(file, start, end="\n}"):
 code = r'''
 #include <algorithm>
 #include <cassert>
+#include <charconv>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <cctype>
 #include <cstdint>
 #include <cstdio>
@@ -27,16 +36,22 @@ code = r'''
 #include "wardrobe.inc"
 using namespace std;
 struct Item { uint32_t h, v; bool operator==(const Item&) const = default; };
-struct Row { string text; int act,arg; bool on; int kind; };
+struct Row { string text; int act,arg; bool on; int kind; int pic=0; uint32_t key=0; string var; };
 struct CcView { string keys; vector<Row> rows; };
 void cc_row(CcView& v,int kind, const string& s,int a=0,int i=0,const string& = {},bool on=false) {
     v.rows.push_back({s,a,i,on,kind});
 }
-enum { A_WD_PIECE=1, A_WD_DEFAULT };
+void cc_row_slider(CcView& v,const string& label,const string&,float,float,float,float,bool,int a,int i){
+    cc_row(v,1,label,a,i);
+}
+enum { A_NONE=0, A_WD_PIECE=1, A_WD_DEFAULT, HC_N=2, P_WHO=-30 };
+std::filesystem::path g_dir;
+string g_cc_note;
+uint64_t GetTickCount64(){return 5000;}
 constexpr uint32_t PERSCHAR_LUCIA=1, PERSCHAR_JASON=2;
 uint32_t g_cc_who=PERSCHAR_LUCIA;
 struct {bool on=false;} g_pe;
-struct { int page=3,top=0; string search; } g_cc;
+struct { int page=3,top=0; string search; bool cmp=false; } g_cc;
 bool cc_is_wd(int p) {return p>=0 && p<5;}
 int cc_wd_index(int p) {return p;}
 string cr_default_word(){ return "default"; }
@@ -57,11 +72,58 @@ code += part("wear_ui.inc", "const std::string& wd_label_lower(size_t i)")
 code += part("wear_ui.inc", "struct WdSearch {", "// ---- People's own pieces")
 code += part("creator.inc", "std::string cc_upper(std::string s)")
 code += part("creator.inc", "std::string cc_flags(int n, int on)\n{")
+code += part("shopui.inc", "struct SuCol {", "constexpr SuCol SU_WHITE")
+code += part("shopui.inc", "SuCol su_hsv(")
+code += part("shopui.inc", "bool su_var_cols(")
 code += r'''
 #include "clothcolour.inc"
-int main() {
+int main(int argc,char** argv) {
+    namespace rgb = material_rgb;
+    assert(argc == 2);
+    g_dir=argv[1];
+    int count=0;
+    g_cc.page=P_WHO;
+    CcView preview;
+    rgb::rows(preview);
+    assert(rgb::session.entries.size()==2);
+    for(auto& row:preview.rows)count+=row.pic==30;
+    assert(count==1 && rgb::session.entries[0].colour.rgb==0x123456);
+    for(int h=0;h<360;++h)for(int s:{0,17,40,70,100})for(int v:{0,30,60,100}){
+        rgb::wheel(rgb::first,h,s,v);
+        auto c=rgb::session.entries[0].colour;
+        assert(c.rgb>=0 && c.rgb<=0xffffff && c.h==h && c.s==s && c.v==v);
+        auto back=c;
+        back.read(c.rgb);
+        assert(abs(back.v-c.v)<=1);
+    }
+    rgb::wheel(rgb::first,0,0,0,true);
+    assert(rgb::session.entries[0].colour.rgb==0x123456);
+    rgb::wheel(rgb::first,360,100,100);
+    rgb::channel(rgb::first*3,true,NAN,0,false);
+    rgb::press(rgb::previous);
+    assert(rgb::session.current==1);
+    rgb::wheel(rgb::first,240,100,100);
+    assert(rgb::session.entries[0].colour.rgb==0x123456);
+    rgb::wheel(rgb::first+1,120,100,100);
+    assert(rgb::session.entries[1].colour.rgb==0x00ff00);
+    for(int channel=0;channel<3;++channel)for(int n=0;n<256;++n){
+        int shift=(2-channel)*8;
+        int before=rgb::session.entries[1].colour.rgb;
+        rgb::channel((rgb::first+1)*3+channel,true,float(n)/255.f,0,false);
+        assert(rgb::session.entries[1].colour.rgb==((before&~(255<<shift))|(n<<shift)));
+    }
+    g_pe.on=true;
+    rgb::wheel(rgb::first+1,0,0,0);
+    g_pe.on=false;
+    assert(rgb::session.entries[1].colour.rgb==0xffffff);
+    rgb::press(rgb::save);
+    assert(rgb::session.sent && !rgb::publish(g_dir,rgb::session));
+    assert(!rgb::owns(0) && !rgb::owns(1) && rgb::owns(rgb::first+95) && !rgb::owns(rgb::first+96));
+    g_cc.page=3;
+    rgb::wheel(rgb::first+1,0,0,0);
+    assert(rgb::session.entries[1].colour.rgb==0xffffff);
     set<tuple<int,int,int>> designs;
-    int presets=0, switched=0;
+    int presets=0, switched=0, sorted=0, accessories=0;
     g_wd_kits.resize(size(wd::PIECES));
     for (auto& kit:g_wd_kits) kit.items.push_back(1);
     g_wd_read=g_wd_kits.size();
@@ -71,10 +133,24 @@ int main() {
         WearSet w;
         w.kinds[k]={{p.h, WD_BASE}};
         auto before=w.kinds;
-        g_wd_sel[3]=k;
+        g_cc.page=(k>=17 && k<=25)||k>=39 ? 4 : 3;
+        g_wd_sel[g_cc.page]=k;
         clothcolour_press(k,1);
+        rgb::wheel(rgb::stockTrack,235,90,80);
         CcView v;
         assert(clothcolour_rows(v,k,0,w));
+        float best=-1;
+        bool hasWheel=false;
+        for(auto& r:v.rows) {
+            if(r.pic==30)hasWheel=true;
+            if(r.act==A_WD_PIECE && hasWheel){
+                float score=clothcolour_score(r.arg);
+                assert(score>=best);
+                best=score;
+            }
+        }
+        sorted+=hasWheel;
+        accessories+=hasWheel && g_cc.page==4;
         int hits=0, other=-1;
         set<string> labels;
         for (auto& r:v.rows) if(r.act==A_WD_PIECE) {
@@ -169,7 +245,8 @@ int main() {
             assert(loaded.kinds==w.kinds && clothcolour_current(loaded,k,0)==&q);
         }
     }
-    assert(designs.size()>600 && presets>2900);
+    assert(designs.size()>600 && presets>2900 && sorted>1000 && accessories>0);
+    printf("PASS RGB sliders and export, %d sorted presets including %d accessories.\n",sorted,accessories);
     printf("PASS %zu design/fit groups with %d native variations. Owner, NPC, fit, slot, search, refusal and save checks passed.\n",designs.size(),presets);
 }
 '''
@@ -177,4 +254,8 @@ with tempfile.TemporaryDirectory() as tmp:
     binary = Path(tmp) / "clothcolour"
     subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined", "-I", src,
                     "-x", "c++", "-", "-o", binary], input=code, text=True, check=True)
-    subprocess.run([binary], check=True)
+    # Drive the production file exchange with the compiled editor on the first poll.
+    rows = {0: ("123456", "Iris"), 1: ("FFFFFF", "Boots")}
+    with patch("material_colours.time.sleep", lambda _: subprocess.run([binary, tmp], check=True)):
+        assert exchange(Path(tmp), rows, timeout=60) == {1: "FFFFFF"}
+    assert not list(Path(tmp).glob("modmee_*"))

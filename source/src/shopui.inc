@@ -1289,17 +1289,21 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
         on = 1;  // (being picked: it is on)
     if (v.sel == row)  // chosen (the keys and the pad work it): a gold edge
         d.frame(x + 1 * s, y + 7 * s, wdt - 2 * s, rh - 14 * s, 14 * s, su_a(SU_GOLD, 0.85f), 2 * s);
-    const std::string label=r.arg ? "BEARD & BROWS" : su_upper(r.text.substr(0,r.text.find(" - ")));
+    const bool material = r.arg >= 16;
+    const std::string label = material ? su_upper(r.text) : r.arg ? "BEARD & BROWS" : su_upper(r.text.substr(0,r.text.find(" - ")));
     d.text(SF_HEAD,label,rx,y+22*s,rw,20*s,su_a(SU_WHITE,0.7f));
-    if (on && !r.arg) {
-        const auto colour=su_hsv(h,sv,vv);
+    // Keep the exact RGB value entered on the sliders even when integer HSV
+    // rounds to a nearby shade. While dragging, follow the cursor immediately.
+    const auto colour = material && !(g_suwh.mine && g_suwh.row == row) ?
+        SuCol{float(r.key >> 16 & 255)/255, float(r.key >> 8 & 255)/255, float(r.key & 255)/255, 1} : su_hsv(h,sv,vv);
+    if (on && (!r.arg || material)) {
         char hex[12];
         snprintf(hex,sizeof hex,"#%02X%02X%02X",unsigned(colour.r*255.f+.5f),
                  unsigned(colour.g*255.f+.5f),unsigned(colour.b*255.f+.5f));
         d.text(SF_VALUE,hex,rx,y+22*s,rw,20*s,SU_DIM,2);
     }
     if (on)
-        d.round(rx, y + 46 * s, rw, 64 * s, 10 * s, su_hsv(h, sv, vv));
+        d.round(rx, y + 46 * s, rw, 64 * s, 10 * s, colour);
     else {  // off: the game's own colour - no made-up swatch for it
         d.round(rx, y + 46 * s, rw, 64 * s, 10 * s, su_a(SU_WHITE, 0.06f));
         d.text(SF_VALUE, "The game's own", rx, y + 46 * s, rw, 64 * s, su_a(SU_WHITE, 0.7f), 1);
@@ -1315,6 +1319,7 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
         d.text(SF_VALUE, "Default", dx, dy, dw, dh, on ? SU_WHITE : SU_GOLD, 1);
         box(dx, dy, dx + dw, dy + dh, 14, r.arg);
     }
+    if (material) return;
     const auto rec = su_wheel_recent(r.value);
     d.text(SF_HEAD, "RECENT", rx, y + 144 * s, rw, 20 * s, su_a(SU_WHITE, 0.5f));
     if (rec.empty())
@@ -1938,7 +1943,19 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 val = "\xE2\x80\xB9  " + val + "  \xE2\x80\xBA";
             d.text(SF_VALUE, val, LX1 - vw - 18 * s, y + 6 * s, vw, 32 * s, r.changed ? mark : fgd, 2);
             const float by = y + 48 * s, tw = tx1 - tx0, kx = tx0 + tw * std::clamp(r.frac, 0.f, 1.f);
-            if (r.pic >= 10 && r.pic <= 15) {  // ui1: any colour - the track shows the colours it goes through, the knob the colour now
+            if (r.pic >= 61 && r.pic <= 63) {
+                const int shift = (63-r.pic)*8;
+                auto pigment = [](uint32_t x) {
+                    return SuCol{float(x >> 16 & 255)/255, float(x >> 8 & 255)/255, float(x & 255)/255, 1};
+                };
+                const uint32_t mask = 255u << shift;
+                for (int j = 0; j < 64; ++j) {
+                    const uint32_t c = (r.key & ~mask) | (uint32_t(j*255/63) << shift);
+                    d.rect(tx0+tw*float(j)/64, by-4*s, tw/64+.5f, 8*s, pigment(c));
+                }
+                d.dot(kx, by, 10*s, sel ? SU_INK : SU_WHITE);
+                d.dot(kx, by, 7*s, pigment(r.key));
+            } else if (r.pic >= 10 && r.pic <= 15) {  // ui1: any colour - the track shows the colours it goes through, the knob the colour now
                 float h, sv, vv;
                 const int base = r.pic >= 13 ? 3 : 0, k = r.pic - 10 - base;
                 su_hc_now(v, base, h, sv, vv);

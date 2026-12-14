@@ -7,9 +7,41 @@ python3 tools/check_editor.py
 python3 tools/check_editor.py wheel palettes
 ```
 
-The first command runs nine checks for wheel changes, wardrobe recovery, sleep outfits, garment and mask previews, Surprise me over a chosen piece, hair colour, NPC isolation and pose freeze. It exits with a failure if any check fails. Use `-j 1` to run them sequentially.
+The first command runs eleven checks covering wheel changes, wardrobe recovery, sleep outfits, garment and mask previews, Surprise me over a chosen piece, hair colour, NPC isolation, pose freeze, clothing presets and GLB colour exchange. It exits with a failure if any check fails. Use `-j 1` to run them sequentially.
 
 The wheel replay checks equipped pieces, variants and character identity for both protagonists with male and female looks. It covers immediate and delayed outfit changes, missed callbacks and conditions that should leave the request to the game. The tests simulate the game's responses. Check actual animation, clipping and timing in the game before shipping.
+
+# Edit imported materials
+
+Use Python 3.10 or newer. Textured models need NumPy and Pillow. Start with a GLB 2.0 file containing embedded resources and explicit materials. List the material indices and their initial colour factors with this command.
+
+```sh
+python tools/material_colours.py outfit.glb
+```
+
+For F5, build and run the editor from this branch. Point the command at the same plugins folder as the loaded editor. Choose a new output filename.
+
+```sh
+python tools/material_colours.py outfit.glb edited.glb --plugins "path/to/plugins"
+```
+
+1. Leave the tool running. Open **F5 → Character → Imported materials** within 15 minutes.
+2. Choose a material using **Next material** or **Previous material**. Adjust the wheel or the 0–255 RGB sliders. The swatch previews your colour. **Default** on the wheel discards the edit for that material.
+3. Repeat for other materials, then choose **Export colours**. The tool writes the new GLB and leaves your source intact. Check the tool's output before importing the copy. The editor does not replace the current player or modify game textures.
+
+The tool exchanges a short list of material names and colours with F5. One session can edit up to 96 materials. If a previous session was interrupted, close it and move any leftover `modmee_materials.tsv` out of the plugins folder before starting another.
+
+You can also edit the GLB directly without the game. These examples assume the listed material indices match your file.
+
+```sh
+python tools/material_colours.py outfit.glb new-outfit.glb --set 3=7794D8 --set 4=E86507
+python tools/material_colours.py head.glb new-eyes.glb --set 1=36B9DE --mask 1=iris.png
+python tests/material_colours.py
+```
+
+Solid materials use the selected sRGB colour. For an embedded PNG or JPEG up to 4096 × 4096, the tool makes a new base map for the edited material, centres its brightness variation on the chosen colour and preserves alpha. Other materials using the original texture keep their original map. Lighting, vertex colours and other maps can affect the final appearance.
+
+Every surface using one material changes together. For an iris or garment sharing an atlas, pass `--mask INDEX=FILE.png` with either mode and edit that material. Use a grayscale PNG the same size as the base map. Values of 128 and above select the area to colour. Leave the pupils and eye whites black in an iris mask. The tool cannot infer these boundaries from a model name.
 
 # Prepare a character for offline fitting
 

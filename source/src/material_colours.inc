@@ -1,0 +1,192 @@
+// Shared wheel events have an eight-bit track number. Only 0..HC_N-1 are hair.
+// File exchange is opt-in. The editor reads colour values, never a model or command.
+namespace material_rgb {
+constexpr int stockTrack = 16, first = 24, limit = 96;
+static_assert(HC_N <= stockTrack && first + limit <= 128);
+constexpr int slider = 956, next = 957, previous = 958, save = 959;
+
+struct Colour {
+    int base = 0x808080, rgb = base;
+    int h = 0, s = 0, v = 50;
+    bool edited = false;
+
+    void read(int value)
+    {
+        rgb = value;
+        const int r = rgb >> 16, g = rgb >> 8 & 255, b = rgb & 255;
+        const int mx = std::max({r, g, b}), d = mx - std::min({r, g, b});
+        if (d) {
+            const double sector = mx == r ? double(g-b)/d : mx == g ? 2.+double(b-r)/d : 4.+double(r-g)/d;
+            h = (int(std::lround(60 * sector)) + 360) % 360;
+        }
+        if (mx) s = int(std::lround(100. * d / mx));
+        v = int(std::lround(100. * mx / 255));
+    }
+    void reset() { h = s = 0; read(base); edited = false; }
+    void draw(CcView& view, const std::string& name, int track) const
+    {
+        cc_row(view, 4, name, A_NONE, track);
+        auto& row = view.rows.back();
+        row.pic = 30;
+        row.key = rgb;
+        row.var = std::to_string(h) + "," + std::to_string(s) + "," + std::to_string(v) + ",1";
+        for (int i = 0; i < 3; ++i) {
+            const int shift = 16 - 8*i, x = rgb >> shift & 255, def = base >> shift & 255;
+            cc_row_slider(view, i == 0 ? "Red" : i == 1 ? "Green" : "Blue", std::to_string(x),
+                          float(x), 0, 255, float(def), x != def, slider, track * 3 + i);
+            auto& bar = view.rows.back();
+            bar.pic = 61 + i;
+            bar.key = rgb;
+        }
+    }
+};
+
+struct Entry {
+    std::string name;
+    Colour colour;
+};
+struct Session {
+    std::string ticket;
+    std::vector<Entry> entries;
+    int current = 0;
+    bool sent = false;
+};
+Session session;
+Colour stock;
+bool matching = false;
+bool owns(int track) { return track == stockTrack || (track >= first && track < first + limit); }
+
+Colour* target(int track)
+{
+    if (g_pe.on || g_cc.cmp) return nullptr;
+    if (track == stockTrack) {
+        if (!cc_is_wd(g_cc.page) || !clothcolour_available(g_clothcolour.kind) ||
+            g_wd_sel[cc_wd_index(g_cc.page)] != g_clothcolour.kind ||
+            g_clothcolour.who != g_cc_who || g_clothcolour.cross != g_wear_cross) return nullptr;
+        return &stock;
+    }
+    if (g_cc.page != P_WHO || session.sent || track != first + session.current ||
+        size_t(session.current) >= session.entries.size()) return nullptr;
+    return &session.entries[session.current].colour;
+}
+
+void wheel(int track, int h, int s, int v, bool reset = false)
+{
+    auto* col = target(track);
+    if (!col || h < 0 || h > 359 || s < 0 || s > 100 || v < 0 || v > 100) return;
+    if (track == stockTrack) matching = !reset;
+    if (reset) { col->reset(); return; }
+    col->edited = true;
+    col->h = h;
+    col->s = s;
+    col->v = v;
+    const auto c = su_hsv(float(h), float(s)/100, float(v)/100);
+    col->rgb = int(std::lround(c.r*255))*65536 + int(std::lround(c.g*255))*256 + int(std::lround(c.b*255));
+}
+
+void channel(int arg, bool drag, float pos, int step, bool reset)
+{
+    if (arg < 0 || !std::isfinite(pos)) return;
+    auto* col = target(arg / 3);
+    if (!col) return;
+    const int shift = 16 - 8 * (arg % 3), old = col->rgb >> shift & 255;
+    const int value = reset ? col->base >> shift & 255 :
+        drag ? int(std::lround(std::clamp(pos, 0.f, 1.f)*255)) : std::clamp(old + std::clamp(step, -255, 255), 0, 255);
+    col->read((col->rgb & ~(255 << shift)) | (value << shift));
+    col->edited = !reset || col->rgb != col->base;
+    if (arg / 3 == stockTrack) matching = true;
+}
+
+Session load(const std::filesystem::path& folder)
+{
+    Session result;
+    const auto path = folder / "modmee_materials.tsv";
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) > 8192 || ec) return {};
+    std::ifstream input(path);
+    std::string line;
+    if (!std::getline(input, result.ticket) || result.ticket.size() != 32 ||
+        result.ticket.find_first_not_of("0123456789abcdef") != std::string::npos) return {};
+    while (std::getline(input, line)) {
+        if (line.size() < 8 || line.size() > 59 || line[6] != '\t' || result.entries.size() >= limit ||
+            line.find_first_not_of("0123456789ABCDEF") != 6 ||
+            !std::all_of(line.begin()+7, line.end(), [](char c) { return c >= 32 && c <= 126 && c != '|'; })) return {};
+        Entry item;
+        item.name = line.substr(7);
+        if (std::from_chars(line.data(), line.data()+6, item.colour.base, 16).ec != std::errc{}) return {};
+        item.colour.reset();
+        result.entries.push_back(item);
+    }
+    if (!input.eof() || result.entries.empty()) return {};
+    return result;
+}
+
+bool publish(const std::filesystem::path& folder, const Session& edit)
+{
+    const auto original = load(folder);
+    if (edit.sent || edit.ticket.empty() || edit.ticket != original.ticket ||
+        edit.entries.size() != original.entries.size()) return false;
+    std::string content = edit.ticket + "\n";
+    for (size_t i = 0; i < edit.entries.size(); ++i) {
+        const auto& e = edit.entries[i];
+        if (e.name != original.entries[i].name || e.colour.base != original.entries[i].colour.base) return false;
+        // A white multiplier on a red map is different from explicitly dyeing
+        // it white. An untouched or reset entry leaves the original map alone.
+        if (e.colour.edited) {
+            char hex[9];
+            snprintf(hex, sizeof hex, "%06X\n", unsigned(e.colour.rgb));
+            content += hex;
+        } else content += "-\n";
+    }
+    const auto dest = folder / ("modmee_rgb_" + edit.ticket + ".txt");
+    const auto tmp = folder / ("modmee_rgb_" + edit.ticket + ".tmp");
+    std::error_code ec;
+    if (std::filesystem::exists(dest, ec) || ec) return false;
+#ifdef _WIN32
+    FILE* file = _wfopen(tmp.c_str(), L"wbx");
+#else
+    FILE* file = fopen(tmp.c_str(), "wbx");
+#endif
+    if (!file) return false;
+    const bool full = fwrite(content.data(), 1, content.size(), file) == content.size();
+    if (fclose(file) == 0 && full) {
+        std::filesystem::rename(tmp, dest, ec);
+        if (!ec) return true;
+    }
+    std::filesystem::remove(tmp, ec);
+    return false;
+}
+
+void rows(CcView& view)
+{
+    static uint64_t due = 0;
+    if (GetTickCount64() >= due) {
+        due = GetTickCount64() + 500;
+        auto fresh = load(g_dir);
+        if (fresh.ticket != session.ticket) session = std::move(fresh);
+    }
+    if (session.sent || session.entries.empty()) return;
+    cc_row(view, 2, "IMPORTED MATERIALS");
+    cc_row(view, 4, "Edits the GLB copy. All surfaces sharing this material change together.");
+    if (session.entries.size() > 1) {
+        cc_row(view, 0, "Next material", next, 0, std::to_string(session.current+1) + " / " + std::to_string(session.entries.size()));
+        cc_row(view, 0, "Previous material", previous);
+    }
+    const auto& item = session.entries[session.current];
+    item.colour.draw(view, item.name, first + session.current);
+    if (std::any_of(session.entries.begin(), session.entries.end(), [](const auto& e) { return e.colour.edited; }))
+        cc_row(view, 0, "Export colours", save, 0, "Write GLB copy");
+}
+
+void press(int action)
+{
+    if (g_cc.page != P_WHO || g_pe.on || g_cc.cmp || session.sent || session.entries.empty()) return;
+    if (action == save) {
+        session.sent = publish(g_dir, session);
+        g_cc_note = session.sent ? "Colours sent. Check the GLB tool for the output file." : "Could not export. Check the GLB session.";
+    } else if (action == next || action == previous) {
+        const int n = int(session.entries.size());
+        session.current = (session.current + (action == next ? 1 : n-1)) % n;
+    }
+}
+}  // namespace material_rgb

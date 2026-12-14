@@ -2115,15 +2115,38 @@ void kept_layers(){
                BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
                TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
                TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,
-               CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,End};
+               CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
+               CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
+               RedoQueued,RedoLate,RedoColour,RedoSettled,
+               ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,
+               ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
+               WatchReclose,WatchStable,ClickRetry,ClickMissing,ClickNew,ClickColour,
+               ClickGame,ClickLater,ClickVisible,ClickExact,ClickAccepted,
+               ClickJacket,ClickPartial,ClickBoth,ClickSuperseded,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
+               SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
+               RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
+               PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
+               CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
+    int retries=0,early=0,missed=0,reselected=0;
+    int reversals=0,redoClose=0,redoMiss=0;
+    int reads=0,wrongRead=0,wrongReturn=0;
+    int edits=0,badClose=0,badEdit=0;
+    int clicks=0,wrongClick=0,clickClose=0;
+    int partial=0,emptyClose=0,lateClose=0,lostPick=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
     assert(!wd_can_none(35));
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
     for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18,19,20,21,31,35,40})
-    for(int step=kind==17?0:TrialKeep;step<End;++step){
+    for(int step=kind==17?0:TrialKeep;step<End;++step)for(bool replace:{false,true}){
+        if(replace && step<CrossUndo)continue;
+        if(!replace && step==CrossRedoChanged)continue;
+        const bool delayedRedo=step>=RedoQueued && step<=WatchSame;
+        if(step>=ReadUndo && step<=WatchSame && watch!=Untouched)continue;
+        const bool secondUndo=step>=SecondUndo && step<=SecondCopy;
+        if((delayedRedo || secondUndo) && !replace)continue;
         if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
         if(watch==Native && step<BackNow)continue;
         if(step==CapHistory && (watch==Native || kind>=19))continue;
@@ -2136,9 +2159,9 @@ void kept_layers(){
         sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         g_wd_changed_in_subj=false;mirrorNative=true;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
-        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0){
+        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0,uint32_t skip3=0,uint32_t skip4=0){
             for(const auto& p:wd::PIECES)
-                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2)return int(&p-wd::PIECES);
+                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2 && p.h!=skip3 && p.h!=skip4)return int(&p-wd::PIECES);
             std::abort();
         };
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
@@ -2176,6 +2199,15 @@ void kept_layers(){
             worn.push_back(bracelet);target.push_back(bracelet);
         }
         frames(90);
+        if(replace){
+            // Undo must return the saved pick, not the native one underneath.
+            const int saved=first(nextKind,original.h);
+            wd_press(A_WD_PIECE,saved,-1);frames(90);
+            std::erase(target,original);
+            original=wd_arg_item(saved);
+            target.push_back(original);
+            assert(g_wear.kinds.at(nextKind)==Outfit{original} && contains(worn,original.h));
+        }
         if(watch==Removing || watch==Off){
             int w=first(23);
             wd_press(A_WD_PIECE,w,-1);frames(85);
@@ -2238,29 +2270,369 @@ void kept_layers(){
                         std::erase(worn,piece);std::erase(target,head);
                         worn.push_back({piece.h,piece.v+1});target.push_back(worn.back());
                     }
-                    int pick=first(nextKind,original.h);
+                    int pick=first(nextKind,original.h,replace?wd_arg_item(first(nextKind)).h:0);
                     if(step==CrossClick){
                         wd_press(A_WD_PIECE,pick,-1);response=Response::OK;
                     }else{
                         v.rows={{A_WD_PIECE,pick}};
-                        const bool refused=step==CrossRefused || step==CrossRetry;
-                        hover(step==CrossNpc,refused?Response::Refuse:Response::OK);
-                        if(step==CrossNpc){
+                        const bool refused=step==CrossRefused || step==CrossRetry || step==CrossRefusedUndo || step==CrossRefusedRedo;
+                        const bool late=step==CrossLate || step==CrossReadback;
+                        const bool queuedPick=step==CrossNpc || step==CrossUndo || step==CrossRedo || step==CrossRedoChanged ||
+                                              step==SecondUnseen || late;
+                        hover(queuedPick,refused?Response::Refuse:Response::OK);
+                        if(queuedPick)assert(wd_copy_asking() && contains(worn,piece.h));
+                        if(step>=CrossUndo){
+                            // Keep can beat the second readback. Undo returns the
+                            // original pieces of both kinds, Redo only the second pick.
+                            if(late){response=Response::Delayed;frames(1);}
+                            if(refused)assert(!wd_copy_asking() && contains(worn,piece.h));
+                            const auto preview=queue;
+                            assert(su_prev_press(v.rows.front()));
+                            const auto chosen=g_wear.kinds;
+                            su_undo_wd_put(kept,who,false);
+                            if(secondUndo){
+                                // Undo applies without a readback. Redo and Undo again before the next tick.
+                                const auto item=wd_arg_item(pick);
+                                const auto start=applies;
+                                const bool applied=step!=RetryNoApply && step!=PartialNoApply;
+                                if(applied){
+                                    response=Response::Delayed;frames(2);response=Response::OK;
+                                    assert(applies==start+1 && wd_exact_same(queue,target));
+                                    assert(contains(worn,item.h)==(step!=SecondUnseen));
+                                    su_undo_wd_put(chosen,who,false);
+                                    su_undo_wd_put(kept,who,false);
+                                }
+                                assert(g_wear.kinds==kept);
+                                if(step>=SecondLateColour){
+                                    frames(1);
+                                    assert(wd_copy_asking() && wd_exact_same(queue,target));
+                                    if(step>=SecondJacket && step<=PartialNoApply){
+                                        // Cancel the stale request but keep Undo for a close on this tick.
+                                        for(auto list:{&worn,&target}){
+                                            assert(std::erase(*list,jacket)==1);
+                                            list->push_back({jacket.h,jacket.v+1});
+                                        }
+                                        if(step!=SecondJacket){
+                                            // Rebuild with the new jacket. Even a failed request
+                                            // must not put the undone accessory in the close list.
+                                            const auto later=worn;
+                                            frames(1);
+                                            assert(!wd_copy_asking() && applies==start+applied);
+                                            if(step>=RetryRedoDelayed){
+                                                // Redo before the last retry. Only a successful Undo
+                                                // can deliver the earlier accessory after this tick.
+                                                response=step==RetryRedoDelayed?Response::Delayed:
+                                                         step==RetryRedoFailed?Response::Fail:Response::Refuse;
+                                                frames(2);assert(!wd_copy_asking() && wd_exact_same(worn,later));
+                                                const int writes=applies;
+                                                response=Response::OK;
+                                                su_undo_wd_put(chosen,who,false);
+                                                assert(wd_exact_same(wd_close_list(d),later));
+                                                frames(1);
+                                                const bool split=step>=PartialRedo;
+                                                if(split){
+                                                    // Neither accessory is visible at the next read.
+                                                    // The request to fill that slot doesn't go through.
+                                                    assert(std::erase(worn,item)==1 && !contains(worn,original.h));
+                                                    response=dwell==2?Response::Refuse:Response::Fail;
+                                                    frames(63);response=Response::OK;++partial;
+                                                    assert(!wd_copy_asking() && wd_exact_same(queue,later) && applies==writes);
+                                                    emptyClose+=!wd_exact_same(wd_close_list(d),applied?later:worn);
+                                                }else ++reversals;
+                                                worn=target;
+                                                const bool colour=step==RetryRedoColour || step==PartialColour;
+                                                if(colour){
+                                                    assert(std::erase(worn,original)==1);
+                                                    worn.push_back({original.h,original.v+1});
+                                                }
+                                                const bool latePick=applied && !colour;
+                                                (split?lateClose:redoClose)+=!wd_exact_same(wd_close_list(d),latePick?later:worn);
+                                                if(!applied)worn=later;
+                                                const auto wanted=latePick?later:worn;
+                                                frames(200);
+                                                const bool miss=!wd_exact_same(worn,wanted) || !wd_exact_same(wd_close_list(d),wanted) ||
+                                                                applies!=writes+latePick || g_wear.kinds!=chosen;
+                                                if(split){
+                                                    worn=target; // A fresh selection after settling must survive close.
+                                                    lostPick+=miss || !wd_exact_same(wd_close_list(d),target);
+                                                }else redoMiss+=miss;
+                                                continue;
+                                            }
+                                            response=step==RetryDelayed?Response::Delayed:step==RetryRefused?Response::Refuse:
+                                                     step==RetryFailed?Response::Fail:Response::OK;
+                                            frames(2);++retries;
+                                            assert(!wd_copy_asking() && wd_exact_same(queue,target));
+                                            early+=!wd_exact_same(wd_close_list(d),target);
+                                            response=Response::OK;frames(200);
+                                            missed+=!wd_exact_same(worn,target) || !wd_exact_same(wd_close_list(d),target) ||
+                                                    applies!=start+2+(step==RetryDelayed) || g_wear.kinds!=kept;
+                                            // The same accessory can be chosen again after readback.
+                                            const int writes=applies;
+                                            worn=later;frames(120);
+                                            reselected+=!wd_exact_same(worn,later) || !wd_exact_same(wd_close_list(d),later) ||
+                                                        applies!=writes || g_wear.kinds!=kept;
+                                            continue;
+                                        }
+                                    }else if(step==SecondClosing || step==SecondCopy){
+                                        const auto prior=worn;
+                                        const int asked=requests;
+                                        if(step==SecondClosing)g_cc.open=false;
+                                        else ++d.ptr;
+                                        frames(1);++interrupted;
+                                        leaks+=wd_copy_asking() || requests!=asked || applies!=start+1 ||
+                                               !wd_exact_same(worn,prior) ||
+                                               !wd_exact_same(wd_close_list(d),step==SecondClosing?target:prior);
+                                        continue;
+                                    }
+                                }
+                                if(step==SecondColour || step==SecondUnseen || step==SecondLateColour){
+                                    // Only a pick actually worn before Undo can have a newer colour.
+                                    worn=target;std::erase(worn,original);
+                                    worn.push_back({item.h,item.v+1});
+                                    if(step!=SecondUnseen)target=worn;
+                                }
+                            }else if(delayedRedo){
+                                // Redo sees the kept pick before the Undo result is readable.
+                                const auto restored=target;
+                                std::erase(target,original);target.push_back(wd_arg_item(pick));
+                                const auto start=applies;
+                                const bool queued=step==RedoQueued || step==ReadQueued;
+                                response=Response::Delayed;frames(queued?1:2);
+                                assert(wd_exact_same(queue,restored) && wd_exact_same(worn,target));
+                                assert(wd_copy_asking()==queued && applies==start+!queued);
+                                response=Response::OK;
+                                su_undo_wd_put(chosen,who,false);
+                                frames(step==RedoSettled?150:dwell==2?1:40);
+                                assert(!wd_copy_asking() && wd_exact_same(worn,target));
+                                if(step>=ReadLate){
+                                    // Redo succeeds but the slot is empty on the first scheduled read.
+                                    const auto item=wd_arg_item(pick);
+                                    assert(std::erase(worn,item)==1 && !contains(worn,original.h));
+                                    const auto empty=worn;
+                                    response=Response::Delayed;frames(105);response=Response::OK;
+                                    assert(wd_exact_same(queue,target) && applies==start+!queued+1 && !wd_copy_asking());
+                                    const int asked=requests;
+                                    if(step>=ReadUndo){
+                                        // A new edit during the extra read can outlive the delayed Redo.
+                                        assert(!g_wd_copy_skip.has(item.h) && wd_exact_same(wd_close_list(d),target));
+                                        const bool undo=step==ReadUndo, closing=step==WatchClosing || step==WatchReclose;
+                                        const bool rebuilt=step>=WatchRecolour && step<=WatchStable;
+                                        const auto watchRow=first(23);
+                                        if(undo)su_undo_wd_put(kept,who,false);
+                                        else wd_press(A_WD_PIECE,watchRow,-1);
+                                        const auto edited=g_wear.kinds;
+                                        if(step>=ClickRetry && step<=LeaveGame){
+                                            // Only the accessory changes after the watch goes on.
+                                            // A game replacement after the first read has no hidden flag.
+                                            const bool game=step>=ClickGame;
+                                            response=Response::OK;frames(game?45:3);
+                                            target.push_back(wd_arg_item(watchRow));
+                                            assert(wd_exact_same(worn,target));
+                                            std::erase(worn,item);
+                                            const auto base=wd_arg_item(first(nextKind));
+                                            if(game){
+                                                worn.push_back(wd_arg_item(first(nextKind,original.h,item.h,base.h)));
+                                                gate=true;g_gt_game[who].pieces={worn.back()};
+                                                assert(!gt_main_set(who).has(nextKind));
+                                            }else if(step==ClickColour)worn.push_back({item.h,item.v+1});
+                                            else if(step!=ClickMissing)worn.push_back(original);
+                                            const auto prior=worn;
+                                            frames(180);
+                                            assert(wd_exact_same(worn,prior) && requests==asked+1);
+                                            assert(g_wd_copy_skip.has(item.h)==(!game && step!=ClickColour));
+                                            g_cc.page=nextKind==35?P_WD:P_WD-4;
+                                            if(step!=LeaveGame)wd_press(A_WD_PIECE,pick,-1);
+                                            const bool retry=step!=ClickColour && step!=LeaveGame;
+                                            if(!retry)target=prior;
+                                            if(game)assert(gt_main_set(who).has(nextKind)==retry);
+                                            ++clicks;
+                                            const bool visible=step==ClickVisible || step==ClickExact || step==ClickAccepted;
+                                            const bool recolour=step>=ClickJacket && step<=ClickSuperseded;
+                                            const bool rebuild=recolour && step!=ClickBoth;
+                                            if(step==ClickAccepted)response=Response::Delayed;
+                                            for(int ticks:{0,1,2,180}){
+                                                frames(ticks);
+                                                if(recolour && ticks==1){
+                                                    assert(wd_copy_asking());
+                                                    for(auto* list:{&worn,&target}){
+                                                        assert(std::erase(*list,jacket)==1);
+                                                        list->push_back({jacket.h,jacket.v+1});
+                                                    }
+                                                    if(step==ClickPartial){
+                                                        // A partial read must not seed the replacement request.
+                                                        const auto complete=worn;
+                                                        assert(std::erase(worn,wd_arg_item(watchRow))==1);
+                                                        response=Response::Timeout;frames(2);response=Response::OK;
+                                                        wrongClick+=!wd_copy_asking() || requests!=asked+2;
+                                                        worn=complete;
+                                                    }
+                                                    if(step==ClickBoth){
+                                                        assert(std::erase(worn,prior.back())==1);
+                                                        worn.push_back({item.h,item.v+1});
+                                                        target=worn;
+                                                    }
+                                                }
+                                                if(((step==ClickNew || step==ClickLater) && ticks==1) ||
+                                                   (step==ClickSuperseded && ticks==2)){
+                                                    // A new game choice during the retry still wins.
+                                                    const auto prev=prior.back();
+                                                    const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,base.h,prev.h));
+                                                    gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
+                                                    if(step==ClickSuperseded)
+                                                        assert(std::erase_if(worn,[&](Item x){return wd_in_kind(nextKind,x.h);})==1);
+                                                    else assert(std::erase(worn,prev)==1);
+                                                    worn.push_back(fresh);
+                                                    target=worn;
+                                                }
+                                                if(visible && ticks==(step==ClickAccepted?2:1)){
+                                                    // The saved accessory returns during loading or after acceptance.
+                                                    assert(wd_copy_asking()==(step!=ClickAccepted));
+                                                    assert(std::erase(worn,prior.back())==1);
+                                                    worn.push_back({item.h,item.v+(step!=ClickExact)});
+                                                    g_gt_game[who].pieces={worn.back()};
+                                                    assert(gt_main_set(who).has(nextKind));
+                                                    response=Response::OK;
+                                                    target=worn;
+                                                }
+                                                clickClose+=!wd_exact_same(wd_close_list(d),target);
+                                            }
+                                            wrongClick+=!wd_exact_same(worn,target) || wd_copy_asking() || g_wear.kinds!=edited ||
+                                                        requests!=asked+1+retry+rebuild ||
+                                                        applies!=start+3+(step==ClickRetry || step==ClickMissing || step==ClickGame ||
+                                                                          step==ClickExact || step==ClickAccepted ||
+                                                                          step==ClickJacket || step==ClickPartial);
+                                            continue;
+                                        }
+                                        const bool loading=step!=WatchEarly;
+                                        response=Response::Timeout;
+                                        if(loading)frames(dwell==2?1:10);
+                                        assert(wd_copy_asking()==loading);
+                                        if(undo || step==WatchSame){
+                                            worn=target;
+                                            if(undo)target=restored;
+                                        }else if(step==WatchBaseline){
+                                            // An already known piece cannot override the menu.
+                                            const auto base=wd_arg_item(first(nextKind));
+                                            gate=true;g_gt_game[who].pieces={base};
+                                            worn.push_back(base);
+                                            assert(gt_main_set(who).has(nextKind));
+                                        }else{
+                                            const auto base=wd_arg_item(first(nextKind));
+                                            const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,base.h));
+                                            gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
+                                            worn.push_back(fresh);
+                                            assert(!gt_main_set(who).has(nextKind));
+                                            if(rebuilt){
+                                                // The replacement request can itself become stale before polling.
+                                                frames(2);
+                                                assert(wd_copy_asking() && contains(queue,fresh.h));
+                                                if(step==WatchStable)std::reverse(worn.begin(),worn.end());
+                                                else{
+                                                    worn.back()=step==WatchReplace
+                                                        ?wd_arg_item(first(nextKind,original.h,item.h,base.h,fresh.h))
+                                                        :Item{fresh.h,fresh.v+1};
+                                                    g_gt_game[who].pieces={worn.back()};
+                                                    assert(!gt_main_set(who).has(nextKind));
+                                                }
+                                            }
+                                            target=worn;
+                                        }
+                                        if(!undo)target.push_back(wd_arg_item(watchRow));
+                                        ++edits;
+                                        const auto live=worn;
+                                        response=Response::OK;
+                                        g_cc.open=!closing;
+                                        for(int ticks:{0,1,1,120}){
+                                            frames(ticks);
+                                            badClose+=!wd_exact_same(wd_close_list(d),target);
+                                        }
+                                        badEdit+=!wd_exact_same(worn,closing?live:target) || wd_copy_asking() ||
+                                                 g_wear.kinds!=edited || applies!=start+2+!closing ||
+                                                 requests!=asked+loading+rebuilt+(undo || step==WatchEarly || step==WatchLoading ||
+                                                                                  step==WatchRecolour || step==WatchReplace);
+                                        continue;
+                                    }
+                                    ++reads;
+                                    wrongRead+=g_wd_copy_skip.has(item.h)!=queued ||
+                                               !wd_exact_same(wd_close_list(d),queued?empty:target);
+                                    if(step==ReadLate || step==ReadQueued)worn=restored;
+                                    if(step==ReadColour)worn.push_back({original.h,original.v+1});
+                                    if(step==ReadNative){
+                                        // A new choice must also differ from the opening piece.
+                                        const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,wd_arg_item(first(nextKind)).h));
+                                        gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
+                                        worn.push_back(fresh);
+                                        assert(!gt_main_set(who).has(nextKind));
+                                    }
+                                    if(step!=ReadLate)target=worn;
+                                    frames(75);
+                                    const bool hidden=g_wd_copy_skip.has(item.h);
+                                    frames(165);
+                                    wrongReturn+=!wd_exact_same(worn,target) || !wd_exact_same(wd_close_list(d),target) ||
+                                                 requests!=asked+(step==ReadLate) || applies!=start+!queued+1+(step==ReadLate) ||
+                                                 hidden!=(queued || step==ReadHidden) || g_wear.kinds!=chosen;
+                                    continue;
+                                }
+                                worn=restored;
+                                if(step==RedoQueued || step==RedoSettled){
+                                    // With no outstanding result, the game can pick it again.
+                                    assert(wd_exact_same(wd_close_list(d),restored));
+                                    worn=target;
+                                }else if(step==RedoColour){
+                                    assert(std::erase(worn,original)==1);
+                                    worn.push_back({original.h,original.v+1});target=worn;
+                                }
+                                assert(g_wear.kinds==chosen);
+                            }else if(step==CrossRedo || step==CrossRefusedRedo || step==CrossRedoChanged){
+                                su_undo_wd_put(chosen,who,false);
+                                if(step==CrossRedoChanged){
+                                    // Undo never reached the copy. A variant of the
+                                    // earlier saved piece must not cancel Redo.
+                                    assert(std::erase(worn,original)==1);
+                                    worn.push_back({original.h,original.v+1});
+                                }
+                                std::erase(target,original);target.push_back(wd_arg_item(pick));
+                            }else if(late){
+                                // The preview becomes visible only after Undo was accepted.
+                                if(step==CrossReadback)response=Response::OK;
+                                const auto start=applies;
+                                frames(2);assert(applies==start+1 && contains(preview,wd_arg_item(pick).h));
+                                worn=preview;response=Response::OK;
+                            }else if(step>=CrossChanged){
+                                frames(1);assert(wd_copy_asking());
+                                if(step==CrossChanged){
+                                    const auto item=wd_arg_item(pick);
+                                    std::erase(worn,item);std::erase(target,original);
+                                    worn.push_back({item.h,item.v+1});target.push_back(worn.back());
+                                }else{
+                                    const auto prior=applies;
+                                    if(step==CrossLoad)++g_load_over_gen;
+                                    if(step==CrossBody)++g_full_model;
+                                    if(step==CrossOwner)g_pe.on=true;
+                                    frames(1);++interrupted;
+                                    leaks+=wd_copy_asking() || applies!=prior || !contains(worn,wd_arg_item(pick).h);
+                                    if(step==CrossBody)--g_full_model;
+                                    g_pe.on=false;
+                                    continue;
+                                }
+                            }
+                        }else if(step==CrossNpc){
                             const auto prior=applies;
                             const bool pending=wd_copy_asking();
                             g_pe.on=true;frames(1);g_pe.on=false;
                             ++interrupted;
                             leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,piece.h);
                             continue;
+                        }else{
+                            if(step==CrossRepeat){
+                                pick=first(nextKind,original.h,wd_arg_item(pick).h);
+                                v.rows={{A_WD_PIECE,pick}};
+                                su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+                            }
+                            if(refused)assert(contains(worn,piece.h) && !contains(worn,wd_arg_item(pick).h));
+                            if(step==CrossKeep || step==CrossRetry)assert(su_prev_press(v.rows.front()));
+                            else su_prev_back("cancel second kind");
                         }
-                        if(step==CrossRepeat){
-                            pick=first(nextKind,original.h,wd_arg_item(pick).h);
-                            v.rows={{A_WD_PIECE,pick}};
-                            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
-                        }
-                        if(refused)assert(contains(worn,piece.h) && !contains(worn,wd_arg_item(pick).h));
-                        if(step==CrossKeep || step==CrossRetry)assert(su_prev_press(v.rows.front()));
-                        else su_prev_back("cancel second kind");
                     }
                     if(step==CrossKeep || step==CrossClick || step==CrossRetry){
                         std::erase(target,original);target.push_back(wd_arg_item(pick));
@@ -2457,8 +2829,9 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
-                         step!=TrialVariant && step!=CrossKeep && (step!=RemoveJacket || hood));
+        const bool write=secondUndo ? step!=SecondColour && step!=SecondLateColour : delayedRedo ? step==RedoLate :
+                         step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
+                         step!=TrialVariant && step!=CrossKeep && step!=CrossChanged && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
         if(kind==35 && step==TrialKeep){
             // A default outfit without brows means the character's own, never None.
@@ -2472,8 +2845,26 @@ void kept_layers(){
     g_wd_kind_slots=previousSlots;
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
-    printf("Preview and Undo across load, body or NPC change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==704);
+    printf("Preview and Undo interrupted by close, copy, load, body or NPC change: failures %d/%d\n",leaks,interrupted);
+    printf("Accessory Undo retries: wrong close %d/%d, missed return %d/%d, lost later pick %d/%d\n",
+           early,retries,missed,retries,reselected,retries);
+    printf("Redo during accessory retry: wrong close %d/%d, wrong return or writes %d/%d\n",
+           redoClose,reversals,redoMiss,reversals);
+    printf("Partial Redo: wrong empty close %d/%d, wrong late close %d/%d, wrong return, writes or selection %d/%d\n",
+           emptyClose,partial,lateClose,partial,lostPick,partial);
+    printf("Delayed Redo: wrong first read %d/%d, wrong return, requests or selection %d/%d\n",
+           wrongRead,reads,wrongReturn,reads);
+    printf("Edit during delayed Redo: wrong close %d/%d, wrong result or requests %d/%d\n",
+           badClose,edits*4,badEdit,edits);
+    printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
+           clickClose,clicks*4,wrongClick,clicks);
+    fflush(stdout);assert(!clickClose && !wrongClick && clicks==336);
+    assert(!badClose && !badEdit && edits==240);
+    assert(!wrongRead && !wrongReturn && reads==480);
+    assert(!wrong && !close && !stale && !leaks && interrupted==1472);
+    assert(!emptyClose && !lateClose && !lostPick && partial==288);
+    assert(!redoClose && !redoMiss && reversals==480);
+    assert(!early && !missed && !reselected && retries==384);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;

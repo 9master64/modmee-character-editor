@@ -230,6 +230,11 @@ struct {
     bool current(const CcDoll&) const {return false;}
     void restore(const CcDoll&,List&) const {}
 } g_wd_covers;
+bool g_wd_copy_check=false;
+struct {
+    bool current(const CcDoll&) const {return false;}
+    bool still_worn(const List&) const {assert(false);return false;}
+} g_wd_accessory_history;
 bool wd_prepare_close(uint32_t,List&,List&){assert(false);return false;}
 bool wd_played_copy(const CcDoll&){return false;}
 bool wd_previous_preview(const CcDoll&,const List&){return false;}

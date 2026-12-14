@@ -33,6 +33,12 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## Testing the colour wheel
+
+Build the testing branch to try these controls. Under **Clothes** or **Jewellery and accessories**, choose a named item and open **Colours & patterns**. Use the wheel or RGB sliders to sort the existing presets by their colour names. Select one to try it on. Default on the wheel restores catalogue order. Stock items still use the game's available variants.
+
+For custom models, the [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. It writes an edited GLB copy with independent material colours. You can supply a mask for a region such as the irises. Loading that copy as a playable character requires a separate importer.
+
 ## New in 0.31.21
 
 - **Shirts and jackets.** Undo now restores the original shirt on the editor copy after consecutive picks. Keeping a shirt and quickly trying an accessory is less likely to leave your jacket or hoodie hidden.

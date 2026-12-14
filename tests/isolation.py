@@ -273,6 +273,10 @@ struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
 struct {Grab p; bool dirty;} g_cgw;
 ''' + extract('struct CcWin {', 'std::vector<std::string> cc_chips(') + r'''
 bool cc_face_wait(){return false;}
+namespace material_rgb {
+    constexpr int slider=956;
+    void channel(int,bool,float,int,bool){assert(false && "NPC input reached GLB colours");}
+}
 ''' + extract('void pe_set_row(', '// "Their look"') + extract(
     'void cc_set_row(', '    cc_mark(r.act') + r'''
     assert(false);
