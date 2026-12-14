@@ -901,7 +901,7 @@ void wd_kind_changed(int kind, const std::string& note, bool reset = false)
     if (kind != 23 || !reset)
         wd_follow_wrist_removal();
 }
-bool wd_retry_hidden_accessory(int k, uint32_t h);
+bool wd_retry_accessory(int k, uint32_t h, bool yielded);
 void wd_release_cut(WearSet& w);
 void wd_press(int act, int arg, int chip)
 {
@@ -955,9 +955,13 @@ void wd_press(int act, int arg, int chip)
                 std::erase_if(worn, wd_omit_wrist);
             w.kinds[k] = std::move(worn);
         }
+        auto& v = w.kinds[k];
+        // Clicking the saved row can take priority back from the game
+        // without changing the saved item. Check before updating its baseline.
+        const bool yielded = !g_pe.on && (k == 21 || k == 35 || k == 40) &&
+                             v.size() == 1 && v.front() == p && !gt_main_set(g_cc_who).has(k);
         if (!g_pe.on)
             gt_note_pick(w, k, g_cc_who);  // what the game shows there now: the pick wins over it
-        auto& v = w.kinds[k];
         if (k == 38 && !wd_item_in(v, p.h)) {
             for (const auto& live : wd_tattoos(g_wd_seen, w))
                 if (live.h == p.h) {
@@ -999,7 +1003,7 @@ void wd_press(int act, int arg, int chip)
             v.push_back(p);
         } else {
             if (v.size() == 1 && v[0].h == p.h && !wd_state_change(v[0], p)) {
-                if (v[0] == p && wd_retry_hidden_accessory(k, p.h))
+                if (v[0] == p && wd_retry_accessory(k, p.h, yielded))
                     wd_kind_changed(k, plabel + ": trying again");
                 return;
             }
@@ -1812,15 +1816,17 @@ bool wd_played_copy(const CcDoll& d)
     return g_subj.on && d.ptr && d.ptr == g_subj.ptr && d.who == g_cc_who && d.who == g_subj.real_who &&
            !g_subj.cross && !g_pe.on && !g_cc.cmp && !g_wd_bake_saved;
 }
-// A whole-outfit read can mark a still-selected accessory as hidden.
-// An explicit click on that row may try it again, even with the same set.
-bool wd_retry_hidden_accessory(int k, uint32_t h)
+// Retry a hidden pick or a saved pick that just regained priority.
+// Both leave the settled close list stale under an identical set.
+bool wd_retry_accessory(int k, uint32_t h, bool yielded)
 {
     if ((k != 21 && k != 35 && k != 40) || !g_cc.open || g_cc.cmp || g_pe.on || !g_subj.on ||
         g_subj.cross || g_wear_cross || g_subj.real_who != g_cc_who || !g_subj.ptr || g_subj.ptr != g_wd_request_actor ||
         su_tryon_on() || g_wd_bake_saved || wd_bare_for(g_cc_who) || full_pending(g_cc_who) || full_look_edited() ||
         g_wd_copy.st || g_wd_copy_gen != g_wd_gen || g_wd_copy_skip_who != g_cc_who ||
-        contains(g_wd_seen, h) || !g_wd_copy_skip.has(h))
+        contains(g_wd_seen, h))
+        return false;
+    if (!g_wd_copy_skip.has(h) && !(yielded && gt_main_set(g_cc_who).has(k)))
         return false;
     std::erase(g_wd_copy_skip.skip, h);
     g_wd_copy_settled = {};  // the old close list has the same picks but lacks this piece
