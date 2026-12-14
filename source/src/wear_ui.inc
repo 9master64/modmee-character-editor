@@ -2276,6 +2276,7 @@ void wd_keep_tick()
     static double next = 0;
     static int fails = 0;  // put on (or asked) without the set showing afterwards
     static std::map<uint32_t, double> fresh_since;  // a new piece of a picked kind: since when it is worn
+    static uint32_t adopted_gen = 0;                // last change made by this keeper
     static WdSkip skip;                             // pieces of the set this body does not show
     static std::vector<Item> asked;                 // the last put-on
     static bool check = false;                      // it went through: what is missing next does not show
@@ -2302,8 +2303,8 @@ void wd_keep_tick()
         const uint64_t look = g_who_played == PERSCHAR_JASON && g_ol.st != OlState::Off && g_ol.who == g_who_played ? g_ol.model
                               : g_who_played == PERSCHAR_LUCIA && g_cfg.enabled                                     ? g_cfg.src_model + 1
                                                                                                                     : 0;
-        const bool changed = gen_seen != g_wd_gen || who_seen != g_who_played ||
-                             look_seen != look || kick_seen != g_wd_keep_kick;
+        const bool new_context = who_seen != g_who_played || look_seen != look || kick_seen != g_wd_keep_kick;
+        const bool changed = gen_seen != g_wd_gen || new_context;
         if (g_wd_keep.st == 1 && (changed || load_seen != g_load_over_gen ||
             (asked_exact && !wd_exact_live(g_who_played)))) {
             // A request may have become ready during F5. Polling it after a
@@ -2313,6 +2314,10 @@ void wd_keep_tick()
             logf("wardrobe: dropped an older outfit before applying the new selection");
         }
         if (changed) {
+            // A different lead, look or editor selection needs its own four seconds.
+            // Keep other timers running when we accept one piece from the same visit.
+            if (new_context || g_wd_gen != adopted_gen)
+                fresh_since.clear();
             if (kick_seen != g_wd_keep_kick)
                 next = 0, held_said = nullptr;
             gen_seen = g_wd_gen, who_seen = g_who_played, look_seen = look, kick_seen = g_wd_keep_kick;
@@ -2539,7 +2544,7 @@ void wd_keep_tick()
     for (auto it = fresh_since.begin(); it != fresh_since.end();)
         it = contains(cur, it->first) ? std::next(it) : fresh_since.erase(it);
     if (took) {
-        ++g_wd_gen;
+        adopted_gen = ++g_wd_gen;
         cc_touch();
         return;
     }

@@ -2240,7 +2240,55 @@ void barber_readback(bool missing){
     worn.clear();queue.clear();applies=0;
 }
 
+// A new lead or editor choice needs its own four seconds, even without a load.
+void barber_timer(){
+    const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},renewed{0x1db87671,WD_BASE};
+    const Item tint{0x1f0805bf,37},colour{0x416aca84,WD_BASE};
+    auto play=[](uint32_t who){
+        g_who_played=g_cc_who=g_ol.who=who;
+        sex=who==PERSCHAR_JASON?2:1;
+    };
+    auto tick=[](){g_now+=1;wd_keep_tick();};
+    enum { uninterrupted, switch_lead, reselect, close_editor };
+    int early=0,late=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        for(auto mode:{uninterrupted,switch_lead,reselect,close_editor}){
+            play(who);
+            ++g_load_over_gen;
+            g_wear={};g_wear.kinds[31]={pick};g_wear.base[31]={};
+            worn={{0x12345678,7},other};
+            tick();tick();tick();
+            assert(g_wear.kinds.at(31)==Outfit{pick});
+            switch(mode){
+            case uninterrupted: break;
+            case switch_lead: play(who==PERSCHAR_JASON?PERSCHAR_LUCIA:PERSCHAR_JASON);break;
+            case reselect: g_wear.kinds[31]={renewed};++g_wd_gen;break;
+            case close_editor: g_wd_keep_kick=g_now;break;
+            }
+            const auto saved=g_wear.kinds.at(31);
+            const auto start=g_wd_gen;
+            for(int i=0;i<(mode==uninterrupted?1:4);++i)tick();
+            early+=g_wd_gen!=start || g_wear.kinds.at(31)!=saved;
+            tick();
+            late+=g_wd_gen!=start+1 || g_wear.kinds.at(31)!=Outfit{other};
+            assert(!g_wd_keep.st);
+        }
+        // Keeping a colour from the same visit must not restart the cut's clock.
+        ++g_load_over_gen;
+        g_wear={};g_wear.kinds[31]={pick};g_wear.kinds[32]={tint};
+        worn={pick,colour};tick();
+        worn={other,colour};
+        for(int i=0;i<4;++i)tick();
+        assert(g_wear.kinds.at(32)==Outfit{colour} && g_wear.kinds.at(31)==Outfit{pick});
+        tick();assert(g_wear.kinds.at(31)==Outfit{other});
+    }
+    printf("Barber timers: early %d, late %d, both staggered colour changes passed\n",early,late);
+    fflush(stdout);assert(!early && !late);
+    play(PERSCHAR_LUCIA);g_wear={};worn.clear();dirty=false;g_wd_keep_kick=0;
+}
+
 int main(){
+    barber_timer();
     barber_readback(false);
     barber_readback(true);
     hair_history();
