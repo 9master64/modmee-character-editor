@@ -1374,10 +1374,13 @@ const std::vector<Item>* wd_wrist_stack(const WearSet& w)
     const auto it = w.was.find(23);
     return it == w.was.end() ? nullptr : &it->second;
 }
+void wd_follow_uncovered();
 // A pick on the other wrist can supersede a pending request. Keep the
 // removed IDs until readback, a category reset or a change of owner.
 void wd_follow_wrist_removal()
 {
+    if (su_tryon_on())
+        wd_follow_uncovered();
     auto& r = g_wd_wrist;
     if (r.actor && r.gen + 1 == g_wd_gen && r.who == g_cc_who && !g_pe.on &&
         g_subj.on && r.actor == g_subj.ptr && wd_wrist_stack(g_wear))
@@ -1495,6 +1498,8 @@ struct WdReal {
     Item displaced_helmet;
     std::vector<Item> wrist_covers;  // native layers hidden by this try-on during a wrist removal
     uint32_t uncover_gen = 0;  // preview that hid clothing on the settled copy
+    bool uncover_applied = false;
+    std::vector<Item> prior_preview;  // still worn while the next shirt loads
 } g_wd_copy_real;
 // Enter can keep a second cap while the copy still wears the first try-on.
 // Remember only that exact readback until the game accepts its replacement.
@@ -1505,6 +1510,26 @@ struct WdPendingCap {
     std::vector<Item> before;
 } g_wd_pending_cap;
 bool wd_set_same(const WearSet& a, const WearSet& b);
+// Moving between shirts can advance the selection twice before the
+// copy ticks. Only follow the same continuous try-on on this copy.
+void wd_follow_uncovered()
+{
+    auto& r = g_wd_copy_real;
+    if (!r.uncover_gen || r.uncover_gen + 1 != g_wd_gen || g_wd_request_actor != g_subj.ptr ||
+        r.who != g_cc_who || g_wd_bake_saved)
+        return;
+    const auto* saved = su_before_preview();
+    if (saved && wd_set_same(*saved, g_wd_copy_settled.set))
+        r.uncover_gen = g_wd_gen;
+}
+// A successful apply can precede readback. Never treat a queued or
+// refused outfit as worn, or carry a previous preview past a new sample.
+bool wd_showing_uncovered(const std::vector<Item>& cur)
+{
+    const auto& r = g_wd_copy_real;
+    return !cur.empty() && ((r.uncover_applied && wd_exact_same(cur, g_wd_copy_last)) ||
+                            wd_exact_same(cur, r.prior_preview));
+}
 bool wd_retry_wrist_default(int kind)
 {
     auto& r = g_wd_copy_real;
@@ -1695,10 +1720,10 @@ void wd_note_wrist_removal(uint32_t h)
     const auto& r = g_wd_copy_real;
     auto& s = g_wd_copy_settled;
     if (!r.uncover_gen || r.uncover_gen + 1 != g_wd_cancel_gen || g_wd_cancel_gen + 1 != g_wd_gen ||
-        g_wd_copy.st || su_tryon_on() || g_wd_bake_saved || !wd_editing_wrist() || !g_cc.open || g_cc.cmp ||
+        su_tryon_on() || g_wd_bake_saved || !wd_editing_wrist() || !g_cc.open || g_cc.cmp ||
         g_subj.cross || g_wear_cross || g_subj.ptr != g_wd_request_actor || g_subj.real_who != r.who ||
         g_cc_who != r.who || s.who != r.who || wd_bare_for(r.who) || full_pending(r.who) ||
-        !contains(s.items, h) || !exists(g_subj.h) || !wd_exact_same(capture(g_subj.h), g_wd_copy_last))
+        !contains(s.items, h) || !exists(g_subj.h) || !wd_showing_uncovered(capture(g_subj.h)))
         return;
     auto items = s.items;
     wd_apply_wrist(items);
@@ -1842,6 +1867,7 @@ void wd_copy_tick(CcDoll& d)
             g_wd_copy_check = r > 0;
             if (r > 0) {
                 g_wd_pending_cap = {};
+                g_wd_copy_real.uncover_applied = g_wd_copy_real.uncover_gen != 0;
                 wd_note_applied_cap(d);
                 wd_note_wrist_preview(d);
             }
@@ -1910,6 +1936,8 @@ void wd_copy_tick(CcDoll& d)
     const bool cancelled = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen && !su_tryon_on() && !g_pe.on && !g_wd_bake_saved;
     const WearSet* saved = !g_pe.on && !rec && d.who == g_cc_who ? su_before_preview() : nullptr;
     auto& real = g_wd_copy_real;
+    if (!real.prior_preview.empty() && !wd_exact_same(cur, real.prior_preview))
+        real.prior_preview.clear();
     // The next hover shares the first hover's saved set. A thumbnail can
     // also end a tick before the fit click. Neither makes the cap our base.
     const WearSet* preview_set = cancelled && !rec ? &w : saved;
@@ -2170,9 +2198,13 @@ void wd_copy_tick(CcDoll& d)
                 if (!picks.empty() || !wd_cloth(k) || (saved->has(k) && saved->kinds.at(k).empty()) ||
                     wd_worn_in(settled.items, k).empty())
                     continue;
-                if (wd_exact_same(cur, settled.items) ||
-                    (real.uncover_gen && g_wd_request_actor == d.ptr && real.who == d.who && wd_exact_same(cur, g_wd_copy_last)))
+                if (wd_exact_same(cur, settled.items))
                     request.uncover_gen = g_wd_gen;
+                else if (real.uncover_gen == g_wd_gen && g_wd_request_actor == d.ptr && real.who == d.who &&
+                         wd_showing_uncovered(cur)) {
+                    request.uncover_gen = g_wd_gen;
+                    request.prior_preview = cur;
+                }
                 break;
             }
         }

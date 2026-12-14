@@ -1443,11 +1443,12 @@ void wrist_after_shirt(){
         for(const auto& p:wd::PIECES)if(p.cat==kind && wd_fits(p,sex))return int(&p-wd::PIECES);
         std::abort();
     };
+    enum Switch {Single, BeforeTick, Loading, Delayed, Applied};
     int cases=0,copy=0,close=0,guard=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool native:{false,true})
     for(bool paired:{false,true})for(bool reverse:{false,true})
-    for(int dwell:{1,2,80})for(bool second:{false,true})for(bool changed:{false,true}){
-        if((second || changed) && dwell==1)continue;
+    for(int dwell:{1,2,80})for(auto second:{Single,BeforeTick,Loading,Delayed,Applied})for(bool changed:{false,true}){
+        if((second!=Single || changed) && dwell==1)continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
@@ -1469,14 +1470,20 @@ void wrist_after_shirt(){
         CcView view{};view.rows={{A_WD_PIECE,shirt}};
         su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(dwell);
         assert(g_sup.on && !g_sup.uncovered.empty() && contains(worn,jacket.h)==(dwell==1));
-        if(second){
+        // Switch again, then click the watch before the next tick, while
+        // loading, after acceptance with a stale read, or after the new shirt goes on.
+        if(second!=Single){
             int next=-1;
             for(const auto& p:wd::PIECES)
                 if(p.cat==1 && wd_fits(p,sex) && p.h!=wd_arg_item(shirt).h){next=int(&p-wd::PIECES);break;}
             assert(next>=0);
             view.rows={{A_WD_PIECE,next}};
-            su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(dwell);
-            assert(g_sup.on && contains(worn,wd_arg_item(next).h) && !contains(worn,jacket.h));
+            su_prev_tick(view);g_now+=.33;su_prev_tick(view);
+            if(second==Delayed)response=Response::Delayed;
+            frames(second==BeforeTick?0:second==Loading?1:second==Delayed?2:dwell);
+            response=Response::OK;
+            assert(wd_copy_asking()==(second==Loading));
+            assert(g_sup.on && contains(worn,wd_arg_item(second==Applied?next:shirt).h) && !contains(worn,jacket.h));
         }
         if(changed)++worn.front().v;  // a new body state must win
         else std::reverse(worn.begin(),worn.end());
@@ -1498,7 +1505,7 @@ void wrist_after_shirt(){
         ++cases;
     }
     printf("Watch after shirt: wrong copy %d/%d, wrong close %d/%d, changed bodies protected %d\n",copy,cases,close,cases*4,guard);
-    fflush(stdout);assert(!copy && !close && guard==64);
+    fflush(stdout);assert(!copy && !close && guard==160 && cases==176);
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
     applies=requests=0;
