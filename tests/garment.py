@@ -2121,7 +2121,7 @@ void kept_layers(){
                ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,
                ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
                WatchReclose,WatchStable,ClickRetry,ClickMissing,ClickNew,ClickColour,
-               ClickGame,ClickLater,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
+               ClickGame,ClickLater,ClickVisible,ClickExact,ClickAccepted,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2445,6 +2445,8 @@ void kept_layers(){
                                             if(!retry)target=prior;
                                             if(game)assert(gt_main_set(who).has(nextKind)==retry);
                                             ++clicks;
+                                            const bool visible=step==ClickVisible || step==ClickExact || step==ClickAccepted;
+                                            if(step==ClickAccepted)response=Response::Delayed;
                                             for(int ticks:{0,1,2,180}){
                                                 frames(ticks);
                                                 if((step==ClickNew || step==ClickLater) && ticks==1){
@@ -2455,11 +2457,22 @@ void kept_layers(){
                                                     assert(std::erase(worn,prev)==1);worn.push_back(fresh);
                                                     target=worn;
                                                 }
+                                                if(visible && ticks==(step==ClickAccepted?2:1)){
+                                                    // The saved accessory returns during loading or after acceptance.
+                                                    assert(wd_copy_asking()==(step!=ClickAccepted));
+                                                    assert(std::erase(worn,prior.back())==1);
+                                                    worn.push_back({item.h,item.v+(step!=ClickExact)});
+                                                    g_gt_game[who].pieces={worn.back()};
+                                                    assert(gt_main_set(who).has(nextKind));
+                                                    response=Response::OK;
+                                                    target=worn;
+                                                }
                                                 clickClose+=!wd_exact_same(wd_close_list(d),target);
                                             }
                                             wrongClick+=!wd_exact_same(worn,target) || wd_copy_asking() || g_wear.kinds!=edited ||
                                                         requests!=asked+1+retry ||
-                                                        applies!=start+3+(step==ClickRetry || step==ClickMissing || step==ClickGame);
+                                                        applies!=start+3+(step==ClickRetry || step==ClickMissing || step==ClickGame ||
+                                                                          step==ClickExact || step==ClickAccepted);
                                             continue;
                                         }
                                         const bool loading=step!=WatchEarly;
@@ -2817,7 +2830,7 @@ void kept_layers(){
            badClose,edits*4,badEdit,edits);
     printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
            clickClose,clicks*4,wrongClick,clicks);
-    fflush(stdout);assert(!clickClose && !wrongClick && clicks==168);
+    fflush(stdout);assert(!clickClose && !wrongClick && clicks==240);
     assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);

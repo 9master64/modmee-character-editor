@@ -2588,7 +2588,23 @@ void wd_copy_tick(CcDoll& d)
             const auto pick = g_wear.kinds.find(k);
             if (pick == g_wear.kinds.end() || pick->second.size() != 1) continue;
             const auto h = pick->second.front().h;
-            if (gt_main_set(d.who).has(k)) continue;
+            if (gt_main_set(d.who).has(k)) {
+                // A missing accessory can reappear in another colour while
+                // loading. If that is the only difference, the copy already
+                // satisfies the request. Polling would overwrite its colour.
+                if (contains(g_wd_seen, h) || !contains(g_wd_copy_last, h)) continue;
+                auto live = capture(d.h);
+                const auto now = wd_worn_in(live, k);
+                if (now.size() != 1 || now.front().h != h || now.front() == pick->second.front() ||
+                    !wd_same(now, pick->second)) continue;
+                *std::find(live.begin(), live.end(), now.front()) = pick->second.front();
+                if (!wd_exact_same(live, g_wd_copy_last)) continue;
+                g_wd_copy.drop();
+                g_wd_copy_real = {};
+                g_wd_copy_next = 0;
+                g_wd_pending_preview = {};
+                return;
+            }
             auto cur = capture(d.h);
             if (contains(cur, h)) continue;
             const auto now = wd_worn_in(cur, k);
