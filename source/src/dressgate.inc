@@ -787,6 +787,7 @@ void reset_layers(uint32_t who)
         g_game_open_who = who;
         g_game_open_clothes = wardrobe_clothes();
         g_game_open_set = g_wear.kinds;
+        g_game_open_tattoo_off = g_wear.tattoo_off;
         g_game_open_fit = wd_hair_fitted();
         g_game_open_full = g_full_model;
         g_game_open_edit = g_full_edit;

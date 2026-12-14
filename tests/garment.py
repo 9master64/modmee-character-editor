@@ -2504,6 +2504,60 @@ void haircut_clicks(){
 }
 }
 
+// A missing tattoo in an old save is not a request to take it off.
+// These synthetic slots are independent (one per catalogue ID).
+void tattoo_toggle(){
+    Outfit pieces;
+    for(const auto& p:wd::PIECES)
+        if(p.cat==38 && !contains(pieces,p.h) && pieces.size()<3)pieces.push_back({p.h,WD_BASE});
+    assert(pieces.size()==3);
+    int retained=0,satisfied=0,closed=0,reloaded=0,unsettled=0,total=0;
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(int which:{0,1})
+    for(int saved:{0,1,2,3,4})for(int delay:{0,1,85}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;
+        gate=keep=g_wear_cross=g_wd_changed_in_subj=mirrorNative=false;
+        auto frames=[&](int count){while(count--){g_now+=1./60;wd_copy_tick(d);}};
+        auto press=[](Item x){wd_press(A_WD_PIECE,int(wd_find(x.h)-wd::PIECES),-1);};
+        const auto a=pieces[which],b=pieces[1-which],other=pieces[2];
+        const Item body{who,7};
+        const Outfit start={body,pieces[0],pieces[1]},target={body,b};
+        worn=start;
+        if(saved==1)g_wear.kinds[38]={b}; // A is a native addition
+        if(saved==2)g_wear.kinds[38]={a,b};
+        if(saved==3){g_wear.kinds[38]={a};g_wear.was[38]={};} // B arrived later
+        if(saved==4){g_wear.kinds[38]={a,b};g_wear.was[38]={b};}
+        frames(85);
+        assert(wd_exact_same(worn,start));
+        press(a);frames(delay);
+        ++total;
+        retained+=!wd_exact_same(wd_merge(start,g_wear,false),target);
+        satisfied+=wd_satisfied(start,g_wear,false);
+        closed+=!wd_exact_same(wd_close_list(d),target);
+        frames(85);
+        FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
+        WearSet read;char line[2048];
+        while(fgets(line,sizeof line,f))assert(wd_read_line(line,read));
+        fclose(f);
+        const Outfit native={body,a,b,other};
+        reloaded+=!wd_exact_same(wd_merge(native,read,false),{body,b,other});
+        if(!wd_exact_same(worn,target)){++unsettled;continue;}
+        assert(wd_satisfied(target,read,false) && wd_set_same(g_wear,read));
+        assert(wd_merge(native,WearSet{},false)==native);
+        press(a);frames(85);assert(wd_exact_same(worn,start));
+        press(a);press(b);frames(85);
+        assert(wd_exact_same(wd_merge(native,g_wear,false),{body,other}));
+        wd_press(A_WD_NONE,38,-1);
+        assert(wd_merge(native,g_wear,false)==Outfit{body});
+    }
+    printf("Tattoos: %d cases, retained %d, falsely satisfied %d, wrong close %d, wrong reload %d, unsettled %d\n",
+           total,retained,satisfied,closed,reloaded,unsettled);
+    fflush(stdout);assert(!retained && !satisfied && !closed && !reloaded && !unsettled);
+}
+
 int main(){
     preview_save_then_keep();
     panel::haircut_clicks();
@@ -2623,6 +2677,7 @@ int main(){
     hair_preview();
     switch_during_preview();
     pending_cap();
+    tattoo_toggle();
 }
 """
 with TemporaryDirectory() as d:

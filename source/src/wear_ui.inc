@@ -711,7 +711,7 @@ void wd_build(CcView& v, int page)
     cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search " + kn + " by name, colour or item ID");
     if (clothcolour_rows(v, k, sex, w))
         return;
-    const bool decided = w.has(k), none = decided && w.kinds.at(k).empty();
+    const bool decided = w.has(k), none = decided && w.kinds.at(k).empty() && !w.partial(k);
     if (!g_pe.on && !wheel && k != 31) {  // (a person: their own is the Default card)
         const int look = k >= 31 ? cc_look_now() : -1;  // the kinds of a look: hair, beard, brows, make-up ...
         cc_row(v, 6, look >= 0 ? "The look's " + kn + " (" + g_people[static_cast<size_t>(look)].second + "'s)" : who + "'s own " + kn, A_WD_OWN, k,
@@ -902,15 +902,29 @@ void wd_press(int act, int arg, int chip)
         if (!g_pe.on)
             gt_note_pick(w, k, g_cc_who);  // what the game shows there now: the pick wins over it
         auto& v = w.kinds[k];
+        if (k == 38 && !wd_item_in(v, p.h)) {
+            for (const auto& live : wd_tattoos(g_wd_seen, w))
+                if (live.h == p.h) {
+                    w.tattoo_off.push_back(live);
+                    wd_kind_changed(k, plabel + ": off");
+                    return;
+                }
+            std::erase_if(w.tattoo_off, [&](Item x) { return x.h == p.h; });
+        }
         const auto it = std::find_if(v.begin(), v.end(), [&](const Item& x) { return x.h == p.h; });
         if (wd_stack(k)) {
             if (it != v.end()) {
+                if (k == 38) w.tattoo_off.push_back(*it);
                 v.erase(it);
                 // shop-ui: back to just what was worn before the first pick (a tattoo put on and taken off again): the kind
                 // is their own again, not "None" (12-10: the list said None was on though nobody chose it)
                 if (const auto wa = w.was.find(k); wa != w.was.end() && wa->second.size() == v.size() &&
+                    // Only a lone temporary tattoo can return to Own here. A partial
+                    // stack may still have live tattoos outside the saved picks.
+                    (k != 38 || (v.empty() && w.tattoo_off.size() == 1 &&
+                        std::none_of(g_wd_seen.begin(), g_wd_seen.end(), [&](Item x) { return x.h != p.h && wd_kind_of(x.h) == 38; }))) &&
                     std::all_of(v.begin(), v.end(), [&](const Item& x) { return wd_item_in(wa->second, x.h); })) {
-                    w.kinds.erase(k);
+                    w.forget(k);
                     wd_kind_changed(k, plabel + ": off - " + who + "'s own again");
                     // Returning to the opening stack gives clothing back to
                     // the game. Its merge no longer removes the copy's watch.
@@ -941,6 +955,7 @@ void wd_press(int act, int arg, int chip)
         wd_note_was(w, arg);
         if (!g_pe.on)
             gt_note_pick(w, arg, g_cc_who);
+        if (arg == 38) w.tattoo_off.clear();
         w.kinds[arg].clear();
         wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": none", true);
         return;
@@ -954,14 +969,14 @@ void wd_press(int act, int arg, int chip)
         }
         if (arg < 0 || arg >= WD_N || !w.has(arg))
             return;
-        w.kinds.erase(arg);
+        w.forget(arg);
         wd_kind_changed(arg, std::string(WD_SHORT[arg]) + ": " + who + "'s own again", true);
         return;
     case A_WD_RESET:
         if (arg < 0 || arg >= WD_NPAGES)
             return;
         for (int k : WD_PAGES[arg].kinds)
-            w.kinds.erase(k);
+            w.forget(k);
         if (arg == 0 && !g_pe.on)  // the page's "any colour" goes off too (its sliders stay where they are)
             g_cc_hair.t[0].on = g_cc_hair.t[1].on = false;
         wd_changed(std::string(WD_PAGES[arg].tab) + ": " + who + "'s own again");
@@ -2134,7 +2149,7 @@ bool wd_same_kinds(const std::map<int, std::vector<Item>>& a, const std::map<int
     }
     return true;
 }
-bool wd_set_same(const WearSet& a, const WearSet& b) { return wd_same_kinds(a.kinds, b.kinds) && wd_same_kinds(a.was, b.was); }
+bool wd_set_same(const WearSet& a, const WearSet& b) { return a.tattoo_off == b.tattoo_off && wd_same_kinds(a.kinds, b.kinds) && wd_same_kinds(a.was, b.was); }
 std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
 {
     const char* why = su_tryon_on()        ? "a piece only tried on"
@@ -2564,6 +2579,7 @@ void wd_keep_tick()
                     // (and with a look of the other sex on, the game's shops sell for the character's own body: nothing is taken in)
         const wd::Piece* p = wd_find(i.h);
         if (i.h == hairwear::choppy && hairwear::available(g_who_played, g_wear)) continue;
+        if (p && p->cat == 38 && wd_item_in(g_wear.tattoo_off, i.h)) continue;
         if (!p || !g_wear.has(p->cat) || wd_item_in(g_wear.kinds.at(p->cat), i.h) || (g_wear.was.count(p->cat) && wd_item_in(g_wear.was.at(p->cat), i.h)))
             continue;
         if (p->cat == 31 && hairwear::mixed_cut(g_who_played, g_wear, cur, i)) {

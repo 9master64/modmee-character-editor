@@ -404,6 +404,8 @@ std::string su_worn_name(uint32_t h)
 void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std::vector<uint32_t>& xrows, size_t xn, const std::vector<Item>* picked)
 {
     const bool tat = k == 38;
+    const auto tattoos = tat && picked ? wd_tattoos(g_wd_seen, wd_cur()) : std::vector<Item>{};
+    if (tat && picked) picked = &tattoos;
     const bool placed = tat && g_wd_slots_done && wd_kits_ready() && static_cast<size_t>(k) < g_wd_kind_slots.size();
     // what is worn in each place of this kind (several-at-once kinds: one per place)
     std::unordered_map<uint32_t, std::string> worn_at;

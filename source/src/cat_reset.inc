@@ -32,7 +32,7 @@ bool cr_default_on(const WearSet& w, int k)
     std::vector<Item> d;
     if (!cr_default_list(k, d) || (cr_hairy(k) && d.empty()))
         return !w.has(k);
-    return w.has(k) && cr_same(w.kinds.at(k), d);
+    return w.has(k) && !w.partial(k) && cr_same(w.kinds.at(k), d);
 }
 // the card's second line
 std::string cr_default_word()
@@ -55,13 +55,13 @@ void cr_default(int k)
             g_cc_note = std::string(WD_SHORT[k]) + ": " + who + "'s own already.";
             return;
         }
-        w.kinds.erase(k);
+        w.forget(k);
         wd_kind_changed(k, std::string(WD_SHORT[k]) + ": " + who + "'s own again" +
                            (!known && !g_pe.on ? " (their default outfit is not known yet: it is taken the first time the editor makes their copy)" : ""), true);
         logf("ui2: Default for %s - %s's own (%s)", WD_SHORT[k], who.c_str(), known ? "none of the kind in the default outfit" : g_pe.on ? "a person" : "no default outfit known");
         return;
     }
-    if (w.has(k) && cr_same(w.kinds.at(k), d)) {
+    if (w.has(k) && !w.partial(k) && cr_same(w.kinds.at(k), d)) {
         if (wd_retry_wrist_default(k))
             return;
         g_cc_note = std::string(WD_SHORT[k]) + ": " + who + "'s original already.";
@@ -69,6 +69,7 @@ void cr_default(int k)
     }
     wd_note_was(w, k);
     gt_note_pick(w, k, g_cc_who);
+    if (k == 38) w.tattoo_off.clear();
     w.kinds[k] = d;
     wd_kind_changed(k, std::string(WD_SHORT[k]) + ": " + who + "'s original" + (d.empty() ? " (nothing of it)" : ""), true);
     logf("ui2: Default for %s - %zu piece(s) from %s's default outfit", WD_SHORT[k], d.size(), who.c_str());
@@ -86,13 +87,14 @@ int cr_apply(int k)
     if (!known || (cr_hairy(k) && d.empty())) {
         if (!w.has(k))
             return 0;
-        w.kinds.erase(k);
+        w.forget(k);
         return 1;
     }
-    if (w.has(k) && cr_same(w.kinds.at(k), d))
+    if (w.has(k) && !w.partial(k) && cr_same(w.kinds.at(k), d))
         return 0;
     wd_note_was(w, k);
     gt_note_pick(w, k, g_cc_who);
+    if (k == 38) w.tattoo_off.clear();
     w.kinds[k] = d;
     return 2;
 }

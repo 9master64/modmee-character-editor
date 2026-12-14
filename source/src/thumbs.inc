@@ -1370,7 +1370,7 @@ bool tb_set_same(const WearSet& a, const WearSet& b)
                 return false;
         return true;
     };
-    return same(a.kinds, b.kinds) && same(a.was, b.was);
+    return a.tattoo_off == b.tattoo_off && same(a.kinds, b.kinds) && same(a.was, b.was);
 }
 // TIMING (r301): the piece cards on the screen now and how many of them still miss their picture (tb_need 1: none for
 // this look or body; an older look's picture shows meanwhile and does not count). The old count read the queue's band
@@ -1805,7 +1805,8 @@ bool tb_one_step()
             if (b.changed)
                 w = b.saved;
             const int k = it.kind;
-            const bool on_already = (w.has(k) && wd_item_in(w.kinds.at(k), it.key)) || (!w.has(k) && wd_item_in(wd_worn_in(g_wd_seen, k), it.key));
+            const bool on_already = k == 38 ? wd_item_in(wd_tattoos(g_wd_seen, w), it.key)
+                                            : wd_item_in(w.has(k) ? w.kinds.at(k) : wd_worn_in(g_wd_seen, k), it.key);
             for (int c : su_covers(k)) {
                 const bool worn = w.has(c) ? !w.kinds.at(c).empty() : !wd_worn_in(g_wd_seen, c).empty();
                 if (worn && wd_can_none(c))

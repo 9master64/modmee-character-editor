@@ -404,14 +404,16 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
         const size_t sp = l.find(' ');
         const std::string k = l.substr(0, sp), val = sp == std::string::npos ? std::string() : trim(l.substr(sp + 1));
         const std::string bare = !k.empty() && k[0] == 'x' && saved ? k.substr(1) : k;
-        if (bare == "wear" || bare == "wearwas" || bare == "wearbase") {
+        if (bare == "wear" || bare == "wearoff" || bare == "wearwas" || bare == "wearbase") {
             if (!saved && k[0] == 'x') {
                 ++f.dropped;
                 continue;
             }
             std::string o;
             const size_t before = f.skipped.size();
-            const bool accepted = wear_line(l, known, f.names, o, f.skipped);
+            // An exclusion is a single canonical tattoo ID and variant, never a list.
+            const bool accepted = wear_line(l, known, f.names, o, f.skipped) &&
+                (bare != "wearoff" || (o == l && val.size() == 20 && val.rfind("38 ", 0) == 0 && val[11] == ':'));
             if (saved && before != f.skipped.size() && (bare == "wearwas" || bare == "wearbase")) {
                 std::string original;
                 std::vector<std::string> unused;

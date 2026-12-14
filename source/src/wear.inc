@@ -14,6 +14,7 @@
 // Jason) or the person's file (people of the world):
 //   wear <kind> <piece> <piece> ...     the pieces of that kind
 //   wear <kind>                         that kind taken off
+//   wearoff 38 <piece:variant>          one tattoo explicitly removed, after the wear 38 row
 //   wearwas <kind> <piece:variant> ...  what was worn in that kind before (Lucia and Jason)
 // Adults only as everywhere: a person gets a set only through the editor, which only lets adults in.
 // ------------------------------------------------------------------------------------------------
@@ -500,6 +501,14 @@ struct WearSet {
     std::map<int, std::vector<Item>> base;       // Lucia, Jason: what the game showed in a kind (and the kinds sharing its places)
                                                  // when it was last picked - a piece of the game's beyond those is its own new
                                                  // choice (a shop's, the wardrobe's, a cutscene's) and wins there (dressgate.inc)
+    // Absence alone is ambiguous: a saved stack can coexist with native additions.
+    std::vector<Item> tattoo_off;
+    bool partial(int k) const { return k == 38 && !tattoo_off.empty(); }
+    void forget(int k)
+    {
+        if (k == 38) tattoo_off.clear();
+        kinds.erase(k);
+    }
     bool empty() const { return kinds.empty() && was.empty(); }
     bool has(int k) const { return kinds.count(k) != 0; }
     bool any_on(bool (*f)(int)) const
@@ -510,6 +519,7 @@ struct WearSet {
         return false;
     }
 };
+std::vector<Item> g_game_open_tattoo_off;  // alongside g_game_open_set for edits to native tattoos
 int wd_hold_set(const WearSet& w);  // wear_ui.inc: the owners of people's own pieces in a set stay in memory
 bool wd_look_piece(uint32_t h);  // wear_ui.inc: a piece of the look that is on Lucia or Jason now
 bool wd_item_in(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.begin(), v.end(), [&](const Item& x) { return x.h == h; }); }
@@ -658,6 +668,8 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
             continue;
         }
         const int k = wd_kind_of(i.h);
+        if (k == 38 && w.has(38) && wd_item_in(w.tattoo_off, i.h))
+            continue;
         bool off = wd_share_place(wd_places(i.h), filled);
         // With no cut to apply or restore, a separate tint must not evict
         // a single game haircut kit just because it includes a colour.
@@ -671,7 +683,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
                 });
         }
         for (auto it = w.kinds.begin(); !off && it != w.kinds.end(); ++it)
-            if (it->second.empty() && !(bare && wd_cloth(it->first)) && wd_in_kind(it->first, i.h))
+            if (it->second.empty() && !w.partial(it->first) && !(bare && wd_cloth(it->first)) && wd_in_kind(it->first, i.h))
                 off = true;  // that kind taken off
         if (!off && k >= 0 && !wd_stack(k) && w.has(k) && !w.kinds.at(k).empty() && !(bare && wd_cloth(k)))
             off = true;  // one piece of that kind: the set's
@@ -727,6 +739,13 @@ std::vector<Item> wd_worn_in(const std::vector<Item>& cur, int k)
             v.push_back(i);
     return v;
 }
+// Cards and toggles see the same tattoos, including native ones in free slots.
+std::vector<Item> wd_tattoos(const std::vector<Item>& seen, const WearSet& w)
+{
+    auto items = wd_merge(seen, w, false);
+    std::erase_if(items, [](Item i) { return wd_kind_of(i.h) != 38; });
+    return items;
+}
 void wd_write(FILE* f, const WearSet& w, const char* pre = "")
 {
     for (const auto& [k, v] : w.kinds) {
@@ -735,6 +754,9 @@ void wd_write(FILE* f, const WearSet& w, const char* pre = "")
             fprintf(f, " %08x:%08x", x.h, x.v);
         fprintf(f, "\n");
     }
+    if (w.has(38))
+        for (const auto& x : w.tattoo_off)
+            fprintf(f, "%swearoff 38 %08x:%08x\n", pre, x.h, x.v);
     for (const auto& [k, v] : w.was) {
         fprintf(f, "%swearwas %d", pre, k);
         for (const auto& x : v)
@@ -752,6 +774,19 @@ void wd_write(FILE* f, const WearSet& w, const char* pre = "")
 // wore in it (a stacking kind keeps what was on); "was" lists any pieces. "piece" alone means the base variant.
 bool wd_read_line(const char* line, WearSet& w)
 {
+    if (!strncmp(line, "wearoff ", 8)) {
+        // Require one complete ID and variant. Never turn a malformed row into None.
+        if (!w.has(38) || strncmp(line + 8, "38 ", 3)) return true;
+        const char* id = line + 11;
+        const char* hex = "0123456789abcdefABCDEF";
+        if (strspn(id, hex) != 8 || id[8] != ':' || strspn(id + 9, hex) != 8 ||
+            id[17 + strspn(id + 17, "\r\n")]) return true;
+        const auto h = static_cast<uint32_t>(strtoul(id, nullptr, 16));
+        const auto* p = wd_find(h);
+        if (h && (!p || p->cat == 38) && !wd_item_in(w.kinds.at(38), h) && !wd_item_in(w.tattoo_off, h))
+            w.tattoo_off.push_back({h, static_cast<uint32_t>(strtoul(id + 9, nullptr, 16))});
+        return true;
+    }
     const bool was = !strncmp(line, "wearwas ", 8), base = !strncmp(line, "wearbase ", 9);
     if (!was && !base && strncmp(line, "wear ", 5))
         return false;
@@ -784,15 +819,17 @@ bool wd_read_line(const char* line, WearSet& w)
         w.was[static_cast<int>(k)] = std::move(v);
     else if (base)
         w.base[static_cast<int>(k)] = std::move(v);
-    else
+    else {
+        if (k == 38) w.tattoo_off.clear();
         w.kinds[static_cast<int>(k)] = std::move(v);
+    }
     return true;
 }
 WearSet g_wear;  // the edited main character's (g_cc_who): kept in their character file with the sliders
 // A look of the other sex (Jason as a woman, Lucia as a man) has a wardrobe of its own: a man's shirt or beard never
 // goes onto a woman's body, and a pick made for the one body is not lost to the other. g_wear is always the set for the
 // body the character shows now (wd_sex_sync, wear_ui.inc); the other one waits here. In the character file the lines of
-// the other sex's set start with "x" (xwear, xwearwas, xwearbase).
+// the other sex's set start with "x" (xwear, xwearoff, xwearwas, xwearbase).
 WearSet g_wear_alt;
 bool g_wear_cross = false;  // g_wear is the set for the other sex's body now
 void wd_write_both(FILE* f)

@@ -2467,6 +2467,7 @@ struct CcSnap {
     // the same character and the same of their sets (the set for the other sex's body is another one)
     bool wd = false;
     std::map<int, std::vector<Item>> wkinds;
+    std::vector<Item> tattoo_off;
     uint32_t wowner = 0;
     bool wcross = false;
     // shop-ui (12-10): whose look was worn (cc_look_now). Put back by Undo/Redo only for a step that changed it
@@ -2501,8 +2502,8 @@ const char* orig_evidence(uint32_t who);
 void orig_ask(uint32_t who);                                      // orig.inc
 void orig_fresh(uint32_t who, const std::vector<Item>& fresh);   // orig.inc
 std::string orig_what(uint32_t who);                              // orig.inc
-bool su_undo_wd_take(std::map<int, std::vector<Item>>& kinds, uint32_t& owner, bool& cross);  // (below, with the try-on)
-void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owner, bool cross);
+bool su_undo_wd_take(std::map<int, std::vector<Item>>& kinds, uint32_t& owner, bool& cross, std::vector<Item>* off);  // (below, with the try-on)
+void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owner, bool cross, const std::vector<Item>& off);
 CcSnap cc_snap_take()
 {
     CcSnap s;
@@ -2517,7 +2518,7 @@ CcSnap cc_snap_take()
     s.jg.assign(g_jg_v, g_jg_v + JG_N);
     s.cf.assign(g_cf_v, g_cf_v + CF_N);
     s.cm = g_cm_v;
-    s.wd = su_undo_wd_take(s.wkinds, s.wowner, s.wcross);
+    s.wd = su_undo_wd_take(s.wkinds, s.wowner, s.wcross, &s.tattoo_off);
     s.look = cc_look_now();
     s.full = g_full_model;
     s.full_edit = g_full_edit;
@@ -2570,7 +2571,7 @@ void cc_snap_put(const CcSnap& s, bool save)
         if (s.wowner == PERSCHAR_LUCIA && s.look != cc_look_now())
             g_bc_head_next = s.head_keep;
     } else if (s.wd)
-        su_undo_wd_put(s.wkinds, s.wowner, s.wcross);
+        su_undo_wd_put(s.wkinds, s.wowner, s.wcross, s.tattoo_off);
     if (s.look_ok && s.look >= -1 && s.look != cc_look_now()) {  // the person of that step on again (-1: the character's own look)
         logf("creator: undo/redo - the look goes back to %s", s.look >= 0 && s.look < static_cast<int>(g_people.size()) ? g_people[s.look].second.c_str() : "the character's own");
         cc_pick_person(s.look);
@@ -2656,6 +2657,7 @@ void cc_undo(bool redo)
             wd_cur().was.clear();
             if (f.alt_keep_on && g_wear_cross) {
                 g_wear_alt.kinds.clear();
+                g_wear_alt.tattoo_off.clear();
                 g_wear_alt.was.clear();
             }
             if (f.orig_who == PERSCHAR_LUCIA)
@@ -6753,7 +6755,8 @@ void cc_doll_tick()
                     g_ol_own_asked = false;
                 }
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
-                    g_game_open_who == real && (g_game_open_set != g_wear.kinds || g_game_open_fit != wd_hair_fitted() || full_look_edited())) {
+                    g_game_open_who == real && (g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
+                                                g_game_open_fit != wd_hair_fitted() || full_look_edited())) {
                     // a changed set goes on the played one at once (12-09: it took ~30 s, until something else changed him)
                     commit_outfit(real);
                     g_wd_keep_kick = g_now;
@@ -8023,6 +8026,7 @@ void su_put(WearSet& w, int k, std::vector<Item> v)
         wd_note_was(w, k);
     if (!g_pe.on)
         gt_note_pick(w, k, g_cc_who);
+    if (k == 38) w.tattoo_off.clear();
     w.kinds[k] = std::move(v);
 }
 // one random piece of kind k (0: nothing of it for this body)
@@ -9834,27 +9838,31 @@ void su_prev_back(const char* why)
     logf("creator: try-on ended (%s): %s", why, same ? "back to what was on" : "another character, nothing given back");
 }
 // Undo and the wardrobe: what Lucia or Jason wear as picks (while a piece is only tried on: what they wore before it)
-bool su_undo_wd_take(std::map<int, std::vector<Item>>& kinds, uint32_t& owner, bool& cross)
+bool su_undo_wd_take(std::map<int, std::vector<Item>>& kinds, uint32_t& owner, bool& cross, std::vector<Item>* off = nullptr)
 {
     if (g_pe.on)
         return false;
     const bool tryon = g_sup.on && !g_sup.pe && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross;
-    kinds = tryon ? g_sup.saved.kinds : g_wear.kinds;
+    const auto& set = tryon ? g_sup.saved : g_wear;
+    kinds = set.kinds;
+    if (off) *off = set.tattoo_off;
     owner = g_cc_who;
     cross = g_wear_cross;
     return true;
 }
-void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owner, bool cross)
+void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owner, bool cross, const std::vector<Item>& off = {})
 {
     if (g_pe.on || owner != g_cc_who || cross != g_wear_cross)
         return;  // another character or another of their sets: not a step of this one
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
     bool c = false;
-    if (!su_undo_wd_take(now, o, c) || now == kinds)
+    std::vector<Item> removed;
+    if (!su_undo_wd_take(now, o, c, &removed) || (now == kinds && removed == off))
         return;
     su_prev_back("undo");
     g_wear.kinds = kinds;
+    g_wear.tattoo_off = off;
     ++g_wd_gen;
     wd_undo_picks(now);
     g_wd_changed_in_subj = true;
@@ -10504,6 +10512,7 @@ void cc_toggle()
         g_game_open_who=g_cc_who;
         g_game_open_clothes=wardrobe_clothes();
         g_game_open_set=g_wear.kinds;
+        g_game_open_tattoo_off=g_wear.tattoo_off;
         g_game_open_fit=wd_hair_fitted();
         g_game_open_full=g_full_model;
         g_game_open_edit=g_full_edit;
@@ -10560,6 +10569,7 @@ void cc_original()
     wd_cur().was.clear();
     if (g_wear_cross) {
         g_wear_alt.kinds.clear();
+        g_wear_alt.tattoo_off.clear();
         g_wear_alt.was.clear();
         ++g_wd_gen;
     }
@@ -10881,7 +10891,15 @@ void cc_press(const CcRow& r, int chip)
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
     bool c = false;
-    if (pre.wd && su_undo_wd_take(now, o, c) && o == pre.wowner && c == pre.wcross && (now != pre.wkinds || pre.hair != g_cc_hair || (pre.cut.release && !wd_cut_pending(g_wear)))) {
+    std::vector<Item> removed;
+    if (pre.wd && su_undo_wd_take(now, o, c, &removed) && o == pre.wowner && c == pre.wcross &&
+        (now != pre.wkinds || removed != pre.tattoo_off || pre.hair != g_cc_hair || (pre.cut.release && !wd_cut_pending(g_wear)))) {
+        // Undo must also restore a native tattoo removed from a partial stack.
+        // It may already be missing from the copy when the user presses Undo.
+        if (r.act == A_WD_PIECE && pre.wkinds.count(38))
+            for (const auto& x : removed)
+                if (!wd_item_in(pre.tattoo_off, x.h) && !wd_item_in(pre.wkinds.at(38), x.h))
+                    pre.wkinds.at(38).push_back(x);
         // Follow the equipped card if the haircut changed the fit hint row.
         if (r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_arg_kind(r.arg) == 31)
             g_su_reselect = true;
