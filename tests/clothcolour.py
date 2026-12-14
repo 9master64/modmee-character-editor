@@ -88,6 +88,18 @@ int main(int argc,char** argv) {
     assert(rgb::session.entries.size()==2);
     for(auto& row:preview.rows)count+=row.pic==30;
     assert(count==1 && rgb::session.entries[0].colour.rgb==0x123456);
+    assert(rgb::owns(rgb::garmentTrack) && !rgb::target(rgb::garmentTrack));
+    rgb::garmentPage=true;
+    assert(!rgb::target(rgb::first));
+    rgb::wheel(rgb::garmentTrack,240,100,100);
+    assert(rgb::garment.rgb==0x0000ff && rgb::stock.rgb==0x808080);
+    rgb::channel(rgb::garmentTrack*3,true,1.f,0,false);
+    assert(rgb::garment.rgb==0xff00ff);
+    g_cc.cmp=true;
+    assert(!rgb::target(rgb::garmentTrack));
+    g_cc.cmp=false;
+    rgb::garmentPage=false;
+    assert(!rgb::target(rgb::garmentTrack) && rgb::session.entries[0].colour.rgb==0x123456);
     for(int h=0;h<360;++h)for(int s:{0,17,40,70,100})for(int v:{0,30,60,100}){
         rgb::wheel(rgb::first,h,s,v);
         auto c=rgb::session.entries[0].colour;

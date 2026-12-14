@@ -35,9 +35,21 @@ If an interface or data layout differs, the affected feature can be unavailable.
 
 ## Clothing colours and imported textures
 
-In builds after v0.31.21, choose a named item under **Clothes** or **Jewellery and accessories** and open **Colours & patterns**. Use the wheel or RGB sliders to sort the existing presets by their colour names. Select one to try it on. Default on the wheel restores catalogue order. Stock items still use the game's available variants.
+### Dye an equipped piece
 
-For custom models, the [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Export writes a new GLB. Loading that copy as a playable character requires a separate importer.
+On main after v0.31.21, open **F5 → Character → Garment RGB**. Wait for the outfit to settle. Use **Next garment** or **Previous garment** to select an equipped piece, then drag the wheel and square or set Red, Green and Blue between 0 and 255. **Apply and wear** changes the preview. Close F5 and give the player a few seconds to finish dressing. Reopen this panel and use **Restore original colour** on that piece to undo the dye. **Default** on the wheel only resets the colour picker.
+
+- The dye lasts for this session. It is separate from the outfit file. The preview under **Any person** stays on the editor copy and is discarded on close.
+- Only pieces with editable colour layers appear. The wheel sets the layer colour. Lighting, fabric detail and patterns can change how it looks. Some layers have little visible effect. The editor skips ambiguous matches, and pauses changes during saves and character transitions.
+- For other designs, select a named item under **Clothes** or **Jewellery and accessories** and open **Colours & patterns**. Its wheel sorts existing presets by their colour names. Pick one to try it on. **Default** restores catalogue order.
+
+### Work on a custom model
+
+Hide **Garment RGB** to see the imported material controls. The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Export writes a new GLB. Loading that copy as a playable character requires a separate importer. Stock eyes do not expose the garment colour layer. The iris mask is for imported textures only.
+
+### Wardrobe fixes since v0.31.21
+
+Accessory Undo and Redo now keep the most recent colour when a previous change lands late. Closing F5 preserves the pending choice through partial outfit reads. Retrying a missing accessory waits for a clear jacket read and keeps newer jacket and watch choices.
 
 ## New in 0.31.21
 

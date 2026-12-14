@@ -1,7 +1,7 @@
 // Shared wheel events have an eight-bit track number. Only 0..HC_N-1 are hair.
 // File exchange is opt-in. The editor reads colour values, never a model or command.
 namespace material_rgb {
-constexpr int stockTrack = 16, first = 24, limit = 96;
+constexpr int stockTrack = 16, garmentTrack = 17, first = 24, limit = 96;
 static_assert(HC_N <= stockTrack && first + limit <= 128);
 constexpr int slider = 956, next = 957, previous = 958, save = 959;
 
@@ -52,20 +52,23 @@ struct Session {
     bool sent = false;
 };
 Session session;
-Colour stock;
+Colour stock, garment;
+bool garmentPage = false;
 bool matching = false;
-bool owns(int track) { return track == stockTrack || (track >= first && track < first + limit); }
+bool owns(int track) { return track == stockTrack || track == garmentTrack || (track >= first && track < first + limit); }
 
 Colour* target(int track)
 {
-    if (g_pe.on || g_cc.cmp) return nullptr;
+    if (g_cc.cmp) return nullptr;
+    if (track == garmentTrack) return g_cc.page == P_WHO && garmentPage ? &garment : nullptr;
+    if (g_pe.on) return nullptr;
     if (track == stockTrack) {
         if (!cc_is_wd(g_cc.page) || !clothcolour_available(g_clothcolour.kind) ||
             g_wd_sel[cc_wd_index(g_cc.page)] != g_clothcolour.kind ||
             g_clothcolour.who != g_cc_who || g_clothcolour.cross != g_wear_cross) return nullptr;
         return &stock;
     }
-    if (g_cc.page != P_WHO || session.sent || track != first + session.current ||
+    if (g_cc.page != P_WHO || garmentPage || session.sent || track != first + session.current ||
         size_t(session.current) >= session.entries.size()) return nullptr;
     return &session.entries[session.current].colour;
 }

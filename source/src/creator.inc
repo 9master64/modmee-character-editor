@@ -7486,6 +7486,7 @@ void cc_orphan_tick()
 }
 // The editor lamps, drawn every game tick (GRAPHICS::DRAW_LIGHT_WITH_RANGE lasts one frame); also in the ticks the rest
 // of the mod skips while the editor works on a stand-in.
+namespace material_rgb { extern bool garmentPage; }
 float g_ccam_doll_light = 8.f;
 float g_ccam_doll_up = 0.f;
 // how the ticks fall on the pictures while the view is on (for the check every few seconds in cc_cam_tick)
@@ -7530,7 +7531,9 @@ void cc_cam_lamp()
         g_cvl.key.store(0.f, std::memory_order_relaxed);
         return;
     }
-    const float lamp = g_ccam_light * (g_doll.st == CcDoll::On ? g_ccam_doll_light : 1.f);
+    const bool dye = material_rgb::garmentPage && g_cc.page == P_WHO;
+    const float strength = dye ? std::min(g_ccam_doll_light, 0.19f) : g_ccam_doll_light;
+    const float lamp = g_ccam_light * (g_doll.st == CcDoll::On ? strength : 1.f);
     {  // the view's hook lights every picture when it can (CvLamps): the thread it may do it on, the handler checked once
         static bool checked = false;
         static uint32_t faults_said = 0;
@@ -8178,6 +8181,7 @@ std::string cc_flags(int n, int on)
     return s;
 }
 #include "wear_ui.inc"
+#include "garment_rgb.inc"
 void wd_close_player(const CcDoll& d)
 {
     const auto& opening = g_cc_opening_outfit;
@@ -9533,7 +9537,8 @@ void cc_build(CcView& v)
                          (g_cc.page == P_BODY ? "height, shape and skin tone here do not change it (wet skin does)." : "the sliders here do not change it.") +
                          " On " + who + "'s own look they work again.");
     if (g_cc.page == P_WHO) {
-        if (!g_pe.on && !g_npc_browse)
+        clothing_rgb::rows(v);
+        if (!g_pe.on && !g_npc_browse && !clothing_rgb::open)
             material_rgb::rows(v);
         // the whole character's way back: rows of their own, the first of the character's main page (owner 12-11 13:51)
         if (g_pe.on) {
@@ -10947,7 +10952,7 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     if (r.kind != 1 || g_cc.cmp)
         return;
     if (r.act == material_rgb::slider) {
-        if (!g_pe.on) material_rgb::channel(r.arg, have_frac, frac, step, reset);
+        material_rgb::channel(r.arg, have_frac, frac, step, reset);
         return;
     }
     if (r.act == A_PE_SIZE || r.act == A_PE_CTL || r.act == A_PE_SKIN) {  // a person of the world: their own record, not the played character's
@@ -11222,6 +11227,10 @@ void cc_press_do(const CcRow& r, int chip)
         ++g_cc.top;
     };
     switch (r.act) {
+    case clothing_rgb::toggle: case clothing_rgb::next: case clothing_rgb::prev:
+    case clothing_rgb::apply: case clothing_rgb::reset:
+        clothing_rgb::press(r.act, r.arg);
+        return;
     case material_rgb::next: case material_rgb::previous: case material_rgb::save:
         material_rgb::press(r.act);
         return;
@@ -12065,6 +12074,7 @@ void cc_tick()
     }
     cc_who_tick();
     cc_doll_tick();
+    clothing_rgb::refresh();
     if (const auto sk = editor_pose::active.load()) {
         StSkel current;
         const auto p = cc_pose_target();
@@ -12477,7 +12487,7 @@ void cc_tick()
                     pad_a_at = g_now, pad_moved = false;
                 if (!ph.a_down)
                     pad_a_at = -1;
-                if ((lf || rt || (sh && (up || dn))) && t >= 0 && (t < HC_N || material_rgb::owns(t)) && !g_pe.on) {
+                if ((lf || rt || (sh && (up || dn))) && t >= 0 && (t < HC_N || material_rgb::owns(t)) && (!g_pe.on || t == material_rgb::garmentTrack)) {
                     int h = 0, sv = 0, vv = 0;
                     if (sscanf(now.rows[wrow].var.c_str(), "%d,%d,%d", &h, &sv, &vv) != 3)
                         return;

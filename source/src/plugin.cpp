@@ -4640,6 +4640,17 @@ bool sync_story_actor()
     if (g_cc_who != who) cc_who_sync();
     return true;
 }
+bool clothing_rgb::busy()
+{
+    return g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off;
+}
+
+bool clothing_rgb::eligibleWorld()
+{
+    return !g_load_now && !g_load_screen && !g_subj.on && !g_pe.on && !g_bs_on && !g_doll_leaving &&
+           !activity_holds_target(g_who_played) && !shower_active(g_who_played) && who_fresh();
+}
+
 void VISE_CALL on_tick(void*, double dt)
 {
     // dressgate.inc: the tick holds the dress gate's lock while it runs - the gate never reads the mod's state while a
@@ -4807,6 +4818,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("become");
     cc_tick();
     body_preset::tick();
+    clothing_rgb::sync();
     live_tick();
     tk_lap("editor: the rest");
     hh_tick();  // after the editor has resolved the current preview, actor and file
