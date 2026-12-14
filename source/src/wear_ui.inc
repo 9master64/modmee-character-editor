@@ -1741,13 +1741,16 @@ int wd_hat_pick(const WearSet& w)
     return 0;
 }
 // Enter can keep a second piece while the copy still wears the first try-on.
-// Remember only that exact readback until the game accepts its replacement.
+// Remember only that exact readback while its replacement is pending.
 struct WdPendingPreview {
     uintptr_t actor = 0;
     uint32_t who = 0, gen = 0;
     WearSet set;
     std::vector<Item> before;
     bool native_change = false;
+    int retry_kind = 0;  // single accessory rebuilt over a jacket colour change
+    uint32_t load = g_load_over_gen;
+    double read_until = 0;
 } g_wd_pending_preview;
 bool wd_set_same(const WearSet& a, const WearSet& b);
 // Moving between shirts can advance the selection twice before the
@@ -1788,11 +1791,21 @@ bool wd_wrist_retry_matches(const CcDoll& d, const std::vector<Item>& cur)
            g_wd_request_actor == d.ptr && r.who == d.who && !su_tryon_on() && !g_wd_bake_saved &&
            wd_set_same(r.set, g_wear) && wd_exact_same(cur, r.wrist_before);
 }
+bool wd_played_copy(const CcDoll& d);
 bool wd_previous_preview(const CcDoll& d, const std::vector<Item>& cur)
 {
-    const auto& p = g_wd_pending_preview;
-    return p.actor && p.actor == d.ptr && p.who == d.who && d.who == g_cc_who && !g_pe.on &&
-           p.gen == g_wd_gen && wd_set_same(p.set, g_wear) && wd_exact_same(p.before, cur);
+    auto& p = g_wd_pending_preview;
+    const bool same = p.actor && p.actor == d.ptr && p.who == d.who && d.who == g_cc_who && !g_pe.on &&
+                      p.gen == g_wd_gen && wd_set_same(p.set, g_wear) && wd_exact_same(p.before, cur);
+    if (!p.read_until) return same;
+    // A rebuilt request can be accepted before the accessory appears.
+    // Stop waiting at the first scheduled check or any observed change.
+    if (same && g_now < p.read_until && g_wd_copy_check && p.load == g_load_over_gen &&
+        wd_played_copy(d) && !g_wear_cross && !su_tryon_on() && !wd_bare_for(d.who) &&
+        !full_pending(d.who) && !full_look_edited() && gt_active(d.who) && gt_main_set(d.who).has(p.retry_kind))
+        return true;
+    p = {};
+    return false;
 }
 uint32_t g_wd_cancel_gen = 0;
 // Returning the final hat pick to the game clears the native merge's
@@ -2510,6 +2523,8 @@ void wd_copy_tick(CcDoll& d)
 {
     if (d.st != CcDoll::On || !d.ptr || d.mir != 0 || !exists(d.h))
         return;
+    if (g_wd_pending_preview.read_until)
+        wd_previous_preview(d, capture(d.h));
     // Lucia's stand-in on the body of her look's own person (creator.inc, g_subj.cross: a man's look is on her). Her look
     // works through her own model and rests on such a copy (plugin.cpp); the wardrobe dresses it as the body swap dresses
     // that body in the world - his record as read when the copy was asked for, with her set for that body laid over it.
@@ -2624,7 +2639,7 @@ void wd_copy_tick(CcDoll& d)
                 // in the meantime merges it over this exact readback.
                 g_wd_pending_preview = {};
                 if (!returned)
-                    g_wd_pending_preview = {d.ptr, d.who, g_wd_gen, g_wear, std::move(live), true};
+                    g_wd_pending_preview = {d.ptr, d.who, g_wd_gen, g_wear, std::move(live), true, k};
                 return;
             }
             auto cur = capture(d.h);
@@ -2660,7 +2675,11 @@ void wd_copy_tick(CcDoll& d)
             g_wd_copy_next = g_now + (r > 0 ? 0.6 : 2.0);
             g_wd_copy_check = r > 0;
             if (r > 0) {
-                g_wd_pending_preview = {};
+                auto& p = g_wd_pending_preview;
+                if (p.retry_kind && g_wd_copy_real.asked) {
+                    p.read_until = g_wd_copy_next;
+                    wd_previous_preview(d, capture(d.h));
+                } else p = {};
                 g_wd_copy_real.uncover_applied = g_wd_copy_real.uncover_gen != 0;
                 // A fast readback retires the correction before the next
                 // normal sample. The game may choose this shirt again.
@@ -3169,6 +3188,19 @@ std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
                 snprintf(b, sizeof b, " -%08x", i.h), o += b;
         return o.empty() ? std::string(" the same") : o;
     };
+    if (g_wd_pending_preview.read_until && wd_previous_preview(d, cur)) {
+        // Replace just the old accessory on the complete current read.
+        // Never fill gaps or replay a different outfit from the request.
+        const int k = g_wd_pending_preview.retry_kind;
+        const auto old = wd_worn_in(cur, k);
+        const auto& pick = g_wear.kinds.at(k);
+        if (old.size() == 1 && pick.size() == 1) {
+            auto out = cur;
+            *std::find(out.begin(), out.end(), old.front()) = pick.front();
+            if (wd_exact_same(out, g_wd_copy_last)) return out;
+        }
+        return cur;
+    }
     if (g_wd_covers.backing_out()) return g_wd_covers.back(d, cur);
     const WdSettled& s = g_wd_copy_settled;
     // Keep can still be returning a jacket over a newer game outfit.

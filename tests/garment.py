@@ -2122,7 +2122,8 @@ void kept_layers(){
                ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
                WatchReclose,WatchStable,ClickRetry,ClickMissing,ClickNew,ClickColour,
                ClickGame,ClickLater,ClickVisible,ClickExact,ClickAccepted,
-               ClickJacket,ClickPartial,ClickReady,ClickGap,ClickDouble,ClickRemoved,
+               ClickJacket,ClickPartial,ClickReady,ClickGap,ClickDouble,
+               ClickDelayed,ClickUnseen,ClickReturn,ClickNewTint,ClickRemoved,
                ClickBoth,ClickSuperseded,LeaveGame,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
@@ -2463,7 +2464,7 @@ void kept_layers(){
                                                         // Simulate an incomplete read, including when the request is ready.
                                                         const auto complete=worn;
                                                         if(step==ClickDouble)worn.push_back(jacket);
-                                                        else if(step==ClickGap || step==ClickRemoved)worn.pop_back();
+                                                        else if(step==ClickGap || step>=ClickDelayed)worn.pop_back();
                                                         else assert(std::erase(worn,wd_arg_item(watchRow))==1);
                                                         if(step==ClickPartial)response=Response::Timeout;
                                                         frames(2);response=Response::OK;
@@ -2484,6 +2485,27 @@ void kept_layers(){
                                                         worn.push_back({item.h,item.v+1});
                                                         target=worn;
                                                     }
+                                                }
+                                                if(ticks==2 && step>=ClickDelayed && step<=ClickNewTint){
+                                                    // The retry was rebuilt with the current jacket. Acceptance
+                                                    // alone need not mean its accessory is visible yet.
+                                                    const auto previous=worn;
+                                                    assert(wd_copy_asking() && wd_exact_same(queue,target));
+                                                    response=Response::Delayed;frames(1);response=Response::OK;
+                                                    assert(!wd_copy_asking() && applies==start+4 && wd_exact_same(worn,previous));
+                                                    assert(wd_exact_same(wd_close_list(d),target));
+                                                    frames(12);
+                                                    assert(wd_exact_same(wd_close_list(d),target));
+                                                    if(step==ClickDelayed)worn=queue;
+                                                    if(step==ClickUnseen)frames(30);
+                                                    if(step==ClickReturn){
+                                                        // Once visible, a return to the old piece is a new choice.
+                                                        worn=queue;frames(1);worn=previous;
+                                                    }
+                                                    if(step==ClickNewTint){
+                                                        for(auto& x:worn)if(x.h==jacket.h)++x.v;
+                                                    }
+                                                    target=worn;
                                                 }
                                                 if(((step==ClickNew || step==ClickLater) && ticks==1) ||
                                                    (step==ClickSuperseded && ticks==2)){
@@ -2513,7 +2535,7 @@ void kept_layers(){
                                                         requests!=asked+1+retry+rebuild ||
                                                         applies!=start+3+(step==ClickRetry || step==ClickMissing || step==ClickGame ||
                                                                           step==ClickExact || step==ClickAccepted ||
-                                                                          (step>=ClickJacket && step<=ClickDouble));
+                                                                          (step>=ClickJacket && step<=ClickNewTint));
                                             continue;
                                         }
                                         const bool loading=step!=WatchEarly;
@@ -2871,7 +2893,7 @@ void kept_layers(){
            badClose,edits*4,badEdit,edits);
     printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
            clickClose,clicks*4,wrongClick,clicks);
-    fflush(stdout);assert(!clickClose && !wrongClick && clicks==432);
+    fflush(stdout);assert(!clickClose && !wrongClick && clicks==528);
     assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);
