@@ -2105,6 +2105,92 @@ void wrist_history_during_preview(){
     applies=requests=0;
 }
 
+// A shirt hover hides the jacket. Keep must fill that gap once, without
+// replaying the old outfit over a later change made by the game.
+void kept_layers(){
+    enum Step {Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel};
+    int cases=0,wrong=0,close=0,stale=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool watch:{false,true})
+    for(bool hood:{false,true})for(int dwell:{2,80})
+    for(auto step:{Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel}){
+        if((step==NextKeep || step==NextCancel) && !watch)continue;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-3;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        g_wd_changed_in_subj=false;mirrorNative=true;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto first=[](int k,uint32_t skip=0){
+            for(const auto& p:wd::PIECES)
+                if(p.cat==k && wd_fits(p,sex) && p.h!=skip)return int(&p-wd::PIECES);
+            std::abort();
+        };
+        const Item jacket{wd_arg_item(first(4)).h,0x12345678};
+        worn={{who,7},jacket,{0x98761234,6}};
+        if(hood)worn.push_back(wd_arg_item(first(3)));
+        const int row=first(1);
+        auto target=worn;target.push_back(wd_arg_item(row));
+        frames(90);
+        if(watch){
+            int w=first(23);
+            wd_press(A_WD_PIECE,w,-1);frames(85);
+            wd_press(A_WD_PIECE,w,-1);
+        }
+        CcView v{};v.rows={{A_WD_PIECE,row}};
+        su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+        assert(g_sup.on && !contains(worn,jacket.h) && contains(worn,wd_arg_item(row).h));
+        assert(su_prev_press(v.rows.front()));
+        if(step!=Early){
+            response=Response::Timeout;frames(30);
+            assert(wd_copy_asking() && wd_exact_same(queue,target));
+            response=Response::OK;
+        }
+        if(step==NextKeep || step==NextCancel){
+            // A second hover starts while the previous jacket is loading.
+            const int next=first(1,wd_arg_item(row).h);
+            v.rows={{A_WD_PIECE,next}};
+            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+            assert(g_sup.on && contains(worn,wd_arg_item(next).h));
+            if(step==NextKeep){
+                assert(su_prev_press(v.rows.front()));
+                target.back()=wd_arg_item(next);
+            }else su_prev_back("cancel");
+        }else if(step==Removed || step==LateRead){
+            if(step==LateRead)response=Response::Delayed;
+            frames(1);
+            if(step==LateRead){worn=target;response=Response::OK;frames(80);}
+            assert(wd_exact_same(worn,target));
+            std::erase(target,jacket);
+            worn=target;
+        }else if(step==Reordered){
+            std::reverse(worn.begin(),worn.end());
+        }else{
+            std::erase(target,jacket);
+            target.push_back(step==NewJacket?wd_arg_item(first(4,jacket.h)):Item{jacket.h,jacket.v+1});
+            worn=target;
+        }
+        ++cases;
+        const auto prior=applies;
+        for(int n:{0,1,1,150}){frames(n);close+=!wd_exact_same(wd_close_list(d),target);}
+        bool bad=!wd_exact_same(worn,target);
+        if(step==NewJacket || step==NewState || step==Early){
+            // Taking the replacement off must not resurrect the old one.
+            target.pop_back();worn=target;frames(100);
+            bad|=!wd_exact_same(worn,target);
+        }
+        wrong+=bad;
+        stale+=applies!=prior+(step==Reordered || step==NextKeep || step==NextCancel);
+    }
+    printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
+           wrong,cases,close,cases*4,stale,cases);
+    fflush(stdout);assert(!wrong && !close && !stale);
+    g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
+    applies=requests=0;
+}
+
 // Undoing the last clothing edit hands the outfit back to the game.
 // The editor copy still needs to take off the shirt it actually applied.
 void shirt_history(bool replace=false){
@@ -3064,6 +3150,7 @@ int main(){
     barber_readback(true);
     hair_history();
     primary_hair();
+    kept_layers();
     shirt_history();
     shirt_history(true);
     cap_history();

@@ -1713,6 +1713,7 @@ struct WdReal {
     std::vector<Item> undo_before;
     Item displaced_helmet;
     std::vector<Item> wrist_covers;  // native layers hidden by this try-on during a wrist removal
+    std::vector<Item> cover_before;  // copy at the start of a request to put hidden layers back
     uint32_t uncover_gen = 0;  // preview that hid clothing on the settled copy
     bool uncover_applied = false;
     std::vector<Item> prior_preview;  // still worn while the next shirt loads
@@ -1993,8 +1994,8 @@ bool wd_keep_wrist(int arg)
         if (kind == 1 && !g_wd_shirt.covered.empty() && g_wd_shirt.gen + 1 == g_wd_gen &&
             g_wd_shirt.step == WdShirtUndo::Idle && g_wd_shirt.pick == wd_arg_item(arg))
             g_wd_shirt.gen = g_wd_gen;
-        // Keep puts the covering kinds back in the set, but native layers
-        // have no pick there. Restore only this copy's exact shortened preview.
+        // Save the kept outfit for the next hover. Let WdCovers fill
+        // empty slots on Keep without replaying the whole snapshot.
         const auto& r = g_wd_copy_real;
         if (!r.wrist_covers.empty() && r.set.has(kind) && wd_item_in(r.set.kinds.at(kind), wd_arg_item(arg).h) &&
             wd_editing_wrist() && !g_subj.cross && !g_wear_cross && !wd_bare_for(r.who) && !full_pending(r.who) &&
@@ -2003,10 +2004,8 @@ bool wd_keep_wrist(int arg)
             exists(g_subj.h) && wd_exact_same(capture(g_subj.h), g_wd_copy_last)) {
             auto kept = g_wd_copy_last;
             kept.insert(kept.end(), r.wrist_covers.begin(), r.wrist_covers.end());
-            if (wd_satisfied(kept, g_wear, false, hairwear::played(r.who))) {
+            if (wd_satisfied(kept, g_wear, false, hairwear::played(r.who)))
                 g_wd_copy_settled = {r.who, std::move(kept), g_wear, g_now};
-                g_wd_cancel_gen = g_wd_gen;
-            }
         }
         return false;
     }
@@ -2040,11 +2039,13 @@ struct WdCovers {
     uint32_t who = 0, load = 0, gen = 0;
     bool cross = false;
     std::vector<Item> layers;
-    bool restore(const CcDoll& d, std::vector<Item>& out) const {
+    bool current(const CcDoll& d) const {
         return !layers.empty() && actor == d.ptr && actor == g_subj.ptr && who == d.who && who == g_cc_who &&
                g_subj.on && cross == g_wear_cross && load == g_load_over_gen && gen + 1 == g_wd_gen &&
-               g_wd_cancel_gen != g_wd_gen && !su_tryon_on() && !g_pe.on && !g_wd_bake_saved && !wd_bare_for(who) &&
-               wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
+               g_wd_cancel_gen != g_wd_gen && !su_tryon_on() && !g_pe.on && !g_wd_bake_saved && !wd_bare_for(who);
+    }
+    bool restore(const CcDoll& d, std::vector<Item>& out) const {
+        return current(d) && wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
     }
 } g_wd_covers;
 // Only accept an observed shirt change. Apart from the temporarily
@@ -2134,6 +2135,15 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_next = 0;
         return;
     }
+    // Keep fills empty slots, but a request writes the entire outfit.
+    // If the game redressed the copy while loading, use its new pieces.
+    if (g_wd_copy.st == 1 && !g_wd_copy_real.cover_before.empty() && g_wd_copy_gen == g_wd_gen &&
+        (!g_wd_covers.current(d) || !wd_exact_same(g_wd_copy_real.cover_before, capture(d.h)))) {
+        g_wd_copy.drop();
+        g_wd_copy_real = {};
+        g_wd_copy_next = 0;
+        return;
+    }
     // A manual retry belongs to this exact copy. Drop it before the usual
     // actor-change path can start a fresh round of automatic requests.
     if (g_wd_copy.st == 1 && g_wd_copy_real.retry_wrist &&
@@ -2166,6 +2176,9 @@ void wd_copy_tick(CcDoll& d)
                     g_wd_shirt = {};
                 if (g_wd_copy_real.shirt.actor)
                     g_wd_shirt = std::move(g_wd_copy_real.shirt);
+                // Once seen back, the layer belongs to the game again.
+                if (!g_wd_copy_real.cover_before.empty() && wd_exact_same(capture(d.h), g_wd_copy_last))
+                    g_wd_covers = {};
                 wd_note_applied_cap(d);
                 wd_note_wrist_preview(d);
             }
@@ -2350,7 +2363,7 @@ void wd_copy_tick(CcDoll& d)
         }
     }
     const bool player_hair = wd_played_copy(d) && hairwear::played(d.who);
-    bool undoing_cap = false;
+    bool undoing_cap = false, returning_cover = false;
     if (restoring) {
         if (changed)
             logf("wardrobe: restoring %zu equipped pieces after cancelling preview", want.size());
@@ -2381,7 +2394,11 @@ void wd_copy_tick(CcDoll& d)
         const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(base, wd_without_swapped(we, sw), bare, player_hair);
-        const bool returning_cover = g_wd_covers.restore(d, want);
+        // A different jacket or colour also ends the temporary gap.
+        // A later removal is a new choice, even with the same menu picks.
+        if (g_wd_covers.current(d) && wd_satisfied(cur, we, bare, player_hair))
+            std::erase_if(g_wd_covers.layers, [&](Item x) { return !wd_worn_in(cur, wd_kind_of(x.h)).empty(); });
+        returning_cover = g_wd_covers.restore(d, want);
         const bool trimmed = wd_played_copy(d) && hairwear::trim(d.who, want, we);
         if (pending)
             wd_apply_wrist(want);
@@ -2395,6 +2412,8 @@ void wd_copy_tick(CcDoll& d)
                  "no longer asked for until the clothing changes", wd_who().c_str(), wd_names(sw.skip).c_str());
         sw_said = sw.skip;
         g_wd_seen = rec ? want : base;  // (his look machine's and her look's lists come with the set laid over them already)
+        // The next hover can start before the hidden jacket is back.
+        if (returning_cover) g_wd_covers.restore(d, g_wd_seen);
         // a look of the other sex: what the change of the set left on the copy comes off (wd_cross_left)
         auto left = g_wd_copy_left_due ? wd_cross_left(!bare && (rec || wd_cross_look(d.who)), cur, want, w, g_wd_copy_kept) : std::vector<uint32_t>{};
         if (!left.empty() && just_put) {  // still on after a put-on without them: the game keeps them on this copy
@@ -2432,6 +2451,7 @@ void wd_copy_tick(CcDoll& d)
         // A list settled under the set from before the latest change cannot restore or close.
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
         if (undoing_cap || undoing_shirt) request.undo_before = cur;
+        if (returning_cover) request.cover_before = cur;
         // A cap also removes a helmet, which is outside the saved hat kind.
         // Carry its variant through a wrist try-on while the same cap is on.
         if (wd_played_copy(d) && w.has(17) && !w.has(18) && wd_worn_in(want, 18).empty()) {
@@ -2604,7 +2624,8 @@ std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
         return o.empty() ? std::string(" the same") : o;
     };
     const WdSettled& s = g_wd_copy_settled;
-    if (!wd_cap_pending(d) && s.who == d.who && !s.items.empty() && wd_set_same(s.set, set_now)) {
+    // Keep can still be returning a jacket over a newer game outfit.
+    if (!wd_cap_pending(d) && !g_wd_covers.current(d) && s.who == d.who && !s.items.empty() && wd_set_same(s.set, set_now)) {
         logf("wardrobe: the editor closed while the copy's pieces were changing (%s) - the list it settled in %.1f s ago under the same set "
              "goes on her (%zu pieces; against what it wore this moment:%s)", why, g_now - s.at, s.items.size(), diff(s.items).c_str());
         return s.items;
