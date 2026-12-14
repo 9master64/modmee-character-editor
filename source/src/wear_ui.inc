@@ -1860,6 +1860,7 @@ struct WdAccessoryHistory {
     int kind = 0;
     Item undone;
     bool unread = false;
+    enum { Ordinary, Rebuilding, Returned } retry = Ordinary;
 
     void follow(const std::map<int, std::vector<Item>>& before) {
         if (!g_subj.on || g_pe.on || g_subj.cross || g_wear_cross || g_cc.cmp ||
@@ -1899,19 +1900,31 @@ struct WdAccessoryHistory {
                wd_played_copy(d) && !g_wear_cross && !su_tryon_on() && !wd_bare_for(who) &&
                !full_pending(who) && !full_look_edited();
     }
+    // A cancelled request used one of the three tries without applying.
+    // Keep Undo across the rebuild until the copy shows it took effect.
+    void readback(const std::vector<Item>& cur) {
+        if (retry != Rebuilding || contains(cur, undone.h)) return;
+        // A partial outfit can be missing both pieces.
+        const auto pick = g_wear.kinds.find(kind);
+        const bool restored = pick != g_wear.kinds.end() && !pick->second.empty()
+            ? std::find(cur.begin(), cur.end(), pick->second.front()) != cur.end()
+            : wd_exact_same(cur, g_wd_copy_last);
+        if (restored) retry = Returned;
+    }
     bool needs_retry(const std::vector<Item>& cur) const {
-        return undone.h && g_wd_copy_tries == 1 && !contains(g_wd_copy_last, undone.h) &&
+        return undone.h && (g_wd_copy_tries == 1 || (retry == Rebuilding && g_wd_copy_tries == 2)) &&
+               !contains(g_wd_copy_last, undone.h) &&
                std::find(cur.begin(), cur.end(), undone) != cur.end();
     }
     bool still_worn(const std::vector<Item>& cur) const {
         return (g_wd_copy_check && needs_retry(cur)) ||
-               (unread && std::find(cur.begin(), cur.end(), undone) != cur.end());
+               ((unread || retry == Rebuilding) && std::find(cur.begin(), cur.end(), undone) != cur.end());
     }
-    // Only the exact pick belongs to Undo. A newer variant must survive
-    // both the copy merge and an immediate close, without editing history.
+    // A newer variant or a fresh choice of the same piece after the
+    // return belongs to the game. Leave the saved history intact.
     void preserve(const std::vector<Item>& cur, WearSet& set) const {
         if (undone.h && std::any_of(cur.begin(), cur.end(),
-            [&](Item x) { return x.h == undone.h && x.v != undone.v; })) {
+            [&](Item x) { return x.h == undone.h && (x.v != undone.v || retry == Returned); })) {
             set.forget(kind);
             set.was.erase(kind);
         }
@@ -2467,8 +2480,12 @@ void wd_copy_tick(CcDoll& d)
     auto drop_undo = [&] {
         // Closing can read the copy before the next tick rebuilds a dropped
         // request. Keep correcting only the exact accessory still worn.
-        if (history && g_wd_copy_gen == g_wd_gen && g_wd_request_actor == d.ptr)
-            g_wd_accessory_history.unread = true;
+        if (history && g_wd_copy_gen == g_wd_gen && g_wd_request_actor == d.ptr) {
+            auto& h = g_wd_accessory_history;
+            h.unread = true;
+            if (g_cc.open && h.retry == WdAccessoryHistory::Ordinary && h.needs_retry(g_wd_copy_real.undo_before))
+                h.retry = WdAccessoryHistory::Rebuilding;
+        }
         g_wd_copy.drop();
     };
     // The copy still ticks while closing. Only the close list needs the
@@ -2527,6 +2544,8 @@ void wd_copy_tick(CcDoll& d)
                 // normal sample. The game may choose this shirt again.
                 if (wd_shirt_pending(d) && wd_exact_same(capture(d.h), g_wd_shirt.target()))
                     g_wd_shirt = {};
+                if (history && g_wd_accessory_history.retry == WdAccessoryHistory::Rebuilding)
+                    g_wd_accessory_history.readback(capture(d.h));
                 if (g_wd_copy_real.shirt.actor)
                     g_wd_shirt = std::move(g_wd_copy_real.shirt);
                 g_wd_covers.applied(d);
@@ -2591,7 +2610,10 @@ void wd_copy_tick(CcDoll& d)
         g_wd_covers = {};
     const bool just_put = !changed && g_wd_copy_check;  // the last put-on went through, and this is the first look at the copy since
     // After the next ordinary sample the game can choose that exact piece again.
-    if (history && !changed && !just_put) g_wd_accessory_history.unread = false;
+    if (history && !changed) {
+        g_wd_accessory_history.readback(cur);
+        if (!just_put) g_wd_accessory_history.unread = false;
+    }
     g_wd_copy_gen = g_wd_gen;
     if ((changed || just_put) && w.has(19))
         for (const auto& x : w.kinds.at(19))
