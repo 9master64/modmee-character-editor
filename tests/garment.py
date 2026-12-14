@@ -1515,6 +1515,90 @@ void wrist_after_shirt(){
     applies=requests=0;
 }
 
+// Taking off a temporary watch returns the wrist to the game. Leaving
+// another clothing edit active must not keep stripping later game choices.
+void later_wrist_choice(){
+    enum Mode {Direct,Delayed,Partial,OpeningPick};
+    int cases=0,blocked=0,reload=0,stale=0,guards=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true})
+    for(bool paired:{false,true})for(bool history:{false,true})for(auto mode:{Direct,Delayed,Partial,OpeningPick}){
+        if(history && mode>=Partial)continue;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-4;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        mirrorNative=true;g_wd_changed_in_subj=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        Item pick{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},other{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        if(reverse)std::swap(pick,other);
+        other.v=0x12345678;
+        Outfit base={{who,7},{0xabcd,5}};
+        if(paired)base.push_back(other);
+        worn=base;
+        for(const auto& p:wd::PIECES)if(p.cat==4 && wd_fits(p,sex)){worn.push_back({p.h,WD_BASE});break;}
+        assert(worn.size()==base.size()+1);
+        frames(90);
+        auto toggle=[&]{wd_press(A_WD_PIECE,int(wd_find(pick.h)-wd::PIECES),-1);};
+        toggle();frames(80);
+        if(mode==OpeningPick)g_game_open_set=g_game_open_clothes=g_wear.kinds;
+        wd_press(A_WD_NONE,4,-1);frames(80);
+        auto both=base;both.push_back(pick);
+        assert(wd_exact_same(worn,both));
+        const auto on=g_wear.kinds;
+        toggle();
+        assert(!game_layers(who) && !g_wear.has(23) && wd_wrist_pending(d));
+        if(mode==Partial || mode==OpeningPick){
+            // Keep the restore row if the sample lost a body item or
+            // the visit began with a saved watch to take off the player.
+            frames(2);assert(wd_exact_same(worn,base));
+            if(mode==Partial)worn.erase(worn.begin()+1);
+            frames(100);
+            assert(g_wear.was.count(23) && !g_wear.has(23));
+            ++guards;
+            continue;
+        }
+        if(mode==Delayed){
+            response=Response::Delayed;frames(40);
+            assert(wd_exact_same(worn,both) && g_wear.was.count(23));
+            response=Response::OK;
+        }
+        frames(160);
+        assert(wd_exact_same(worn,base) && !wd_wrist_pending(d));
+        if(history){
+            const auto off=g_wear.kinds;
+            su_undo_wd_put(on,who,false);frames(100);
+            assert(wd_exact_same(worn,both));
+            su_undo_wd_put(off,who,false);frames(100);
+            assert(wd_exact_same(worn,base));
+        }
+        worn.push_back({pick.h,0x11223344});
+        auto fresh=worn;
+        const int asked=requests;
+        frames(150);
+        blocked+=requests!=asked || !wd_exact_same(worn,fresh) || !wd_exact_same(wd_close_list(d),fresh);
+        if(history){
+            const auto off=g_wear.kinds;
+            su_undo_wd_put(on,who,false);frames(100);
+            su_undo_wd_put(off,who,false);frames(100);
+            stale+=!wd_exact_same(worn,fresh) || !wd_exact_same(wd_close_list(d),fresh);
+        }
+        FILE* file=tmpfile();assert(file);wd_write(file,g_wear);rewind(file);
+        WearSet saved;char line[512];
+        while(fgets(line,sizeof line,file))assert(wd_read_line(line,saved));
+        fclose(file);
+        assert(saved.has(4) && saved.kinds.at(4).empty() && !saved.has(23));
+        reload+=!wd_exact_same(wd_merge(fresh,saved,false),fresh);
+        ++cases;
+    }
+    printf("Later wrist with jacket off: blocked %d/%d, wrong reload %d/%d, stale history %d/%d, protected %d\n",
+           blocked,cases,reload,cases,stale,cases/2,guards);
+    fflush(stdout);assert(!blocked && !reload && !stale && guards==16 && cases==32);
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
+    g_game_open_set.clear();g_game_open_clothes.clear();g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;applies=requests=0;
+}
+
 // A second watch can be tried on before the first removal has finished.
 // A cancelled preview must leave the bracelet alone, even at immediate close.
 void wrist_preview_after_removal(){
@@ -2891,6 +2975,7 @@ int main(){
     wrist_defaults();
     remove_watch_with_bracelet();
     wrist_after_shirt();
+    later_wrist_choice();
     native_wrist();
     cross_wrist_edits();
     wrist_preview_after_removal();

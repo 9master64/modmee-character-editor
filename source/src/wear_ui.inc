@@ -867,12 +867,15 @@ void wd_changed(const std::string& note)
     }
     g_cc_note = note;
 }
+const std::vector<Item>* wd_wrist_stack(const WearSet& w);
 // Lucia and Jason: what they wore in a kind before it was first picked ("<who>'s own" puts it back)
 void wd_note_was(WearSet& w, int k)
 {
     if (g_pe.on || w.was.count(k) || g_wd_seen.empty())
         return;
-    w.was[k] = wd_worn_in(g_wd_seen, k);
+    // An applied try-on may still be on the rack after cancellation.
+    const auto* wrist = k == 23 && !w.has(k) ? wd_wrist_stack(w) : nullptr;
+    w.was[k] = wrist ? *wrist : wd_worn_in(g_wd_seen, k);
 }
 // Recheck a published row before a hover can remove a covering layer.
 // An outfit, owner refusal or active body may have changed since search.
@@ -1512,12 +1515,26 @@ bool wd_editing_wrist()
     const auto& r = g_wd_wrist;
     return r.actor && g_subj.on && r.actor == g_subj.ptr && !g_pe.on && r.who == g_cc_who && r.gen == g_wd_gen;
 }
-// When the last pick is removed the original stack lives only in was.
+// A completed return to the native wrist is still needed by Undo. Keep
+// it on this copy only, outside the set that gets merged and saved.
+struct WdReturnedWrist {
+    uintptr_t actor = 0;
+    uint32_t who = 0, load = 0;
+    std::vector<Item> items;
+    bool current() const {
+        return actor && actor == g_subj.ptr && g_subj.on && !g_subj.cross && !g_wear_cross &&
+               !g_pe.on && who == g_cc_who && who == g_subj.real_who && load == g_load_over_gen &&
+               who == g_game_open_who && !full_look_edited();
+    }
+} g_wd_returned_wrist;
+// While a preview or history step is in flight, the original stack
+// remains relevant even after it has stopped being a restore request.
 const std::vector<Item>* wd_wrist_stack(const WearSet& w)
 {
     if (w.has(23)) return &w.kinds.at(23);
     const auto it = w.was.find(23);
-    return it == w.was.end() ? nullptr : &it->second;
+    if (it != w.was.end()) return &it->second;
+    return g_wd_returned_wrist.current() ? &g_wd_returned_wrist.items : nullptr;
 }
 void wd_follow_uncovered();
 // A pick on the other wrist can supersede a pending request. Keep the
@@ -1538,6 +1555,8 @@ void wd_undo_wrist(const std::map<int, std::vector<Item>>& before)
     if (g_pe.on || !g_subj.on || !g_subj.ptr || g_subj.cross || g_cc.cmp || g_subj.real_who != g_cc_who)
         return;
     wd_follow_wrist_removal();
+    if (!before.count(23) && g_wear.has(23) && !g_wear.was.count(23) && g_wd_returned_wrist.current())
+        g_wear.was[23] = g_wd_returned_wrist.items;
     // Redo can start on the native stack. Then the original variant is
     // recorded in was, even though there is no explicit wrist selection.
     const auto& prior = before.count(23) ? before : g_wear.was;
@@ -1960,6 +1979,7 @@ void wd_copy_reset()
 {
     g_wd_covers = {};
     g_wd_wrist = {};
+    g_wd_returned_wrist = {};
     g_wd_cap_undo = {};
     g_wd_cancel_gen = 0;
     g_wd_copy.drop();
@@ -2132,8 +2152,25 @@ void wd_copy_tick(CcDoll& d)
         if (!su_tryon_on() && !g_wd_bake_saved && !removing && !returning) {
             // The next try-on can start before the settled list is sampled
             // again. Retire these IDs from its matching snapshot too.
-            if (settled.who == d.who && wd_set_same(settled.set, w))
+            const bool same = settled.who == d.who && wd_set_same(settled.set, w);
+            if (same)
                 wd_apply_wrist(g_wd_copy_settled.items);
+            // Another edit (e.g. jacket None) keeps the normal merge active.
+            // Once the opening wrist is back, an outstanding restore row
+            // would strip the game's next watch on every merge, even on reload.
+            // Require the whole accepted outfit. A partial sample can
+            // also show an empty wrist while the old watch is still on.
+            const auto original = w.was.find(23);
+            if (just_put && real.on && real.who == d.who && g_wd_request_actor == d.ptr &&
+                original != w.was.end() && !w.has(23) && g_cc.open && wd_played_copy(d) &&
+                d.who == g_game_open_who && !g_game_open_set.count(23) && !g_wear_cross &&
+                !full_look_edited() && !wd_bare_for(d.who) && wd_exact_same(cur, g_wd_copy_last) &&
+                wd_exact_same(wd_worn_in(cur, 23), original->second)) {
+                g_wd_returned_wrist = {d.ptr, d.who, g_load_over_gen, original->second};
+                g_wear.was.erase(23);
+                if (same) g_wd_copy_settled.set.was.erase(23);
+                cc_touch();
+            }
             g_wd_wrist = {};  // a later choice of this same ID belongs to the game
         }
     }
@@ -2142,8 +2179,12 @@ void wd_copy_tick(CcDoll& d)
     const bool restoring = !want.empty() && !wd_same(cur, want);
     if (!restoring)
         g_wd_cancel_gen = 0;
-    if (!changed && !just_put && !restoring && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved && !wd_previous_cap(d, cur))
+    if (!changed && !just_put && !restoring && !g_pe.on && !su_tryon_on() && !g_wd_bake_saved && !wd_previous_cap(d, cur)) {
         g_wd_copy_settled.who = d.who, g_wd_copy_settled.items = cur, g_wd_copy_settled.set = wd_cur(), g_wd_copy_settled.at = g_now;
+        // Undoing a subsequent change must return the latest native watch.
+        if (g_wd_returned_wrist.current() && wd_played_copy(d) && !w.has(23) && !w.was.count(23))
+            g_wd_returned_wrist.items = wd_worn_in(cur, 23);
+    }
     if (changed) {
         g_wd_pending_cap = {};
         g_wd_copy_tries = 0, g_wd_copy_check = false;
