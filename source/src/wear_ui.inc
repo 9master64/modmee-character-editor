@@ -2426,6 +2426,15 @@ void wd_follow_kept_shirt(int kind, bool reset)
         c.trial_gen = c.next = g_wd_gen;
         return;
     }
+    // Clicking a different shirt can cancel the hover and choose the new
+    // row in the same frame. Carry only the confirmed copy's exact preview
+    // into the normal layer check below. Explicit removals still win.
+    if (kind == 1 && !reset && !su_tryon_on() && g_cc.open && c.preview.empty() &&
+        c.gen + 1 == g_wd_cancel_gen && g_wd_cancel_gen + 1 == g_wd_gen &&
+        c.same_copy() && c.own_shirt() && g_wd_copy_gen == c.gen && g_wd_request_actor == c.actor &&
+        exists(g_subj.h) && wd_exact_same(capture(g_subj.h), g_wd_copy_last) &&
+        wd_worn_in(g_wd_copy_last, 1).size() == 1)
+        c.preview = g_wd_copy_last;
     if (c.layers.empty() || c.preview.empty() || (c.next ? c.next + 1 : c.gen + 2) != g_wd_gen ||
         !g_cc.open || !c.same_copy() || !c.own_shirt() || !exists(g_subj.h))
         return;

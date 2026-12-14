@@ -41,6 +41,8 @@ code = r'''
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+struct Item;
+bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
 struct Item { uint32_t h, v=0; };
 ''' + extract('struct WearSet {', 'int wd_hold_set(', wear) + extract('void wd_write(FILE*', '// one line of a file:', wear) + r'''
 ''' + extract('struct CtlFight {','extern uint64_t g_src_active', plugin) + r'''
@@ -154,7 +156,7 @@ uint32_t g_wd_gen=0;
 bool g_wear_cross=false, g_wd_changed_in_subj=false;
 void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
 bool wd_keep_wrist(int arg){assert(!g_pe.on);return false;}
-''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('struct SuPrev {', '// Both the wardrobe') + extract('void su_wd_touched()', '// Undo and the wardrobe:') + r'''
+''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('struct SuPrev {', '// Both the wardrobe') + extract('void su_wd_touched()', '// A click before the preview delay') + extract('void su_prev_back(const char* why)\n{', '// Undo and the wardrobe:') + r'''
 decltype(g_wear.kinds) g_game_open_set; struct {void begin(){}} g_cc_opening_outfit;
 int wardrobe_clothes(){return 0;}
 bool wd_hair_fitted(){return false;}

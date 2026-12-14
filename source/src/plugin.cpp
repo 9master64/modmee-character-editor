@@ -57,7 +57,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.34.0"
+#define CORE_VERSION "0.34.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4660,7 +4660,9 @@ bool sync_story_actor()
 #endif
 bool clothing_rgb::busy()
 {
-    return g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off || importRunning || importPending;
+    // Temporary outfits can still be replaced by the wardrobe on this tick.
+    return (g_cc.open && (su_tryon_on() || wd_copy_asking() || tb_file_set())) ||
+           g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off || importRunning || importPending;
 }
 
 bool clothing_rgb::eligibleWorld()

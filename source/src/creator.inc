@@ -10033,6 +10033,44 @@ void cc_auto_frame()
         }
     }
 }
+std::vector<int> su_covers(int k);
+// Keep the selected top visible. A preview temporarily removes outer layers,
+// so use the outfit from before the first hover, even on the second shirt.
+// An explicit wardrobe choice takes precedence over a stale rack read.
+bool su_uncover_dyed(int arg, const std::vector<Item>& original)
+{
+    if (g_pe.on || g_cc.cmp || !wd_arg_ok(arg))
+        return false;
+    const int kind = wd_arg_kind(arg);
+    if (kind < 0 || kind > 5 || !g_wear.has(kind))
+        return false;
+    if (wd_arg_extra(arg) && !wd_stock_ready(g_wd_extra[arg - WD_XARG]))
+        return false;
+    const int fit = wd_garment_arg(arg, wd_main_sex(g_cc_who));
+    if (fit < 0 || !wd_item_in(g_wear.kinds.at(kind), wd_arg_item(fit).h))
+        return false;
+    bool changed = false;
+    for (int c : su_covers(kind)) {
+        auto layer = g_wear.has(c) ? g_wear.kinds.at(c) : wd_worn_in(original, c);
+        if (layer.size() != 1 || !wd_can_none(c))
+            continue;
+        const bool dyed = std::any_of(clothing_rgb::choices.begin(), clothing_rgb::choices.end(), [&](const auto& dye) {
+            return !dye.restore && dye.who == g_cc_who && dye.source.g.item == layer.front().h;
+        });
+        // Tops are alternatives to a sweatshirt or hoodie. This also
+        // handles an outfit loaded after its session dye was discarded.
+        if (!dyed && !(kind == 0 && (c == 2 || c == 3)))
+            continue;
+        g_wear.was.try_emplace(c, layer);
+        gt_note_pick(g_wear, c, g_cc_who);
+        auto& base = g_wear.base[c];
+        if (base.size() < 120 && !wd_item_in(base, layer.front().h))
+            base.push_back(layer.front());
+        g_wear.kinds[c].clear();
+        changed = true;
+    }
+    return changed;
+}
 // shop logic: trying on. Resting on a piece of a wardrobe page puts it on the character in the editor at once, as a
 // shop's rack does; Enter / A keeps it. Going off it (another row, another page or kind, closing, another character)
 // gives back everything as it was. Watches have their own stack snapshot. Other jewellery, tattoos and makeup keep their
@@ -10041,6 +10079,7 @@ bool g_su_preview = true;
 struct SuPrev {
     bool on = false, pe = false;
     WearSet saved;           // the whole set before the first try-on
+    std::vector<Item> cover_base;  // original layers, before hovering hides them
     std::vector<Item> watch_base;  // never build a watch stack from another preview
     uint32_t originalHair=0,originalHat=0;
     int piece = -1;          // the piece on now as a try-on
@@ -10110,6 +10149,14 @@ void su_wd_touched()  // the set changed under the try-on: the copy follows
         cc_touch();
         g_wd_changed_in_subj = true;
     }
+}
+// A click before the preview delay follows the same rule as Keep.
+void su_wardrobe_press(int act, int arg, int chip, const std::vector<Item>& original)
+{
+    const auto gen = g_wd_gen;
+    wd_press(act, arg, chip);
+    if (act == A_WD_PIECE && su_uncover_dyed(arg, original) && gen == g_wd_gen)
+        su_wd_touched();  // clicking the shirt already underneath the hoodie
 }
 void su_prev_back(const char* why)
 {
@@ -10187,6 +10234,7 @@ bool su_prev_press(const CcRow& r)
                 else
                     w.kinds.erase(c);
             }
+            su_uncover_dyed(r.arg, g_sup.cover_base);
             g_sup.uncovered.clear();
             su_wd_touched();
         }
@@ -10263,6 +10311,7 @@ void su_prev_tick(const CcView& v)
     }
     if (!g_sup.on) {
         g_sup.saved = wd_cur();
+        g_sup.cover_base = g_wd_seen;
         g_sup.originalHair=wd_worn_choice(g_sup.saved,31);
         g_sup.originalHat=wd_worn_choice(g_sup.saved,17);
         g_sup.pe = g_pe.on;
@@ -11230,6 +11279,8 @@ void cc_press_do(const CcRow& r, int chip)
     if (g_cc.cmp)
         return;
     tb_on_press(r.act);  // ui2 B2: a click or Enter on a row pauses the pictures (they go on after g_tbt.resume s); the rack's go on under a page change
+    const auto& original = g_sup.on && !g_sup.pe && !g_pe.on && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross
+                           ? g_sup.cover_base : g_wd_seen;
     if (su_prev_press(r))
         return;
     if (!su_confirm(r))
@@ -11316,7 +11367,7 @@ void cc_press_do(const CcRow& r, int chip)
                 cc_touch();
             }
         }
-        wd_press(r.act, r.arg, chip);
+        su_wardrobe_press(r.act, r.arg, chip, original);
         break;
     case A_PE_SAVE:
         pe_apply_all(r.arg);

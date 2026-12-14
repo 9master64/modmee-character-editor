@@ -33,6 +33,10 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## Fixed in 0.34.1
+
+Choosing a new item in Tops takes off a hoodie or sweatshirt. Picking a top or shirt also takes off a custom-dyed outer layer that would cover it. Cancelling the preview puts your outfit back. You can put the outer layer on again with its session colour.
+
 ## New in 0.34.0
 
 [Save shared colours in F5](tools/README.md#shared-colours-in-f5). Set up the profile once, pick eye or fabric colours, then apply it to a separate test installation with the game closed. Shared maps load at startup and affect matching NPCs. The helper keeps backups and supports restoring the originals. Live Garment RGB remains available for editable layers.

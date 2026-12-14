@@ -186,7 +186,7 @@ bool g_wd_changed_in_subj=false;
 struct {
     bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved;
     int piece=-1,sel=-1,page=0; std::vector<int> uncovered; bool subj_changed=false,pe_dirty=false;
-    int arg=-1;double rest=0;Outfit watch_base;uint32_t originalHair=0,originalHat=0;uint64_t cover_worn=0;
+    int arg=-1;double rest=0;Outfit watch_base,cover_base;uint32_t originalHair=0,originalHat=0;uint64_t cover_worn=0;
 } g_sup;
 """ + section('creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
 bool g_wheel_picked=false;
@@ -296,7 +296,9 @@ uint32_t wd_slot(uint32_t){return 0;}
     }
 }
 #include "cat_reset.inc"
-""" + section('creator.inc','std::vector<int> su_covers(', 'void su_prev_back(const char* why)\n{') + section(
+#include "garment_rgb.hpp"
+namespace clothing_rgb { std::vector<Choice> choices; }
+""" + section('creator.inc','std::vector<int> su_covers(int k);','// shop logic: trying on.') + section('creator.inc','std::vector<int> su_covers(int k)\n{', 'void su_prev_back(const char* why)\n{') + section(
     'thumbs.inc','void tb_on_press(int act)\n{','// Esc while the curtain') + section(
     'creator.inc','void su_prev_back(const char* why)\n{','// Enter / A or a click on a row') + section(
     'creator.inc','bool su_prev_press(const CcRow& r)\n{','// shop logic: a wardrobe page') + r"""
@@ -3922,7 +3924,77 @@ void compound_dye(){
     sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;dirty=g_wd_changed_in_subj=false;
 }
 
+// The rack displayed a tee, then Keep covered it with the blue hoodie.
+// Use the two catalogue entries and the hoodie state from that sequence.
+void dyed_layers(){
+    const Item hoodie{0x1be2fd88,0x9ed83011},pants{0x5d8591e7,0xca9532a};
+    unsigned cases=0,wrong=0,close=0;
+    for(int dye:{0,1,2,3})for(bool saved:{false,true})for(int mode:{0,1,2,3,4})
+    for(int delay:{1,80})for(int kind:{0,1}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        g_cc.page=P_WD-4;sex=1;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        Outfit start={{d.who,7},hoodie,pants};
+        if(saved)g_wear.kinds[3]={hoodie};
+        worn=start;frames(80);
+        auto& choices=clothing_rgb::choices;
+        choices.clear();
+        if(dye){
+            clothing_rgb::Choice entry{};
+            entry.who=dye==2?PERSCHAR_JASON:d.who;
+            entry.source.g.item=hoodie.h;entry.rgb=0x0015ff;entry.restore=dye==3;
+            choices.push_back(entry);
+        }
+        int pick=int(wd_find(0x6f6ef2be)-wd::PIECES);
+        int other=int(wd_find(0x65c86091)-wd::PIECES);
+        if(kind==1){
+            pick=other=-1;
+            for(const auto& p:wd::PIECES)if(p.cat==kind && wd_fits(p,sex) && wd_usable(p)){
+                if(pick<0)pick=int(&p-wd::PIECES);
+                else{other=int(&p-wd::PIECES);break;}
+            }
+        }
+        assert(pick>=0 && other>=0 && wd_arg_kind(pick)==kind);
+        const Item item=wd_arg_item(pick);
+        CcView view{};view.rows={{A_WD_PIECE,other},{A_WD_PIECE,pick}};
+        auto hover=[&](int row){
+            view.sel=row;su_prev_tick(view);g_now+=.33;su_prev_tick(view);
+            assert(g_sup.on);frames(delay);
+        };
+        if(mode==0)su_wardrobe_press(A_WD_PIECE,pick,-1,g_wd_seen);
+        else if(mode==4){
+            hover(0);
+            assert(!su_prev_press(view.rows[1]));
+            su_wardrobe_press(A_WD_PIECE,pick,-1,g_sup.cover_base);
+        }else{
+            if(mode==2)hover(0);
+            hover(1);
+            if(mode==3)su_prev_back("cancel");
+            else assert(su_prev_press(view.rows[1]));
+        }
+        Outfit expected=start;
+        if(mode!=3){
+            if(kind==0 || dye==1)std::erase(expected,hoodie);
+            expected.push_back(item);
+        }
+        frames(80);
+        wrong+=!wd_exact_same(worn,expected);
+        close+=!wd_exact_same(wd_close_list(d),expected);
+        assert(choices.size()==unsigned(dye!=0));
+        ++cases;
+    }
+    printf("Dyed layers: wrong copy %u/%u, wrong close %u/%u\n",wrong,cases,close,cases);
+    fflush(stdout);assert(!wrong && !close);
+    clothing_rgb::choices.clear();wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};
+    g_wd_seen.clear();worn.clear();queue.clear();applies=requests=0;
+}
+
 int main(){
+    dyed_layers();
     preview_save_then_keep();
     panel::haircut_clicks();
     compound_dye();

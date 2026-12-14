@@ -38,6 +38,8 @@ code = r'''
 #include <unordered_set>
 #include <utility>
 #include <vector>
+struct Item;
+bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
     'wear.inc', '#include "wardrobe.inc"', 'struct WdKit {'
 ) + part('wear.inc', 'struct WdExtra {', '// The game takes a put-on') + part(
