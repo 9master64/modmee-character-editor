@@ -513,13 +513,41 @@ struct WearSet {
 int wd_hold_set(const WearSet& w);  // wear_ui.inc: the owners of people's own pieces in a set stay in memory
 bool wd_look_piece(uint32_t h);  // wear_ui.inc: a piece of the look that is on Lucia or Jason now
 bool wd_item_in(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.begin(), v.end(), [&](const Item& x) { return x.h == h; }); }
+
+// What a body wears with the set applied
+// Giving back another kind (e.g. hair colour) can also restore its old
+// cut. Skip only one unambiguous catalog ID from history, never a live
+// item or a variant. Check before the merge deduplicates history by ID.
+uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& out, const WearSet& w, bool bare)
+{
+    const auto pick = w.kinds.find(31);
+    if (pick == w.kinds.end() || pick->second.size() != 1) return 0;
+    const Item cut = pick->second.front();
+    const auto* p = wd_find(cut.h);
+    if (!p || p->cat != 31 || !wd_usable(*p) || std::find(out.begin(), out.end(), cut) == out.end()) return 0;
+    for (const auto& i : out)
+        if (const auto* q = wd_find(i.h); q && q->cat == 31 && !(i == cut)) return 0;
+
+    uint32_t old = 0;
+    for (const auto& [k, items] : w.was) {
+        if (w.has(k) || (bare && wd_cloth(k))) continue;
+        for (const auto& i : items) {
+            const auto* q = wd_find(i.h);
+            if (!q || q->cat != 31 || i.h == cut.h) continue;
+            if (i.v != WD_BASE || (old && old != i.h) || contains(cur, i.h)) return 0;
+            old = i.h;
+        }
+    }
+    return old;
+}
+
 // What a body wears with the set laid over what it wears now. bare: Naked is on - no clothing goes on.
 //  - a piece of the set stays; a worn piece in the place of a piece of the set comes off
 //  - a kind taken off ("None"): everything in its places comes off
 //  - a kind of one piece (hair, a shirt): the other pieces of that kind come off
 //  - a one-piece and a top or bottom, a hat and a helmet: one or the other
 //  - a kind given back ("<who>'s own"): what they wore in it before goes on again, the catalog's pieces come off
-std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool bare)
+std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool bare, bool player_hair = false)
 {
     if (w0.empty())
         return cur;
@@ -618,10 +646,11 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     for (const auto& x : picked)
         if (!contains(out, x.h) && !child(x.h))
             out.push_back(x);
+    const uint32_t stale = player_hair && !w.was.empty() ? wd_history_cut(cur, out, w, bare) : 0;
     for (const auto& [k, v] : w.was)
         if (!w.has(k) && !(bare && wd_cloth(k)))
             for (const auto& x : v)
-                if (!contains(out, x.h) && !child(x.h))
+                if ((!stale || x.h != stale) && !contains(out, x.h) && !child(x.h))
                     out.push_back(x);
     return out;
 }
@@ -639,7 +668,10 @@ bool wd_same(const std::vector<Item>& a, const std::vector<Item>& b)
     return true;
 }
 // the body wears what the set asks for
-bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare) { return w.empty() || wd_same(wd_merge(cur, w, bare), cur); }
+bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare, bool player_hair = false)
+{
+    return w.empty() || wd_same(wd_merge(cur, w, bare, player_hair), cur);
+}
 // what a body wears in kind k now
 std::vector<Item> wd_worn_in(const std::vector<Item>& cur, int k)
 {

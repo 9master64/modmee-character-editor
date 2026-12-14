@@ -30,14 +30,19 @@ const WearSet& visible(uint32_t who, const WearSet& saved, WearSet& scratch)
     return scratch;
 }
 
+bool played(uint32_t who)
+{
+    return !g_pe.on && who == g_cc_who && who == g_who_played &&
+           (who == PERSCHAR_LUCIA || who == PERSCHAR_JASON) &&
+           (!g_subj.on || (g_subj.real_who == who && !g_subj.cross));
+}
+
 // A delayed read can include the selected cut twice, or still include the
 // one cut recorded at selection. Only trim a confirmed catalogue pair.
 // In particular, a different variant or a new barber choice is not stale.
 bool trim(uint32_t who, std::vector<Item>& items, const WearSet& effective)
 {
-    if (g_pe.on || who != g_cc_who || who != g_who_played ||
-        (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) ||
-        (g_subj.on && (g_subj.real_who != who || g_subj.cross))) return false;
+    if (!played(who)) return false;
     const auto pick = effective.kinds.find(31);
     if (pick == effective.kinds.end() || pick->second.size() != 1) return false;
     const Item cut = pick->second.front();

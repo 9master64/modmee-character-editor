@@ -431,7 +431,7 @@ std::vector<Item> wd_on_main(std::vector<Item> w, uint32_t who, bool bare)
         return w;
     const auto& effective = gt_main_set(who);
     if (effective.empty()) return w;
-    auto out = wd_merge(w, effective, bare);
+    auto out = wd_merge(w, effective, bare, hairwear::played(who));
     hairwear::trim(who, out, effective);
     return out;
 }
@@ -1303,7 +1303,10 @@ WearSet wd_without_swapped(const WearSet& w, const WdSkip& s)
         v.erase(std::remove_if(v.begin(), v.end(), [&](const Item& x) { return s.has(x.h); }), v.end());
     return o;
 }
-bool wd_satisfied_but(const std::vector<Item>& cur, const WearSet& w, bool bare, const WdSkip& s) { return wd_satisfied(cur, wd_without(w, s), bare); }
+bool wd_satisfied_but(const std::vector<Item>& cur, const WearSet& w, bool bare, const WdSkip& s, bool player_hair)
+{
+    return wd_satisfied(cur, wd_without(w, s), bare, player_hair);
+}
 std::string wd_names(const std::vector<uint32_t>& hs)
 {
     std::string out;
@@ -1908,6 +1911,7 @@ void wd_copy_tick(CcDoll& d)
             said = gone;
         }
     }
+    const bool player_hair = wd_played_copy(d) && hairwear::played(d.who);
     bool undoing_cap = false;
     if (restoring) {
         if (changed)
@@ -1938,7 +1942,7 @@ void wd_copy_tick(CcDoll& d)
         const bool bare = wd_bare_for(d.who);
         const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
-        want = wd_merge(base, wd_without_swapped(we, sw), bare);
+        want = wd_merge(base, wd_without_swapped(we, sw), bare, player_hair);
         const bool trimmed = wd_played_copy(d) && hairwear::trim(d.who, want, we);
         if (pending)
             wd_apply_wrist(want);
@@ -1963,7 +1967,7 @@ void wd_copy_tick(CcDoll& d)
         if (left.empty()) {
             g_wd_copy_left_due = false;
             if ((!rec || d.look_put) && !removing && !returning && !undoing_cap && !trimmed &&
-                wd_satisfied_but(cur, we, bare, g_wd_copy_skip))
+                wd_satisfied_but(cur, we, bare, g_wd_copy_skip, player_hair))
                 return;  // (his record goes on once whatever the set: a fresh copy wears what the game gave it)
         } else if (g_wd_copy_tries == 0 && !(rec && !d.look_put))  // (not what a fresh copy of his wears before his record goes on)
             logf("wardrobe: %s left on the copy of %s by the change of the set - taken off with this put-on", wd_names(left).c_str(), wd_who().c_str());
@@ -2019,20 +2023,20 @@ void wd_copy_tick(CcDoll& d)
             WearSet fit;
             const WearSet& visible = hairwear::visible(d.who, *saved, fit);
             if (own_request)
-                g_wd_copy_settled = {d.who, wd_satisfied_but(cur, visible, bare, g_wd_copy_skip) ? cur : g_wd_copy_last, *saved, g_now};
-            else if (g_wd_copy_last.empty() && wd_satisfied(cur, visible, bare))
+                g_wd_copy_settled = {d.who, wd_satisfied_but(cur, visible, bare, g_wd_copy_skip, player_hair) ? cur : g_wd_copy_last, *saved, g_now};
+            else if (g_wd_copy_last.empty() && wd_satisfied(cur, visible, bare, player_hair))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
             // A change the copy already showed asked for nothing, and the next read is up to 1 s away. If the
             // copy still wears exactly the list it settled in, and that list shows the new set, it holds under it.
             else if (settled.who == d.who && !settled.items.empty() && wd_same(cur, settled.items) &&
-                     wd_satisfied_but(cur, visible, bare, g_wd_copy_skip))
+                     wd_satisfied_but(cur, visible, bare, g_wd_copy_skip, player_hair))
                 g_wd_copy_settled = {d.who, cur, *saved, g_now};
             else if (pending && w.has(23) && !saved->has(23) && saved->was.count(23)) {
                 // An immediate try-on can displace the other wrist before
                 // the copy is sampled without the just-removed watch.
                 auto before = cur;
                 std::erase_if(before, wd_omit_wrist);
-                if (wd_satisfied(before, visible, bare))
+                if (wd_satisfied(before, visible, bare, player_hair))
                     g_wd_copy_settled = {d.who, std::move(before), *saved, g_now};
             }
             else if (settled.items.empty() && hairwear::available(d.who, *saved) &&
@@ -2041,7 +2045,7 @@ void wd_copy_tick(CcDoll& d)
                 // Check that only the cut differs. Never promote the refused
                 // request or a previous preview to the settled outfit.
                 auto adjusted = cur;
-                if (hairwear::switch_fit(adjusted, hairwear::enabled(d.who)) && wd_satisfied(adjusted, visible, bare)) {
+                if (hairwear::switch_fit(adjusted, hairwear::enabled(d.who)) && wd_satisfied(adjusted, visible, bare, player_hair)) {
                     request.preview_gen = g_wd_gen;
                     request.other_fit = {d.who, cur, *saved, g_now};
                 }
@@ -2126,7 +2130,8 @@ std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
         return s.items;
     }
     const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
-    auto out = wd_merge(cur, wd_without_swapped(g_wd_bake_saved ? *g_wd_bake_saved : gt_main_set(d.who), sw), wd_bare_for(d.who));
+    const auto& set = g_wd_bake_saved ? *g_wd_bake_saved : gt_main_set(d.who);
+    auto out = wd_merge(cur, wd_without_swapped(set, sw), wd_bare_for(d.who), wd_played_copy(d) && hairwear::played(d.who));
     logf("wardrobe: the editor closed while the copy's pieces were changing (%s), no settled list under this set - the copy's pieces with the "
          "set laid over them go on her (%zu pieces:%s)", why, out.size(), diff(out).c_str());
     return out;
@@ -2464,7 +2469,7 @@ void wd_keep_tick()
     if (g_who_played == PERSCHAR_JASON && ol_on() && g_ol.who == g_who_played) {
         // his own pieces back on him (bed, a shop, the game's wardrobe): the look itself is gone - his look machine puts
         // it back with the set laid over it (both at once re-dressed him twice)
-        const auto want = wd_merge(wd_main_base(g_who_played, cur), eff, bare);
+        const auto want = wd_merge(wd_main_base(g_who_played, cur), eff, bare, hairwear::played(g_who_played));
         for (const auto& i : g_ol.own)
             if (!ol_clothing(i.h) && contains(cur, i.h) && !contains(g_ol.items, i.h) && !contains(want, i.h) &&
                 std::find(g_ol.stays.begin(), g_ol.stays.end(), i.h) == g_ol.stays.end() &&
@@ -2545,7 +2550,7 @@ void wd_keep_tick()
     }
     if (done)
         cc_touch();
-    auto want = wd_merge(wd_main_base(g_who_played, cur), eff, bare);
+    auto want = wd_merge(wd_main_base(g_who_played, cur), eff, bare, hairwear::played(g_who_played));
     const bool trimmed = hairwear::trim(g_who_played, want, eff);
     {  // a look of the other sex: what the change of the set left on him comes off (wd_cross_left)
         auto left = left_due ? wd_cross_left(!bare && wd_cross_look(g_who_played), cur, want, g_wear, kept) : std::vector<uint32_t>{};
@@ -2557,7 +2562,7 @@ void wd_keep_tick()
         }
         if (left.empty()) {
             left_due = false;
-            if (!trimmed && wd_satisfied_but(cur, eff, bare, skip)) {
+            if (!trimmed && wd_satisfied_but(cur, eff, bare, skip, hairwear::played(g_who_played))) {
                 finish_outfit(g_who_played);
                 fails = 0;
                 g_wd_keep_done_at = g_now;

@@ -2083,7 +2083,80 @@ void primary_hair(){
     applies=requests=0;
 }
 
+// Giving back a colour can restore a whole kit, including its former cut.
+// Start with no old cut on the actor and no recorded hairstyle baseline.
+void hair_history(){
+    const Item old{0x1d013211,WD_BASE},pick{0x6324c736,WD_BASE},tint{0x1f0805bf,37};
+    const Item extra{0x12345678,42},aux{0x87654321,13},cap{0xe7cf39d5,WD_BASE};
+    int cases=0,merged=0,closed=0,copy=0,repeat=0,guards=0;
+    g_cc.open=g_subj.on=gate=true;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        g_wear_cross=who==PERSCHAR_JASON;sex=1;
+        for(int mode=0;mode<4;++mode)for(bool present:{false,true})for(bool reverse:{false,true}){
+            wd_copy_reset();++g_wd_gen;g_wear={};requests=0;response=Response::OK;
+            hairwear::enabled(who)=mode==2;
+            const Item selected=mode==0 ? pick : mode==3 ? Item{pick.h,73} : Item{hairwear::undercut,WD_BASE};
+            const Item cut=mode==2 ? Item{hairwear::choppy,WD_BASE} : selected;
+            g_wear.kinds[31]={selected};
+            g_wear.was[32]={old,tint,extra};
+            if(reverse)std::reverse(g_wear.was[32].begin(),g_wear.was[32].end());
+            const auto saved=g_wear;
+            worn={{who,7},aux,cap};
+            if(present)worn.push_back(cut);
+            Outfit target={{who,7},aux,cap,cut,tint,extra};
+            assert(!contains(worn,old.h) && gt_main_set(who).kinds.at(31)==Outfit{cut});
+            ++cases;
+            merged+=!wd_exact_same(wd_on_main(worn,who,false),target);
+            closed+=!wd_exact_same(wd_close_list(d),target);
+            auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+            frames(5);
+            copy+=!wd_exact_same(worn,target);
+            frames(140);
+            repeat+=requests!=1 || !wd_exact_same(worn,target);
+            assert(!collections && wd_set_same(g_wear,saved) && g_wear.was==saved.was && g_wear.base==saved.base);
+        }
+        for(int n=0;n<19;++n){
+            wd_copy_reset();++g_wd_gen;g_wear={};g_wear.kinds[31]={pick};g_wear.was[32]={tint,old};
+            worn={{who,7},aux,pick};
+            switch(n){
+            case 0: ++worn.back().v;break;
+            case 1: ++g_wear.was[32].back().v;break;
+            case 2: g_wear.kinds[31].push_back(old);break;
+            case 3: g_wear.kinds.clear();break;
+            case 4: g_wear.kinds[31]={extra};break;
+            case 5: g_wear.was[32].back()=extra;break;
+            case 6: g_pe.on=true;break;
+            case 7: g_who_played=0;break;
+            case 8: g_subj.real_who=0;break;
+            case 9: g_subj.cross=true;break;
+            case 10: worn.push_back(old);break;
+            case 11: g_wear.was[32].push_back({0x1db87671,WD_BASE});break;
+            case 12: g_wear.base[31]={};worn.back()=old;g_gt_game[who].pieces=worn;
+                     assert(!gt_main_set(who).has(31));break;
+            case 13: g_wear.kinds[31].clear();break;
+            case 14: g_wear.kinds[32]={extra};break;
+            case 15: g_wear.was[32].push_back({old.h,old.v+1});break;
+            case 16: g_wear.kinds[31]={{hairwear::choppy,WD_BASE}};choppyAvailable=false;break;
+            case 17: g_wear.was[32].back()={0x02b84ee7,WD_BASE};break;
+            case 18: g_wear.kinds[31]={tint};break;
+            }
+            const auto expected=wd_merge(worn,gt_main_set(who),false);
+            assert(wd_on_main(worn,who,false)==expected && wd_close_list(d)==expected);
+            ++guards;choppyAvailable=true;
+            g_pe.on=g_subj.cross=false;g_subj.real_who=g_who_played=who;g_gt_game.clear();
+        }
+        hairwear::enabled(who)=true;
+    }
+    printf("Hair history: %d cases, wrong main %d, close %d, copy %d, unsettled %d, %d guards passed\n",
+           cases,merged,closed,copy,repeat,guards);
+    fflush(stdout);assert(!merged && !closed && !copy && !repeat);
+    wd_copy_reset();g_wear={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_who_played=g_cc_who=PERSCHAR_LUCIA;gate=g_wear_cross=false;applies=requests=0;
+}
+
 int main(){
+    hair_history();
     primary_hair();
     cap_history();
     wrist_history_during_preview();
