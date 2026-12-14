@@ -2116,7 +2116,8 @@ void kept_layers(){
                TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
                TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,
                CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
-               CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
+               CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
+               RedoQueued,RedoLate,RedoColour,RedoSettled,CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     const auto previousSlots=g_wd_kind_slots;
@@ -2127,6 +2128,8 @@ void kept_layers(){
     for(int step=kind==17?0:TrialKeep;step<End;++step)for(bool replace:{false,true}){
         if(replace && step<CrossUndo)continue;
         if(!replace && step==CrossRedoChanged)continue;
+        const bool delayedRedo=step>=RedoQueued && step<=RedoSettled;
+        if(delayedRedo && !replace)continue;
         if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
         if(watch==Native && step<BackNow)continue;
         if(step==CapHistory && (watch==Native || kind>=19))continue;
@@ -2269,7 +2272,29 @@ void kept_layers(){
                             assert(su_prev_press(v.rows.front()));
                             const auto chosen=g_wear.kinds;
                             su_undo_wd_put(kept,who,false);
-                            if(step==CrossRedo || step==CrossRefusedRedo || step==CrossRedoChanged){
+                            if(delayedRedo){
+                                // Redo sees the kept pick before the Undo result is readable.
+                                const auto restored=target;
+                                std::erase(target,original);target.push_back(wd_arg_item(pick));
+                                const auto start=applies;
+                                response=Response::Delayed;frames(step==RedoQueued?1:2);
+                                assert(wd_exact_same(queue,restored) && wd_exact_same(worn,target));
+                                assert(wd_copy_asking()==(step==RedoQueued) && applies==start+(step!=RedoQueued));
+                                response=Response::OK;
+                                su_undo_wd_put(chosen,who,false);
+                                frames(step==RedoSettled?150:dwell==2?1:40);
+                                assert(!wd_copy_asking() && wd_exact_same(worn,target));
+                                worn=restored;
+                                if(step==RedoQueued || step==RedoSettled){
+                                    // With no outstanding result, the game can pick it again.
+                                    assert(wd_exact_same(wd_close_list(d),restored));
+                                    worn=target;
+                                }else if(step==RedoColour){
+                                    assert(std::erase(worn,original)==1);
+                                    worn.push_back({original.h,original.v+1});target=worn;
+                                }
+                                assert(g_wear.kinds==chosen);
+                            }else if(step==CrossRedo || step==CrossRefusedRedo || step==CrossRedoChanged){
                                 su_undo_wd_put(chosen,who,false);
                                 if(step==CrossRedoChanged){
                                     // Undo never reached the copy. A variant of the
@@ -2515,7 +2540,7 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
+        const bool write=delayedRedo ? step==RedoLate : step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
                          step!=TrialVariant && step!=CrossKeep && step!=CrossChanged && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
         if(kind==35 && step==TrialKeep){

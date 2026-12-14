@@ -1859,6 +1859,7 @@ struct WdAccessoryHistory {
     uint32_t who = 0, load = 0, gen = 0;
     int kind = 0;
     Item undone;
+    bool unread = false;
 
     void follow(const std::map<int, std::vector<Item>>& before) {
         if (!g_subj.on || g_pe.on || g_subj.cross || g_wear_cross || g_cc.cmp ||
@@ -1880,9 +1881,13 @@ struct WdAccessoryHistory {
             // Redo before the copy even saw Undo has no old preview to
             // protect. The intervening pick was never requested.
             const bool reversed = to.h && undone == to && kind == k && actor == g_subj.ptr &&
-                                  who == g_cc_who && load == g_load_over_gen &&
-                                  gen + 1 == g_wd_gen && gen != g_wd_copy_gen;
-            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, reversed ? Item{} : from};
+                                  who == g_cc_who && load == g_load_over_gen && gen + 1 == g_wd_gen;
+            const bool skipped = reversed && gen != g_wd_copy_gen;
+            // Redo can already look satisfied while the successful Undo
+            // is still on its way. A queued request alone cannot arrive late.
+            const bool pending = reversed && !skipped && from.h && g_wd_copy_check && g_wd_request_actor == actor &&
+                                 std::find(g_wd_copy_last.begin(), g_wd_copy_last.end(), from) != g_wd_copy_last.end();
+            *this = {g_subj.ptr, g_cc_who, g_load_over_gen, g_wd_gen, k, skipped ? Item{} : from, pending};
             return;
         }
     }
@@ -1891,9 +1896,13 @@ struct WdAccessoryHistory {
                wd_played_copy(d) && !g_wear_cross && !su_tryon_on() && !wd_bare_for(who) &&
                !full_pending(who) && !full_look_edited();
     }
-    bool still_worn(const std::vector<Item>& cur) const {
+    bool needs_retry(const std::vector<Item>& cur) const {
         return undone.h && g_wd_copy_tries == 1 && !contains(g_wd_copy_last, undone.h) &&
                std::find(cur.begin(), cur.end(), undone) != cur.end();
+    }
+    bool still_worn(const std::vector<Item>& cur) const {
+        return (g_wd_copy_check && needs_retry(cur)) ||
+               (unread && std::find(cur.begin(), cur.end(), undone) != cur.end());
     }
     // Only the exact pick belongs to Undo. A newer variant must survive
     // both the copy merge and an immediate close, without editing history.
@@ -2571,6 +2580,8 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_real.on && g_wd_request_actor == d.ptr && wd_exact_same(cur, g_wd_copy_last))
         g_wd_covers = {};
     const bool just_put = !changed && g_wd_copy_check;  // the last put-on went through, and this is the first look at the copy since
+    // After the next ordinary sample the game can choose that exact piece again.
+    if (history && !changed && !just_put) g_wd_accessory_history.unread = false;
     g_wd_copy_gen = g_wd_gen;
     if ((changed || just_put) && w.has(19))
         for (const auto& x : w.kinds.at(19))
@@ -2776,7 +2787,7 @@ void wd_copy_tick(CcDoll& d)
             g_wd_copy_left_due = false;
             // A late preview can appear on the first read after Undo.
             // Give the return one retry before treating missing parts as hidden.
-            const bool late = history && just_put && g_wd_accessory_history.still_worn(cur);
+            const bool late = history && just_put && g_wd_accessory_history.needs_retry(cur);
             if (!late && (!rec || d.look_put) && !removing && !returning && !undoing_cap && !trimmed && !returning_cover &&
                 wd_satisfied_but(cur, we, bare, g_wd_copy_skip, player_hair))
                 return;  // (his record goes on once whatever the set: a fresh copy wears what the game gave it)
@@ -2968,7 +2979,7 @@ std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
                       : g_wd_copy_gen != g_wd_gen ? "the set changed a moment ago"
                       : g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen ? "a cancelled preview awaiting restore"
                       : g_wd_covers.next && g_wd_covers.current(d) ? "a new pick awaiting its layers"
-                      : history && g_wd_copy_check && g_wd_accessory_history.still_worn(cur) ? "an accessory Undo awaiting readback"
+                      : history && g_wd_accessory_history.still_worn(cur) ? "an accessory Undo awaiting readback"
                       : wd_previous_preview(d, cur) ? "a kept piece awaiting retry"
                                             : nullptr;
     const WearSet& set_now = g_wd_bake_saved ? *g_wd_bake_saved : wd_cur();  // (a bake: the set from before it)
