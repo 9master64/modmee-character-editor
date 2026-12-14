@@ -225,7 +225,11 @@ struct CcDoll{Ped h{3,4};uint32_t who=0;bool crossed=false;};
 bool su_tryon_on(){return false;}
 // The body picker closes a settled copy. No garment hover is outstanding.
 // Its unchanged preset must already have suppressed an exact handoff.
-struct { void restore(const CcDoll&,List&) const {} } g_wd_covers;
+struct {
+    uint32_t next=0;
+    bool current(const CcDoll&) const {return false;}
+    void restore(const CcDoll&,List&) const {}
+} g_wd_covers;
 bool wd_prepare_close(uint32_t,List&,List&){assert(false);return false;}
 bool wd_played_copy(const CcDoll&){return false;}
 bool wd_previous_cap(const CcDoll&,const List&){return false;}

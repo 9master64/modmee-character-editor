@@ -2108,12 +2108,12 @@ void wrist_history_during_preview(){
 // A shirt hover hides the jacket. Keep must fill that gap once, without
 // replaying the old outfit over a later change made by the game.
 void kept_layers(){
-    enum Step {Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel};
+    enum Step {Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel,
+               PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,End};
+    enum Wrist {Untouched,Removing,Off};
     int cases=0,wrong=0,close=0,stale=0;
-    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool watch:{false,true})
-    for(bool hood:{false,true})for(int dwell:{2,80})
-    for(auto step:{Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel}){
-        if((step==NextKeep || step==NextCancel) && !watch)continue;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off})
+    for(bool hood:{false,true})for(int dwell:{2,80})for(int step=0;step<End;++step){
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
         CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
@@ -2132,16 +2132,26 @@ void kept_layers(){
         const int row=first(1);
         auto target=worn;target.push_back(wd_arg_item(row));
         frames(90);
-        if(watch){
+        if(watch!=Untouched){
             int w=first(23);
             wd_press(A_WD_PIECE,w,-1);frames(85);
             wd_press(A_WD_PIECE,w,-1);
+            if(watch==Removing)response=Response::Timeout;
         }
         CcView v{};v.rows={{A_WD_PIECE,row}};
-        su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+        // Let the copy tick during the dwell, including any wrist request.
+        auto hover=[&](){
+            for(int i=0;i<22 && !g_sup.on;++i){
+                su_prev_tick(v);
+                if(g_sup.on)response=Response::OK;
+                frames(1);
+            }
+            assert(g_sup.on);frames(dwell-1);
+        };
+        hover();
         assert(g_sup.on && !contains(worn,jacket.h) && contains(worn,wd_arg_item(row).h));
         assert(su_prev_press(v.rows.front()));
-        if(step!=Early){
+        if(step!=Early && step!=PickShirt && step!=PickWatch){
             response=Response::Timeout;frames(30);
             assert(wd_copy_asking() && wd_exact_same(queue,target));
             response=Response::OK;
@@ -2150,12 +2160,40 @@ void kept_layers(){
             // A second hover starts while the previous jacket is loading.
             const int next=first(1,wd_arg_item(row).h);
             v.rows={{A_WD_PIECE,next}};
-            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+            response=Response::Timeout;hover();
             assert(g_sup.on && contains(worn,wd_arg_item(next).h));
             if(step==NextKeep){
                 assert(su_prev_press(v.rows.front()));
                 target.back()=wd_arg_item(next);
             }else su_prev_back("cancel");
+        }else if(step==RemoveJacket){
+            wd_press(A_WD_NONE,4,-1);std::erase(target,jacket);
+        }else if(step>=PickShirt){
+            // A click before the next hover starts supersedes the pending
+            // outfit. Do not inherit the gap from a different shirt or load.
+            if(step==ChangedShirt || step==NewLoad){
+                if(step==ChangedShirt){
+                    for(auto& x:worn)if(x.h==wd_arg_item(row).h)++x.v;
+                }else ++g_load_over_gen;
+                target=worn;
+            }
+            const auto kept=g_wear.kinds;
+            const bool wrist=step==PickWatch || step==PendingWatch;
+            const int next=wrist?first(23,wd_arg_item(first(23)).h):first(1,wd_arg_item(row).h);
+            v.rows={{A_WD_PIECE,next}};
+            su_prev_tick(v);assert(!g_sup.on && !su_prev_press(v.rows.front()));
+            wd_press(A_WD_PIECE,next,-1);
+            if(step==QuickUndo){
+                frames(1);su_undo_wd_put(kept,who,false);
+            }else{
+                if(!wrist)std::erase_if(target,[](Item x){return wd_kind_of(x.h)==1;});
+                target.push_back(wd_arg_item(next));
+            }
+            if(step==DuringPress){
+                frames(1);
+                worn.push_back({jacket.h,jacket.v+1});
+                std::erase(target,jacket);target.push_back(worn.back());
+            }
         }else if(step==Removed || step==LateRead){
             if(step==LateRead)response=Response::Delayed;
             frames(1);
@@ -2180,7 +2218,8 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        stale+=applies!=prior+(step==Reordered || step==NextKeep || step==NextCancel);
+        const bool write=step==Reordered || (step>=NextKeep && (step!=RemoveJacket || hood));
+        stale+=applies!=prior+write;
     }
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
