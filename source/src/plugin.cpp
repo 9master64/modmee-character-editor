@@ -1392,6 +1392,10 @@ struct Config {
     uint64_t head_model = 0;      // "Head from": the head side of the look comes from this second person (0 = off)
     bool pad = true;              // the editor works with a pad (creator.inc cc_pad_*)
     std::string pad_open = "RB+RIGHT";  // the pad buttons that open and close the editor together ("off": none)
+    // the editor's menu language (creator.inc ui_lang_*): a code with a plugins/modmee_language.<code>.tsv
+    // next to the plugin, "en" for the built-in English text, "file" for the older plugins/modmee_language.tsv
+    std::string language;
+    bool language_seen = false;    // the ini has the key (without it the older single file still wins)
     int editor_vk = 0x74;               // the key that opens and closes the editor (editor_key=; F5 unless set)
     std::string editor_key = "F5";      // ... and its name for the help line
     bool dress_gate = true;       // dressgate.inc: the game's own outfits for the played one get the look and the set first
@@ -1612,6 +1616,10 @@ const char* DEFAULT_INI =
     "# virtual-key code such as 0x7A. Keys the editor uses itself or that type in its search box are not taken, nor is\n"
     "# F4, the trainer menu's key (F5 then)\n"
     "editor_key=F5\n"
+    "# the editor's menu language: en = the built-in English text, or the code of a language pack next to the\n"
+    "# plugin (plugins/modmee_language.<code>.tsv). \"file\" is the older plugins/modmee_language.tsv, which is\n"
+    "# what the editor picks on its own while this line is left out. Settings > Language writes it.\n"
+    "# language=en\n"
     "# Lucia's stock hair style and hair colours (hex): wearing these means \"no choice made\" = the person's hair\n"
     "stock=02b84ee7,afa8b4c2,18661102\n"
     "add=\n"
@@ -1682,6 +1690,7 @@ void load_cfg(bool force)
         else if (k == "head_model") c.head_model = parse_hex(v);  // experimental: "Head from"
         else if (k == "pad") c.pad = on;
         else if (k == "pad_open") c.pad_open = v;
+        else if (k == "language") c.language = v, c.language_seen = true;
         else if (k == "editor_key") {
             bad_key.clear();
             if (!v.empty() && !editor_key_parse(v, c.editor_vk, c.editor_key)) {

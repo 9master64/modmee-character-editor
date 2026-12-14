@@ -845,8 +845,52 @@ BOOL CALLBACK cc_enum(HWND h, LPARAM lp)
 }
 // Optional UTF-8 display translations. Only text drawn on the editor's UI thread
 // is translated. Original keys remain in the search, comparison and file paths.
+// A language pack is plugins/modmee_language.<code>.tsv, one "English<tab>translated"
+// row per line; a "#name: ..." line gives the name the Settings page shows. The older
+// single-file plugins/modmee_language.tsv still works and is listed as "Custom file".
+constexpr size_t UI_LANG_MAX_PACKS = 32;           // what a row of choices can hold
+constexpr const char* UI_LANG_FILE_CODE = "file";  // the older plugins/modmee_language.tsv
+struct UiLangPack {
+    std::string code;  // "": the built-in English text
+    std::string name;  // what the Settings row shows
+};
+// A code goes into a file name, so keep it to [A-Za-z0-9_-] and short.
+std::string ui_lang_safe_code(std::string_view raw)
+{
+    std::string out;
+    for (char c : raw) {
+        if (!(isalnum(static_cast<unsigned char>(c)) || c == '-' || c == '_'))
+            continue;
+        out.push_back(c);
+        if (out.size() >= 16)
+            break;
+    }
+    return out;
+}
+std::wstring ui_lang_file(const std::string& code)
+{
+    if (code == UI_LANG_FILE_CODE)
+        return L"modmee_language.tsv";
+    std::wstring w(code.begin(), code.end());  // the code is ASCII by ui_lang_safe_code
+    return L"modmee_language." + w + L".tsv";
+}
+// A name is drawn in a row of choices, which "|" and \x1f take apart.
+std::string ui_lang_clean_name(std::string s)
+{
+    std::string out;
+    for (char c : s) {
+        if (c == '|' || static_cast<unsigned char>(c) < 32)
+            continue;
+        out.push_back(c);
+        if (out.size() >= 48)
+            break;
+    }
+    return out;
+}
 struct UiLanguage {
     std::unordered_map<std::string,std::string> labels;
+    std::vector<UiLangPack> packs;  // English first; filled on the panel thread (ui_lang_init)
+    std::string code;               // the chosen language ("": English)
     void add(std::string line) {
         if (line.rfind("\xEF\xBB\xBF",0)==0) line.erase(0,3);
         while (!line.empty() && (line.back()=='\n' || line.back()=='\r')) line.pop_back();
@@ -857,16 +901,81 @@ struct UiLanguage {
             if (i!=tab && (unsigned char)line[i]<32) return;
         labels[line.substr(0,tab)]=line.substr(tab+1);
     }
-    void load() {
-        FILE* fp=_wfopen((g_dir/L"modmee_language.tsv").c_str(),L"rb");
-        if (!fp) return;
+    // Reads a pack. name_only stops at its "#name:" line, for the Settings row.
+    static bool read(const std::wstring& file, UiLanguage* into, std::string* name, bool name_only) {
+        FILE* fp=_wfopen((g_dir/file).c_str(),L"rb");
+        if (!fp) return false;
         char b[2052];
         size_t bytes=0;
         while (fgets(b,sizeof b,fp)) {
             if ((bytes+=strlen(b))>1024*1024 || (!strchr(b,'\n') && !feof(fp))) break;
-            if (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,b,-1,nullptr,0)>0) add(b);
+            if (MultiByteToWideChar(CP_UTF8,MB_ERR_INVALID_CHARS,b,-1,nullptr,0)<=0) continue;
+            std::string line=b;
+            if (line.rfind("\xEF\xBB\xBF",0)==0) line.erase(0,3);
+            while (!line.empty() && (line.back()=='\n' || line.back()=='\r')) line.pop_back();
+            if (line.rfind("#name:",0)==0) {
+                if (name && name->empty()) *name=ui_lang_clean_name(trim(line.substr(6)));
+                if (name_only) break;
+                continue;
+            }
+            if (name_only) continue;
+            if (into) into->add(std::move(line));
         }
         fclose(fp);
+        return true;
+    }
+    void load(const std::string& want) {
+        labels.clear();
+        code = want;
+        if (!want.empty())
+            read(ui_lang_file(want), this, nullptr, false);
+    }
+    bool known(const std::string& c) const {
+        return std::find_if(packs.begin(), packs.end(), [&](const UiLangPack& p) { return p.code == c; }) != packs.end();
+    }
+    int index_of(const std::string& c) const {
+        for (size_t i = 0; i < packs.size(); ++i)
+            if (packs[i].code == c) return static_cast<int>(i);
+        return -1;
+    }
+    // Looks for the packs next to the plugin. English is always the first choice.
+    void scan() {
+        std::vector<UiLangPack> found{{"", "English"}};
+        WIN32_FIND_DATAW fd{};
+        const HANDLE h = FindFirstFileW((g_dir / L"modmee_language.*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                const std::wstring w = fd.cFileName;
+                // (21 = "modmee_language." + at least one letter of a code + ".tsv")
+                if (w.size() < 21 || _wcsnicmp(w.c_str(), L"modmee_language.", 16) != 0 ||
+                    _wcsicmp(w.c_str() + w.size() - 4, L".tsv") != 0)
+                    continue;
+                std::string code_of;
+                for (wchar_t c : w.substr(16, w.size() - 20)) {
+                    if (c > 0x7f) { code_of.clear(); break; }
+                    code_of.push_back(static_cast<char>(c));
+                }
+                if (code_of.empty() || code_of == "example" || ui_lang_safe_code(code_of) != code_of) continue;
+                if (std::find_if(found.begin(), found.end(),
+                                 [&](const UiLangPack& p) { return p.code == code_of; }) != found.end())
+                    continue;
+                std::string name;
+                read(ui_lang_file(code_of), nullptr, &name, true);
+                found.push_back({code_of, name.empty() ? code_of : name});
+                if (found.size() >= UI_LANG_MAX_PACKS) break;
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        std::sort(found.begin() + 1, found.end(),
+                  [](const UiLangPack& a, const UiLangPack& b) { return a.code < b.code; });
+        // The older single file, if it is there, goes last so the codes above keep their order.
+        if (found.size() < UI_LANG_MAX_PACKS) {
+            std::string name;
+            if (read(L"modmee_language.tsv", nullptr, &name, true))
+                found.push_back({UI_LANG_FILE_CODE, name.empty() ? std::string("Custom file") : name});
+        }
+        packs = std::move(found);
     }
     const std::string& display(const std::string& original) const {
         if (labels.empty()) return original;
@@ -875,6 +984,18 @@ struct UiLanguage {
     }
 };
 thread_local UiLanguage g_ui_language;
+// The language the ini asks for. Without the key, the older single file still wins, as before.
+void ui_lang_init()
+{
+    g_ui_language.scan();
+    std::string want = ui_lang_safe_code(g_cfg.language);
+    if (!g_cfg.language_seen || g_cfg.language.empty())
+        want = g_ui_language.known(UI_LANG_FILE_CODE) ? UI_LANG_FILE_CODE : "";
+    else if (want == "en" || !g_ui_language.known(want))
+        want.clear();
+    g_ui_language.load(want);
+    logf("creator: menu language '%s'", want.empty() ? "English" : want.c_str());
+}
 std::wstring cc_w(const std::string& original, bool translate=true)
 {
     const auto& s=translate?g_ui_language.display(original):original;
@@ -1529,7 +1650,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
 }
 DWORD WINAPI cc_ui_thread(void*)
 {
-    g_ui_language.load();
+    ui_lang_init();
     // the panel thread sees the screen in real pixels (the game itself is not DPI-aware: on a 4K screen at 200 % it
     // reads 1818 x 993 and Windows stretches what it draws): the windows made below are drawn sharp at full size.
     using DpiCtx = HANDLE(WINAPI*)(HANDLE);
@@ -7957,12 +8078,28 @@ std::vector<SuSet> su_settings()
     out.push_back({"Pictures", "Create preview pictures",
                    "Off keeps saved pictures and blocks new captures. On lets the editor take pictures from the game window.",
                    1, {3}, {"Off", "On"}});
+    // The editor's own text. A pack is plugins/modmee_language.<code>.tsv (see ui_lang_*); the row is
+    // left out while English is the only choice, but the button below is always there to look again.
+    if (g_ui_language.packs.size() > 1) {
+        SuSet s;
+        s.head = "Language";
+        s.label = "Language";
+        s.desc = "The words the editor draws. Searching, saved names and file paths stay as they are.";
+        s.kind = 2, s.rows = {4};
+        for (const auto& p : g_ui_language.packs)
+            s.chips.push_back(p.name);
+        out.push_back(s);
+    }
+    out.push_back({"Language", "Look for language packs again",
+                   "Reads plugins/modmee_language.*.tsv again, for a pack added or edited while the game runs.",
+                   0, {5}, {}});
     return out;
 }
 // which of a setting's choices is set now (-1: none of them)
 int su_setting_now(const SuSet& s)
 {
     const int i = s.rows[0];
+    if (i == 4) return g_ui_language.index_of(g_ui_language.code);
     if (i == 3) return g_cfg.f5_clean_cards ? 0 : 1;
     return (i == 0 ? g_cfg.enabled : i == 1 ? g_cfg.custom_looks : un_manual_on()) ? 1 : 0;
 }
@@ -7997,6 +8134,28 @@ void su_setting_press(int idx, int chip)
     const int nc = static_cast<int>(s.chips.size()), now = su_setting_now(s);
     const int pick = s.kind == 0 ? 0 : chip >= 0 && chip < nc ? chip : (std::max(now, 0) + 1) % std::max(1, nc);
     const int i = s.rows[0];
+    if (i == 4) {  // the editor's own text: a pack next to the plugin, or the built-in English
+        const int ci = std::clamp(pick, 0, static_cast<int>(g_ui_language.packs.size()) - 1);
+        const std::string want = g_ui_language.packs[ci].code;
+        ini_set("language", want.empty() ? "en" : want);
+        load_cfg(true);
+        g_ui_language.load(want);  // the next drawing of a row shows it
+        if (ui_lang_safe_code(g_cfg.language) != want && !(want.empty() && g_cfg.language == "en")) {
+            g_cc_note = "Could not save the language setting.";
+            return;
+        }
+        g_cc_note = g_ui_language.packs[ci].name;
+        logf("creator: setting 'Language' -> %s", want.empty() ? "en" : want.c_str());
+        return;
+    }
+    if (i == 5) {  // a pack added or edited while the game runs
+        const std::string had = g_ui_language.code;
+        g_ui_language.scan();
+        g_ui_language.load(g_ui_language.known(had) ? had : std::string());  // its file gone: back to English
+        g_cc_note = "Language packs found: " + std::to_string(g_ui_language.packs.size() - 1);
+        logf("creator: %zu language pack(s) next to the plugin", g_ui_language.packs.size() - 1);
+        return;
+    }
     if (i == 3) {
         lk_write("f5_clean_cards", !pick);
         load_cfg(true);
