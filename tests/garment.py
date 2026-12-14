@@ -2118,6 +2118,7 @@ void kept_layers(){
                CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
                CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
                RedoQueued,RedoLate,RedoColour,RedoSettled,SecondUndo,SecondColour,SecondUnseen,
+               SecondLateColour,SecondJacket,SecondClosing,SecondCopy,
                CrossChanged,CrossLoad,CrossBody,CrossOwner,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
@@ -2130,7 +2131,7 @@ void kept_layers(){
         if(replace && step<CrossUndo)continue;
         if(!replace && step==CrossRedoChanged)continue;
         const bool delayedRedo=step>=RedoQueued && step<=RedoSettled;
-        const bool secondUndo=step>=SecondUndo && step<=SecondUnseen;
+        const bool secondUndo=step>=SecondUndo && step<=SecondCopy;
         if((delayedRedo || secondUndo) && !replace)continue;
         if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
         if(watch==Native && step<BackNow)continue;
@@ -2285,11 +2286,32 @@ void kept_layers(){
                                 su_undo_wd_put(chosen,who,false);
                                 su_undo_wd_put(kept,who,false);
                                 assert(g_wear.kinds==kept);
-                                if(step!=SecondUndo){
+                                if(step>=SecondLateColour){
+                                    frames(1);
+                                    assert(wd_copy_asking() && wd_exact_same(queue,target));
+                                    if(step==SecondJacket){
+                                        // Cancel the stale request but keep Undo for a close on this tick.
+                                        for(auto list:{&worn,&target}){
+                                            assert(std::erase(*list,jacket)==1);
+                                            list->push_back({jacket.h,jacket.v+1});
+                                        }
+                                    }else if(step==SecondClosing || step==SecondCopy){
+                                        const auto prior=worn;
+                                        const int asked=requests;
+                                        if(step==SecondClosing)g_cc.open=false;
+                                        else ++d.ptr;
+                                        frames(1);++interrupted;
+                                        leaks+=wd_copy_asking() || requests!=asked || applies!=start+1 ||
+                                               !wd_exact_same(worn,prior) ||
+                                               !wd_exact_same(wd_close_list(d),step==SecondClosing?target:prior);
+                                        continue;
+                                    }
+                                }
+                                if(step==SecondColour || step==SecondUnseen || step==SecondLateColour){
                                     // Only a pick actually worn before Undo can have a newer colour.
                                     worn=target;std::erase(worn,original);
                                     worn.push_back({item.h,item.v+1});
-                                    if(step==SecondColour)target=worn;
+                                    if(step!=SecondUnseen)target=worn;
                                 }
                             }else if(delayedRedo){
                                 // Redo sees the kept pick before the Undo result is readable.
@@ -2559,7 +2581,7 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=secondUndo ? step!=SecondColour : delayedRedo ? step==RedoLate :
+        const bool write=secondUndo ? step!=SecondColour && step!=SecondLateColour : delayedRedo ? step==RedoLate :
                          step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
                          step!=TrialVariant && step!=CrossKeep && step!=CrossChanged && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
@@ -2575,8 +2597,8 @@ void kept_layers(){
     g_wd_kind_slots=previousSlots;
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
-    printf("Preview and Undo across load, body or NPC change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==1280);
+    printf("Preview and Undo interrupted by close, copy, load, body or NPC change: failures %d/%d\n",leaks,interrupted);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==1472);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;

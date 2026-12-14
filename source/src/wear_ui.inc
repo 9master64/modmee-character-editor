@@ -2464,17 +2464,24 @@ void wd_copy_tick(CcDoll& d)
         return;  // the incoming donor supplies the preview, including the outfit
     }
     const bool history = g_wd_accessory_history.current(d);
+    auto drop_undo = [&] {
+        // Closing can read the copy before the next tick rebuilds a dropped
+        // request. Keep correcting only the exact accessory still worn.
+        if (history && g_wd_copy_gen == g_wd_gen && g_wd_request_actor == d.ptr)
+            g_wd_accessory_history.unread = true;
+        g_wd_copy.drop();
+    };
     // The copy still ticks while closing. Only the close list needs the
     // correction then. Do not send or finish a request on the outgoing copy.
     if (!g_cc.open && (wd_cap_pending(d) || wd_shirt_pending(d) || history)) {
-        if (g_wd_copy.st == 1) g_wd_copy.drop();
+        if (g_wd_copy.st == 1) drop_undo();
         return;
     }
     // A game change during streaming must win over the old Undo request.
     if (g_wd_copy.st == 1 && !g_wd_copy_real.undo_before.empty() &&
         ((!wd_cap_pending(d) && !wd_shirt_pending(d) && !history) || !wd_exact_same(g_wd_copy_real.undo_before, capture(d.h)))) {
         if (g_wd_shirt.step != WdShirtUndo::Idle) g_wd_shirt = {};
-        g_wd_copy.drop();
+        drop_undo();
         g_wd_copy_real = {};
         g_wd_copy_next = 0;
         return;
