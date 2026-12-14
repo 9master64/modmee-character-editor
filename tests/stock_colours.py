@@ -81,3 +81,53 @@ with TemporaryDirectory() as t:
             return Image.frombytes("RGBA", (4, 1024), blocks.tobytes(), "bcn", (7,)).getchannel("A").tobytes()
         assert alpha(raw) == alpha(dyed)
     print("PASS protected iris and mask, BC1/BC7, alpha in all BC7 modes, mip readback, unrelated streams and refusal")
+
+    import shared_colours as shared
+    import shutil
+    source, test = root / "stock", root / "test/peds"
+    source.mkdir()
+    test.mkdir(parents=True)
+    src, dst = source / original.name, test / original.name
+    shutil.copyfile(original, src)
+    shutil.copyfile(original, dst)
+    edits = {fabric: "D0AB12"}
+    shared.apply(source, test, edits)
+    first = dst.read_bytes()
+    assert first != data and src.read_bytes() == data
+    shared.apply(source, test, edits)
+    assert dst.read_bytes() == first and len(list(test.parent.glob("modmee-backup-*"))) == 1
+    # Simulate failure after staging, including replacement of the texture file.
+    replace = Path.replace
+    def interrupted(self, target):
+        if self.name == shared.STATE:
+            raise PermissionError("locked")
+        return replace(self, target)
+    with patch.object(Path, "replace", interrupted):
+        try:
+            shared.apply(source, test, {})
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("Expected rollback")
+    assert dst.read_bytes() == first
+    shared.apply(source, test, {})
+    assert src.read_bytes() == dst.read_bytes() == data
+    dst.write_bytes(b"another mod")
+    for a, b in [(source, test), (source, source)]:
+        try:
+            shared.apply(a, b, edits)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("Accepted mismatched bank or original path")
+    assert dst.read_bytes() == b"another mod" and src.read_bytes() == data
+    dst.unlink()
+    dst.hardlink_to(src)
+    try:
+        shared.apply(source, test, edits)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Accepted linked bank")
+    assert src.read_bytes() == data
+    print("PASS private install, unchanged repeat, rollback, restore and refusal of modified or linked files")

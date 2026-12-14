@@ -42,14 +42,14 @@ struct Colour {
 };
 
 struct Entry {
-    std::string name;
+    std::string name, key;
     Colour colour;
 };
 struct Session {
     std::string ticket;
     std::vector<Entry> entries;
     int current = 0;
-    bool sent = false, stockCopy = false;
+    bool sent = false, stockCopy = false, profile = false;
 };
 Session session;
 Colour stock, garment;
@@ -187,12 +187,83 @@ bool publish(const std::filesystem::path& folder, const Session& edit)
     return false;
 }
 
+// A shared profile holds only a map key, an optional hex value and a label.
+// A one-time export request takes priority over the local profile.
+Session shared(const std::filesystem::path& folder)
+{
+    Session result;
+    const auto path = folder / "modmee_shared.tsv";
+    std::error_code ec;
+    if (std::filesystem::file_size(path, ec) > 4096 || ec) return {};
+    std::ifstream input(path);
+    std::string line;
+    if (!std::getline(input, line) || line != "Modmee shared RGB 1") return {};
+    result.stockCopy = true;
+    result.ticket = line + "\n";
+    while (std::getline(input, line)) {
+        if (line.size() < 20 || line.size() > 76 || result.entries.size() >= 16 ||
+            line.find_first_not_of("0123456789abcdef") != 16 || line[16] != '\t') return {};
+        const auto tab = line.find('\t', 17);
+        if (tab != 18 && tab != 23) return {};
+        Entry item;
+        item.key = line.substr(0, 16);
+        item.name = line.substr(tab+1);
+        if (item.name.size()>52 || (item.name.find("Iris ")!=0 && item.name.find("Fabric ")!=0) ||
+            !std::all_of(item.name.begin(), item.name.end(), [](char c){return c>=32 && c<=126 && c!='|';}) ||
+            std::any_of(result.entries.begin(), result.entries.end(), [&](const Entry& e){return e.key==item.key;}))
+            return {};
+        item.colour.reset();
+        if (tab == 23) {
+            int x = 0;
+            if (line.find_first_not_of("0123456789ABCDEF",17) != tab ||
+                std::from_chars(line.data()+17,line.data()+23,x,16).ec != std::errc{}) return {};
+            item.colour.read(x);
+            item.colour.edited = true;
+        } else if (line[17] != '-') return {};
+        result.entries.push_back(item);
+        result.ticket += line + "\n";
+    }
+    if (!input.eof() || result.entries.empty()) return {};
+    result.profile = true;
+    return result;
+}
+
+bool saveProfile(const std::filesystem::path& folder, Session& edit)
+{
+    if (!edit.profile || edit.ticket != shared(folder).ticket || !load(folder).ticket.empty()) return false;
+    std::string data = "Modmee shared RGB 1\n";
+    for (const auto& item : edit.entries) {
+        char hex[8];
+        snprintf(hex, sizeof hex, "%06X", unsigned(item.colour.rgb));
+        data += item.key + "\t" + (item.colour.edited ? hex : "-") + "\t" + item.name + "\n";
+    }
+    const auto tmp = folder / "modmee_shared.tmp";
+#ifdef _WIN32
+    FILE* file = _wfopen(tmp.c_str(), L"wbx");
+#else
+    FILE* file = fopen(tmp.c_str(), "wbx");
+#endif
+    if (!file) return false;
+    const bool full = fwrite(data.data(), 1, data.size(), file) == data.size();
+    std::error_code ec;
+    if (fclose(file)==0 && full && shared(folder).ticket == edit.ticket) {
+        std::filesystem::rename(tmp, folder / "modmee_shared.tsv", ec);
+        if (!ec) {
+            edit.ticket = data;
+            return true;
+        }
+    }
+    std::filesystem::remove(tmp,ec);
+    return false;
+}
+
 void rows(CcView& view)
 {
     static uint64_t due = 0;
     if (GetTickCount64() >= due) {
         due = GetTickCount64() + 500;
         auto fresh = load(g_dir);
+        if (fresh.ticket.empty()) fresh = shared(g_dir);
         if (fresh.ticket != session.ticket) session = std::move(fresh);
     }
     if (session.sent || session.entries.empty()) return;
@@ -203,10 +274,15 @@ void rows(CcView& view)
     if (firstVisible == end) return;
     if (!materialPage()) session.current = int(firstVisible - begin);
     const bool pack = session.stockCopy;
+    if (session.profile) {
+        cc_row(view, 2, eyes ? "SHARED IRIS RGB" : "SHARED TEXTURE RGB");
+        cc_row(view, 4, "Everyone using this map. Apply the profile before the next launch.");
+    } else {
     cc_row(view, 2, pack ? (eyes ? "STOCK IRIS RGB - EXPORT" : "STOCK TEXTURE RGB - EXPORT")
                          : (eyes ? "IMPORTED IRIS RGB" : "IMPORTED MATERIALS"));
     cc_row(view, 4, pack ? "Shared map. Affects matching people after installation. No live preview."
                          : "Edits a GLB copy. Choose a material or masked region, then export.");
+    }
     const auto count = std::count_if(begin, end, visible);
     if (count > 1) {
         const auto position = std::count_if(begin, begin + session.current, visible) + 1;
@@ -215,7 +291,9 @@ void rows(CcView& view)
     }
     const auto& item = session.entries[session.current];
     item.colour.draw(view, item.name, first + session.current);
-    if (std::any_of(session.entries.begin(), session.entries.end(), [](const auto& e) { return e.colour.edited; }))
+    if (session.profile)
+        cc_row(view, 0, "Save shared colours", save, 0, item.colour.edited ? "Custom" : "Original");
+    else if (std::any_of(session.entries.begin(), session.entries.end(), [](const auto& e) { return e.colour.edited; }))
         cc_row(view, 0, "Export colours", save, 0, pack ? "Write texture copy" : "Write GLB copy");
 }
 
@@ -223,6 +301,10 @@ void press(int action)
 {
     if (!materialPage() || g_pe.on || g_cc.cmp || session.sent || session.entries.empty()) return;
     if (action == save) {
+        if (session.profile) {
+            g_cc_note = saveProfile(g_dir, session) ? "Profile saved. Apply before launching again." : "Profile changed or busy. Check the file.";
+            return;
+        }
         session.sent = publish(g_dir, session);
         g_cc_note = session.sent ? "Colours sent. Check the export tool for the output file." : "Could not export. Check the GLB session.";
     } else if (action == next || action == previous) {

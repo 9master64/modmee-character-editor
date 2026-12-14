@@ -149,6 +149,7 @@ struct Put {
     int st=0; double at=0;uint32_t coll=0;
     std::pair<uint64_t,uint64_t> req{};
     void drop(){st=0;}
+""" + section('wear_ui.inc','    bool expired() const','    // 1 on,') + r"""
     bool ask(const Outfit& w,std::string*){st=1;at=g_now;queue=w;++coll;return true;}
     int poll(Handle,const Outfit* expected=nullptr){assert(st==1);assert(!expected||*expected==queue);worn=queue;++applies;++g_story_dresses;drop();return 1;}
 }g_wd_keep;
@@ -3284,6 +3285,45 @@ bool g_ol_back_real=false,g_ol_backing_real=false,g_gt_on=false;
 double g_ol_put_at=0;
 """ + section('wear_ui.inc','double g_wd_keep_done_at =',None) + r"""
 
+// A failed capture between request and apply is not a new outfit.
+void close_readback(){
+    const Outfit base={{1,10},{2,20},{3,30},{4,40},{5,50},{6,60},{7,70},{8,80}};
+    auto target=base;
+    target.push_back({9,90});
+    auto tick=[](double dt){g_now+=dt;wd_keep_tick();};
+    enum { recover, reordered, recoloured, removed, added, already, reopen, empty_timeout, late_read, long_pause };
+    for(int mode=recover;mode<=long_pause;++mode){
+        ++g_wd_gen;
+        g_now+=2;
+        worn=base;
+        wd_exact_note(PERSCHAR_LUCIA,target);
+        g_wd_exact.before=base;
+        const auto writes=applies;
+        tick(.3);
+        assert(g_wd_keep.st && queue==target);
+        const auto request=g_wd_keep.coll;
+        worn.clear();
+        tick(.3);
+        assert(worn.empty() && applies==writes && g_wd_keep.st && wd_exact_live(PERSCHAR_LUCIA));
+        if(mode!=empty_timeout)worn=base;
+        if(mode==reordered)std::reverse(worn.begin(),worn.end());
+        if(mode==recoloured)++worn.front().v;
+        if(mode==removed)worn.pop_back();
+        if(mode==added)worn.push_back({10,100});
+        if(mode==already)worn=target;
+        const bool apply=mode==recover || mode==reordered;
+        const auto expected=apply ? target : worn;
+        g_cc.open=mode==reopen;
+        tick(mode==long_pause ? 31 : mode>=empty_timeout ? 10.1 : .3);
+        g_cc.open=false;
+        assert(!g_wd_keep.st && g_wd_keep.coll==request);
+        assert(worn==expected && applies==writes+apply);
+        assert(wd_exact_live(PERSCHAR_LUCIA)==apply);
+    }
+    g_wd_exact={};g_wd_keep_kick=0;worn.clear();queue.clear();
+    puts("PASS 10 guarded close readback cases");
+}
+
 void barber_readback(bool missing){
     const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},tint{0x1f0805bf,37};
     const Outfit replacement={{0x12345678,7},tint,other,{0xe7cf39d5,WD_BASE}};
@@ -3889,6 +3929,7 @@ int main(){
     review_save_then_keep();
     salon_follow();
     barber_timer();
+    close_readback();
     g_wd_kind_slots.assign(1,{});
     barber_readback(false);
     barber_readback(true);

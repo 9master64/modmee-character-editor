@@ -53,6 +53,37 @@ py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --e
 
 The last command waits for **F5 → Character → Imported materials**. Use the wheel or RGB sliders and choose **Export colours**. A region or material named **Iris** or **Irises** is also accessible under **Face**. The command writes a new GLB and fits it automatically. The original file stays intact. Use **Play imported character** to see the result after conversion. This works on imported textures only. For a full replacement atlas use `--atlas diffuse.png` with the exact layout of the slot's baked `diffuse.png`. The atlas is stored at 2048² with BC1 compression, including when the supplied PNG is 4096². Small features can lose detail.
 
+# Shared colours in F5
+
+Save a reusable colour profile in **Face** and **Clothes**. A shared change affects everyone using that texture, including NPCs. **The game loads these textures at startup.** The wheel shows your selection immediately. For a live change on a layered piece use **Clothes → Garment RGB** instead.
+
+Use game build 1.0.2.1, Python 3.12 x64, NumPy 2 and Pillow 12 or newer. The example uses two separate installations. Keep your original game folder untouched. The test installation must have independent copies of the pedestrian texture banks. Never point the test path at your original installation. Back up saves and reserve about 1 GB per changed bank per revision for backups, plus space for staging. No game data comes with Modmee.
+
+From the extracted release folder, create the profile once. Use the plugins folder for the test installation.
+
+```powershell
+$plugins = "D:\Test\VISE\plugins"
+$original = "D:\Games\Game\data\ttdb\peds"
+$test = "D:\Test\Game\data\ttdb\peds"
+py -3.12 -IB tools/shared_colours.py init $plugins
+```
+
+1. Open F5 on the player. Under **Face → Shared Iris RGB** or **Clothes → Shared Texture RGB**, choose the map with **Next material** or **Previous material**. The map name identifies a texture, not the character in view. **Character** shows both sets. Close Garment RGB, search or the preset picker if open. One-time export requests temporarily take priority.
+2. Set the wheel or RGB sliders. **Save shared colours** records all selections in the local profile, including edits to the other page. Use the wheel's default action to clear a map, then save again.
+3. Close the game fully. Run the following command and launch the test installation after it succeeds.
+
+```powershell
+py -3.12 -IB tools/shared_colours.py apply $plugins $original $test
+```
+
+Repeat after each group of edits. The tool rebuilds from the original banks, checks the installed copies and keeps the previous files under a unique folder next to the test peds folder. It refuses unexpected versions and linked target files. Keep the test installation's modmee_shared.json receipt with those files. To restore the original banks, close the game and run the following command. This keeps your F5 selections for future use.
+
+```powershell
+py -3.12 -IB tools/shared_colours.py restore $original $test
+```
+
+The initial list covers ten recognised eye maps and one high-visibility vest. For a custom list use repeated options during initial setup, for example `--target lucia --target alternate --target vest --target 0123456789abcdef`. Replace the example key with a known diffuse texture key. You can also supply initial colours with `--set lucia=13A7D5`. The limit is 16 maps. To replace a profile, close the game and move `modmee_shared.tsv` out of the plugins folder before running `init` again. Unknown keys are treated as fabric and can recolour a whole atlas. For masks, supported formats and other limitations see [Export stock colours](#export-stock-colours).
+
 # Export stock colours
 
 This experimental tool writes **separate copies** of the local pedestrian texture banks for game build 1.0.2.1. A bank is a file containing many textures. Changes to a shared texture can show up on **everyone using it**, including NPCs. The wheels in this mode select colours for export. They cannot preview the new texture in the running game. For live dye on a layered piece use **F5 → Clothes → Garment RGB**.

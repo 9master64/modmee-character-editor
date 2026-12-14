@@ -3429,8 +3429,17 @@ void wd_keep_tick()
     static std::vector<std::vector<Item>> answers;
     static bool answer_said = false;
     static std::vector<Item> tried_on;  // what the body wore when the set was last asked for (review 12-11 #5)
-    if (g_cc.open)
+    const bool guarded = g_wd_keep.st == 1 && asked_exact && !g_wd_exact.before.empty();
+    auto cancel_close = [] {
+        g_wd_keep.drop();
+        g_wd_exact = {};
+        finish_outfit(g_who_played);
+    };
+    // Do not carry a pending close into another editor visit.
+    if (g_cc.open) {
+        if (guarded) cancel_close();
         return;
+    }
     {  // the set, the played one or the look changed, or the editor closed with a changed set: afresh and at once
         // (12-09: after three tries that did not show in full the keeper waited a minute - also for a new set)
         // (the look put on again is the same look: what does not show stays known)
@@ -3439,6 +3448,12 @@ void wd_keep_tick()
                                                                                                                     : 0;
         const bool new_context = who_seen != g_who_played || look_seen != look || kick_seen != g_wd_keep_kick;
         const bool changed = gen_seen != g_wd_gen || new_context;
+        // Check the request deadline before the longer close receipt can
+        // expire and let the keeper build the same outfit a second time.
+        if (guarded && !changed && g_wd_keep.expired() && g_wd_exact.current(g_who_played)) {
+            cancel_close();
+            return;
+        }
         if (g_wd_keep.st == 1 && (changed || load_seen != g_load_over_gen ||
             (asked_exact && !wd_exact_live(g_who_played)))) {
             // A request may have become ready during F5. Polling it after a
@@ -3522,11 +3537,14 @@ void wd_keep_tick()
             logf("wardrobe: the set was asked for another body than the one played now - dropped, not put on");
             return;
         }
-        if (asked_exact && !g_wd_exact.before.empty() && !wd_exact_same(capture(me), g_wd_exact.before)) {
-            g_wd_keep.drop();
-            g_wd_exact = {};
-            finish_outfit(g_who_played);
-            return;
+        if (guarded) {
+            // A failed capture cannot confirm or supersede this request.
+            const auto live = capture(me);
+            if (live.empty()) return;
+            if (!wd_exact_same(live, g_wd_exact.before)) {
+                cancel_close();
+                return;
+            }
         }
         // The barber may have finished the change while the correction
         // was loading. Never replay a mixed sample over a newer outfit.

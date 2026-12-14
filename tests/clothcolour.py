@@ -83,6 +83,32 @@ int main(int argc,char** argv) {
     g_dir=argv[1];
     int count=0;
     g_cc.page=P_WHO;
+    if (rgb::load(g_dir).ticket.empty()) {
+        CcView face, clothes;
+        g_cc.page=P_FACE;
+        rgb::rows(face);
+        assert(face.rows.front().text=="SHARED IRIS RGB");
+        rgb::wheel(rgb::first,120,100,100);
+        rgb::press(rgb::save);
+        assert(!rgb::session.sent && rgb::shared(g_dir).entries[0].colour.rgb==0x00ff00);
+        g_cc.page=3;
+        g_clothcolour.kind=-1;
+        rgb::rows(clothes);
+        assert(clothes.rows.front().text=="SHARED TEXTURE RGB");
+        assert(!rgb::target(rgb::first));
+        int fabric=rgb::first+rgb::session.current;
+        rgb::wheel(fabric,240,100,100);
+        rgb::press(rgb::save);
+        auto copy = rgb::shared(g_dir);
+        assert(copy.entries[0].colour.rgb==0x00ff00 && copy.entries[3].colour.rgb==0x0000ff);
+        rgb::wheel(fabric,0,0,0,true);
+        rgb::press(rgb::save);
+        assert(!rgb::shared(g_dir).entries[3].colour.edited);
+        auto stale=copy;
+        assert(!rgb::saveProfile(g_dir,stale));
+        puts("PASS repeated shared edits, independent reset and stale profile refusal");
+        return 0;
+    }
     if (rgb::load(g_dir).stockCopy) {
         CcView face, clothes;
         g_cc.page=P_FACE;
@@ -333,3 +359,7 @@ with tempfile.TemporaryDirectory() as tmp:
         assert exchange(Path(tmp), rows, timeout=60) == {1: "FFFFFF"}
         assert exchange(Path(tmp), rows, timeout=60, stock=True) == {0: "00FF00", 1: "0000FF"}
     assert not list(Path(tmp).glob("modmee_*"))
+    from shared_colours import PROFILE, init, profile
+    init(Path(tmp), [], [])
+    subprocess.run([binary, tmp], check=True)
+    assert profile(Path(tmp) / PROFILE) == {"429453b7a2eb9980": "00FF00"}
