@@ -2173,7 +2173,7 @@ double g_ol_put_at=0;
 std::vector<int> g_wd_kind_slots={1};
 """ + section('wear_ui.inc','double g_wd_keep_done_at =',None) + r"""
 
-void barber_readback(){
+void barber_readback(bool missing){
     const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},tint{0x1f0805bf,37};
     const Outfit replacement={{0x12345678,7},tint,other,{0xe7cf39d5,WD_BASE}};
     int gates=0,yields=0,timers=0,early=0,missed=0,repairs=0;
@@ -2187,12 +2187,17 @@ void barber_readback(){
             const Item saved=mode==0 ? pick : mode==3 ? Item{pick.h,73} : Item{hairwear::undercut,WD_BASE};
             const Item cut=mode==2 ? Item{hairwear::choppy,WD_BASE} : saved;
             g_wear={};g_wear.kinds[31]={saved};g_wear.base[31]={};
-            auto mixed=replacement;mixed.push_back(cut);
+            // Either the visible pick is still present, or two different
+            // base cuts arrived without it. Neither identifies a replacement.
+            auto mixed=replacement;mixed.push_back(missing ? Item{0x1db87671,WD_BASE} : cut);
             if(reverse)std::reverse(mixed.begin(),mixed.end());
             auto expected=replacement;expected[2]=cut;
             gate=true;g_gt_game[who].pieces=mixed;
             ++gates;
             yields+=!wd_exact_same(wd_on_main(mixed,who,false),expected);
+            assert(gt_steps_aside(who,31,{other,other},g_wear));
+            assert(gt_steps_aside(who,31,{{0x1db87671,73},other},g_wear));
+            if(cut.v!=WD_BASE)assert(gt_steps_aside(who,31,{{cut.h,WD_BASE},other},g_wear));
             assert(gt_steps_aside(who,31,{{cut.h,cut.v+1},other},g_wear));
             assert(gt_steps_aside(who,31,{cut,{other.h,other.v+1}},g_wear));
             g_pe.on=true;assert(gt_steps_aside(who,31,mixed,g_wear));g_pe.on=false;
@@ -2228,15 +2233,16 @@ void barber_readback(){
         }
         hairwear::enabled(who)=true;
     }
-    printf("Barber readback: wrong yields %d/%d, early changes %d/%d, wrong final changes %d, single repairs %d\n",
-           yields,gates,early,timers,missed,repairs);
+    printf("Barber readback%s: wrong yields %d/%d, early changes %d/%d, wrong final changes %d, single repairs %d\n",
+           missing ? " without pick" : "",yields,gates,early,timers,missed,repairs);
     fflush(stdout);assert(!yields && !early && !missed && repairs==timers);
     g_wear={};g_wear_cross=dirty=false;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     worn.clear();queue.clear();applies=0;
 }
 
 int main(){
-    barber_readback();
+    barber_readback(false);
+    barber_readback(true);
     hair_history();
     primary_hair();
     cap_history();

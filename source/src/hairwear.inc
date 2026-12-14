@@ -38,7 +38,7 @@ bool played(uint32_t who)
 }
 
 // A second catalogue cut alongside the exact visible selection is not
-// evidence of a replacement. Leave previews, copies and variants alone.
+// evidence of a replacement. Neither are two conflicting base cuts without it.
 bool mixed_cut(uint32_t who, const WearSet& w, const std::vector<Item>& items, Item other)
 {
     if (!played(who) || g_cc.open || g_subj.on || other.v != WD_BASE) return false;
@@ -48,8 +48,19 @@ bool mixed_cut(uint32_t who, const WearSet& w, const std::vector<Item>& items, I
     const auto* p = wd_find(cut.h);
     const auto* q = wd_find(other.h);
     if (!p || p->cat != 31 || !wd_usable(*p) || !q || q->cat != 31 || other.h == cut.h) return false;
-    return std::find(items.begin(), items.end(), cut) != items.end() &&
-           std::none_of(items.begin(), items.end(), [&](Item i) { return i.h == other.h && i.v != other.v; });
+    if (std::find(items.begin(), items.end(), cut) != items.end())
+        return std::none_of(items.begin(), items.end(), [&](Item i) { return i.h == other.h && i.v != other.v; });
+
+    // Don't choose by read order. Duplicate copies of one new cut still
+    // identify a choice. Leave variants to the game's usual handling.
+    bool conflict = false;
+    for (const auto& i : items) {
+        const auto* piece = wd_find(i.h);
+        if (!piece || piece->cat != 31) continue;
+        if (i.v != WD_BASE || i.h == cut.h) return false;
+        if (i.h != other.h) conflict = true;
+    }
+    return conflict;
 }
 
 // A delayed read can include the selected cut twice, or still include the
