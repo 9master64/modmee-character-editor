@@ -1652,17 +1652,42 @@ struct WdShirtUndo {
     std::vector<Item> before, after, covered;
     enum Step { Idle, Undo, Redo } step = Idle;
 
+    bool selected(const std::map<int, std::vector<Item>>& kinds) const {
+        const auto it = kinds.find(1);
+        return it != kinds.end() && it->second.size() == 1 && it->second.front() == pick;
+    }
+
     // Rapid Redo can arrive before Undo gets a single frame. The same
     // shirt is still on, possibly with the preview's jacket still off.
     void follow(const std::map<int, std::vector<Item>>& previous) {
         if (!actor || gen + 1 != g_wd_gen || actor != g_subj.ptr || who != g_cc_who ||
             load != g_load_over_gen || g_pe.on || g_subj.cross || g_cc.cmp || g_wear_cross)
             return;
+        // Two Undos can arrive before the first one puts its shirt on.
+        // Follow the selection while checking the copy against the last
+        // successful request. Only a shirt may change between these steps.
+        if (previous.size() == 1 && selected(previous) && g_wear.kinds.size() == 1 &&
+            g_wear.has(1) && g_wear.kinds.at(1).size() == 1) {
+            const Item next = g_wear.kinds.at(1).front();
+            const auto* p = wd_find(next.h);
+            if (!p || p->cat != 1 || !wd_fits(*p, wd_main_sex(who)) || !wd_usable(*p))
+                return;
+            // Keep may still be waiting for the native jacket to return.
+            if (!covered.empty()) {
+                WearSet shirt;
+                shirt.kinds[1] = {next};
+                covered = wd_merge(covered, shirt, false);
+                step = Redo;
+            }
+            pick = next;
+            gen = g_wd_gen;
+            return;
+        }
         const bool redo = step == Undo;
         const auto& on = redo ? g_wear.kinds : previous;
         const auto& off = redo ? previous : g_wear.kinds;
-        if (off.count(1) || !on.count(1) || on.at(1).size() != 1 || on.at(1).front() != pick ||
-            on.size() != off.size() + 1 || !std::all_of(off.begin(), off.end(),
+        if (off.count(1) || !selected(on) || on.size() != off.size() + 1 ||
+            !std::all_of(off.begin(), off.end(),
                 [&](const auto& p) { return on.count(p.first) && on.at(p.first) == p.second; }))
             return;
         gen = g_wd_gen;
@@ -2036,16 +2061,20 @@ WdShirtUndo wd_shirt_change(const CcDoll& d, const std::vector<Item>& cur, const
         (!old.empty() && (!wd_find(old.front().h) || wd_kind_of(old.front().h) != 1 || old.front() == pick)))
         return {};
     const auto& u = g_wd_shirt;
-    // Keeping the shirt can require another request to put its jacket back.
-    const bool covering = u.actor == d.ptr && u.who == d.who && u.load == g_load_over_gen &&
-                          u.gen == g_wd_gen && u.step != WdShirtUndo::Undo && u.pick == pick &&
-                          wd_exact_same(cur, u.after);
-    auto before = covering ? u.before : cur;
+    // Carry the opening outfit through consecutive shirt picks on the
+    // same copy. Uncovering a try-on advances the selection a second time.
+    const bool uncovered = su_tryon_on() && g_wd_covers.gen == g_wd_gen && !g_wd_covers.layers.empty();
+    const auto* saved = uncovered ? su_before_preview() : nullptr;
+    const bool replacing = u.step == WdShirtUndo::Idle && u.pick != pick &&
+                           (u.gen + 1 == g_wd_gen || (u.gen + 2 == g_wd_gen && saved && u.selected(saved->kinds)));
+    const bool same = u.gen == g_wd_gen && u.step != WdShirtUndo::Undo && u.pick == pick;
+    const bool continuing = (same || replacing) && u.actor == d.ptr && u.who == d.who &&
+                            u.load == g_load_over_gen && wd_exact_same(cur, u.after);
+    auto before = continuing ? u.before : cur;
     if (wd_wrist_pending(d)) wd_apply_wrist(before);
     if (!wd_exact_same(wd_worn_in(before, 1), old)) return {};
     std::vector<Item> covered;
-    if (su_tryon_on() && g_wd_covers.gen == g_wd_gen && !g_wd_covers.layers.empty()) {
-        const auto* saved = su_before_preview();
+    if (uncovered) {
         covered = want;
         if (!saved || !wd_fill_garments(covered, g_wd_covers.layers, *saved, wd_main_sex(d.who)))
             return {};
