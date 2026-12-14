@@ -1,0 +1,167 @@
+# UTF-8. Simplified Chinese pack for the Modmee character editor.
+# Pick it with Settings > Language in the editor (F5), or put language=zh-CN in modmee.ini.
+#name: 简体中文
+A-Z	A-Z
+BODY	身体
+Back of the head	后脑
+Beard and eyebrow colour	胡须与眉毛颜色
+Body	身体
+Body fat (all parts together)	体脂（所有部位一起）
+Browse files	浏览文件
+Build (the body and the clothes together)	体型（身体与衣服一起）
+Butt height	臀部高度
+CHOOSE WHO TO EDIT	选择要编辑的人
+CLEAR	清除
+Cancel	取消
+Category	分类
+Character	角色
+Cheek fullness	脸颊饱满度
+Cheekbone height	颧骨高度
+Cheekbones out	颧骨外扩
+Cheeks	脸颊
+Chin forward	下巴前伸
+Chin height	下巴高度
+Chin size	下巴大小
+Chin width	下巴宽度
+Choose	选择
+Choose a file to apply it to this person.	选择一个文件，应用到这个人身上。
+Clothes	衣服
+Clothes fit	衣服贴合度
+Confirm	确认
+Copy clothes	复制衣服
+Create preview pictures	生成预览图
+Ctrl+C	Ctrl+C
+Ctrl+V	Ctrl+V
+Default	默认
+Del	Del
+Drag	拖动
+Ear height	耳朵高度
+Ear size	耳朵大小
+Ear tips: height	耳尖：高度
+Ear tips: out	耳尖：外扩
+Earlobe size	耳垂大小
+Ears	耳朵
+Ears out	耳朵外扩
+Editing	正在编辑
+Experimental - head from another person	实验性 - 头部取自另一个人
+Eye depth	眼睛深度
+Eye height	眼睛高度
+Eye size	眼睛大小
+Eyes	眼睛
+Eyes apart	两眼间距
+Face	面部
+Getting ready	准备中
+Give it a name	起个名字
+HAIR COLOUR	发色
+Hair	头发
+Hair and beard	头发与胡须
+Hair colour	发色
+Head	头部
+Head and neck	头部与颈部
+Head depth	头部深度
+Head height	头部高度
+Head width	头部宽度
+Height and build	身高与体型
+Import copied file	导入复制的文件
+Iris size	虹膜大小
+Jason	Jason
+Jaw and chin	下颌与下巴
+Jaw forward	下颌前伸
+Jaw length	下颌长度
+Jaw size	下颌大小
+Jaw width	下颌宽度
+Jewellery and accessories	首饰与配件
+Keep	保留
+LBRB	LBRB
+LOADING INTO THE EDITOR	正在进入编辑器
+LOOK	外观
+Lip fullness	嘴唇饱满度
+Lips	嘴唇
+Looking for the clothes worn now ...	正在查找当前穿着的衣服 ...
+Lucia	Lucia
+Makeup and nails	妆容与美甲
+Motion	动作
+Mouth width	嘴巴宽度
+Muscle (all parts together)	肌肉（所有部位一起）
+NOTHING	无
+Neck sides	颈部两侧
+No shared characters in the folder yet.	文件夹里还没有共享的角色。
+No sliders here for this character.	这个角色在这里没有可调项。
+Nobody here fits '	这里没有符合的人 '
+None	无
+Nose	鼻子
+Nose bridge	鼻梁
+Nose length (shorter)	鼻子长度（更短）
+Nose tip height	鼻尖高度
+Nose width	鼻子宽度
+Not clear what these move	不清楚这些会改变什么
+Nothing to set here in this build.	此版本在这里没有可设置项。
+ORIGINAL	原始
+Open shared folder	打开共享文件夹
+Outfits	服装
+People of the world	世界中的人
+People's outfits	他人的服装
+Piece	单件
+Preview unavailable. You are editing Jason directly.	无法预览。你正在直接编辑 Jason。
+Preview unavailable. You are editing Lucia directly.	无法预览。你正在直接编辑 Lucia。
+Pupil size	瞳孔大小
+Put on	穿上
+READY	就绪
+RECENT	最近
+Read everyone once	读取所有人一次
+Remove	移除
+Rename	重命名
+Reset	重置
+Reset everything to the base look	全部重置为基础外观
+Return to Defaults	恢复默认
+Rotate	旋转
+SAVED CHARACTERS	已保存的角色
+Save	保存
+Save current character	保存当前角色
+Save name	保存名称
+Saved characters	已保存的角色
+Saved outfits	已保存的服装
+Search	搜索
+Search characters - just type	搜索角色 - 直接输入
+Search people's outfits, e.g. hitman	搜索他人的服装，例如 hitman
+Search who to edit, e.g. bartender	搜索要编辑的人，例如 bartender
+Search whose look, e.g. bartender	搜索要借用外观的人，例如 bartender
+Select	选择
+Selected	已选择
+Settings	设置
+Shape of the clothes	衣服的形状
+Share	共享
+Shared characters	共享的角色
+Show last export	显示上次导出
+Skin tone	肤色
+Skin warmth	肤色冷暖
+Stop reading everyone	停止读取所有人
+Story characters	剧情角色
+Surprise me	随机来一个
+Surprise me: a random body	随机来一个：随机身体
+Surprise me: a random face shape	随机来一个：随机脸型
+Surprise me: a whole random character	随机来一个：整个随机角色
+Surprise me: everything	随机来一个：全部
+Surprise me: just the look	随机来一个：只要外观
+Switch	切换
+TAKING PICTURES	正在拍照
+Taking card pictures	正在拍摄卡片图
+Taking picture	正在拍照
+Tattoos	纹身
+Teeth	牙齿
+Teeth size	牙齿大小
+The game's own	游戏自带
+The nearest person	最近的人
+The nearest person to you	离你最近的人
+The other way round	反过来
+The whole body	整个身体
+This piece back as made	这一件恢复原样
+Throat (Adam's apple)	喉咙（喉结）
+Tighter or looser around the body.	贴身或宽松。
+To edit someone else instead, use '1  Choose who to edit'.	要改为编辑别人，请用「1  选择要编辑的人」。
+Tools	工具
+WEARING	穿着中
+Wait for the selected character to load before editing their face.	请等所选角色加载完成后再编辑面部。
+Wear	穿戴
+Wet skin	湿润皮肤
+What the people of the game wear (	游戏中的人所穿的 (
