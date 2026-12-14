@@ -2111,11 +2111,14 @@ void wrist_history_during_preview(){
 void kept_layers(){
     enum Step {Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel,
                PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,
-               WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,End};
-    enum Wrist {Untouched,Removing,Off};
+               WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,
+               BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,End};
+    enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0;
-    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off})
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
     for(bool hood:{false,true})for(int dwell:{2,80})for(int step=0;step<End;++step){
+        if(watch==Native && step<BackNow)continue;
+        if((step==BackDelayed || step==BackBracelet) && (watch==Removing || watch==Off))continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
         CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
@@ -2133,8 +2136,16 @@ void kept_layers(){
         if(hood)worn.push_back(wd_arg_item(first(3)));
         const int row=first(1);
         auto target=worn;target.push_back(wd_arg_item(row));
+        const Item old{wd_arg_item(first(23)).h,0x12345678};
+        const Item bracelet{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        if(watch==Native){
+            // The trial replaces one watch and leaves the other wrist alone.
+            worn.push_back(old);target.push_back(old);
+            assert(!wd_share_place(wd_places(old.h),wd_places(bracelet.h)));
+            worn.push_back(bracelet);target.push_back(bracelet);
+        }
         frames(90);
-        if(watch!=Untouched){
+        if(watch==Removing || watch==Off){
             int w=first(23);
             wd_press(A_WD_PIECE,w,-1);frames(85);
             wd_press(A_WD_PIECE,w,-1);
@@ -2190,6 +2201,29 @@ void kept_layers(){
                 if(undo)su_undo_wd_put(kept,who,false);
                 if(step==QueuedRedo)su_undo_wd_put(withWatch,who,false);
                 if(!undo || step==QueuedRedo)target.push_back(wd_arg_item(next));
+            }else if(step>=BackNow){
+                // A direct garment edit interrupts the watch cancellation.
+                const CcRow edit=step==BackReplace?CcRow{A_WD_PIECE,first(4,jacket.h)}:CcRow{A_WD_NONE,4};
+                assert(!su_prev_press(edit));
+                if(step==BackRefused)response=Response::Refuse;
+                if(step!=BackNow)frames(1);
+                response=Response::OK;
+                wd_press(edit.act,edit.arg,-1);
+                if(step==BackReplace)target.push_back(wd_arg_item(edit.arg));
+                if(step==BackUndo || step==BackRedo){
+                    const auto off=g_wear.kinds;
+                    frames(1);su_undo_wd_put(kept,who,false);
+                    if(step==BackRedo)su_undo_wd_put(off,who,false);
+                }
+                if(step!=BackUndo)std::erase(target,jacket);
+                if(step==BackChanged){
+                    frames(1);
+                    ++worn.front().v;++target.front().v;
+                }else if(step==BackBracelet){
+                    frames(1);
+                    wd_press(A_WD_PIECE,int(wd_find(bracelet.h)-wd::PIECES),-1);
+                    if(watch==Native)std::erase(target,bracelet);else target.push_back(bracelet);
+                }else if(step==BackDelayed)response=Response::Delayed;
             }else su_prev_back("cancel");
         }else if(step==NextKeep || step==NextCancel){
             // A second hover starts while the previous jacket is loading.
@@ -2245,8 +2279,17 @@ void kept_layers(){
         }
         ++cases;
         const auto prior=applies;
-        for(int n:{0,1,1,150}){frames(n);close+=!wd_exact_same(wd_close_list(d),target);}
+        for(int n:{0,1,1,150}){
+            if(step==BackDelayed && n==150){worn=queue;response=Response::OK;}
+            frames(n);close+=!wd_exact_same(wd_close_list(d),target);
+        }
         bool bad=!wd_exact_same(worn,target);
+        if(step==BackDelayed){
+            // The game can later choose the exact watch that was cancelled.
+            std::erase(target,old);target.push_back(wd_arg_item(first(23,old.h)));
+            worn=target;frames(90);
+            bad|=!wd_exact_same(worn,target) || !wd_exact_same(wd_close_list(d),target);
+        }
         if(step==NewJacket || step==NewState || step==Early){
             // Taking the replacement off must not resurrect the old one.
             target.pop_back();worn=target;frames(100);

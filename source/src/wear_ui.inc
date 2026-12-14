@@ -1836,8 +1836,13 @@ void wd_note_applied_cap(const CcDoll& d)
         break;
     }
 }
+bool wd_follow_cancelled_watch();
 void wd_undo_picks(const std::map<int, std::vector<Item>>& before)
 {
+    // Undo and Redo of a clothing edit can arrive before Back is visible.
+    if (before.count(1) && g_wear.has(1) && before.at(1) == g_wear.kinds.at(1) &&
+        before.count(23) == g_wear.kinds.count(23) && (!before.count(23) || before.at(23) == g_wear.kinds.at(23)))
+        wd_follow_cancelled_watch();
     g_wd_shirt.follow(before);
     wd_undo_wrist(before);
     auto& u = g_wd_cap_undo;
@@ -2010,8 +2015,10 @@ struct WdCovers {
     bool matches(const CcDoll& d) const {
         return actor == d.ptr && who == d.who && same_copy() && own_shirt();
     }
+    bool returning_watch() const { return !wrist && !tried.empty(); }
     bool current(const CcDoll& d) const {
-        return !layers.empty() && actor == d.ptr && who == d.who && g_wd_cancel_gen != g_wd_gen &&
+        return (!layers.empty() || returning_watch()) && actor == d.ptr && who == d.who &&
+               g_wd_cancel_gen != g_wd_gen &&
                (!su_tryon_on() || wrist == g_wd_gen) &&
                (next ? next == g_wd_gen && own_shirt() : gen + 1 == g_wd_gen) && same_copy();
     }
@@ -2034,16 +2041,16 @@ struct WdCovers {
                 std::find(tried.begin(), tried.end(), x) == tried.end())
                 tried.push_back(x);
     }
-    bool backing_out() const {
-        return wrist && wrist + 1 == g_wd_gen && g_wd_cancel_gen == g_wd_gen;
+    bool backing_out(uint32_t selection = g_wd_gen) const {
+        return wrist && wrist + 1 == selection && g_wd_cancel_gen == selection;
     }
     // Cancel only the wrist preview. A whole saved outfit could undo
     // a jacket change or a different watch that appeared while loading.
-    std::vector<Item> back(const CcDoll& d, std::vector<Item> out) const {
-        if (!matches(d)) return out;
-        wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
+    bool undo_trial(std::vector<Item>& out) const {
+        bool removed = false;
         for (const auto& trial : tried) {
             if (!std::erase(out, trial)) continue;
+            removed = true;
             for (const auto& item : wd_worn_in(preview, 23)) {
                 const auto slots = wd_places(item.h);
                 if (wd_share_place(slots, wd_places(trial.h)) && !contains(out, item.h) &&
@@ -2051,10 +2058,18 @@ struct WdCovers {
                     out.push_back(item);
             }
         }
+        return removed;
+    }
+    std::vector<Item> back(const CcDoll& d, std::vector<Item> out) const {
+        if (!matches(d)) return out;
+        wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
+        undo_trial(out);
         return out;
     }
     bool restore(const CcDoll& d, std::vector<Item>& out) const {
-        return current(d) && wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
+        if (!current(d)) return false;
+        const bool filled = wd_fill_garments(out, layers, g_wear, wd_main_sex(who));
+        return (returning_watch() && undo_trial(out)) || filled;
     }
 } g_wd_covers;
 // Keeping a long try-on must save the new set even if the old one was
@@ -2116,11 +2131,29 @@ bool wd_keep_wrist(int arg)
     pair.erase(pair.begin());
     return true;
 }
+// A garment click can supersede Back before the cancelled watch
+// comes off. Carry only its reversal into the new clothing merge.
+bool wd_follow_cancelled_watch()
+{
+    auto& c = g_wd_covers;
+    if (!(c.backing_out(g_wd_gen - 1) || (c.returning_watch() && c.next + 1 == g_wd_gen)) ||
+        su_tryon_on() || !g_cc.open || !c.same_copy() || !c.own_shirt())
+        return false;
+    c.wrist = 0;
+    c.next = g_wd_gen;
+    // A new pick can arrive before the rack is sampled again.
+    if (g_wear.has(23))
+        std::erase_if(c.tried, [](Item x) { return wd_item_in(g_wear.kinds.at(23), x.h); });
+    c.undo_trial(g_wd_seen);
+    return true;
+}
 // A new pick can interrupt Keep before the jacket goes back on. Only
 // follow the exact shirt preview the copy accepted, never a queued one.
 void wd_follow_kept_shirt(int kind, bool reset)
 {
     auto& c = g_wd_covers;
+    if ((wd_garment(kind) || (kind == 23 && !reset && c.returning_watch())) && wd_follow_cancelled_watch())
+        return;
     const auto* saved = su_tryon_on() ? su_before_preview() : nullptr;
     const bool watch = kind == 23 && !reset && saved;
     if (watch && c.wrist && c.wrist + 1 == g_wd_gen && g_cc.open && c.same_copy() && c.own_shirt()) {
@@ -2350,6 +2383,11 @@ void wd_copy_tick(CcDoll& d)
     if (g_pe.on && !g_pe.look && (!w.empty() || !g_wd_copy_last.empty()) && hold_outfit(g_pe.model, npc_own_kit()) == 0)
         return;  // their outfit is still coming into memory
     const bool changed = g_wd_copy_gen != g_wd_gen;
+    // A delayed read can confirm the return after the successful poll.
+    // A later choice of the same watch then belongs to the game.
+    if (!changed && g_wd_covers.returning_watch() && g_wd_covers.current(d) &&
+        g_wd_copy_real.on && g_wd_request_actor == d.ptr && wd_exact_same(cur, g_wd_copy_last))
+        g_wd_covers = {};
     const bool just_put = !changed && g_wd_copy_check;  // the last put-on went through, and this is the first look at the copy since
     g_wd_copy_gen = g_wd_gen;
     if ((changed || just_put) && w.has(19))
@@ -2570,7 +2608,9 @@ void wd_copy_tick(CcDoll& d)
         // A list settled under the set from before the latest change cannot restore or close.
         WdReal request{!g_pe.on && !rec && d.who == g_cc_who && !su_tryon_on() && !g_wd_bake_saved, false, d.who, wd_cur()};
         if (undoing_cap || undoing_shirt) request.undo_before = cur;
-        if (returning_cover || g_wd_covers.backing_out()) request.cover_before = cur;
+        // Even the normal merge can remove the trial via a saved wrist.
+        if (returning_cover || g_wd_covers.backing_out() || (g_wd_covers.returning_watch() && g_wd_covers.current(d)))
+            request.cover_before = cur;
         // A cap also removes a helmet, which is outside the saved hat kind.
         // Carry its variant through a wrist try-on while the same cap is on.
         if (wd_played_copy(d) && w.has(17) && !w.has(18) && wd_worn_in(want, 18).empty()) {
