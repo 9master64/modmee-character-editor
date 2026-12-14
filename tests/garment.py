@@ -2424,6 +2424,55 @@ void salon_follow(){
     puts("PASS salon preview, cancel, buy, release from try-on, Undo/Redo history, pending release and isolation on both leads");
 }
 
+// A cut kit can supply a default colour. A cut-only pick must leave
+// the current separate dye in effect, even if slots arrive after the pick.
+void compound_dye(){
+    g_wd_kind_slots.resize(WD_N);
+    g_wd_kind_slots[31]={cutSlot,tieSlot,colourSlot};
+    g_wd_kind_slots[32]={colourSlot};
+    Item kit{},prior{},tint{},replacement{};
+    for(const auto& p:wd::PIECES){
+        if(p.cat==31 && wd_in_kind(32,p.h))kit={p.h,WD_BASE};
+        if(p.cat==31 && !prior.h && !wd_in_kind(32,p.h))prior={p.h,WD_BASE};
+        if(p.cat==32 && !tint.h)tint={p.h,37};
+        else if(p.cat==32 && !replacement.h)replacement={p.h,WD_BASE};
+    }
+    assert(kit.h && prior.h && tint.h && replacement.h);
+    int cases=0,lost=0,closed=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool late:{false,true})for(bool reverse:{false,true}){
+        wd_copy_reset();g_wear={};g_subj={};g_cc={};g_cc.open=g_subj.on=true;
+        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        worn={{who,7},prior,unknownTie,tint};
+        if(reverse)std::reverse(worn.begin(),worn.end());
+        g_wd_seen=worn;
+        auto slots=g_wd_kind_slots;
+        if(late)g_wd_kind_slots.assign(1,{});
+        wd_press(A_WD_PIECE,int(wd_find(kit.h)-wd::PIECES),-1);
+        g_wd_kind_slots=slots;
+        const auto saved=g_wear;
+        assert(!saved.has(32) && !saved.was.count(32));
+        const Outfit target={{who,7},unknownTie,kit,tint};
+        auto correct=[&](const Outfit& items){
+            return wd_exact_same(items,target) && std::find(items.begin(),items.end(),kit)<std::find(items.begin(),items.end(),tint);
+        };
+        ++cases;
+        lost+=!correct(wd_on_main(worn,who,false));
+        closed+=!correct(wd_close_list(d));
+        assert(g_wear.kinds==saved.kinds && g_wear.was==saved.was && g_wear.base==saved.base);
+        assert(!contains(wd_merge(worn,g_wear,false),tint.h)); // NPC merge
+        auto check=[&](){
+            assert(wd_exact_same(wd_on_main(worn,who,false),{{who,7},unknownTie,kit,replacement}));
+        };
+        g_wear.kinds[32]={replacement};check();
+        g_wear.kinds.erase(32);g_wear.was[32]={replacement};check();
+    }
+    printf("Compound cuts: %d cases, lost dye %d, wrong close %d\n",cases,lost,closed);
+    fflush(stdout);assert(!lost && !closed);
+    wd_copy_reset();g_wear={};g_cc={};g_subj={};g_wd_seen.clear();worn.clear();
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;dirty=g_wd_changed_in_subj=false;
+}
+
 // A save while hovering writes the opening outfit. Keep must request
 // another save even if the copy attached while the preview was active.
 void preview_save_then_keep(){
@@ -2561,6 +2610,7 @@ void tattoo_toggle(){
 int main(){
     preview_save_then_keep();
     panel::haircut_clicks();
+    compound_dye();
     salon_follow();
     barber_timer();
     g_wd_kind_slots.assign(1,{});

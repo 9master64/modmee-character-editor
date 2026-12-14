@@ -660,6 +660,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     const bool full_on = !bare && w.any_on(wd_full_body), tb_on = !bare && w.any_on(wd_top_bottom);
     const bool hat_on = !bare && w.has(17) && !w.kinds.at(17).empty(), helmet_on = !bare && w.has(18) && !w.kinds.at(18).empty();
     std::vector<Item> out;
+    Item live_tint{};
     out.reserve(cur.size() + picked.size() + 4);
     for (const auto& i : cur) {
         auto pick=std::find_if(picked.begin(),picked.end(),[&](const Item& p){return p.h==i.h;});
@@ -671,6 +672,19 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         if (k == 38 && w.has(38) && wd_item_in(w.tattoo_off, i.h))
             continue;
         bool off = wd_share_place(wd_places(i.h), filled);
+        // A haircut kit can include its own default colour. If only that
+        // cut would displace a single live dye, put the dye on after it.
+        if (off && player_hair && k == 32 && !w.has(32) && !w.was.count(32) &&
+            w.has(31) && w.kinds.at(31).size() == 1) {
+            const auto cut = w.kinds.at(31).front();
+            const auto* p = wd_find(cut.h);
+            if (p && p->cat == 31 && wd_usable(*p) &&
+                std::count_if(cur.begin(), cur.end(), [](Item x) { return wd_kind_of(x.h) == 32; }) == 1 &&
+                std::none_of(picked.begin(), picked.end(), [&](Item x) {
+                    return x.h != cut.h && wd_share_place(wd_places(i.h), wd_places(x.h));
+                }))
+                live_tint = i;
+        }
         // With no cut to apply or restore, a separate tint must not evict
         // a single game haircut kit just because it includes a colour.
         if (off && player_hair && k == 31 && !w.has(31) && !w.was.count(31) &&
@@ -698,6 +712,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         if (!off)
             out.push_back(i);
     }
+    if (live_tint.h) picked.push_back(live_tint);
     // after everything else: where two pieces want the same place, the game keeps the later one. Never a child's piece
     // (fail-closed like the adult check everywhere: the catalog has none, this only makes sure).
     auto child = [](uint32_t h) { return std::binary_search(std::begin(zt::CHILD_ITEMS), std::end(zt::CHILD_ITEMS), h); };
