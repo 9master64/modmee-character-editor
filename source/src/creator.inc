@@ -2413,7 +2413,32 @@ std::vector<const CcCtl*> cc_page_ctls()
 }
 
 // ---- undo, redo and "before": everything the sliders hold, as one value --------------------------
+// Most wardrobe steps change only picks. Follow game also removes cut
+// history entries. Save them for that step alone, including empty rows.
+struct CutHistory {
+    bool release = false, was = false, base = false;
+    std::vector<Item> previous, baseline, colour;
+    void take(const WearSet& w) {
+        release = wd_cut_pending(w);
+        if (auto it = w.was.find(32); it != w.was.end() &&
+            std::any_of(it->second.begin(), it->second.end(), wd_restore_cut))
+            colour = it->second;
+        if ((was = w.was.count(31) != 0)) previous = w.was.at(31);
+        if ((base = w.base.count(31) != 0)) baseline = w.base.at(31);
+    }
+    void apply(WearSet& w, bool redo) const {
+        if (!redo && was) w.was[31] = previous;
+        else w.was.erase(31);
+        if (!redo && base) w.base[31] = baseline;
+        else w.base.erase(31);
+        if (!colour.empty()) {
+            if (redo) wd_release_colour_cut(w);
+            else w.was[32] = colour;
+        }
+    }
+};
 struct CcSnap {
+    CutHistory cut;
     float size = 0;
     int skin = 0, wet = 0, marks = 0, warmth = 0;
     std::unordered_map<uint32_t, float> over;
@@ -2586,7 +2611,17 @@ void cc_undo(bool redo)
         t.orig = true, t.orig_who = f.orig_who, t.was_keep = f.was_keep, t.alt_keep_on = f.alt_keep_on, t.alt_keep = f.alt_keep, t.head_keep = f.head_keep;
     }
     const size_t had = g_cc_over.size();
+    const bool cut = f.cut.release && f.wowner == g_cc_who && f.wcross == g_wear_cross && !orig_pe_on();
+    if (cut) {
+        su_prev_back("undo hairstyle release");
+        to.back().cut = f.cut;
+    }
     cc_snap_put(f, true);
+    if (cut) {
+        f.cut.apply(g_wear, redo);
+        // A pending restore can be cleared even with no pick in either snapshot.
+        if (to.back().wkinds == f.wkinds) ++g_wd_gen;
+    }
     if (f.orig && f.orig_who == g_cc_who && !orig_pe_on()) {
         if (!redo) {
             orig_cancel(f.orig_who);
@@ -7755,7 +7790,7 @@ std::vector<SuSet> su_settings()
     std::vector<SuSet> out;
     const char* const L[3] = {"A person's look", "Keep shop haircuts and tattoos", "Naked (to adjust the body)"};
     const char* const D[3] = {"On: the character wears the look of the person you picked (page Someone's look). Off: their own look.",
-                              "On: what you pick at a barber or tattoo shop stays. Off: always the person's own hair and skin.",
+                              "Lucia's look can keep shop edits. To clear a hairstyle pick, use Hair > Follow game hairstyle.",
                               "Your character's clothes off until you switch this off (to adjust the body)."};
     for (int i = 0; i < 3; ++i) {
         SuSet s;
@@ -10022,7 +10057,7 @@ void cc_publish()
         for (auto& r : v.rows) {                                               // (as a shop keeps "equipped" on yours meanwhile)
             const WearSet& w = g_sup.saved;
             if (r.act == A_WD_OWN && r.arg >= 0)
-                r.on = !w.has(r.arg);
+                r.on = r.arg == 31 ? !wd_cut_pending(w) : !w.has(r.arg);
             else if (r.act == A_WD_NONE && r.arg >= 0)
                 r.on = w.has(r.arg) && w.kinds.at(r.arg).empty();
             else if (r.act == A_WD_DEFAULT && r.arg >= 0)
@@ -10808,11 +10843,15 @@ void cc_press(const CcRow& r, int chip)
         return;
     }
     CcSnap pre = cc_snap_take();
+    if (r.act == A_WD_OWN && r.arg == 31) {
+        const auto* saved = su_before_preview();
+        pre.cut.take(saved ? *saved : g_wear);
+    }
     cc_press_do(r, chip);
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
     bool c = false;
-    if (pre.wd && su_undo_wd_take(now, o, c) && o == pre.wowner && c == pre.wcross && (now != pre.wkinds || pre.hair != g_cc_hair)) {
+    if (pre.wd && su_undo_wd_take(now, o, c) && o == pre.wowner && c == pre.wcross && (now != pre.wkinds || pre.hair != g_cc_hair || (pre.cut.release && !wd_cut_pending(g_wear)))) {
         g_cc_undo.push_back(std::move(pre));
         if (g_cc_undo.size() > 60)
             g_cc_undo.erase(g_cc_undo.begin());

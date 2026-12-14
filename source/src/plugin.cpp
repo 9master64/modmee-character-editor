@@ -4489,7 +4489,7 @@ void choice_tick()
             t_naked = "Your character's clothes off until you switch this off. Also in the editor (" + g_cfg.editor_key + "), page Clothes and motion.";
             e->register_toggle("modmee_look", "A person's look", t_look.c_str(), g_cfg.enabled ? 1 : 0, &lk_on_toggle,
                                reinterpret_cast<void*>(static_cast<intptr_t>(0)), &g_lk.row[0]);
-            e->register_toggle("modmee_look", "Keep shop haircuts and tattoos", "On: what you pick at a barber or tattoo shop stays. Off: always the person's own hair and skin.",
+            e->register_toggle("modmee_look", "Keep shop haircuts and tattoos", "Lucia's look can keep shop edits. To clear a hairstyle pick, use Hair > Follow game hairstyle.",
                                g_cfg.custom_looks ? 1 : 0, &lk_on_toggle, reinterpret_cast<void*>(static_cast<intptr_t>(1)), &g_lk.row[1]);
             e->register_toggle("modmee_look", "Naked (to adjust the body)", t_naked.c_str(), 0,
                                &lk_on_naked, nullptr, &g_lk.naked);

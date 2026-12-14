@@ -826,6 +826,22 @@ const WearSet& gt_native_set(uint32_t who)
             g_gt_eff.kinds.erase(k);
             g_gt_eff.was.erase(k);
         }
+        // A native clothing request can also be a barber preview. Give a
+        // single new catalogue cut the usual temporary priority. Never
+        // edit the saved pick or infer a purchase from the time in a chair.
+        if (!g_wd_bake_saved && !g_wear_cross && !g_full_model && hairwear::played(who) &&
+            g_wear.has(31) && g_wear.kinds.at(31).size() == 1 && gt_active(who)) {
+            const auto& sample = g_gt_game.at(who);
+            if (sample.from_game) {
+                // Check the primary alone so a colour-only change cannot
+                // make a return to the baseline look like a new haircut.
+                const Item cut = wd_salon_cut(sample.pieces);
+                if (cut.h && gt_steps_aside(who, 31, {cut}, g_wear)) {
+                    g_gt_eff.kinds.erase(31);
+                    g_gt_eff.was.erase(31);
+                }
+            }
+        }
         return g_gt_eff;
     }
     if (!gt_active(who)) return g_wear;

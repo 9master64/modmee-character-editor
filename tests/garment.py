@@ -41,7 +41,16 @@ int wd_kind_of(uint32_t h){
     if(h==0xc69879c5 || h==0x5a1c0e77)return 19; // the synthetic masks share one slot
     const auto*p=wd_find(h);return p?p->cat:-1;
 }
+std::vector<std::vector<uint32_t>> g_wd_kind_slots(1);
+constexpr uint32_t cutSlot=101,colourSlot=102,tieSlot=103;
+constexpr Item unknownCut{0x1234abce,WD_BASE},unknownTie{0x1234abcf,WD_BASE};
 std::vector<uint32_t> wd_places(uint32_t h){
+    if(g_wd_kind_slots.size()==WD_N){
+        if(h==0xae3555cf)return {cutSlot,colourSlot}; // synthetic compound kit
+        if(wd_kind_of(h)==31 || h==unknownCut.h)return {cutSlot};
+        if(wd_kind_of(h)==32)return {colourSlot};
+        if(h==unknownTie.h)return {tieSlot};
+    }
     // The saved watch and this second watch use distinct places in the game.
     if(h==0x0aad7ffb || h==0xd6ee987e || h==0x4275e4af || h==0x887bdc26)return {0x192e2c0b};
     const int k=wd_kind_of(h);
@@ -56,7 +65,7 @@ bool wd_fits_sex(uint8_t x,int s){return !x||!s||x+s==3;}
 bool wd_fits(const wd::Piece&p,int sex){return wd_fits_sex(p.sex,sex);}
 bool choppyAvailable=true;
 bool wd_usable(const wd::Piece& p){return choppyAvailable || p.h!=0x5063c02au;}
-bool wd_in_kind(int k,uint32_t h){return wd_kind_of(h)==k;}
+""" + section('wear.inc','bool wd_in_kind(int k,','// a catalog piece the game takes') + r"""
 bool contains(const std::vector<Item>& v,uint32_t h){
     return std::any_of(v.begin(),v.end(),[h](auto x){return x.h==h;});
 }
@@ -150,7 +159,7 @@ bool complete=true;
 bool story_ok(uint32_t,const Outfit&){return complete;}
 int wd_hold_set(const WearSet&){return 2;}
 int wd_main_sex(uint32_t){return sex;}
-struct Dress{double at=0; Outfit pieces;};
+struct Dress{double at=0; Outfit pieces; bool from_game=true;};
 std::map<uint32_t,Dress> g_gt_game;
 constexpr uint32_t PERSCHAR_JASON=12;
 extern const WearSet* g_wd_bake_saved;
@@ -169,6 +178,7 @@ bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
 #include "hairfit.inc"
 #include "hairwear.inc"
 std::string g_cc_note;
+void wd_kind_changed(int, const std::string&, bool);
 bool g_wd_changed_in_subj=false;
 struct {
     bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved;
@@ -260,7 +270,7 @@ void orig_match_close(const WdExact&){}
     'dressgate.inc','void finish_outfit(', '// Removing a look') + '\n#include "garment.inc"\n' + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
-enum { A_WD_PIECE, A_WD_HAIR_FIT, A_WD_NONE, A_WD_DEFAULT };
+enum { A_WD_PIECE, A_WD_HAIR_FIT, A_WD_NONE, A_WD_OWN, A_WD_DEFAULT };
 struct OrigKeep { Outfit deflt; } defaults;
 const OrigKeep& orig_read(uint32_t){return defaults;}
 void cr_default(int);
@@ -275,7 +285,7 @@ uint32_t wd_slot(uint32_t){return 0;}
     'wear_ui.inc','std::string wd_lower(', '// the body in the editor') + section(
     'wear_ui.inc','uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + section(
     'wear_ui.inc','void wd_changed(', '    case A_WD_JUMP:') + section(
-    'wear_ui.inc','    case A_WD_HAIR_FIT:', '    case A_WD_OWN:') + r"""
+    'wear_ui.inc','    case A_WD_HAIR_FIT:', '    case A_WD_RESET:') + r"""
     default:assert(false);
     }
 }
@@ -2170,7 +2180,6 @@ void wd_cross_was_fix(uint32_t){}
 std::string gt_diff(const Outfit&,const Outfit&){return "";}
 bool g_ol_back_real=false,g_ol_backing_real=false,g_gt_on=false;
 double g_ol_put_at=0;
-std::vector<int> g_wd_kind_slots={1};
 """ + section('wear_ui.inc','double g_wd_keep_done_at =',None) + r"""
 
 void barber_readback(bool missing){
@@ -2287,8 +2296,116 @@ void barber_timer(){
     play(PERSCHAR_LUCIA);g_wear={};worn.clear();dirty=false;g_wd_keep_kick=0;
 }
 
+""" + section('creator.inc','struct CutHistory {','struct CcSnap {') + r"""
+// The native clothing branch also sees salon previews. A new primary
+// temporarily wins. Follow game releases the pick and pending restoration.
+void salon_follow(){
+    // A compound hairstyle teaches the cut kind three places. Its colour
+    // place also belongs to the independent colour kind.
+    g_wd_kind_slots.resize(WD_N);
+    g_wd_kind_slots[31]={cutSlot,tieSlot,colourSlot};
+    g_wd_kind_slots[32]={colourSlot};
+    const Item before{0x1d013211,WD_BASE},pick{0x6324c736,WD_BASE},shop{0x1db87671,WD_BASE};
+    const Item tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        wd_copy_reset();g_wear={};g_cc={};g_subj={};g_sup={};g_gt_game.clear();
+        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        gate=keep=true;g_wear_cross=false;g_cc.page=P_WD;
+        auto& sample=g_gt_game[who];
+        auto& game=sample.pieces;
+        game=g_wd_seen=worn={{who,7},before,tint,cap};
+        g_wear.kinds[32]={tint};
+        wd_press(A_WD_PIECE,int(wd_find(pick.h)-wd::PIECES),-1);
+        const WearSet saved=g_wear;
+        assert(wd_worn_in(game,31)==Outfit({before,tint}) && wd_worn_in(game,32)==Outfit{tint});
+        auto matches=[&](const Outfit& items,Item cut){
+            auto hair=wd_worn_in(items,31);
+            return hair.size()==2 && std::count(hair.begin(),hair.end(),cut)==1 &&
+                   std::count(items.begin(),items.end(),tint)==1 &&
+                   std::count_if(items.begin(),items.end(),[](Item i){return wd_kind_of(i.h)==32;})==1;
+        };
+        auto wants=[&](Item cut){return matches(wd_on_main(game,who,false),cut);};
+        assert(wants(pick));
+        game[1]=shop;assert(wants(shop));
+        game[1]=before;assert(wants(pick)); // cancel
+        game[2]={0x416aca84,WD_BASE};assert(wants(pick)); // only colour changed
+        game[2]=tint;game[1]=shop;assert(wants(shop));   // buy
+        std::swap(game[1],game[2]);assert(wants(shop));std::swap(game[1],game[2]);
+        for(Item extra:{unknownCut,unknownTie,Item{shop.h,73},Item{0xae3555cf,WD_BASE}}){
+            game.push_back(extra);assert(gt_native_set(who).has(31));game.pop_back();
+        }
+        sample.from_game=false;assert(wants(pick));sample.from_game=true;
+        game.push_back(before);assert(wants(pick));game.pop_back();
+        game.push_back(pick);assert(wants(pick));game.pop_back();
+        g_full_model=1;assert(wants(pick));g_full_model=0;
+        g_who_played=0;assert(wants(pick));g_who_played=who;
+        assert(wd_set_same(g_wear,saved) && g_wear.base==saved.base);
+        g_pe.on=true;g_pe.wear=saved;wd_press(A_WD_OWN,31,-1);
+        assert(wd_set_same(g_pe.wear,saved) && wd_set_same(g_wear,saved));g_pe={};
+
+        g_cc.open=g_subj.on=true;game[1]=before;
+        worn[1]=pick;g_wd_copy_settled={who,worn,saved,g_now};
+        g_sup={true,false,who,false,saved};g_sup.page=P_WD;
+        g_sup.piece=int(wd_find(shop.h)-wd::PIECES);
+        wd_press(A_WD_PIECE,g_sup.piece,-1);worn[1]=shop;
+        assert(su_wear_for_file(true) && wd_set_same(g_wear,saved));su_wear_for_file(false);
+        assert(!su_prev_press({A_WD_OWN,31}));
+        CutHistory history;history.take(g_wear);
+        dirty=false;wd_press(A_WD_OWN,31,-1);
+        assert(dirty && !g_wear.has(31) && !g_wear.was.count(31) && !g_wear.base.count(31));
+        assert(g_wear.kinds.at(32)==Outfit{tint} && matches(wd_close_list(d),pick));
+        const auto released=g_wear;
+        su_undo_wd_put(saved.kinds,who,false);history.apply(g_wear,false);
+        assert(wd_set_same(g_wear,saved) && g_wear.base==saved.base);
+        su_undo_wd_put(released.kinds,who,false);history.apply(g_wear,true);
+        assert(wd_set_same(g_wear,released) && g_wear.base==released.base);
+        g_subj.on=g_cc.open=false;
+        for(bool native:{false,true}){
+            keep=native;game[1]=shop;assert(wants(shop));
+            game[1]=before;assert(wants(before));
+        }
+        g_wear.was[31]={before};g_wear.base[31]={};
+        wd_press(A_WD_OWN,31,-1);assert(!g_wear.was.count(31) && !g_wear.base.count(31));
+        const Item compound{0xae3555cf,WD_BASE};
+        keep=true;game[1]=compound;assert(wants(compound));
+        assert(!contains(wd_merge(game,g_wear,false,false),compound.h)); // no change for NPCs
+        for(bool reverse:{false,true})for(bool mixed:{false,true}){
+            g_wear={};g_wear.was[32]={tint};g_wear.base[32]={before,tint};g_wear.kinds[17]={cap};
+            if(mixed)g_wear.was[32].push_back(before);
+            game={shop,tint,cap};
+            if(reverse){
+                std::reverse(game.begin(),game.end());
+                std::reverse(g_wear.was[32].begin(),g_wear.was[32].end());
+            }
+            const auto original=g_wear;
+            CutHistory step;step.take(g_wear);
+            const auto gen=g_wd_gen;
+            wd_press(A_WD_OWN,31,-1);
+            assert(g_wd_gen==gen+int(mixed) && g_wear.was.at(32)==Outfit{tint});
+            assert(g_wear.base==original.base && g_wear.kinds==original.kinds && wants(shop));
+            if(mixed){
+                step.apply(g_wear,false);assert(g_wear.was==original.was);
+                step.apply(g_wear,true);assert(g_wear.was.at(32)==Outfit{tint});
+            }
+            FILE* file=tmpfile();assert(file);wd_write(file,g_wear);rewind(file);
+            g_wear={};char line[1024];
+            while(fgets(line,sizeof line,file))assert(wd_read_line(line,g_wear));
+            fclose(file);
+            assert(wants(shop) && g_wear.was.at(32)==Outfit{tint} && g_wear.base==original.base);
+        }
+        const auto generation=g_wd_gen;
+        wd_press(A_WD_OWN,31,-1);assert(generation==g_wd_gen);
+    }
+    wd_copy_reset();g_wear={};g_cc={};g_sup={};g_subj={};g_gt_game.clear();
+    g_who_played=g_cc_who=PERSCHAR_LUCIA;sex=1;gate=keep=dirty=g_wd_changed_in_subj=false;
+    puts("PASS salon preview, cancel, buy, release from try-on, Undo/Redo history, pending release and isolation on both leads");
+}
+
 int main(){
+    salon_follow();
     barber_timer();
+    g_wd_kind_slots.assign(1,{});
     barber_readback(false);
     barber_readback(true);
     hair_history();

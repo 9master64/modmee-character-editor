@@ -640,6 +640,10 @@ void wd_build(CcView& v, int page)
     }
     v.keys = "Type to search   Up/Down choose   Enter: put it on (again: take it off, for tattoos, makeup and jewellery)   Del: none   Home: default   PgUp/PgDn page   Esc or F5 close";
     cc_row(v, 2, cc_upper(P.tab) + " - " + cc_upper(who));
+    if (!g_pe.on && sel == 31 && !kinds.empty()) {
+        const bool free = !wd_cut_pending(w);
+        cc_row(v, 6, "Follow game hairstyle", A_WD_OWN, 31, free ? "on now" : "Clear hair pick", free);
+    }
     cc_defaults_row(v);  // the kind in view goes back to their defaults (was "Give everything on this page back", at the bottom)
     const bool wheel = !kinds.empty() && hc_wheel_only(sel);  // colour pages build their own controls
     if (!wheel) {
@@ -650,6 +654,8 @@ void wd_build(CcView& v, int page)
                                   stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
         if (g_pe.on)  // a person of the world: nothing stays until Save
             cc_row(v, 4, pick + " Apply to all updates every " + g_pe.label + " in the world.");
+        else if (sel == 31)
+            cc_row(v, 4, "Enter keeps a cut. Follow game hairstyle clears just the cut. Default can select the original cut. A swapped look may supply its own hair.");
         else
             cc_row(v, 4, pick + " It stays in every look and through the story; what you choose in a shop or at a barber's is kept too.");
     }
@@ -706,9 +712,7 @@ void wd_build(CcView& v, int page)
     if (clothcolour_rows(v, k, sex, w))
         return;
     const bool decided = w.has(k), none = decided && w.kinds.at(k).empty();
-    if (!g_pe.on && !wheel) {  // (a person: their own is the Default card)
-        // (12-10) With someone's look on, "<who>'s own" is what the look gives - that person's hair, not Lucia's: said so
-        // ("doesn't let me use lucia hair at all": "Lucia's own hairstyle" gave the person's). Her own is the next row.
+    if (!g_pe.on && !wheel && k != 31) {  // (a person: their own is the Default card)
         const int look = k >= 31 ? cc_look_now() : -1;  // the kinds of a look: hair, beard, brows, make-up ...
         cc_row(v, 6, look >= 0 ? "The look's " + kn + " (" + g_people[static_cast<size_t>(look)].second + "'s)" : who + "'s own " + kn, A_WD_OWN, k,
                decided ? "" : "on now", !decided);
@@ -851,6 +855,7 @@ void wd_kind_changed(int kind, const std::string& note, bool reset = false)
     if (kind != 23 || !reset)
         wd_follow_wrist_removal();
 }
+void wd_release_cut(WearSet& w);
 void wd_press(int act, int arg, int chip)
 {
     WearSet& w = wd_cur();
@@ -943,6 +948,10 @@ void wd_press(int act, int arg, int chip)
         cr_default(arg);
         return;
     case A_WD_OWN:
+        if (arg == 31) {
+            wd_release_cut(w);
+            return;
+        }
         if (arg < 0 || arg >= WD_N || !w.has(arg))
             return;
         w.kinds.erase(arg);
@@ -1637,6 +1646,32 @@ void wd_cancel_preview()
 {
     g_wd_cancel_gen = g_wd_gen;
     wd_follow_wrist_removal();
+}
+// A released cut is not a request to restore the pre-editor hair. In
+// particular, an outstanding "was" row can displace the next salon cut.
+void wd_release_cut(WearSet& w)
+{
+    if (g_pe.on || g_cc.cmp || (g_cc_who != PERSCHAR_LUCIA && g_cc_who != PERSCHAR_JASON))
+        return;
+    if (!wd_cut_pending(w)) {
+        g_cc_note = "No hairstyle pick to clear.";
+        return;
+    }
+    // Clicking this row directly from a try-on cancels that preview first.
+    // Keep the normal restoration of the same copy's settled outfit alive.
+    auto& s = g_wd_copy_settled;
+    const bool cancelling = g_wd_cancel_gen && g_wd_cancel_gen == g_wd_gen && g_subj.on &&
+        g_subj.real_who == g_cc_who && !g_subj.cross && s.who == g_cc_who &&
+        !s.items.empty() && wd_set_same(s.set, w);
+    w.kinds.erase(31);
+    w.was.erase(31);
+    w.base.erase(31);
+    wd_release_colour_cut(w);
+    wd_kind_changed(31, "Hairstyle pick cleared. The next cut comes from the game or your look. Colour unchanged.", true);
+    if (cancelling) {
+        s.set = w;
+        g_wd_cancel_gen = g_wd_gen;
+    }
 }
 // Only an applied preview can leave a new watch behind. Compare with
 // what the copy wore at request time. The rack can show an older outfit.

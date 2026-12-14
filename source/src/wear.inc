@@ -515,6 +515,41 @@ bool wd_look_piece(uint32_t h);  // wear_ui.inc: a piece of the look that is on 
 bool wd_item_in(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.begin(), v.end(), [&](const Item& x) { return x.h == h; }); }
 
 // What a body wears with the set applied
+// A compound cut can put its primary into the colour restore row.
+// Release only known haircuts, leaving dyes, accessories and unknowns intact.
+bool wd_restore_cut(Item i)
+{
+    const auto* p = wd_find(i.h);
+    return p && p->cat == 31 && i.v == WD_BASE;
+}
+bool wd_cut_pending(const WearSet& w)
+{
+    const auto it = w.was.find(32);
+    return w.has(31) || w.was.count(31) ||
+           (it != w.was.end() && std::any_of(it->second.begin(), it->second.end(), wd_restore_cut));
+}
+void wd_release_colour_cut(WearSet& w)
+{
+    auto it = w.was.find(32);
+    if (it != w.was.end() && std::erase_if(it->second, wd_restore_cut) && it->second.empty())
+        w.was.erase(it);
+}
+
+// A colour slot can be part of a haircut kit. Ignore only confirmed
+// catalogue colours. Conflicting cuts and unidentified members block it.
+Item wd_salon_cut(const std::vector<Item>& items)
+{
+    Item cut{};
+    for (const auto& i : items) {
+        if (!wd_in_kind(31, i.h)) continue;
+        const auto* p = wd_find(i.h);
+        if (p && p->cat == 32) continue;
+        if (!p || p->cat != 31 || !wd_usable(*p) || (cut.h && !(cut == i))) return {};
+        cut = i;
+    }
+    return cut;
+}
+
 // Giving back another kind (e.g. hair colour) can also restore its old
 // cut. Skip only one unambiguous catalog ID from history, never a live
 // item or a variant. Check before the merge deduplicates history by ID.
@@ -624,6 +659,17 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         }
         const int k = wd_kind_of(i.h);
         bool off = wd_share_place(wd_places(i.h), filled);
+        // With no cut to apply or restore, a separate tint must not evict
+        // a single game haircut kit just because it includes a colour.
+        if (off && player_hair && k == 31 && !w.has(31) && !w.was.count(31) &&
+            w.has(32) && w.kinds.at(32).size() == 1 && wd_salon_cut(cur) == i) {
+            const auto tint = w.kinds.at(32).front();
+            const auto* p = wd_find(tint.h);
+            if (p && p->cat == 32)
+                off = std::any_of(picked.begin(), picked.end(), [&](Item x) {
+                    return x.h != tint.h && wd_share_place(wd_places(i.h), wd_places(x.h));
+                });
+        }
         for (auto it = w.kinds.begin(); !off && it != w.kinds.end(); ++it)
             if (it->second.empty() && !(bare && wd_cloth(it->first)) && wd_in_kind(it->first, i.h))
                 off = true;  // that kind taken off
