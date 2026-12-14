@@ -2170,7 +2170,8 @@ enum class OlState{Off};
 struct {uint32_t who;OlState st=OlState::Off;uint64_t model=0;Outfit own,items;std::vector<uint32_t> stays,kept;}g_ol;
 namespace vise { struct NativeCall { bool return_bool(){return false;} }; }
 bool call(uint64_t,vise::NativeCall&){return false;}
-Handle player_ped(){return {};}
+Handle playedBody;
+Handle player_ped(){return playedBody;}
 bool bs_body_ours_now(){return true;}
 bool ol_on(){return false;}
 bool ol_clothing(uint32_t){return false;}
@@ -2249,7 +2250,7 @@ void barber_readback(bool missing){
     worn.clear();queue.clear();applies=0;
 }
 
-// A new lead or editor choice needs its own four seconds, even without a load.
+// A new lead, body or editor choice needs its own four seconds, even without a load.
 void barber_timer(){
     const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},renewed{0x1db87671,WD_BASE};
     const Item tint{0x1f0805bf,37},colour{0x416aca84,WD_BASE};
@@ -2258,10 +2259,10 @@ void barber_timer(){
         sex=who==PERSCHAR_JASON?2:1;
     };
     auto tick=[](){g_now+=1;wd_keep_tick();};
-    enum { uninterrupted, switch_lead, reselect, close_editor };
+    enum { uninterrupted, switch_lead, reselect, close_editor, change_lo, change_hi };
     int early=0,late=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
-        for(auto mode:{uninterrupted,switch_lead,reselect,close_editor}){
+        for(auto mode:{uninterrupted,switch_lead,reselect,close_editor,change_lo,change_hi}){
             play(who);
             ++g_load_over_gen;
             g_wear={};g_wear.kinds[31]={pick};g_wear.base[31]={};
@@ -2273,6 +2274,8 @@ void barber_timer(){
             case switch_lead: play(who==PERSCHAR_JASON?PERSCHAR_LUCIA:PERSCHAR_JASON);break;
             case reselect: g_wear.kinds[31]={renewed};++g_wd_gen;break;
             case close_editor: g_wd_keep_kick=g_now;break;
+            case change_lo: ++playedBody.lo;break;
+            case change_hi: ++playedBody.hi;break;
             }
             const auto saved=g_wear.kinds.at(31);
             const auto start=g_wd_gen;
@@ -2293,7 +2296,7 @@ void barber_timer(){
     }
     printf("Barber timers: early %d, late %d, both staggered colour changes passed\n",early,late);
     fflush(stdout);assert(!early && !late);
-    play(PERSCHAR_LUCIA);g_wear={};worn.clear();dirty=false;g_wd_keep_kick=0;
+    playedBody={};play(PERSCHAR_LUCIA);g_wear={};worn.clear();dirty=false;g_wd_keep_kick=0;
 }
 
 """ + section('creator.inc','struct CutHistory {','struct CcSnap {') + r"""

@@ -2311,6 +2311,7 @@ void wd_keep_tick()
     static double next = 0;
     static int fails = 0;  // put on (or asked) without the set showing afterwards
     static std::map<uint32_t, double> fresh_since;  // a new piece of a picked kind: since when it is worn
+    static vise::NativeHandle fresh_on{};
     static uint32_t adopted_gen = 0;                // last change made by this keeper
     static WdSkip skip;                             // pieces of the set this body does not show
     static std::vector<Item> asked;                 // the last put-on
@@ -2402,6 +2403,11 @@ void wd_keep_tick()
     const auto me = player_ped();
     if (!me.valid())
         return;
+    // The same lead can get a new body without a load. Start timing its pieces from its own first read.
+    if (me.lo != fresh_on.lo || me.hi != fresh_on.hi) {
+        fresh_since.clear();
+        fresh_on = me;
+    }
     if (g_wd_keep.st == 1) {
         if (g_ol_put_at >= g_wd_keep.at) {  // his look machine dressed him after this was asked: it was built from the body before
             g_wd_keep.drop();
