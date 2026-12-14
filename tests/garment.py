@@ -2119,7 +2119,8 @@ void kept_layers(){
                CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
                RedoQueued,RedoLate,RedoColour,RedoSettled,
                ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,
-               ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchSame,SecondUndo,SecondColour,SecondUnseen,
+               ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchRecolour,WatchReplace,
+               WatchReclose,WatchStable,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2155,9 +2156,9 @@ void kept_layers(){
         sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
         g_wd_changed_in_subj=false;mirrorNative=true;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
-        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0,uint32_t skip3=0){
+        auto first=[](int k,uint32_t skip=0,uint32_t skip2=0,uint32_t skip3=0,uint32_t skip4=0){
             for(const auto& p:wd::PIECES)
-                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2 && p.h!=skip3)return int(&p-wd::PIECES);
+                if(p.cat==k && wd_fits(p,sex) && p.h!=skip && p.h!=skip2 && p.h!=skip3 && p.h!=skip4)return int(&p-wd::PIECES);
             std::abort();
         };
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
@@ -2411,7 +2412,8 @@ void kept_layers(){
                                     if(step>=ReadUndo){
                                         // A new edit during the extra read can outlive the delayed Redo.
                                         assert(!g_wd_copy_skip.has(item.h) && wd_exact_same(wd_close_list(d),target));
-                                        const bool undo=step==ReadUndo, closing=step==WatchClosing;
+                                        const bool undo=step==ReadUndo, closing=step==WatchClosing || step==WatchReclose;
+                                        const bool rebuilt=step>=WatchRecolour && step<=WatchStable;
                                         const auto watchRow=first(23);
                                         if(undo)su_undo_wd_put(kept,who,false);
                                         else wd_press(A_WD_PIECE,watchRow,-1);
@@ -2430,10 +2432,24 @@ void kept_layers(){
                                             worn.push_back(base);
                                             assert(gt_main_set(who).has(nextKind));
                                         }else{
-                                            const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,wd_arg_item(first(nextKind)).h));
+                                            const auto base=wd_arg_item(first(nextKind));
+                                            const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,base.h));
                                             gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
                                             worn.push_back(fresh);
                                             assert(!gt_main_set(who).has(nextKind));
+                                            if(rebuilt){
+                                                // The replacement request can itself become stale before polling.
+                                                frames(2);
+                                                assert(wd_copy_asking() && contains(queue,fresh.h));
+                                                if(step==WatchStable)std::reverse(worn.begin(),worn.end());
+                                                else{
+                                                    worn.back()=step==WatchReplace
+                                                        ?wd_arg_item(first(nextKind,original.h,item.h,base.h,fresh.h))
+                                                        :Item{fresh.h,fresh.v+1};
+                                                    g_gt_game[who].pieces={worn.back()};
+                                                    assert(!gt_main_set(who).has(nextKind));
+                                                }
+                                            }
                                             target=worn;
                                         }
                                         if(!undo)target.push_back(wd_arg_item(watchRow));
@@ -2447,7 +2463,8 @@ void kept_layers(){
                                         }
                                         badEdit+=!wd_exact_same(worn,closing?live:target) || wd_copy_asking() ||
                                                  g_wear.kinds!=edited || applies!=start+2+!closing ||
-                                                 requests!=asked+loading+(undo || step==WatchEarly || step==WatchLoading);
+                                                 requests!=asked+loading+rebuilt+(undo || step==WatchEarly || step==WatchLoading ||
+                                                                                  step==WatchRecolour || step==WatchReplace);
                                         continue;
                                     }
                                     ++reads;
@@ -2754,7 +2771,7 @@ void kept_layers(){
            wrongRead,reads,wrongReturn,reads);
     printf("Edit during delayed Redo: wrong close %d/%d, wrong result or requests %d/%d\n",
            badClose,edits*4,badEdit,edits);
-    fflush(stdout);assert(!badClose && !badEdit && edits==144);
+    fflush(stdout);assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);
     assert(!emptyClose && !lateClose && !lostPick && partial==288);

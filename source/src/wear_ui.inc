@@ -2564,9 +2564,17 @@ void wd_copy_tick(CcDoll& d)
             const auto pick = g_wear.kinds.find(k);
             if (pick == g_wear.kinds.end() || pick->second.size() != 1) continue;
             const auto h = pick->second.front().h;
-            if (!contains(g_wd_copy_last, h) || gt_main_set(d.who).has(k)) continue;
+            if (gt_main_set(d.who).has(k)) continue;
             auto cur = capture(d.h);
-            if (contains(cur, h) || wd_worn_in(cur, k).empty()) continue;
+            if (contains(cur, h)) continue;
+            const auto now = wd_worn_in(cur, k);
+            if (now.empty()) continue;
+            // The queued outfit can already contain a game choice. A
+            // second choice or colour supersedes that single piece too.
+            if (!contains(g_wd_copy_last, h)) {
+                const auto queued = wd_worn_in(g_wd_copy_last, k);
+                if (queued.size() != 1 || now.size() != 1 || queued == now) continue;
+            }
             g_wd_copy.drop();
             g_wd_copy_real = {};
             g_wd_copy_next = 0;
