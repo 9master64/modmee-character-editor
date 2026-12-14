@@ -1436,6 +1436,74 @@ void remove_watch_with_bracelet(){
     applies=requests=0;
 }
 
+// A shirt try-on takes the jacket off. Clicking the watch cancels that
+// try-on and removes the watch before the copy gets another wardrobe tick.
+void wrist_after_shirt(){
+    auto first=[](int kind){
+        for(const auto& p:wd::PIECES)if(p.cat==kind && wd_fits(p,sex))return int(&p-wd::PIECES);
+        std::abort();
+    };
+    int cases=0,copy=0,close=0,guard=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool native:{false,true})
+    for(bool paired:{false,true})for(bool reverse:{false,true})
+    for(int dwell:{1,2,80})for(bool second:{false,true})for(bool changed:{false,true}){
+        if((second || changed) && dwell==1)continue;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        g_cc.page=P_WD-4;sex=who==PERSCHAR_JASON?2:1;
+        response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        Item watch{sex==1?0x4a5c93b6u:0xddaa75d6u,WD_BASE},other{sex==1?0x887bdc26u:0xd6ee987eu,WD_BASE};
+        if(reverse)std::swap(watch,other);
+        const int arg=int(wd_find(watch.h)-wd::PIECES),shirt=first(1);
+        const Item jacket{wd_arg_item(first(4)).h,0x12345678};
+        Outfit expected={{who,7},jacket,{0xabcd,5}};
+        if(paired)expected.push_back(other);
+        worn=expected;
+        if(native)worn.push_back(watch);
+        frames(80);
+        if(!native){wd_press(A_WD_PIECE,arg,-1);frames(120);}
+        assert(contains(worn,watch.h) && contains(worn,jacket.h));
+        CcView view{};view.rows={{A_WD_PIECE,shirt}};
+        su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(dwell);
+        assert(g_sup.on && !g_sup.uncovered.empty() && contains(worn,jacket.h)==(dwell==1));
+        if(second){
+            int next=-1;
+            for(const auto& p:wd::PIECES)
+                if(p.cat==1 && wd_fits(p,sex) && p.h!=wd_arg_item(shirt).h){next=int(&p-wd::PIECES);break;}
+            assert(next>=0);
+            view.rows={{A_WD_PIECE,next}};
+            su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(dwell);
+            assert(g_sup.on && contains(worn,wd_arg_item(next).h) && !contains(worn,jacket.h));
+        }
+        if(changed)++worn.front().v;  // a new body state must win
+        else std::reverse(worn.begin(),worn.end());
+        assert(!su_prev_press({A_WD_PIECE,arg}));
+        wd_press(A_WD_PIECE,arg,-1);
+        assert(wd_wrist_pending(d));
+        if(changed){
+            const auto out=wd_close_list(d);
+            assert(!contains(out,jacket.h) && std::find(out.begin(),out.end(),worn.front())!=out.end());
+            ++guard;
+            continue;
+        }
+        for(int n:{0,1,1,120}){
+            frames(n);
+            close+=!wd_exact_same(wd_close_list(d),expected);
+        }
+        copy+=!wd_exact_same(worn,expected);
+        assert(!g_wear.has(1) && !g_wear.has(4) && !wd_copy_asking());
+        ++cases;
+    }
+    printf("Watch after shirt: wrong copy %d/%d, wrong close %d/%d, changed bodies protected %d\n",copy,cases,close,cases*4,guard);
+    fflush(stdout);assert(!copy && !close && guard==64);
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 // A second watch can be tried on before the first removal has finished.
 // A cancelled preview must leave the bracelet alone, even at immediate close.
 void wrist_preview_after_removal(){
@@ -2671,6 +2739,7 @@ int main(){
     wrist_default_retry();
     wrist_defaults();
     remove_watch_with_bracelet();
+    wrist_after_shirt();
     native_wrist();
     cross_wrist_edits();
     wrist_preview_after_removal();
