@@ -546,14 +546,15 @@ void wd_release_colour_cut(WearSet& w)
 }
 
 // A colour slot can be part of a haircut kit. Ignore only confirmed
-// catalogue colours. Conflicting cuts and unidentified members block it.
-Item wd_salon_cut(const std::vector<Item>& items)
+// catalogue colours at the barber. When checking restore history, an
+// identified colour slot also suffices. Unknown members still block it.
+Item wd_salon_cut(const std::vector<Item>& items, bool allow_slot_colour = false)
 {
     Item cut{};
     for (const auto& i : items) {
         if (!wd_in_kind(31, i.h)) continue;
         const auto* p = wd_find(i.h);
-        if (p && p->cat == 32) continue;
+        if ((p && p->cat == 32) || (allow_slot_colour && wd_kind_of(i.h) == 32)) continue;
         if (!p || p->cat != 31 || !wd_usable(*p) || (cut.h && !(cut == i))) return {};
         cut = i;
     }
@@ -561,8 +562,7 @@ Item wd_salon_cut(const std::vector<Item>& items)
 }
 
 // Giving back another kind (e.g. hair colour) can also restore its old
-// cut. Skip only one unambiguous catalog ID from history, never a live
-// item or a variant. Check before the merge deduplicates history by ID.
+// cut. Check for a single stale base cut before deduplicating by ID.
 uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& out, const WearSet& w, bool bare)
 {
     const auto pick = w.kinds.find(31);
@@ -579,7 +579,16 @@ uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& o
         for (const auto& i : items) {
             const auto* q = wd_find(i.h);
             if (!q || q->cat != 31 || i.h == cut.h) continue;
-            if (i.v != WD_BASE || (old && old != i.h) || contains(cur, i.h)) return 0;
+            if (i.v != WD_BASE || (old && old != i.h)) return 0;
+            if (contains(cur, i.h)) {
+                // Own for colour can restore the still-worn kit. Require
+                // its primary to match both hairstyle records and the
+                // live list before skipping it in the colour restore.
+                const auto base = w.base.find(31), was = w.was.find(31);
+                if (k != 32 || cut.v != WD_BASE || base == w.base.end() || was == w.was.end() ||
+                    wd_salon_cut(base->second, true) != i || wd_salon_cut(was->second, true) != i ||
+                    wd_salon_cut(items, true) != i || wd_salon_cut(cur, true) != i) return 0;
+            }
             old = i.h;
         }
     }

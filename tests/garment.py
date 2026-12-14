@@ -2469,6 +2469,42 @@ void compound_dye(){
     }
     printf("Compound cuts: %d cases, lost dye %d, wrong close %d\n",cases,lost,closed);
     fflush(stdout);assert(!lost && !closed);
+    // In the other direction, Own for colour remembers both the old kit
+    // and its separate dye. The next cut can arrive before either goes away.
+    int wrong=0,reloaded=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool reverse:{false,true}){
+        wd_copy_reset();g_wear={};g_subj={};g_cc={};g_cc.open=g_subj.on=true;
+        CcDoll d;d.who=g_who_played=g_cc_who=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        sex=who==PERSCHAR_LUCIA?1:2;
+        worn={{who,7},kit,tint};
+        if(reverse)std::reverse(worn.begin(),worn.end());
+        g_wd_seen=worn;
+        wd_press(A_WD_PIECE,int(wd_find(replacement.h)-wd::PIECES),-1);
+        wd_press(A_WD_OWN,32,-1);
+        wd_press(A_WD_PIECE,int(wd_find(prior.h)-wd::PIECES),-1);
+        const auto saved=g_wear;
+        assert(!saved.has(32) && wd_exact_same(saved.was.at(32),{kit,tint}));
+        const Outfit target={{who,7},prior,tint};
+        wrong+=!wd_exact_same(wd_on_main(worn,who,false),target) || !wd_exact_same(wd_close_list(d),target);
+        FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
+        g_wear={};char line[1024];
+        while(fgets(line,sizeof line,f))assert(wd_read_line(line,g_wear));
+        fclose(f);
+        assert(wd_set_same(g_wear,saved) && g_wear.base==saved.base);
+        reloaded+=!wd_exact_same(wd_on_main(worn,who,false),target);
+        assert(contains(wd_merge(worn,saved,false),kit.h)); // NPC
+        auto guarded=[&](WearSet w){
+            assert(contains(wd_merge(worn,w,false,true),kit.h));
+        };
+        auto w=saved;w.base.erase(31);guarded(w);
+        w=saved;w.was.erase(31);guarded(w);
+        w=saved;w.base[31].push_back(prior);guarded(w);
+        w=saved;w.was[31]={{kit.h,37}};guarded(w);
+        wd_press(A_WD_OWN,31,-1);
+        assert(!g_wear.has(31) && g_wear.was.at(32)==Outfit{tint});
+    }
+    printf("Colour, Own, new cut: wrong merge or close %d/4, reload %d/4\n",wrong,reloaded);
+    fflush(stdout);assert(!wrong && !reloaded);
     wd_copy_reset();g_wear={};g_cc={};g_subj={};g_wd_seen.clear();worn.clear();
     sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;dirty=g_wd_changed_in_subj=false;
 }
