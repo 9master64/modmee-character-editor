@@ -30,6 +30,38 @@ const WearSet& visible(uint32_t who, const WearSet& saved, WearSet& scratch)
     return scratch;
 }
 
+// A delayed read can include the selected cut twice, or still include the
+// one cut recorded at selection. Only trim a confirmed catalogue pair.
+// In particular, a different variant or a new barber choice is not stale.
+bool trim(uint32_t who, std::vector<Item>& items, const WearSet& effective)
+{
+    if (g_pe.on || who != g_cc_who || who != g_who_played ||
+        (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) ||
+        (g_subj.on && (g_subj.real_who != who || g_subj.cross))) return false;
+    const auto pick = effective.kinds.find(31);
+    if (pick == effective.kinds.end() || pick->second.size() != 1) return false;
+    const Item cut = pick->second.front();
+    const auto* p = wd_find(cut.h);
+    if (!p || p->cat != 31 || std::find(items.begin(), items.end(), cut) == items.end()) return false;
+
+    const auto base = effective.base.find(31);
+    Item old{};
+    if (base != effective.base.end() && base->second.size() == 1) {
+        const Item before = base->second.front();
+        const auto* q = wd_find(before.h);
+        if (before.h != cut.h && before.v == WD_BASE && q && q->cat == 31)
+            old = before;
+    }
+    bool kept = false;
+    return std::erase_if(items, [&](Item i) {
+        if (old.h && i == old) return true;
+        if (!(i == cut)) return false;
+        if (kept) return true;
+        kept = true;
+        return false;
+    }) != 0;
+}
+
 // Only switch the exact selected cut, leaving every other equipped piece in place.
 bool switch_fit(std::vector<Item>& live, bool fitted)
 {

@@ -248,6 +248,7 @@ bool apply_request(Handle,Request){
     return true;
 }
 """ + section('wear_ui.inc','bool wd_exact_same(', 'bool wd_exact_live(') + section(
+    'wear_ui.inc','std::vector<Item> wd_on_main(', '// A worn piece in one of the kinds') + section(
     'wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
     'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
     'wear_ui.inc','struct WdExact {','void orig_match_close(') + r"""
@@ -1992,7 +1993,98 @@ void cap_history(){
     applies=requests=0;
 }
 
+// A copy can report the chosen cut twice, or still report the original
+// alongside it. Neither belongs in the next preview or the close list.
+void primary_hair(){
+    const Item old{0x1d013211,WD_BASE},other{0x6324c736,WD_BASE},cap{0xe7cf39d5,WD_BASE};
+    const Item tint{0x1f0805bf,0x1234},unknown{0x12345678,11};
+    int merged=0,closed=0,preview=0,restored=0,cases=0;
+    g_cc.open=g_subj.on=gate=true;keep=false;sex=1;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;g_subj.ptr=d.ptr;
+        g_wear_cross=who==PERSCHAR_JASON;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        for(int mode=0;mode<3;++mode)for(bool mixed:{false,true})for(bool reverse:{false,true}){
+            wd_copy_reset();++g_wd_gen;g_wd_copy_skip.clear();g_wear={};g_sup={};
+            hairwear::enabled(who)=mode==2;
+            const Item picked=mode ? Item{hairwear::undercut,WD_BASE} : other;
+            const Item cut=mode==2 ? Item{hairwear::choppy,WD_BASE} : picked;
+            worn={{who,7},old,tint,unknown,{0xafd953d3,42}};
+            response=Response::Delayed;requests=0;
+            frames(2);
+            wd_press(A_WD_PIECE,int(wd_find(picked.h)-wd::PIECES),-1);
+            frames(3);
+            assert(requests==1 && g_wd_copy_real.on && contains(queue,cut.h) && !contains(queue,old.h));
+            const auto saved=g_wear;
+            assert(saved.base.at(31)==Outfit{old});
+            const Outfit target={{who,7},tint,unknown,{0xafd953d3,42},cut};
+            worn=target;
+            worn.insert(worn.begin()+1,mixed ? old : cut);
+            if(reverse)std::reverse(worn.begin(),worn.end());
+            ++cases;
+            merged+=!wd_exact_same(wd_on_main(worn,who,false),target);
+            closed+=!wd_exact_same(wd_close_list(d),target);
+            frames(110); // a late sample can become the settled outfit
+            response=Response::OK;
+            g_sup={true,false,who,g_wear_cross,saved};
+            g_wear.kinds[17]={cap};++g_wd_gen;
+            frames(4);
+            auto shown=target;shown.push_back(cap);
+            preview+=!wd_exact_same(worn,shown);
+            su_prev_back("cancel cap");
+            const bool unsafe=!wd_exact_same(wd_close_list(d),target);
+            frames(150);
+            restored+=unsafe || !wd_exact_same(worn,target) || !wd_exact_same(wd_close_list(d),target);
+            assert(!collections && wd_set_same(g_wear,saved) && g_wear.base==saved.base);
+        }
+        // An ambiguous read is not permission to choose a variant or a cut.
+        for(int guard=0;guard<16;++guard){
+            wd_copy_reset();++g_wd_gen;g_wd_copy_gen=g_wd_gen;
+            g_wear={};g_wear.kinds[31]={other};g_wear.base[31]={old};
+            worn={{who,7},other,mask,tint,unknown,cap,old,unknown};
+            switch(guard){
+            case 0: ++worn[1].v;break;
+            case 1: ++worn[6].v;break;
+            case 2: worn[6]={other.h,other.v+1};break;
+            case 3: g_wear.kinds[31].push_back(old);break;
+            case 4: g_wear.kinds.clear();break;
+            case 5: g_wear.base.clear();break;
+            case 6: g_pe.on=true;g_pe.wear=g_wear;break;
+            case 7: ++g_subj.ptr;break;
+            case 8: g_subj.real_who=0;break;
+            case 9: g_subj.cross=true;break;
+            case 10: g_gt_game[who].pieces={{hairwear::choppy,WD_BASE}};break;
+            case 11: worn[1]=unknown;break;
+            case 12: g_wear.base[31]={unknown};break;
+            case 13: g_wear.base[31].push_back(other);break;
+            case 14: g_cc.cmp=true;break;
+            case 15: g_who_played=0;break;
+            }
+            assert(wd_close_list(d)==worn);
+            if(guard==6){
+                worn[6]=other;
+                assert(wd_close_list(d)==worn && wd_merge(worn,g_pe.wear,false)==worn);
+                assert(wd_on_main(worn,who,false)==worn);
+                g_pe.on=false;g_pe.wear={};
+            }
+            if(guard==10){
+                worn=g_gt_game[who].pieces;
+                assert(!gt_main_set(who).has(31) && wd_on_main(worn,who,false)==worn);
+                g_gt_game.clear();
+            }
+            g_subj.ptr=d.ptr;g_subj.real_who=g_who_played=who;g_subj.cross=g_cc.cmp=false;
+        }
+        hairwear::enabled(who)=true;
+    }
+    printf("Primary hair: %d cases, wrong main %d, late close %d, cap %d, restore %d\n",cases,merged,closed,preview,restored);
+    fflush(stdout);assert(!merged && !closed && !preview && !restored);
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_who_played=g_cc_who=PERSCHAR_LUCIA;gate=g_wear_cross=g_wd_changed_in_subj=false;
+    applies=requests=0;
+}
+
 int main(){
+    primary_hair();
     cap_history();
     wrist_history_during_preview();
     wrist_undo();

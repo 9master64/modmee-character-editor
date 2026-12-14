@@ -430,7 +430,10 @@ std::vector<Item> wd_on_main(std::vector<Item> w, uint32_t who, bool bare)
     if (!who || who != mine || full_pending(who))
         return w;
     const auto& effective = gt_main_set(who);
-    return effective.empty() ? std::move(w) : wd_merge(w, effective, bare);
+    if (effective.empty()) return w;
+    auto out = wd_merge(w, effective, bare);
+    hairwear::trim(who, out, effective);
+    return out;
 }
 
 // A worn piece in one of the kinds the wardrobe set of a main character picks or takes off: the wardrobe keeper's
@@ -1514,7 +1517,7 @@ struct WdCapUndo {
     Item cap, trial, helmet;
     std::vector<Item> wrist;
 } g_wd_cap_undo;
-bool wd_cap_owner(const CcDoll& d)
+bool wd_played_copy(const CcDoll& d)
 {
     return g_subj.on && d.ptr && d.ptr == g_subj.ptr && d.who == g_cc_who && d.who == g_subj.real_who &&
            !g_subj.cross && !g_pe.on && !g_cc.cmp && !g_wd_bake_saved;
@@ -1522,13 +1525,13 @@ bool wd_cap_owner(const CcDoll& d)
 bool wd_cap_pending(const CcDoll& d)
 {
     const auto& u = g_wd_cap_undo;
-    return u.gen && u.gen == g_wd_gen && u.actor == d.ptr && u.who == d.who && wd_cap_owner(d) && !su_tryon_on();
+    return u.gen && u.gen == g_wd_gen && u.actor == d.ptr && u.who == d.who && wd_played_copy(d) && !su_tryon_on();
 }
 // Record only successful requests. A refused pick cannot undo the game's
 // later choice of that same piece. A wrist hover can put on both at once.
 void wd_note_applied_cap(const CcDoll& d)
 {
-    if (!wd_cap_owner(d) || !g_wear.has(17) || g_wear.kinds.at(17).size() != 1 ||
+    if (!wd_played_copy(d) || !g_wear.has(17) || g_wear.kinds.at(17).size() != 1 ||
         !g_wd_copy_real.undo_before.empty())
         return;
     const auto& cap = g_wear.kinds.at(17).front();
@@ -1702,7 +1705,7 @@ void wd_copy_tick(CcDoll& d)
     // works through her own model and rests on such a copy (plugin.cpp); the wardrobe dresses it as the body swap dresses
     // that body in the world - his record as read when the copy was asked for, with her set for that body laid over it.
     const bool rec = !g_pe.on && d.look && d.who == PERSCHAR_LUCIA && g_subj.on && g_subj.cross && !d.look_items.empty();
-    if (g_wd_cap_undo.actor && (!wd_cap_owner(d) || g_wd_cap_undo.actor != d.ptr || g_wd_cap_undo.who != d.who))
+    if (g_wd_cap_undo.actor && (!wd_played_copy(d) || g_wd_cap_undo.actor != d.ptr || g_wd_cap_undo.who != d.who))
         g_wd_cap_undo = {};
     // A previous selection can finish loading after the cursor moves or a
     // try-on is cancelled. Drop it before polling, even on its ready tick.
@@ -1857,6 +1860,8 @@ void wd_copy_tick(CcDoll& d)
             g_wd_wrist = {};  // a later choice of this same ID belongs to the game
         }
     }
+    if (!want.empty() && wd_played_copy(d))
+        hairwear::trim(d.who, want, gt_main_set(d.who));
     const bool restoring = !want.empty() && !wd_same(cur, want);
     if (!restoring)
         g_wd_cancel_gen = 0;
@@ -1934,6 +1939,7 @@ void wd_copy_tick(CcDoll& d)
         const WearSet we = gt_main_set(d.who);  // as it goes on in the world: a kind the game made a new choice in gives way
         const WdSkip sw = wd_swapped(g_wd_copy_skip, cur);
         want = wd_merge(base, wd_without_swapped(we, sw), bare);
+        const bool trimmed = wd_played_copy(d) && hairwear::trim(d.who, want, we);
         if (pending)
             wd_apply_wrist(want);
         if (wd_cap_pending(d)) {
@@ -1956,7 +1962,7 @@ void wd_copy_tick(CcDoll& d)
         }
         if (left.empty()) {
             g_wd_copy_left_due = false;
-            if ((!rec || d.look_put) && !removing && !returning && !undoing_cap &&
+            if ((!rec || d.look_put) && !removing && !returning && !undoing_cap && !trimmed &&
                 wd_satisfied_but(cur, we, bare, g_wd_copy_skip))
                 return;  // (his record goes on once whatever the set: a fresh copy wears what the game gave it)
         } else if (g_wd_copy_tries == 0 && !(rec && !d.look_put))  // (not what a fresh copy of his wears before his record goes on)
@@ -1985,7 +1991,7 @@ void wd_copy_tick(CcDoll& d)
         if (undoing_cap) request.undo_before = cur;
         // A cap also removes a helmet, which is outside the saved hat kind.
         // Carry its variant through a wrist try-on while the same cap is on.
-        if (wd_cap_owner(d) && w.has(17) && !w.has(18) && wd_worn_in(want, 18).empty()) {
+        if (wd_played_copy(d) && w.has(17) && !w.has(18) && wd_worn_in(want, 18).empty()) {
             const auto helmets = wd_worn_in(cur, 18);
             const auto& u = g_wd_cap_undo;
             if (helmets.size() == 1 && !(real.set.has(18) && !real.asked))
@@ -2135,6 +2141,8 @@ std::vector<Item> wd_close_list(const CcDoll& d)
         wd_apply_wrist(out);
     if (wd_cap_pending(d))
         wd_apply_cap_undo(out, cur);
+    if (wd_played_copy(d) && !su_tryon_on())
+        hairwear::trim(d.who, out, gt_main_set(d.who));
     return out;
 }
 
@@ -2537,7 +2545,8 @@ void wd_keep_tick()
     }
     if (done)
         cc_touch();
-    const auto want = wd_merge(wd_main_base(g_who_played, cur), eff, bare);
+    auto want = wd_merge(wd_main_base(g_who_played, cur), eff, bare);
+    const bool trimmed = hairwear::trim(g_who_played, want, eff);
     {  // a look of the other sex: what the change of the set left on him comes off (wd_cross_left)
         auto left = left_due ? wd_cross_left(!bare && wd_cross_look(g_who_played), cur, want, g_wear, kept) : std::vector<uint32_t>{};
         if (!left.empty() && just_put) {  // still on after a put-on without them: the game keeps them on this body
@@ -2548,7 +2557,7 @@ void wd_keep_tick()
         }
         if (left.empty()) {
             left_due = false;
-            if (wd_satisfied_but(cur, eff, bare, skip)) {
+            if (!trimmed && wd_satisfied_but(cur, eff, bare, skip)) {
                 finish_outfit(g_who_played);
                 fails = 0;
                 g_wd_keep_done_at = g_now;
