@@ -238,6 +238,7 @@ std::vector<uint32_t> wd_cross_left(bool,const Outfit&,const Outfit&,const WearS
 Outfit wd_main_base(uint32_t,const Outfit& cur){return cur;}
 namespace vise {using NativeHandle=Handle;}
 using Request=std::pair<uint64_t,uint64_t>;
+void wd_follow_kept_shirt(int,bool); // wd_press is included after the copy tick here
 enum class Response { OK, Refuse, Fail, Timeout, Delayed };
 Response response=Response::OK;
 int requests=0,collections=0;
@@ -2109,7 +2110,8 @@ void wrist_history_during_preview(){
 // replaying the old outfit over a later change made by the game.
 void kept_layers(){
     enum Step {Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel,
-               PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,End};
+               PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,
+               WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,End};
     enum Wrist {Untouched,Removing,Off};
     int cases=0,wrong=0,close=0,stale=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off})
@@ -2156,7 +2158,40 @@ void kept_layers(){
             assert(wd_copy_asking() && wd_exact_same(queue,target));
             response=Response::OK;
         }
-        if(step==NextKeep || step==NextCancel){
+        if(step>=WatchKeep){
+            // Let the watch reach its own dwell threshold before the
+            // previous request can return the shirt's outer layers.
+            const auto kept=g_wear.kinds;
+            const int next=first(23,wd_arg_item(first(23)).h);
+            v.rows={{A_WD_PIECE,next}};
+            response=Response::Timeout;
+            for(int i=0;i<22 && !g_sup.on;++i){
+                su_prev_tick(v);
+                if(g_sup.on)break;
+                frames(1);
+            }
+            assert(g_sup.on && !contains(worn,jacket.h));
+            response=step==WatchFail?Response::Fail:step==WatchRetry?Response::Refuse:Response::OK;
+            const bool queued=step==WatchQueued || step==QueuedUndo || step==QueuedRedo;
+            frames(queued?1:dwell);
+            response=Response::OK;
+            const bool shown=!queued && step!=WatchFail && step!=WatchRetry;
+            assert(contains(worn,wd_arg_item(next).h)==shown);
+            if(step==WatchColour || step==WatchRemoved){
+                std::erase(worn,jacket);std::erase(target,jacket);
+                if(step==WatchColour){
+                    worn.push_back({jacket.h,jacket.v+1});target.push_back(worn.back());
+                }
+            }
+            const bool undo=step==WatchUndo || step==QueuedUndo || step==QueuedRedo;
+            if(step==WatchKeep || step==WatchRetry || undo){
+                assert(su_prev_press(v.rows.front()));
+                const auto withWatch=g_wear.kinds;
+                if(undo)su_undo_wd_put(kept,who,false);
+                if(step==QueuedRedo)su_undo_wd_put(withWatch,who,false);
+                if(!undo || step==QueuedRedo)target.push_back(wd_arg_item(next));
+            }else su_prev_back("cancel");
+        }else if(step==NextKeep || step==NextCancel){
             // A second hover starts while the previous jacket is loading.
             const int next=first(1,wd_arg_item(row).h);
             v.rows={{A_WD_PIECE,next}};
@@ -2218,7 +2253,7 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=step==Reordered || (step>=NextKeep && (step!=RemoveJacket || hood));
+        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
     }
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
