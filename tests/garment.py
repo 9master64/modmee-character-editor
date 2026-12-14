@@ -2114,14 +2114,16 @@ void kept_layers(){
                WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,
                BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
                TrialKeep,TrialBack,TrialClick,TrialQueued,TrialRefused,TrialUndo,TrialRedo,TrialCompanion,TrialVariant,TrialJacket,TrialNone,
-               TrialAppliedUndo,TrialRetry,CapHistory,TrialReload,TrialBody,End};
+               TrialAppliedUndo,TrialRetry,TrialParts,CapHistory,TrialReload,TrialBody,TrialNpc,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0,interrupted=0,leaks=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
+    assert(!wd_can_none(35));
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
-    for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18,19,20,31})
+    for(bool hood:{false,true})for(int dwell:{2,80})for(int kind:{17,18,19,20,21,31,35,40})
     for(int step=kind==17?0:TrialKeep;step<End;++step){
+        if((step==TrialParts || step==TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
         if(watch==Native && step<BackNow)continue;
         if(step==CapHistory && (watch==Native || kind>=19))continue;
         if(step==TrialJacket && !hood)continue; // jacket already back, hoodie still missing
@@ -2149,6 +2151,13 @@ void kept_layers(){
             if(step==CapHistory)g_wear.was[other]={head};
             companion=wd_arg_item(first(kind==31?32:31));
             worn.push_back(head);worn.push_back(companion);
+            if(step==TrialParts){
+                const auto pick=wd_arg_item(first(kind,head.h));
+                auto second=wd_arg_item(first(kind,head.h,pick.h));
+                if(hood)second.v=0x1234567a;
+                assert(!wd_share_place(wd_places(head.h),wd_places(second.h)));
+                worn.push_back(second);
+            }
         }
         const int row=first(1);
         auto target=worn;target.push_back(wd_arg_item(row));
@@ -2190,7 +2199,7 @@ void kept_layers(){
         if(step>=TrialKeep){
             // Change pages while the jacket is still loading. Lucia selects
             // the undercut but her copy previews the fitted alternative.
-            g_cc.page=kind==31?P_WD:P_WD-4;
+            g_cc.page=(kind==31 || kind==35)?P_WD:P_WD-4;
             su_prev_tick(CcView{});
             const auto kept=g_wear.kinds;
             const bool fit=kind==31 && who==PERSCHAR_LUCIA;
@@ -2209,7 +2218,7 @@ void kept_layers(){
                 const bool queued=step==TrialQueued || step==TrialUndo || step==TrialRedo;
                 hover(queued,step==TrialRefused?Response::Refuse:Response::OK);
                 assert(contains(worn,piece.h)==(!queued && step!=TrialRefused));
-                if(step==TrialAppliedUndo || step==TrialReload || step==TrialBody){
+                if(step==TrialAppliedUndo || step==TrialReload || step==TrialBody || step==TrialNpc){
                     if(kind>=19 && step!=TrialAppliedUndo){
                         // A second hover can arrive after the jacket returns.
                         v.rows={{A_WD_PIECE,first(kind,piece.h,head.h)}};
@@ -2224,13 +2233,23 @@ void kept_layers(){
                     if(step!=TrialAppliedUndo){
                         const bool pending=wd_copy_asking();
                         const auto prior=applies;
-                        if(step==TrialReload)++g_load_over_gen;else ++g_full_model;
+                        if(step==TrialReload)++g_load_over_gen;
+                        else if(step==TrialNpc)g_pe.on=true;
+                        else ++g_full_model;
                         frames(1);
+                        g_pe.on=false;
                         if(step==TrialBody)--g_full_model;
                         ++interrupted;
                         leaks+=!pending || wd_copy_asking() || applies!=prior || !contains(worn,piece.h);
                         continue;
                     }
+                }else if(step==TrialParts){
+                    // Hover one original part alone. Back must restore both original variants.
+                    const auto other=first(kind,piece.h,head.h);
+                    v.rows={{A_WD_PIECE,other}};
+                    su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(dwell);
+                    assert(g_sup.piece==other && contains(worn,wd_arg_item(other).h));
+                    su_prev_back("cancel second preview");
                 }else if(step==TrialRetry){
                     // The first preview is visible when the second request is refused.
                     const int other=first(kind,piece.h,head.h);
@@ -2394,12 +2413,20 @@ void kept_layers(){
         const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=TrialKeep && step!=CapHistory &&
                          step!=TrialVariant && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
+        if(kind==35 && step==TrialKeep){
+            // A default outfit without brows means the character's own, never None.
+            const auto saved=defaults.deflt;
+            defaults.deflt={{who,7}};
+            wd_press(A_WD_DEFAULT,35,-1);frames(90);
+            assert(!g_wear.has(35) && wd_worn_in(worn,35)==Outfit{head});
+            defaults.deflt=saved;
+        }
     }
     g_wd_kind_slots=previousSlots;
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
            wrong,cases,close,cases*4,stale,cases);
-    printf("Preview and Undo across load or body change: failures %d/%d\n",leaks,interrupted);
-    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==320);
+    printf("Preview and Undo across load, body or NPC change: failures %d/%d\n",leaks,interrupted);
+    fflush(stdout);assert(!wrong && !close && !stale && !leaks && interrupted==608);
     g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
     g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
