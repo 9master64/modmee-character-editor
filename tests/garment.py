@@ -2112,12 +2112,14 @@ void kept_layers(){
     enum Step {Reordered,Early,NewJacket,NewState,Removed,LateRead,NextKeep,NextCancel,
                PickShirt,PickWatch,PendingShirt,PendingWatch,DuringPress,ChangedShirt,NewLoad,RemoveJacket,QuickUndo,
                WatchKeep,WatchCancel,WatchQueued,WatchFail,WatchRetry,WatchUndo,WatchColour,WatchRemoved,QueuedUndo,QueuedRedo,
-               BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,End};
+               BackNow,BackWaiting,BackRefused,BackReplace,BackUndo,BackRedo,BackChanged,BackDelayed,BackBracelet,
+               CapKeep,CapBack,CapClick,CapQueued,CapRefused,CapUndo,CapRedo,CapHair,CapVariant,CapJacket,CapNone,End};
     enum Wrist {Untouched,Removing,Off,Native};
     int cases=0,wrong=0,close=0,stale=0;
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(auto watch:{Untouched,Removing,Off,Native})
     for(bool hood:{false,true})for(int dwell:{2,80})for(int step=0;step<End;++step){
         if(watch==Native && step<BackNow)continue;
+        if(step==CapJacket && !hood)continue; // jacket already back, hoodie still missing
         if((step==BackDelayed || step==BackBracelet) && (watch==Removing || watch==Off))continue;
         wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
         g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
@@ -2134,6 +2136,12 @@ void kept_layers(){
         const Item jacket{wd_arg_item(first(4)).h,0x12345678};
         worn={{who,7},jacket,{0x98761234,6}};
         if(hood)worn.push_back(wd_arg_item(first(3)));
+        Item head{},hair{};
+        if(step>=CapKeep){
+            head={wd_arg_item(first(watch==Native?17:18)).h,0x12345679};
+            hair=wd_arg_item(first(31));
+            worn.push_back(head);worn.push_back(hair);
+        }
         const int row=first(1);
         auto target=worn;target.push_back(wd_arg_item(row));
         const Item old{wd_arg_item(first(23)).h,0x12345678};
@@ -2153,13 +2161,15 @@ void kept_layers(){
         }
         CcView v{};v.rows={{A_WD_PIECE,row}};
         // Let the copy tick during the dwell, including any wrist request.
-        auto hover=[&](){
+        auto hover=[&](bool queued=false,Response result=Response::OK){
             for(int i=0;i<22 && !g_sup.on;++i){
                 su_prev_tick(v);
-                if(g_sup.on)response=Response::OK;
+                if(g_sup.on)response=result;
                 frames(1);
             }
-            assert(g_sup.on);frames(dwell-1);
+            assert(g_sup.on);
+            if(!queued)frames(dwell-1);
+            response=Response::OK;
         };
         hover();
         assert(g_sup.on && !contains(worn,jacket.h) && contains(worn,wd_arg_item(row).h));
@@ -2169,7 +2179,45 @@ void kept_layers(){
             assert(wd_copy_asking() && wd_exact_same(queue,target));
             response=Response::OK;
         }
-        if(step>=WatchKeep){
+        if(step>=CapKeep){
+            // Keep the shirt request pending until the cap takes over.
+            const auto kept=g_wear.kinds;
+            const int next=first(17,head.h);
+            const Item cap=wd_arg_item(next);
+            if(step==CapClick){
+                wd_press(A_WD_PIECE,next,-1);
+                std::erase(target,head);target.push_back(cap);
+            }else{
+                if(step==CapJacket){
+                    std::erase(target,jacket);
+                    worn.push_back({jacket.h,jacket.v+1});target.push_back(worn.back());
+                }
+                v.rows={{A_WD_PIECE,next}};
+                response=Response::Timeout;
+                const bool queued=step==CapQueued || step==CapUndo || step==CapRedo;
+                hover(queued,step==CapRefused?Response::Refuse:Response::OK);
+                assert(contains(worn,cap.h)==(!queued && step!=CapRefused));
+                if(step==CapKeep || step==CapUndo || step==CapRedo){
+                    assert(su_prev_press(v.rows.front()));
+                    const auto picked=g_wear.kinds;
+                    if(queued)su_undo_wd_put(kept,who,false);
+                    if(step==CapRedo)su_undo_wd_put(picked,who,false);
+                    if(step!=CapUndo){std::erase(target,head);target.push_back(cap);}
+                }else{
+                    su_prev_back("cancel cap");
+                    if(step==CapNone){
+                        wd_press(A_WD_NONE,4,-1);std::erase(target,jacket);
+                    }else if(step==CapHair || step==CapVariant){
+                        // A later change during Back belongs to the game.
+                        frames(1);
+                        std::erase(worn,step==CapHair?hair:cap);
+                        std::erase(target,step==CapHair?hair:head);
+                        worn.push_back(step==CapHair?wd_arg_item(first(31,hair.h)):Item{cap.h,cap.v+1});
+                        target.push_back(worn.back());
+                    }
+                }
+            }
+        }else if(step>=WatchKeep){
             // Let the watch reach its own dwell threshold before the
             // previous request can return the shirt's outer layers.
             const auto kept=g_wear.kinds;
@@ -2296,7 +2344,8 @@ void kept_layers(){
             bad|=!wd_exact_same(worn,target);
         }
         wrong+=bad;
-        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && (step!=RemoveJacket || hood));
+        const bool write=step==Reordered || (step>=NextKeep && step!=WatchKeep && step!=CapKeep &&
+                         step!=CapVariant && (step!=RemoveJacket || hood));
         stale+=applies!=prior+write;
     }
     printf("Kept layers: wrong copy %d/%d, wrong close %d/%d, unexpected writes %d/%d\n",
