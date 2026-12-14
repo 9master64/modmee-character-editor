@@ -2105,6 +2105,91 @@ void wrist_history_during_preview(){
     applies=requests=0;
 }
 
+// Undoing the last clothing edit hands the outfit back to the game.
+// The editor copy still needs to take off the shirt it actually applied.
+void shirt_history(){
+    enum Step {Undo,Redo,QuickRedo,Again,NewState,DuringLoad,Unapplied};
+    int cases=0,wrong=0,close=0,guards=0,stale=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool original:{false,true})
+    for(bool jacket:{false,true})for(bool hover:{false,true})for(bool watch:{false,true})
+    for(int delay:{0,1,2,110})for(auto step:{Undo,Redo,QuickRedo,Again,NewState,DuringLoad,Unapplied}){
+        const bool quick=step==QuickRedo || step==Again;
+        if(delay<2 && !(quick && hover && jacket))continue; // the jacket is still off
+        if(step==Unapplied && watch)continue;
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};g_subj={};g_cc={};g_gt_game.clear();++g_wd_gen;
+        g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_game_open_set.clear();g_game_open_clothes.clear();
+        CcDoll d;d.who=g_cc_who=g_game_open_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_cc.page=P_WD-3;
+        sex=who==PERSCHAR_LUCIA?1:2;response=Response::OK;requests=0;gate=keep=g_wear_cross=false;
+        g_wd_changed_in_subj=false;mirrorNative=true;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        auto first=[](int kind,uint32_t skip=0){
+            for(const auto& p:wd::PIECES)
+                if(p.cat==kind && wd_fits(p,sex) && p.h!=skip)return int(&p-wd::PIECES);
+            std::abort();
+        };
+        const int row=first(1);
+        const Item shirt=wd_arg_item(row);
+        Outfit base={{who,7},{0x98761234,6}};
+        if(jacket)base.push_back(wd_arg_item(first(4)));
+        auto expected=base;expected.push_back(shirt);
+        if(original)base.push_back({wd_arg_item(first(1,shirt.h)).h,0x12345678});
+        worn=base;frames(80);
+        if(watch){
+            int wrist=first(23);
+            wd_press(A_WD_PIECE,wrist,-1);frames(80);
+            wd_press(A_WD_PIECE,wrist,-1);
+        }
+        decltype(g_wear.kinds) before,after;uint32_t owner=0;bool cross=true;
+        assert(su_undo_wd_take(before,owner,cross) && before.empty());
+        if(step==Unapplied)response=Response::Fail;
+        if(hover){
+            CcView v{};v.rows={{A_WD_PIECE,row}};
+            su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(2);
+            assert(su_prev_press(v.rows.front()));
+        }else wd_press(A_WD_PIECE,row,-1);
+        frames(delay);
+        assert(su_undo_wd_take(after,owner,cross) && after.size()==1 && after.count(1));
+        if(delay>=2)assert(wd_exact_same(worn,step==Unapplied?base:expected));
+        else assert(contains(worn,shirt.h) && wd_worn_in(worn,4).empty());
+        if(delay==110)std::reverse(worn.begin(),worn.end());
+        response=Response::OK;
+        su_undo_wd_put(before,owner,cross);
+        assert(game_layers(who) && g_wear.kinds.empty());
+        if(step==NewState || step==DuringLoad || step==Unapplied){
+            if(step==DuringLoad)frames(1);
+            if(step==Unapplied)worn=expected;
+            else for(auto& x:worn)if(x.h==shirt.h)++x.v;
+            const auto fresh=worn;
+            ++guards;frames(140);
+            stale+=!wd_exact_same(worn,fresh) || !wd_exact_same(wd_close_list(d),fresh);
+            continue;
+        }
+        if(quick){
+            if(delay==1 || delay==110)frames(1);
+            su_undo_wd_put(after,owner,cross);
+            if(step==Again)su_undo_wd_put(before,owner,cross);
+        }
+        const auto& target=step==QuickRedo?expected:base;
+        ++cases;
+        for(int n:{0,1,1,4}){frames(n);close+=!wd_exact_same(wd_close_list(d),target);}
+        wrong+=!wd_exact_same(worn,target);
+        if(step==Undo)worn=expected; // a new game choice before the next regular sample
+        if(step==Redo){frames(120);su_undo_wd_put(after,owner,cross);}
+        if(!quick){
+            ++guards;frames(140);
+            stale+=!wd_exact_same(worn,expected) || !wd_exact_same(wd_close_list(d),expected);
+        }
+    }
+    printf("Shirt Undo: wrong copy %d/%d, wrong close %d/%d, stale or missed changes %d/%d\n",
+           wrong,cases,close,cases*4,stale,guards);
+    fflush(stdout);assert(!wrong && !close && !stale);
+    g_game_open_who=0;sex=1;g_who_played=g_cc_who=PERSCHAR_LUCIA;
+    wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};worn.clear();queue.clear();
+    g_wd_copy_skip.clear();g_wd_copy_skip_who=0;g_wd_changed_in_subj=mirrorNative=g_su_reselect=false;
+    applies=requests=0;
+}
+
 // Undo can give clothing back to the game while the copy still wears the
 // cap. A wrist hover can apply both pieces in a single request.
 void cap_history(){
@@ -2967,6 +3052,7 @@ int main(){
     barber_readback(true);
     hair_history();
     primary_hair();
+    shirt_history();
     cap_history();
     wrist_history_during_preview();
     wrist_undo();

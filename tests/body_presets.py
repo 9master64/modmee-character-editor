@@ -230,6 +230,7 @@ bool wd_prepare_close(uint32_t,List&,List&){assert(false);return false;}
 bool wd_played_copy(const CcDoll&){return false;}
 bool wd_previous_cap(const CcDoll&,const List&){return false;}
 bool wd_wrist_pending(const CcDoll&){return false;}
+const List* wd_shirt_target(const CcDoll&,const List&){return nullptr;}
 bool wd_cap_pending(const CcDoll&){return false;}
 void wd_apply_wrist(List&){assert(false);}void wd_apply_cap_undo(List&,const List&){assert(false);}
 WearSet* g_wd_bake_saved=nullptr;
