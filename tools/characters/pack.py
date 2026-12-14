@@ -138,7 +138,17 @@ def select(folder,index):
         f.write(f"{index} {profile['kit']}\n")
     Path(f.name).replace(folder/'selected.txt')
 
-def convert(model,rig,stage,profile,png=None,edits=None,static=False):
+def joint_map(items):
+    result = {}
+    for item in items:
+        source, sep, target = item.rpartition('=')
+        require(sep and source and target in wholechar.NAMES, 'Use source joint=FR1 joint, for example root=Hips')
+        require(source not in result and target not in result.values(), 'Joint mapped twice')
+        result[source] = target
+    return result
+
+
+def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None):
     from material_colours import apply
     from prepare_character import read,write
     require(model.suffix.lower() in ('.glb','.gltf','.vrm'),'Choose a GLB, glTF or VRM')
@@ -156,7 +166,7 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False):
                 source=stage/'edited.glb'
                 write(source,doc,buf)
                 for key in changes:del pending[str(key)]
-        obj=custom_rig.prepare(source,None,static,False,None,None,pending or None,None)
+        obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None)
         src=wholechar.build(source,'fr1',rig,output,prepared=obj)
         verify_wholechar.read_one(src,source)
         kit(src,stage,profile)
@@ -179,17 +189,39 @@ def main():
     parser.add_argument('--edit',type=Path,metavar='NEW.glb',help='Edit via F5, save a new GLB and import it')
     parser.add_argument('--region',action='append',default=[],metavar='INDEX:Name=MASK.png')
     parser.add_argument('--texture',action='append',default=[],metavar='INDEX=PNG')
+    parser.add_argument('--joint', action='append', default=[], metavar='SOURCE=TARGET',
+                        help='Map an exact source joint name to ' + ', '.join(wholechar.NAMES))
     args=parser.parse_args()
+    if args.joint and (args.static or args.select is not None):
+        parser.error('--joint needs a rigged model')
+    joints=joint_map(args.joint)
     if args.region and not args.edit:parser.error('Use --region with --edit')
     if args.edit and (args.set or args.atlas or args.check or args.select is not None):
         parser.error('--edit needs an install and its own colour selection')
-    if args.texture and (args.atlas or args.check or args.select is not None or args.set):
-        parser.error('Texture replacement needs an install without --atlas, --check, --select or --set')
+    if args.texture and (args.atlas or args.select is not None or args.set):
+        parser.error('Choose texture replacement without --atlas, --select or --set')
     if args.select is None and not (args.model and args.rig):parser.error('Supply MODEL and --rig')
+    def prepare_source(stage,root):
+        source=args.model.resolve(strict=True)
+        if args.edit or args.texture:
+            from material_colours import choices, targets, exchange, apply
+            from prepare_character import read, write
+            destination=args.edit or stage/'textures.glb'
+            require(destination.suffix.lower()=='.glb' and not destination.exists(),'Choose a new GLB filename')
+            with assembled(source) as binary:
+                doc,data=read(binary)
+                regions=choices(args.region, named=True)
+                require(all(isinstance(k,tuple) for k in regions),'Specify INDEX:Name=MASK.png')
+                rows=targets(doc,regions)
+                edits=exchange(root,rows) if args.edit else {}
+                apply(doc,data,edits,regions=regions,textures=choices(args.texture))
+                write(destination,doc,data)
+                source=destination.resolve(strict=True)
+        return source
     if args.check:
         require(args.select is None,'Choose check or select')
         with tempfile.TemporaryDirectory() as tmp:
-            convert(args.model.resolve(strict=True),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static)
+            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints)
         return
     if not args.plugins:parser.error('Supply --plugins for installation or selection')
     root=args.plugins.resolve(strict=True)
@@ -206,22 +238,8 @@ def main():
     i=profile['i']
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage=Path(tmp)
-        source=args.model.resolve(strict=True)
-        if args.edit or args.texture:
-            from material_colours import choices, targets, exchange, apply
-            from prepare_character import read, write
-            destination=args.edit or stage/'textures.glb'
-            require(destination.suffix.lower()=='.glb' and not destination.exists(),'Choose a new GLB filename')
-            with assembled(source) as binary:
-                doc,data=read(binary)
-                regions=choices(args.region, named=True)
-                require(all(isinstance(k,tuple) for k in regions),'Specify INDEX:Name=MASK.png')
-                rows=targets(doc,regions)
-                edits=exchange(root,rows) if args.edit else {}
-                apply(doc,data,edits,regions=regions,textures=choices(args.texture))
-                write(destination,doc,data)
-                source=destination.resolve(strict=True)
-        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static)
+        source=prepare_source(stage,root)
+        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints)
         ready=stage/'ready'
         ready.mkdir()
         for n in ['asked.txt','kits','pack','diffuse.png','custom.txt']:

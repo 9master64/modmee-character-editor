@@ -162,7 +162,7 @@ static void core_shutdown()
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     vise::Host api(host);
     if(api.check()!=VISE_OK||!api.has_hooks()||!api.has_natives()||!api.has_capability("script_tick"))return VISE_ERR_NOT_SUPPORTED;
-    auto status=vise::fill_info(info,"Modmee character","0.32.0","Modmee");
+    auto status=vise::fill_info(info,"Modmee character","0.33.0","Modmee");
     if(status!=VISE_OK)return status;
     HMODULE self{};wchar_t modulePath[512]{};
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,

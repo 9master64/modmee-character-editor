@@ -33,6 +33,12 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.33.0
+
+[Export stock eye and fabric colours](tools/README.md#export-stock-colours) with a local Python tool and the F5 wheel or RGB sliders. These shared texture copies require separate installation after closing the game. They may affect matching NPCs. Offline checks cover file integrity and protected pixels. In-game use remains unverified.
+
+The playable importer now accepts explicit skeleton joint names and checks replacement textures before installation. An accessory update that is still loading when you close F5 now preserves the player's jacket.
+
 ## New in 0.32.0
 
 **[Import a playable character](tools/README.md#import-a-playable-character)** with the included Windows module and Python tools. Fit a compatible GLB, glTF or VRM, replace its textures and select it in F5. This experimental feature requires six local game reference files, the FR1 rig, Lucia and a compatible VISE host on 1.0.2.1.
@@ -49,7 +55,7 @@ Open **F5 → Clothes → Garment RGB** or **Jewellery and accessories → Acces
 
 ### Work on a custom model
 
-Hide **Garment RGB** to see the imported material controls. The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Use **Face → Imported Iris RGB** for materials or regions named Iris. Export writes a new GLB. The included `pack.py --edit` command converts that copy for play. Stock eyes do not expose the garment colour layer. The iris mask is for imported textures only.
+Hide **Garment RGB** to see the imported material controls. The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Use **Face → Imported Iris RGB** for materials or regions named Iris. Export writes a new GLB. The included `pack.py --edit` command converts that copy for play. Stock eyes do not expose the garment colour layer. Use the separate stock export tool for supported game eye maps.
 
 ### Wardrobe fixes since v0.31.21
 

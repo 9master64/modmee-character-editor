@@ -45,3 +45,13 @@ with TemporaryDirectory() as tmp:
     except ValueError as e:assert 'Wrong reference' in str(e)
     else:raise AssertionError('Wrong game resources accepted')
 print('PASS eight import slots, 64 distinct keys, selection and rig guards')
+
+assert pack.joint_map(["root=Hips", "Body:chest=Chest"]) == {"root": "Hips", "Body:chest": "Chest"}
+for bad in [["root=other"], ["root=Hips", "hip=Hips"], ["root=Hips", "root=Neck"], ["=Head"]]:
+    try:
+        pack.joint_map(bad)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("Invalid joint map accepted")
+print("PASS joint overrides and ambiguous or invalid mappings")

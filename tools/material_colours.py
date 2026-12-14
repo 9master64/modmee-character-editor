@@ -161,16 +161,17 @@ def choices(items, named=False):
     return result
 
 
-def exchange(folder, rows, timeout=900):
+def exchange(folder, rows, timeout=900, *, stock=False):
     check(folder.is_dir() and 1 <= len(rows) <= 96, "F5 needs a plugins folder and 1 to 96 materials")
     ticket = secrets.token_hex(16)
     request = folder / "modmee_materials.tsv"
     reply = folder / f"modmee_rgb_{ticket}.txt"
-    content = ticket + "\n" + "".join(f"{value}\t{name}\n" for value, name in rows.values())
+    content = ticket + ("\n@stock\n" if stock else "\n") + "".join(f"{value}\t{name}\n" for value, name in rows.values())
     with request.open("x", encoding="ascii", newline="\n") as f:
         f.write(content)
     try:
-        print("Open F5 > Character > Imported materials, edit colours and choose Export colours.", flush=True)
+        print("F5 > Face or Clothes > Stock RGB. Export writes shared copies only." if stock else
+              "Open F5 > Character > Imported materials, edit colours and choose Export colours.", flush=True)
         end = time.monotonic() + timeout
         while time.monotonic() < end:
             if reply.is_file():

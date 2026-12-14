@@ -26,6 +26,9 @@ giletlifevest_mr1_000_regular_c_full_ws20+lo.zdd
 
 ## Fit and play
 
+If your model uses a different name for a joint, add an explicit mapping such as `--joint root=Hips` when that joint is the pelvis. Repeat for other joints. See `pack.py --help` for target names. You can also test a replacement texture without installing a slot using `--check --texture 2=shirt.png`.
+
+
 Use a rigged humanoid GLB, glTF with local resources, or compatible VRM. Keep the mesh under 65,536 usable triangles and within the vertex budget. Use opaque base colours and textures. Transparent hair, unsupported shaders, unusual joint names, poses or texture layouts can fail or need changes in the source model. For a neutral, unskinned mesh try `--static`. All playable imports use the same FR1 profile.
 
 ```powershell
@@ -49,6 +52,40 @@ py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --e
 ```
 
 The last command waits for **F5 → Character → Imported materials**. Use the wheel or RGB sliders and choose **Export colours**. A region or material named **Iris** or **Irises** is also accessible under **Face**. The command writes a new GLB and fits it automatically. The original file stays intact. Use **Play imported character** to see the result after conversion. This works on imported textures only. For a full replacement atlas use `--atlas diffuse.png` with the exact layout of the slot's baked `diffuse.png`. The atlas is stored at 2048² with BC1 compression, including when the supplied PNG is 4096². Small features can lose detail.
+
+# Export stock colours
+
+This experimental tool writes **separate copies** of the local pedestrian texture banks for game build 1.0.2.1. A bank is a file containing many textures. Changes to a shared texture can show up on **everyone using it**, including NPCs. The wheels in this mode select colours for export. They cannot preview the new texture in the running game. For live dye on a layered piece use **F5 → Clothes → Garment RGB**.
+
+Use Python 3.12 x64 with NumPy 2 and Pillow 12 or newer. Keep the original banks untouched. Reserve about 1 GB for each affected bank. Run the following from the extracted release folder and substitute your own paths. The output folder must be new and its parent must exist.
+
+```powershell
+py -3.12 -m pip install "numpy>=2" "Pillow>=12"
+$peds = "D:\Games\Game\data\ttdb\peds"
+$plugins = "D:\Games\VISE\plugins"
+py -3.12 -IB tools/stock_colours.py $peds D:\Models\MyColours --plugins $plugins --target lucia --target jason --target alternate --target vest
+```
+
+1. Leave the command running. Open F5 on the player. Close any open Garment RGB panel, search or preset picker.
+2. Open **Face → Stock Iris RGB** or **Clothes → Stock Texture RGB**. **Character** shows all requested maps together. Choose a map and adjust the wheel or the three RGB sliders. **Default** clears an edit.
+3. Choose **Export colours** once for all edits. The command waits up to 15 minutes. Check the terminal for completion. Untouched maps keep their original bytes. Only one stock or imported material session can run at a time.
+4. The new folder contains `checksums.json` and the affected files under `data/ttdb/peds`. Check the original SHA-256 against the receipt before trying a copy. Keep the output local because it contains game data. No game data comes with Modmee.
+
+The exporter does not install anything. For a private offline test, close the game and use a separate, independent copy of the matching installation. Keep the original banks from that copy in a backup outside its game directory and put the exported files at the corresponding paths in the copy. Avoid linked or shared game folders. To undo, close the game, move the exports aside and return the backed-up originals. Verify their hashes. **The exported banks have only been tested by offline readback. In-game appearance and load compatibility are unverified.**
+
+## Choose the right map
+
+The short names refer to observed texture maps. They do not track a particular actor. `lucia` and `jason` refer to their usual story eye maps, `alternate` to a different eye map seen on a Lucia preview, and `vest` to a high-visibility garment map. Different outfits or heads may use other maps. Use the actual 16-digit hexadecimal diffuse key when known. The ten recognised eye keys in [stock_colours.py](stock_colours.py) require exact decoded fingerprints. The tool applies a conservative ring around the resting pupil. It leaves mixed edge blocks untouched, including at lower detail levels. Animation and lighting can affect the result.
+
+For other keys the tool treats the selected map as fabric. Use a known colour map only. To preserve a logo or trim, provide a grayscale PNG of the same size using `--mask KEY=mask.png`. White selects the area. Without a mask, the entire visible map is eligible. The tool accepts supported power-of-two BC1, BC3 and BC7 sRGB maps up to 4096 pixels per side with the recognised tiled layout and zlib streams. It skips channel-rotated BC7 blocks and partially transparent boundaries with invisible pixels. A piece with neither a dye layer nor a supported colour map cannot be recoloured this way.
+
+For direct export without opening F5 use a new folder for each combination. Start from the original banks and request all desired edits together.
+
+```powershell
+py -3.12 -IB tools/stock_colours.py $peds D:\Models\Teal --set lucia=13A7D5 --set jason=12BB73 --set vest=7435DE
+```
+
+The tool decodes every edited mip level, checks protected pixels and transparency, and compares the remaining streams with the originals. The receipt records requested colours, decoded medians and changed pixel counts. Compression can move the final colour away from the requested RGB value.
 
 # Check the editor offline
 

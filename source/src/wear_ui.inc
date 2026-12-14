@@ -1233,6 +1233,7 @@ int wd_hold_look(uint32_t who)
     return hold_outfit(g_ol.model);
 }
 bool tw_wait(vise::NativeHandle h);  // twin.inc (SMOOTH-c): the editor's twin copy is still being dressed like the copy
+bool wd_close_jacket(uint32_t who, std::vector<Item>& items, std::vector<Item>& before);
 bool wd_prepare_close(uint32_t who, std::vector<Item>& items, std::vector<Item>& before)
 {
     const auto& visit = g_cc_opening_outfit;
@@ -1258,13 +1259,17 @@ bool wd_prepare_close(uint32_t who, std::vector<Item>& items, std::vector<Item>&
             return false;
     }
     const auto count = items.size();
+    const bool same_body = visit.tracked && !g_wear_cross && !full_look_edited() && !g_cfg.source_clothes &&
+                           !wd_bare_for(who) && !shower_active(who) && visit.actor &&
+                           visit.actor == real_player_ptr() && visit.load == g_load_over_gen;
     if (full && !wd_bare_for(who) && !shower_active(who)) {
         // Only the confirmed incoming donor may supply a missing layer.
         const auto donor = wd_main_base(who, items);
         wd_fill_garments(items, donor, g_wear, wd_main_sex(who));
-    } else if (visit.tracked && visit.picks == g_wear.kinds && !g_wear_cross && !full_look_edited() &&
-               !g_cfg.source_clothes && !wd_bare_for(who) && !shower_active(who) &&
-               visit.actor && visit.actor == real_player_ptr() && visit.load == g_load_over_gen) {
+    } else if (same_body && visit.picks != g_wear.kinds && !visit.picks.count(4) && !visit.same_appearance() &&
+               visit.look == (g_cfg.enabled ? g_cfg.src_model : 0) && visit.kit == g_cfg.source_kit && !visit.clothes) {
+        if (!wd_close_jacket(who, items, before)) return false;
+    } else if (same_body && visit.picks == g_wear.kinds) {
         // A face or hair change on this body is not a clothing removal.
         // Bind a repair to the live read, as for a partial wardrobe edit.
         const auto me = real_player_ped();
@@ -3162,6 +3167,44 @@ bool wd_same_kinds(const std::map<int, std::vector<Item>>& a, const std::map<int
     return true;
 }
 bool wd_set_same(const WearSet& a, const WearSet& b) { return a.tattoo_off == b.tattoo_off && wd_same_kinds(a.kinds, b.kinds) && wd_same_kinds(a.was, b.was); }
+// A changed appearance sends the whole copy to the player. During an
+// accessory retry the copy can briefly list zero or two jackets. Preserve
+// only the player's own jacket and bind the write to that exact live read.
+bool wd_close_jacket(uint32_t who, std::vector<Item>& items, std::vector<Item>& before)
+{
+    if (!wd_copy_asking() || g_wd_copy.expired() || !g_wd_copy_real.asked || g_wd_copy_real.who != who ||
+        !g_subj.ptr || g_wd_request_actor != g_subj.ptr || g_wd_copy_gen != g_wd_gen || g_cc.cmp ||
+        su_tryon_on() || g_wd_bake_saved || g_wear.has(4) || !gt_active(who) ||
+        wd_worn_in(items, 4).size() == 1)
+        return true;
+    const auto queued = wd_worn_in(g_wd_copy_last, 4);
+    if (queued.size() != 1 || queued != wd_worn_in(g_wd_seen, 4)) return true;
+    const auto& effective = gt_main_set(who);
+    for (int k : {21, 35, 40}) {
+        const auto pick = effective.kinds.find(k);
+        if (pick == effective.kinds.end() || pick->second.size() != 1 ||
+            contains(g_wd_seen, pick->second.front().h) || !contains(items, pick->second.front().h))
+            continue;
+        auto out = items;
+        std::erase_if(out, [](Item x) { return wd_in_kind(4, x.h); });
+        auto expected = g_wd_copy_last;
+        std::erase(expected, queued.front());
+        if (!wd_exact_same(out, expected)) return true;
+
+        const auto me = real_player_ped();
+        if (!me.valid() || !exists(me)) return false;
+        auto live = capture(me);
+        if (live.size() < 8 || live.size() >= 255 || !story_ok(who, live)) return false;
+        const auto jacket = wd_worn_in(live, 4);
+        // Never infer a colour from the queue, or restore a removed layer.
+        if (jacket.size() > 1 || (!jacket.empty() && jacket.front().h != queued.front().h)) return false;
+        if (!jacket.empty()) out.push_back(jacket.front());
+        items = std::move(out);
+        before = std::move(live);
+        break;
+    }
+    return true;
+}
 std::vector<Item> wd_close_outfit(const CcDoll& d, const std::vector<Item>& cur)
 {
     const bool history = g_wd_accessory_history.current(d);

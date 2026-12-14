@@ -49,7 +49,7 @@ struct Session {
     std::string ticket;
     std::vector<Entry> entries;
     int current = 0;
-    bool sent = false;
+    bool sent = false, stockCopy = false;
 };
 Session session;
 Colour stock, garment;
@@ -68,10 +68,16 @@ bool iris(const Entry& item)
     for(auto& c:label) if(c>='A' && c<='Z') c+=32;
     return label=="iris" || label=="irises";
 }
+bool visible(const Entry& item)
+{
+    if (g_cc.page == P_WHO) return true;
+    if (g_cc.page == P_FACE) return iris(item);
+    return clothes() && session.stockCopy && !iris(item) && !garmentActive()
+        && g_cc.search.empty() && g_clothcolour.kind < 0;
+}
 bool materialPage()
 {
-    return g_cc.page==P_WHO || (g_cc.page==P_FACE && size_t(session.current)<session.entries.size()
-                                && iris(session.entries[session.current]));
+    return size_t(session.current) < session.entries.size() && visible(session.entries[session.current]);
 }
 
 Colour* target(int track)
@@ -128,6 +134,10 @@ Session load(const std::filesystem::path& folder)
     if (!std::getline(input, result.ticket) || result.ticket.size() != 32 ||
         result.ticket.find_first_not_of("0123456789abcdef") != std::string::npos) return {};
     while (std::getline(input, line)) {
+        if (line == "@stock" && !result.stockCopy && result.entries.empty()) {
+            result.stockCopy = true;
+            continue;
+        }
         if (line.size() < 8 || line.size() > 59 || line[6] != '\t' || result.entries.size() >= limit ||
             line.find_first_not_of("0123456789ABCDEF") != 6 ||
             !std::all_of(line.begin()+7, line.end(), [](char c) { return c >= 32 && c <= 126 && c != '|'; })) return {};
@@ -144,7 +154,7 @@ Session load(const std::filesystem::path& folder)
 bool publish(const std::filesystem::path& folder, const Session& edit)
 {
     const auto original = load(folder);
-    if (edit.sent || edit.ticket.empty() || edit.ticket != original.ticket ||
+    if (edit.sent || edit.stockCopy != original.stockCopy || edit.ticket.empty() || edit.ticket != original.ticket ||
         edit.entries.size() != original.entries.size()) return false;
     std::string content = edit.ticket + "\n";
     for (size_t i = 0; i < edit.entries.size(); ++i) {
@@ -187,22 +197,26 @@ void rows(CcView& view)
     }
     if (session.sent || session.entries.empty()) return;
     const bool eyes = g_cc.page == P_FACE;
-    if(eyes) {
-        if(g_pe.on || g_cc.cmp) return;
-        auto i=std::find_if(session.entries.begin(),session.entries.end(),iris);
-        if(i==session.entries.end())return;
-        if(!materialPage())session.current=int(i-session.entries.begin());
-    }
-    cc_row(view, 2, eyes ? "IMPORTED IRIS RGB" : "IMPORTED MATERIALS");
-    cc_row(view, 4, "Edits a GLB copy. Choose a material or masked region, then export.");
-    if (eyes ? std::count_if(session.entries.begin(),session.entries.end(),iris)>1 : session.entries.size() > 1) {
-        cc_row(view, 0, "Next material", next, 0, std::to_string(session.current+1) + " / " + std::to_string(session.entries.size()));
+    if (g_pe.on || g_cc.cmp || garmentActive()) return;
+    auto begin = session.entries.begin(), end = session.entries.end();
+    auto firstVisible = std::find_if(begin, end, visible);
+    if (firstVisible == end) return;
+    if (!materialPage()) session.current = int(firstVisible - begin);
+    const bool pack = session.stockCopy;
+    cc_row(view, 2, pack ? (eyes ? "STOCK IRIS RGB - EXPORT" : "STOCK TEXTURE RGB - EXPORT")
+                         : (eyes ? "IMPORTED IRIS RGB" : "IMPORTED MATERIALS"));
+    cc_row(view, 4, pack ? "Shared map. Affects matching people after installation. No live preview."
+                         : "Edits a GLB copy. Choose a material or masked region, then export.");
+    const auto count = std::count_if(begin, end, visible);
+    if (count > 1) {
+        const auto position = std::count_if(begin, begin + session.current, visible) + 1;
+        cc_row(view, 0, "Next material", next, 0, std::to_string(position) + " / " + std::to_string(count));
         cc_row(view, 0, "Previous material", previous);
     }
     const auto& item = session.entries[session.current];
     item.colour.draw(view, item.name, first + session.current);
     if (std::any_of(session.entries.begin(), session.entries.end(), [](const auto& e) { return e.colour.edited; }))
-        cc_row(view, 0, "Export colours", save, 0, "Write GLB copy");
+        cc_row(view, 0, "Export colours", save, 0, pack ? "Write texture copy" : "Write GLB copy");
 }
 
 void press(int action)
@@ -210,12 +224,12 @@ void press(int action)
     if (!materialPage() || g_pe.on || g_cc.cmp || session.sent || session.entries.empty()) return;
     if (action == save) {
         session.sent = publish(g_dir, session);
-        g_cc_note = session.sent ? "Colours sent. Check the GLB tool for the output file." : "Could not export. Check the GLB session.";
+        g_cc_note = session.sent ? "Colours sent. Check the export tool for the output file." : "Could not export. Check the GLB session.";
     } else if (action == next || action == previous) {
         const int n = int(session.entries.size());
         for(int i=0;i<n;i++) {
             session.current = (session.current + (action == next ? 1 : n-1)) % n;
-            if (g_cc.page!=P_FACE || iris(session.entries[session.current]))break;
+            if (materialPage()) break;
         }
     }
 }

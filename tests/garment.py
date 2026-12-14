@@ -2135,7 +2135,7 @@ void kept_layers(){
     int reversals=0,redoClose=0,redoMiss=0;
     int reads=0,wrongRead=0,wrongReturn=0;
     int edits=0,badClose=0,badEdit=0;
-    int clicks=0,wrongClick=0,clickClose=0;
+    int clicks=0,wrongClick=0,clickClose=0,jacketCloses=0;
     int partial=0,emptyClose=0,lateClose=0,lostPick=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
@@ -2468,6 +2468,28 @@ void kept_layers(){
                                                         else assert(std::erase(worn,wd_arg_item(watchRow))==1);
                                                         if(step==ClickPartial)response=Response::Timeout;
                                                         frames(2);response=Response::OK;
+                                                        if(who==PERSCHAR_LUCIA && (step==ClickGap || step==ClickDouble)){
+                                                            // The copy is incomplete. Use a separate live player read,
+                                                            // including a colour never present on the editor copy.
+                                                            const auto partial=worn;
+                                                            const auto closing=wd_close_list(d);
+                                                            for(int count:{0,1,2}){
+                                                                worn=complete;
+                                                                std::erase_if(worn,[](Item x){return wd_in_kind(4,x.h);});
+                                                                auto want=target;
+                                                                std::erase_if(want,[](Item x){return wd_in_kind(4,x.h);});
+                                                                if(count)worn.push_back({jacket.h,jacket.v+7});
+                                                                if(count==1)want.push_back(worn.back());
+                                                                if(count==2)worn.push_back(jacket);
+                                                                auto out=closing;
+                                                                Outfit guard;
+                                                                assert(wd_close_jacket(who,out,guard)==(count!=2));
+                                                                if(count==2)assert(guard.empty() && out==closing);
+                                                                else assert(guard==worn && wd_exact_same(out,want));
+                                                                ++jacketCloses;
+                                                            }
+                                                            worn=partial;
+                                                        }
                                                         if(step==ClickRemoved){
                                                             // A lasting removal must neither resurrect the jacket
                                                             // nor queue another whole outfit from this read.
@@ -2893,7 +2915,8 @@ void kept_layers(){
            badClose,edits*4,badEdit,edits);
     printf("Accessory reselect: wrong close %d/%d, wrong result or requests %d/%d\n",
            clickClose,clicks*4,wrongClick,clicks);
-    fflush(stdout);assert(!clickClose && !wrongClick && clicks==528);
+    printf("Partial jacket closes checked: %d\n",jacketCloses);
+    fflush(stdout);assert(jacketCloses==72);assert(!clickClose && !wrongClick && clicks==528);
     assert(!badClose && !badEdit && edits==240);
     assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);

@@ -83,6 +83,22 @@ int main(int argc,char** argv) {
     g_dir=argv[1];
     int count=0;
     g_cc.page=P_WHO;
+    if (rgb::load(g_dir).stockCopy) {
+        CcView face, clothes;
+        g_cc.page=P_FACE;
+        rgb::rows(face);
+        assert(face.rows.front().text=="STOCK IRIS RGB - EXPORT");
+        rgb::wheel(rgb::first,120,100,100);
+        g_cc.page=3;
+        g_clothcolour.kind=-1;
+        rgb::rows(clothes);
+        assert(clothes.rows.front().text=="STOCK TEXTURE RGB - EXPORT");
+        assert(rgb::session.current==1 && !rgb::target(rgb::first));
+        rgb::wheel(rgb::first+1,240,100,100);
+        rgb::press(rgb::save);
+        assert(rgb::session.sent);
+        return 0;
+    }
     CcView preview;
     rgb::rows(preview);
     assert(rgb::session.entries.size()==2);
@@ -120,6 +136,30 @@ int main(int argc,char** argv) {
     g_cc.page=P_WHO;
     rgb::garmentHost=P_WHO;
     rgb::garmentPage=false;
+    auto saved=rgb::session;
+    rgb::session.stockCopy=true;
+    rgb::session.entries[1].name="Fabric";
+    g_cc.page=3;
+    g_clothcolour.kind=-1;
+    CcView textile;
+    rgb::rows(textile);
+    assert(textile.rows.front().text=="STOCK TEXTURE RGB - EXPORT");
+    assert(!rgb::target(rgb::first) && rgb::target(rgb::first+1));
+    rgb::press(rgb::next);
+    assert(rgb::session.current==1);
+    rgb::channel((rgb::first+1)*3,true,1.f,0,false);
+    assert(rgb::session.entries[1].colour.edited);
+    assert(!rgb::publish(g_dir,rgb::session));
+    g_cc.search="shirt";
+    assert(!rgb::target(rgb::first+1));
+    g_cc.search.clear();
+    g_cc.page=P_FACE;
+    CcView stockEyes;
+    rgb::rows(stockEyes);
+    assert(stockEyes.rows.front().text=="STOCK IRIS RGB - EXPORT");
+    assert(rgb::target(rgb::first) && !rgb::target(rgb::first+1));
+    rgb::session=saved;
+    g_cc.page=P_WHO;
     assert(!rgb::target(rgb::garmentTrack) && rgb::session.entries[0].colour.rgb==0x123456);
     for(int h=0;h<360;++h)for(int s:{0,17,40,70,100})for(int v:{0,30,60,100}){
         rgb::wheel(rgb::first,h,s,v);
@@ -291,4 +331,5 @@ with tempfile.TemporaryDirectory() as tmp:
     rows = {0: ("123456", "Iris"), 1: ("FFFFFF", "Boots")}
     with patch("material_colours.time.sleep", lambda _: subprocess.run([binary, tmp], check=True)):
         assert exchange(Path(tmp), rows, timeout=60) == {1: "FFFFFF"}
+        assert exchange(Path(tmp), rows, timeout=60, stock=True) == {0: "00FF00", 1: "0000FF"}
     assert not list(Path(tmp).glob("modmee_*"))

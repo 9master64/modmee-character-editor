@@ -9740,8 +9740,11 @@ void cc_build(CcView& v)
             cc_row(v, 4, cross ? "Part by part: Chest, Belly and the other parts in the strip at the top." : "Part by part: Chest, Belly and the other parts in the strip at the top, or drag the dots on the body itself.");
         }
     } else if (cc_is_wd(g_cc.page)) {
-        if (!clothing_rgb::clothesPanel(v))
+        if (!clothing_rgb::clothesPanel(v)) {
+            if (material_rgb::clothes() && !g_pe.on && !g_npc_browse)
+                material_rgb::rows(v);
             wd_build(v, cc_wd_index(g_cc.page));
+        }
     } else if (g_cc.page == P_OUTFITS) {  // shop-ui (12-10): saved outfits
         v.keys = "Up/Down choose   Enter: put that outfit on   Type a name: find a person's outfit   Delete: remove a saved one   Ctrl+Z undo   Esc or F5 close";
         if (g_now - g_su_outfits_at > 3.0)
