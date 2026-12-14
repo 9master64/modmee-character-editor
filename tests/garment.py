@@ -2118,7 +2118,8 @@ void kept_layers(){
                CrossDone,CrossKeep,CrossBack,CrossClick,CrossRepeat,CrossRefused,CrossRetry,CrossVariant,CrossNpc,
                CrossUndo,CrossRedo,CrossRedoChanged,CrossRefusedUndo,CrossRefusedRedo,CrossLate,CrossReadback,
                RedoQueued,RedoLate,RedoColour,RedoSettled,
-               ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,SecondUndo,SecondColour,SecondUnseen,
+               ReadLate,ReadColour,ReadHidden,ReadNative,ReadQueued,
+               ReadUndo,WatchEarly,WatchLoading,WatchClosing,WatchBaseline,WatchSame,SecondUndo,SecondColour,SecondUnseen,
                SecondLateColour,SecondJacket,RetryDelayed,RetryRefused,RetryFailed,RetryReselect,
                RetryRedoDelayed,RetryRedoRefused,RetryRedoFailed,RetryRedoColour,RetryNoApply,
                PartialRedo,PartialColour,PartialNoApply,SecondClosing,SecondCopy,
@@ -2128,6 +2129,7 @@ void kept_layers(){
     int retries=0,early=0,missed=0,reselected=0;
     int reversals=0,redoClose=0,redoMiss=0;
     int reads=0,wrongRead=0,wrongReturn=0;
+    int edits=0,badClose=0,badEdit=0;
     int partial=0,emptyClose=0,lateClose=0,lostPick=0;
     const auto previousSlots=g_wd_kind_slots;
     g_wd_kind_slots.resize(WD_N); // include the synthetic haircut with its own tint slot
@@ -2137,7 +2139,8 @@ void kept_layers(){
     for(int step=kind==17?0:TrialKeep;step<End;++step)for(bool replace:{false,true}){
         if(replace && step<CrossUndo)continue;
         if(!replace && step==CrossRedoChanged)continue;
-        const bool delayedRedo=step>=RedoQueued && step<=ReadQueued;
+        const bool delayedRedo=step>=RedoQueued && step<=WatchSame;
+        if(step>=ReadUndo && step<=WatchSame && watch!=Untouched)continue;
         const bool secondUndo=step>=SecondUndo && step<=SecondCopy;
         if((delayedRedo || secondUndo) && !replace)continue;
         if((step==TrialParts || step>=TrialNpc) && kind!=21 && kind!=35 && kind!=40)continue;
@@ -2405,6 +2408,48 @@ void kept_layers(){
                                     response=Response::Delayed;frames(105);response=Response::OK;
                                     assert(wd_exact_same(queue,target) && applies==start+!queued+1 && !wd_copy_asking());
                                     const int asked=requests;
+                                    if(step>=ReadUndo){
+                                        // A new edit during the extra read can outlive the delayed Redo.
+                                        assert(!g_wd_copy_skip.has(item.h) && wd_exact_same(wd_close_list(d),target));
+                                        const bool undo=step==ReadUndo, closing=step==WatchClosing;
+                                        const auto watchRow=first(23);
+                                        if(undo)su_undo_wd_put(kept,who,false);
+                                        else wd_press(A_WD_PIECE,watchRow,-1);
+                                        const auto edited=g_wear.kinds;
+                                        const bool loading=step!=WatchEarly;
+                                        response=Response::Timeout;
+                                        if(loading)frames(dwell==2?1:10);
+                                        assert(wd_copy_asking()==loading);
+                                        if(undo || step==WatchSame){
+                                            worn=target;
+                                            if(undo)target=restored;
+                                        }else if(step==WatchBaseline){
+                                            // An already known piece cannot override the menu.
+                                            const auto base=wd_arg_item(first(nextKind));
+                                            gate=true;g_gt_game[who].pieces={base};
+                                            worn.push_back(base);
+                                            assert(gt_main_set(who).has(nextKind));
+                                        }else{
+                                            const auto fresh=wd_arg_item(first(nextKind,original.h,item.h,wd_arg_item(first(nextKind)).h));
+                                            gate=true;g_gt_game[who].pieces={fresh};g_gt_game[who].from_game=true;
+                                            worn.push_back(fresh);
+                                            assert(!gt_main_set(who).has(nextKind));
+                                            target=worn;
+                                        }
+                                        if(!undo)target.push_back(wd_arg_item(watchRow));
+                                        ++edits;
+                                        const auto live=worn;
+                                        response=Response::OK;
+                                        g_cc.open=!closing;
+                                        for(int ticks:{0,1,1,120}){
+                                            frames(ticks);
+                                            badClose+=!wd_exact_same(wd_close_list(d),target);
+                                        }
+                                        badEdit+=!wd_exact_same(worn,closing?live:target) || wd_copy_asking() ||
+                                                 g_wear.kinds!=edited || applies!=start+2+!closing ||
+                                                 requests!=asked+loading+(undo || step==WatchEarly || step==WatchLoading);
+                                        continue;
+                                    }
                                     ++reads;
                                     wrongRead+=g_wd_copy_skip.has(item.h)!=queued ||
                                                !wd_exact_same(wd_close_list(d),queued?empty:target);
@@ -2707,7 +2752,10 @@ void kept_layers(){
            emptyClose,partial,lateClose,partial,lostPick,partial);
     printf("Delayed Redo: wrong first read %d/%d, wrong return, requests or selection %d/%d\n",
            wrongRead,reads,wrongReturn,reads);
-    fflush(stdout);assert(!wrongRead && !wrongReturn && reads==480);
+    printf("Edit during delayed Redo: wrong close %d/%d, wrong result or requests %d/%d\n",
+           badClose,edits*4,badEdit,edits);
+    fflush(stdout);assert(!badClose && !badEdit && edits==144);
+    assert(!wrongRead && !wrongReturn && reads==480);
     assert(!wrong && !close && !stale && !leaks && interrupted==1472);
     assert(!emptyClose && !lateClose && !lostPick && partial==288);
     assert(!redoClose && !redoMiss && reversals==480);

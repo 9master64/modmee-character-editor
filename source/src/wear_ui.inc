@@ -1738,6 +1738,7 @@ struct WdPendingPreview {
     uint32_t who = 0, gen = 0;
     WearSet set;
     std::vector<Item> before;
+    bool native_change = false;
 } g_wd_pending_preview;
 bool wd_set_same(const WearSet& a, const WearSet& b);
 // Moving between shirts can advance the selection twice before the
@@ -2554,6 +2555,25 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_next = 0;
         g_wd_copy_gen = 0;
     }
+    // A whole outfit queued for another edit (e.g. a watch) can put
+    // back an accessory the game has just replaced. Rebuild from the
+    // copy only when the saved pick has yielded to the game's choice.
+    if (g_wd_copy.st == 1 && g_wd_copy_real.asked && wd_played_copy(d) && !g_wear_cross &&
+        !wd_bare_for(d.who) && !full_look_edited() && gt_active(d.who)) {
+        for (int k : {21, 35, 40}) {
+            const auto pick = g_wear.kinds.find(k);
+            if (pick == g_wear.kinds.end() || pick->second.size() != 1) continue;
+            const auto h = pick->second.front().h;
+            if (!contains(g_wd_copy_last, h) || gt_main_set(d.who).has(k)) continue;
+            auto cur = capture(d.h);
+            if (contains(cur, h) || wd_worn_in(cur, k).empty()) continue;
+            g_wd_copy.drop();
+            g_wd_copy_real = {};
+            g_wd_copy_next = 0;
+            g_wd_pending_preview = {d.ptr, d.who, g_wd_gen, g_wear, std::move(cur), true};
+            return;
+        }
+    }
     if (g_wd_copy.st == 1) {
         const int r = g_wd_copy.poll(d.h, &g_wd_copy_last);
         if (r != 0) {
@@ -2600,6 +2620,8 @@ void wd_copy_tick(CcDoll& d)
         return;
     g_wd_copy_next = g_now + 1.0;
     const auto cur = capture(d.h);
+    // While closing, merge the pending edit in the close list only.
+    if (!g_cc.open && g_wd_pending_preview.native_change && wd_previous_preview(d, cur)) return;
     if (cur.empty()) {
         if (rec && !d.look_put)
             g_wd_copy_next = g_now + 0.1;  // a fresh copy whose pieces are still coming in: his record is waiting to go on
