@@ -87,6 +87,7 @@ bool cc_other(){return g_cc_who && g_cc_who!=PERSCHAR_LUCIA;}
     'wear_ui.inc', 'std::string wd_lower(', '// the body in the editor'
 ) + part('wear_ui.inc', 'void wd_changed(', '// Lucia and Jason: what they wore') + r'''
 int wd_main_sex(uint32_t){assert(false);return 0;}
+int wd_clothing_body(){return wd_main_sex(0);}
 uint32_t wd_slot(uint32_t){assert(false);return 0;}
 bool wd_extra_usable(uint32_t){assert(false);return false;}
 ''' + part('wear.inc','inline bool wd_fits_sex(', '// is a worn piece') + part('wear_ui.inc','bool wd_stock_ready(', 'void wd_note_wrist_removal(') + r'''

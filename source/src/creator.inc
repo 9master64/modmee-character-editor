@@ -2631,6 +2631,7 @@ enum CcAct {
     A_SKIN_MATCH,  // bodysteal: the People page's Skin match row (chip 0 body to head, 1 head to body, 2 off; skin_match)
     A_MORE_ALL  // sliders: More's "Show all controls" (the ones that move nothing visible listed too; this session)
     , A_SKIN_GAIN  // bodyback: the People page's Match strength row under Skin match (chip 0..3: 70, 100, 140, 180 %; skin_match_gain)
+    , A_WD_CLOTHES_FILTER
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -8856,6 +8857,8 @@ std::vector<std::string> su_chips_of(const CcRow& r)
     }
     return cc_chips(r.text);
 }
+constexpr int SU_CLOTHES_FILTER = 6;
+void wd_clothes_filter_press(int chip);
 struct SuSet {
     std::string head, label, desc;
     int kind = 0;                    // 0 action, 1 on/off, 2 one of a group
@@ -8875,6 +8878,9 @@ std::vector<SuSet> su_settings()
         s.label = L[i], s.desc = D[i], s.kind = 1, s.rows = {i}, s.chips = {"Off", "On"};
         out.push_back(s);
     }
+    out.push_back({"Wardrobe", "Clothing filter",
+                   "Fits body lists matching cuts. All clothes also allows other cuts that may clip. The outfit you are wearing stays on.",
+                   2, {SU_CLOTHES_FILTER}, {"Fits body", "All clothes"}});
     out.push_back({"Pictures", "Create preview pictures",
                    "Off keeps saved pictures and blocks new captures. On lets the editor take pictures from the game window.",
                    1, {3}, {"Off", "On"}});
@@ -8900,6 +8906,7 @@ int su_setting_now(const SuSet& s)
 {
     const int i = s.rows[0];
     if (i == 4) return g_ui_language.index_of(g_ui_language.code);
+    if (i == SU_CLOTHES_FILTER) return g_wd_wear_any ? 1 : 0;
     if (i == 3) return g_cfg.f5_clean_cards ? 0 : 1;
     return (i == 0 ? g_cfg.enabled : i == 1 ? g_cfg.custom_looks : un_manual_on()) ? 1 : 0;
 }
@@ -8934,6 +8941,10 @@ void su_setting_press(int idx, int chip)
     const int nc = static_cast<int>(s.chips.size()), now = su_setting_now(s);
     const int pick = s.kind == 0 ? 0 : chip >= 0 && chip < nc ? chip : (std::max(now, 0) + 1) % std::max(1, nc);
     const int i = s.rows[0];
+    if (i == SU_CLOTHES_FILTER) {
+        wd_clothes_filter_press(pick);
+        return;
+    }
     if (i == 4) {  // the editor's own text: a pack next to the plugin, or the built-in English
         const int ci = std::clamp(pick, 0, static_cast<int>(g_ui_language.packs.size()) - 1);
         const std::string want = g_ui_language.packs[ci].code;
@@ -9189,7 +9200,7 @@ bool su_chance(float p) { return cc_rand(0.f, 1.f) < p; }
 std::vector<uint16_t> su_rand_pool(int k)
 {
     std::vector<uint16_t> out;
-    const int sex = wd_body_sex();
+    const int sex = wd_garment(k) ? wd_clothing_body() : wd_body_sex();
     const bool hat = k==31 && wd_worn_choice(wd_cur(),17)!=0;
     for (uint16_t i : wd_kind_list(k))
         if (wd_fits(wd::PIECES[i], sex) && wd_usable(wd::PIECES[i]) &&
@@ -9660,10 +9671,10 @@ void su_outfit_new()
     }
     if (label.empty())
         label = std::to_string(pieces) + " pieces";
-    const int n = su_outfit_write_new(o,wd_body_sex(),label);
+    const int n = su_outfit_write_new(o,wd_clothing_body(),label);
     if (!n) return;
     g_cc_note = "Saved as outfit " + std::to_string(n) + ": " + label + ".";
-    logf("creator: outfit %d saved (%d pieces, body %d): %s", n, pieces, wd_body_sex(), label.c_str());
+    logf("creator: outfit %d saved (%d pieces, body %d): %s", n, pieces, wd_clothing_body(), label.c_str());
 }
 void su_outfit_load(int n)
 {
@@ -9676,7 +9687,7 @@ void su_outfit_load(int n)
         g_cc_note="Outfit changed. Select it again.";
         return;
     }
-    const int body = wd_body_sex();
+    const int body = wd_clothing_body();
     if (sex && body && sex != body) {
         g_cc_note = "Outfit " + std::to_string(n) + " was made for a " + (sex == 1 ? "woman's" : "man's") + " body, so it does not go on this one.";
         return;
@@ -9747,7 +9758,9 @@ int su_pp_pick(const SuPpOutfit& o, int sex, std::map<int, std::vector<Item>>* p
     int n = 0;
     for (uint32_t xi : o.xs) {
         const WdExtra& x = g_wd_extra[xi];
-        if (!g_wd_wear_any && !wd_fits_sex(x.sex, sex))  // wear_any: their whole outfit, any body
+        if (!wd_extra_usable(x.h))
+            continue;
+        if (!g_wd_wear_any && !wd_fits_sex(x.sex, sex))
             continue;
         if (picks) {
             auto& v = (*picks)[x.kind];
@@ -9771,10 +9784,10 @@ void su_pp_put(int i)
         return;
     const SuPpOutfit& o = g_su_pp[static_cast<size_t>(i)];
     wd_sex_sync();
-    const int sex = wd_body_sex();
+    const int sex = wd_clothing_body();
     std::map<int, std::vector<Item>> picks;
     std::string words, put;
-    const int n = su_pp_pick(o, dv2_on() ? 0 : sex, &picks, &words);  // dress2 (dress_v2=1): anyone wears anything
+    const int n = su_pp_pick(o, sex, &picks, &words);
     if (!n) {
         g_cc_note = o.who + "'s clothes are made for a " + (sex == 1 ? "man's" : "woman's") + " body, so they do not go on this one.";
         return;
@@ -9855,16 +9868,14 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
         all = g_src_items;
     else if (PersonRead r; person_load(model, r))
         all = r.items;
-    const int sex = wd_body_sex();
+    const int sex = wd_clothing_body();
     std::map<int, std::vector<Item>> picks;
     std::unordered_set<int> held;  // kinds with a piece of theirs that is in no wardrobe table: left as they are
     bool blind = false;  // such a piece of no known kind: no kind is emptied
     std::string put, skipped;
     int n = 0, nskip = 0;
-    // dress2 (modmee.ini dress_v2=1): no sex filter - a piece made
-    // for the other body goes on as the game's piece on this one (GUESS: clipping until seen; the later route is a fitted
-    // copy from the PC autofit converter); a piece of theirs no wardrobe list has gets its kind from its place (live, else
-    // the baked table) and an entry of its own, so the set holds its owner's model like any person's piece
+    // The composer can identify additional slots. The clothing preference
+    // still decides whether a piece without a matching cut may be used.
     const bool v2 = dv2_on();
     int cross = 0;
     for (const auto& i : all) {
@@ -9882,16 +9893,18 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
         if (const wd::Piece* p = wd_piece_of_item(i.h)) {
             k = p->cat;
             pick = Item{p->h, p->h == i.h && i.v ? i.v : WD_BASE};
-            ok = (v2 || wd_fits(*p, sex)) && wd_usable(*p);
+            ok = (g_wd_wear_any || wd_fits(*p, sex)) && wd_usable(*p);
             made_for = p->sex;
         } else if (const WdExtra* x = wd_extra(i.h)) {
             k = x->kind;
             pick = Item{x->h, x->v};
-            ok = v2 || wd_fits_sex(x->sex, sex);
+            ok = (g_wd_wear_any || wd_fits_sex(x->sex, sex)) && wd_extra_usable(x->h);
             made_for = x->sex;
         } else if (v2 && model) {
             const int dk = dv2_kind_any(i.h);
-            if (dk >= 0 && su_outfit_kind(dk)) {
+            if (!g_wd_wear_any && dk >= 0 && su_outfit_kind(dk))
+                held.insert(dk);
+            if (g_wd_wear_any && dk >= 0 && su_outfit_kind(dk)) {
                 const int e = dv2_extra_add(i.h, i.v, model, dk, name);
                 if (e >= 0) {
                     k = dk;
@@ -10678,9 +10691,10 @@ void cc_build(CcView& v)
         v.keys = "Up/Down choose   Enter: put that outfit on   Type a name: find a person's outfit   Delete: remove a saved one   Ctrl+Z undo   Esc or F5 close";
         if (g_now - g_su_outfits_at > 3.0)
             su_outfits_scan();
-        const int body = wd_body_sex();
+        const int body = wd_clothing_body();
         cc_row(v, 2, "OUTFITS - " + cc_upper(who));
         cc_defaults_row(v);
+        wd_clothes_filter_row(v);
         cc_row(v, 4, "An outfit is what the Clothes and the Jewellery and accessories pages show: save it once, put it on again any time, on anyone with the same body (a woman's or a man's).");
         cc_row(v, 0, "Save what " + who + " wears now as a new outfit", A_OUTFIT_NEW);
         cc_row(v, 0, "Surprise me", A_SURPRISE_WD, 3, "a random outfit");
@@ -10984,7 +10998,7 @@ bool su_uncover_dyed(int arg, const std::vector<Item>& original)
         return false;
     if (wd_arg_extra(arg) && !wd_stock_ready(g_wd_extra[arg - WD_XARG]))
         return false;
-    const int fit = wd_garment_arg(arg, wd_main_sex(g_cc_who));
+    const int fit = wd_garment_arg(arg, wd_clothing_body());
     if (fit < 0 || !wd_item_in(g_wear.kinds.at(kind), wd_arg_item(fit).h))
         return false;
     bool changed = false;
@@ -12358,6 +12372,9 @@ void cc_press_do(const CcRow& r, int chip)
     }
     case A_SETTING:
         su_setting_press(r.arg, chip);
+        break;
+    case A_WD_CLOTHES_FILTER:
+        wd_clothes_filter_press(chip);
         break;
     case A_WD_KIND:
     case A_WD_PIECE:

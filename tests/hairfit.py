@@ -29,6 +29,7 @@ WearSet& wd_cur(){return test;}
 std::vector<Item> g_wd_seen;
 int body=1;
 int wd_body_sex(){return body;}
+int wd_clothing_body(){assert(false && "Hair must use its own body lookup");return 0;}
 bool wd_in_kind(int k,uint32_t h){
     for(auto p:wd::PIECES)if(p.h==h)return k==p.cat;
     return false;
@@ -45,7 +46,8 @@ const wd::Piece* wd_find(uint32_t h){
 }
 """
 code+=fragment('wear.inc','bool wd_fits(const wd::Piece&','struct WearSet')
-code+=fragment('wear_ui.inc','uint32_t wd_worn_choice(','void wd_build(')
+code+=fragment('wear.inc','bool wd_garment(int k)','// modmee.ini wear_any')
+code+=fragment('wear_ui.inc','uint32_t wd_worn_choice(','void wd_clothes_filter_row(')
 code+=fragment('creator.inc','std::vector<uint16_t> su_rand_pool(','// kind k of the set')
 code+=r"""
 int main(){

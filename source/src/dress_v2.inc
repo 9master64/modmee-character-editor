@@ -15,9 +15,8 @@
 //    six pieces dropped) - one piece never holds the whole outfit off. A body part refused: the outfit is not ours.
 //  - The F5 copy and the played body get the SAME list from the same inputs: the composer's list for the played body is
 //    kept (Memo) and is the copy's base; both are compared at the open and the close (Invariant, logged).
-//  - Anyone can wear anything: no sex filter in Copy clothes, People's outfit and the wardrobe lists. A piece made for
-//    the other body goes on as the game's piece on that body (GUESS: clipping until seen); the later route is the PC
-//    autofit converter (modmee-import) making a fitted copy - designed, not built.
+//  - The editor filters wardrobe and copied outfit choices before composition.
+//    The All clothes setting permits other cuts, which may clip.
 // The core (namespace dv2) is plain C++ with no game calls: tests/dress_v2.py compiles it offline.
 // ------------------------------------------------------------------------------------------------
 #include "people_slots.inc"

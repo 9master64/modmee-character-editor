@@ -41,10 +41,12 @@ must(plugin, 'else if (k == "wear_any") c.wear_any = on;', 'ini key read')
 must(plugin, 'bool wear_any = true;', 'on by default')
 must(plugin, '"wear_any=1\\n"', 'default ini has it')
 must(plugin, 'g_wd_wear_any = g_cfg.wear_any;', 'config reaches the wardrobe')
-must(wear_ui, 'int wd_ui_sex() { return g_wd_all || dv2_on() || g_wd_wear_any ? 0 : wd_body_sex(); }', 'lists every piece')
+must(fn(wear_ui, 'int wd_ui_sex()'), 'return g_wd_wear_any ? 0 : wd_clothing_body();', 'clothes honour the saved preference')
 must(wear_ui, 'return !g_pe.on && body && (g_wd_wear_any || wd_fits_sex(x.sex, body));', 'stock pieces listed for anyone')
 must(wear_ui, '(g_wd_wear_any || wd_fits_sex(x.sex, body)) && x.h == s.item', 'stock pieces go on anyone')
-must(wear_ui, 'else if (!wheel && !g_wd_wear_any)', 'no For this body / Both sexes chip with wear_any')
+must(wear_ui, 'else if (page != 3 && !wheel)', 'old browse control cannot override the clothes filter')
+must(wear_ui, 'if (page == 3)\n        wd_clothes_filter_row(v);', 'clothes filter remains accessible in both modes')
+must(creator, 'case A_WD_CLOTHES_FILTER:\n        wd_clothes_filter_press(chip);', 'clothes choice reaches handler')
 must(creator, 'if (!g_wd_wear_any && !wd_fits_sex(x.sex, sex))', "people's outfits: their whole outfit")
 must(creator, "if ((!g_wd_wear_any && !wd_fits_sex(o.sex, body))", "people's outfits listed for anyone")
 if 'did not fit' in fn(wear_ui, 'bool wd_check_fitting('):
@@ -107,4 +109,140 @@ with tempfile.TemporaryDirectory() as d:
     print(r.stdout.strip())
     if r.returncode:
         sys.exit('FAIL wear_any behaviour')
+# Compile the real filter controls, config writer and garment eligibility against
+# a tiny catalogue. Exercise the Settings entry as well as the Clothes row.
+filtercode = r'''
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <fstream>
+#include <filesystem>
+#include <vector>
+#include <string>
+#include <algorithm>
+#include <iterator>
+#include <atomic>
+#include <map>
+#define MM_BASE "modmee"
+#define MM_NAME "modmee"
+#define MOVEFILE_REPLACE_EXISTING 1
+std::filesystem::path g_dir=".";
+double g_cfg_check=0;
+bool deny=false;
+void logf(const char*,...){}
+int GetLastError(){return 1;}
+FILE* _wfopen(const char* p,const wchar_t* m){return fopen(p,m[0]=='r'?"rb":"wb");}
+bool MoveFileExW(const char* src,const char* dst,int){return !deny && !std::rename(src,dst);}
+std::string trim(std::string s){
+    auto i=s.find_first_not_of(" \r\n\t");
+    return i==s.npos?"":s.substr(i,s.find_last_not_of(" \r\n\t")-i+1);
+}
+bool g_wd_wear_any=true,g_wd_all=false,g_wd_keep_search=false;
+bool v2=false;
+bool dv2_on(){return v2;}
+int orig=2,copied=0;
+uint32_t g_cc_who=12;
+struct {bool on=false;} g_pe;
+struct {int page=3,top=0;bool cmp=false;std::string search="jacket";}g_cc;
+struct {int kind=-1;}g_clothcolour;
+std::string g_cc_note;
+int wd_body_sex(){return orig;}
+namespace body_preset {bool body_of(uint32_t who,int& sex,uint64_t& model){sex=copied;model=25;return who==12 && copied!=0;}}
+bool cc_is_wd(int n){return n>=0&&n<5;}
+int cc_wd_index(int n){return n;}
+enum {A_WD_CLOTHES_FILTER=11};
+struct CcView {std::string label,flags;};
+void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
+    assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
+    v.label=name;v.flags=mask;
+}
+struct Config {bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language;} g_cfg;
+std::string content(){
+    std::ifstream f("modmee.ini",std::ios::binary);
+    return {std::istreambuf_iterator<char>(f),{}};
+}
+void load_cfg(bool){
+    Config c;
+    std::ifstream in("modmee.ini");
+    for(std::string line;std::getline(in,line);){
+        const auto at=line.find('=');
+        if(at==std::string::npos)continue;
+        const auto k=trim(line.substr(0,at));
+        bool on=trim(line.substr(at+1))=="1";
+        if(false){}
+''' + next(line for line in plugin.splitlines() if 'else if (k == "wear_any")' in line) + r'''
+    }
+    g_cfg=c;
+''' + next(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line) + r'''
+}
+''' + fn(plugin,'void ini_set(const char* key, const std::string& value)\n{').replace('MM_BASE L".ini','MM_BASE ".ini') + '\n' + fn(plugin,'void lk_write(const char* key, bool on) {') + r'''
+bool un_manual_on(){return false;}
+struct Language {struct Pack{std::string name,code;};std::vector<Pack> packs;std::string code;
+ int index_of(const std::string&)const{return 0;}void scan(){}void load(std::string){}bool known(std::string){return true;}}g_ui_language;
+std::string ui_lang_safe_code(std::string s){return s;}
+std::atomic<int> g_lk_want[2],g_lk_naked;
+''' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')] + '\n' + fn(creator,'void su_setting_press(') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
+struct WdExtra { uint32_t h,v;int kind,sex;std::string label,low;bool stock; };
+struct SuPpOutfit {std::vector<uint32_t> xs;};
+struct Item {uint32_t h,v;};
+std::vector<WdExtra> g_wd_extra={{11,1,3,1,"A's jacket","",true},{12,2,3,2,"A's shirt","",false},{13,4,3,0,"A's top","",false},{14,2,3,1,"A's coat","",false}};
+bool wd_extra_usable(uint32_t h){return h!=14;}
+bool wd_garment(int k){return k==3;}
+bool wd_item_in(const std::vector<Item>& items,uint32_t h){for(auto x:items)if(x.h==h)return true;return false;}
+''' + fn(wear,'inline bool wd_fits_sex(') + '\n' + fn(wear_ui,'bool wd_extra_visible(') + '\n' + fn(creator,'int su_pp_pick(') + r'''
+int main(){
+    const std::string original="# keep\r\nother=value\r\n";
+    std::ofstream("modmee.ini",std::ios::binary)<<original<<"wear_any=1\r\n";
+    CcView v;wd_clothes_filter_row(v);
+    assert(v.label=="Clothing filter\x1f" "Fits body|All clothes" && v.flags=="01");
+    int idx=-1;
+    auto menu=su_settings();
+    for(size_t i=0;i<menu.size();++i)if(menu[i].rows[0]==SU_CLOTHES_FILTER)idx=int(i);
+    assert(idx>=0 && su_setting_now(menu[idx])==1 && menu[idx].chips[0]=="Fits body" && menu[idx].chips[1]=="All clothes");
+    assert(!wd_ui_sex());
+    g_clothcolour.kind=3;
+    wd_clothes_filter_press(0);
+    assert(!g_wd_wear_any && g_clothcolour.kind==-1 && g_wd_keep_search && g_cc.search=="jacket");
+    assert(content()==original+"wear_any=0\r\n");
+    assert(su_setting_now(menu[idx])==0);
+    g_wd_wear_any=true;load_cfg(true);assert(!g_wd_wear_any);
+    wd_clothes_filter_row(v);assert(v.flags=="10");
+    const SuPpOutfit outfit{{0,1,2,3}};
+    for(int dv:{0,1})for(int browse:{0,1}){
+        v2=dv;g_wd_all=browse;copied=0;
+        assert(wd_ui_sex()==2);
+        assert(wd_extra_visible(g_wd_extra[0],wd_ui_sex()));
+        assert(!wd_extra_visible(g_wd_extra[1],wd_ui_sex()));
+        assert(!wd_extra_visible(g_wd_extra[3],wd_ui_sex()));
+        std::map<int,std::vector<Item>> picks;
+        assert(su_pp_pick(outfit,wd_clothing_body(),&picks,nullptr)==2 && picks[3][0].h==11);
+        copied=1;
+        assert(wd_ui_sex()==1);
+        assert(!wd_extra_visible(g_wd_extra[0],wd_ui_sex()));
+        assert(wd_extra_visible(g_wd_extra[1],wd_ui_sex()));
+        assert(wd_extra_visible(g_wd_extra[2],wd_ui_sex()));
+        picks.clear();assert(su_pp_pick(outfit,wd_clothing_body(),&picks,nullptr)==2 && picks[3][0].h==12);
+        g_pe.on=true;assert(wd_ui_sex()==2);g_pe.on=false;
+        su_setting_press(idx,1);
+        assert(g_wd_wear_any && wd_ui_sex()==0);
+        g_cc.page=0;assert(wd_ui_sex()==(browse?0:orig));g_cc.page=3;
+        assert(wd_extra_visible(g_wd_extra[0],0) && wd_extra_visible(g_wd_extra[1],0));
+        assert(!wd_extra_visible(g_wd_extra[3],0) && su_pp_pick(outfit,wd_clothing_body(),nullptr,nullptr)==3);
+        wd_clothes_filter_press(-1);assert(!g_wd_wear_any);
+    }
+    int before=g_cc.top;
+    wd_clothes_filter_press(0);wd_clothes_filter_press(2);assert(g_cc.top==before);
+    deny=true;wd_clothes_filter_press(1);
+    assert(!g_wd_wear_any && g_cc.top==before && g_cc_note.find("Could not save")!=std::string::npos);
+    deny=false;g_cc.cmp=true;wd_clothes_filter_press(1);assert(!g_wd_wear_any);
+    g_cc.cmp=false;g_cc.page=9;su_setting_press(idx,-1);
+    assert(g_wd_wear_any && content()==original+"wear_any=1\r\n" && !g_wd_keep_search);
+    puts("PASS clothing filter: both controls, both bodies, copied body, separate NPC and hair filters, unavailable pieces, saved preferences and write failure");
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+    file=pathlib.Path(d)/'filter.cpp'
+    file.write_text(filtercode)
+    subprocess.run(['clang++','-std=c++20','-O1','-fsanitize=address,undefined','-fno-sanitize-recover=all',str(file),'-o',d+'/filter'],check=True)
+    subprocess.run([d+'/filter'],cwd=d,check=True)
 print(f'PASS wear_any: any clothes on anyone, matching cut preferred, no-kit refused, 0 = as before ({checks} wiring checks)')

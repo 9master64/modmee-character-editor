@@ -255,8 +255,17 @@ void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex)
     static std::map<int, int> cache;
     static int cache_key = -1;
     const int key = (sex ? sex : 3 + wd_body_sex()) * 4 + (wd_kits_ready() ? 1 : 0) + (g_pe.on ? 2 : 0) + (static_cast<int>(g_wd_extra.size()) << 5);
-    if (key != cache_key)
-        cache.clear(), cache_key = key;
+    // An owner arriving or a cooldown expiring can make a piece visible again.
+    // Recount only when the set of temporarily unavailable pieces changes.
+    static std::vector<uint32_t> last_unavailable, unavailable;
+    unavailable.clear();
+    for (const auto& [h, state] : g_wd_extra_off)
+        if (g_now < state.until) unavailable.push_back(h);
+    if (key != cache_key || last_unavailable != unavailable) {
+        cache.clear();
+        cache_key = key;
+        last_unavailable = unavailable;
+    }
     for (int k : kinds) {
         auto it = cache.find(k);
         if (it == cache.end()) {

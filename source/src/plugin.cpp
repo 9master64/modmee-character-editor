@@ -57,7 +57,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.36.1"
+#define CORE_VERSION "0.36.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1775,7 +1775,7 @@ const char* DEFAULT_INI =
     "# head_mesh=2 (test): the teeth go where the head's mouth sits on the body, not the same distance from its eye line\n"
     "head_mesh=0\n"
     "teeth_tuck=0\n"
-    "# Any clothes on anyone, even pieces made for the other body (they may sit loosely or clip). 0: only pieces that fit\n"
+    "# F5 > Clothes > Clothing filter. 1 shows all clothes, 0 shows matching cuts only.\n"
     "wear_any=1\n"
     "# Copy -> Body: body_keep=1 the body stays through later copies and reaches the world; body_align (test) for a body of the\n"
     "# other sex: 1 its shape laid on this rig + its size + its anatomy, 2 also Lucia's hands/feet piece off, 0 off;\n"

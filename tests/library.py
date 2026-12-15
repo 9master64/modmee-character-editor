@@ -69,6 +69,9 @@ void build_search(){
 ) + r'''
 }
 struct {bool on=false;} g_pe;
+bool wd_garment(int);
+bool wd_extra_usable(uint32_t);
+int wd_clothing_body();
 ''' + part('wear.inc', 'inline bool wd_fits_sex(', '// is a worn piece') + part(
     'wear.inc', 'bool wd_usable(', '// What a body wears with the set'
 ) + part('wear_ui.inc', 'const std::vector<uint16_t>& wd_kind_list(', "// ---- People's own pieces") + part(
@@ -83,6 +86,7 @@ double g_now=10;
 uint32_t g_cc_who=11;
 int simulated_body=1;
 int wd_main_sex(uint32_t){return simulated_body;}
+int wd_clothing_body(){return simulated_body;}
 ''' + part('wear.inc','bool wd_garment(int k)','// Only fill unoccupied, compatible clothing slots.') + r'''
 enum { A_NONE=0, A_WD_JUMP=1, A_WD_KIND, A_WD_DEFAULT, A_WD_NONE, A_WD_PIECE };
 bool g_hc_game_list=false, g_wd_keep_search=false;

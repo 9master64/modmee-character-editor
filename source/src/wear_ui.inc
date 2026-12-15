@@ -36,13 +36,24 @@ int wd_body_sex()
         return cc_sex(g_people[look].first, cc_tag(g_people[look].first));
     return g_cc_who == PERSCHAR_JASON ? 2 : !cc_other() ? 1 : 0;
 }
-// Both sexes keeps the full catalogue searchable. Garment cards resolve
-// the equivalent cut before a hover can uncover the current outfit.
-bool g_wd_all = false;
+// The independent Body choice can differ from the current Look.
+int wd_clothing_body()
+{
+    int sex = 0;
+    uint64_t model = 0;
+    if (!g_pe.on && body_preset::body_of(g_cc_who, sex, model))
+        return sex;
+    return wd_body_sex();
+}
+// Hair, makeup and other non-clothing tabs keep their own browse setting.
+bool g_wd_all = true;
 bool g_wd_keep_search = false;  // shop-ui: the next change of kind keeps what was typed (a search's jump to another kind)
-// dress2 (modmee.ini dress_v2=1): every list offers the pieces
-// of both sexes, as the Both sexes switch does (a piece made for the other body goes on as the game's piece: GUESS clipping)
-int wd_ui_sex() { return g_wd_all || dv2_on() || g_wd_wear_any ? 0 : wd_body_sex(); }
+int wd_ui_sex()
+{
+    if (cc_is_wd(g_cc.page) && cc_wd_index(g_cc.page) == 3)
+        return g_wd_wear_any ? 0 : wd_clothing_body();
+    return g_wd_all ? 0 : wd_body_sex();
+}
 int wd_main_sex(uint32_t who);
 #include "hairwear.inc"
 bool wd_hair_fitted() { return hairwear::active(g_cc_who, g_wear); }
@@ -572,8 +583,10 @@ bool wd_look_piece(uint32_t h)
 // the kinds of a page that have pieces for this body
 bool wd_extra_visible(const WdExtra& x, int sex)
 {
+    if (wd_garment(x.kind) && !wd_extra_usable(x.h))
+        return false;
     if (x.stock) {
-        const int body = sex ? sex : wd_body_sex();
+        const int body = sex ? sex : wd_clothing_body();
         return !g_pe.on && body && (g_wd_wear_any || wd_fits_sex(x.sex, body));
     }
     return x.kind == 19 || (x.kind == 32 && !g_pe.on) || wd_fits_sex(x.sex, sex);
@@ -805,6 +818,28 @@ int wd_hair_alternative(uint32_t current,int body,bool hat)
     }
     return best;
 }
+void wd_clothes_filter_row(CcView& v)
+{
+    cc_row(v, 7, "Clothing filter\x1f" "Fits body|All clothes", A_WD_CLOTHES_FILTER, 0, g_wd_wear_any ? "01" : "10");
+}
+void wd_clothes_filter_press(int chip)
+{
+    if (chip < -1 || chip > 1 || g_cc.cmp) return;
+    const bool any = chip < 0 ? !g_wd_wear_any : chip == 1;
+    if (any == g_wd_wear_any) return;
+    lk_write("wear_any", any);
+    load_cfg(true);
+    if (g_wd_wear_any != any) {
+        g_cc_note = "Could not save the clothing filter.";
+        return;
+    }
+    // A colourway list can still point at a hidden cut. Keep the search
+    // even if the chosen category no longer contains any matching pieces.
+    g_clothcolour = {};
+    g_wd_keep_search = cc_is_wd(g_cc.page) && cc_wd_index(g_cc.page) == 3;
+    ++g_cc.top;
+    g_cc_note = any ? "All clothes. Other cuts may clip." : "Showing clothes for this body.";
+}
 void wd_build(CcView& v, int page)
 {
     const WdPage& P = WD_PAGES[page];
@@ -830,6 +865,8 @@ void wd_build(CcView& v, int page)
         cc_row(v, 6, "Follow game hairstyle", A_WD_OWN, 31, free ? "on now" : "Clear hair pick", free);
     }
     cc_defaults_row(v);  // the kind in view goes back to their defaults (was "Give everything on this page back", at the bottom)
+    if (page == 3)
+        wd_clothes_filter_row(v);
     const bool wheel = !kinds.empty() && hc_wheel_only(sel);  // colour pages build their own controls
     if (!wheel) {
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
@@ -846,12 +883,11 @@ void wd_build(CcView& v, int page)
     }
     if (sel == 19)
         cc_row(v, 4, "All mask fits are shown. Search Mascot for animal heads. Fit varies by body.");
-    else if (!wheel && !g_wd_wear_any)
+    else if (page != 3 && !wheel)
         cc_row(v, 7, "Show pieces\x1f" "For this body|Both sexes", A_WD_ALL, 0, g_wd_all ? "01" : "10");
-    if (g_wd_wear_any && !wheel && sel != 19)  // allow clothes on anyone - every piece is listed and goes on
-        cc_row(v, 4, "Every piece goes on anyone. Pieces made for the other body may sit loosely or clip.");
-    else if (g_wd_all && !g_pe.on && wd_garment(sel))
-        cc_row(v, 4, "Matching cuts use this body's version in the same colour. Unavailable fits leave your outfit alone.");
+    if (page == 3)
+        cc_row(v, 4, g_wd_wear_any ? "Matching cuts are preferred. Other cuts may clip."
+                                   : "Only matching cuts are shown. Changing the filter keeps your current outfit.");
     else if (g_wd_all && !wheel && sel != 19)
         cc_row(v, 4, "Pieces made for the other sex's body go on too. Some sit loosely or cut into the body, and a few do not show at all.");
     if (!wheel && (sel==31 || sel==17)) {
@@ -980,7 +1016,7 @@ void wd_build(CcView& v, int page)
         const auto first = v.rows.size();
         su_wd_cards(v, k, rows, xrows, xn, decided ? &w.kinds.at(k) : nullptr);  // ui1 snap 2: picture cards (ui1.inc)
         if (!g_pe.on && wd_garment(k)) {
-            const int body = wd_main_sex(g_cc_who);
+            const int body = wd_clothing_body();
             for (size_t i = first; i < v.rows.size(); ++i) {
                 auto& row = v.rows[i];
                 if (row.act != A_WD_PIECE) continue;
@@ -1063,7 +1099,7 @@ bool wd_stock_ready(const WdExtra& x)
 {
     if (!x.stock) return true;
     const auto& s = *x.stock;
-    const int body = wd_main_sex(g_cc_who);
+    const int body = wd_clothing_body();
     return !g_pe.on && body && (g_wd_wear_any || wd_fits_sex(x.sex, body)) && x.h == s.item && x.v == s.state &&
            x.model == s.owner && x.kind == s.kind && x.sex == s.sex && wd_slot(x.h) == s.slot &&
            wd_extra_usable(x.h);
@@ -1175,8 +1211,8 @@ void wd_press(int act, int arg, int chip)
             return;
         if (wd_arg_extra(arg) && !wd_stock_ready(g_wd_extra[arg - WD_XARG]))
             return;
-        if (!g_pe.on && wd_garment(wd_arg_kind(arg))) {
-            arg = wd_garment_arg(arg, wd_main_sex(g_cc_who));
+        if ((!g_pe.on || !g_wd_wear_any) && wd_garment(wd_arg_kind(arg))) {
+            arg = wd_garment_arg(arg, wd_clothing_body());
             if (arg < 0) {
                 g_cc_note = "No matching fit for this body. Outfit unchanged.";
                 return;

@@ -172,6 +172,7 @@ bool complete=true;
 bool story_ok(uint32_t,const Outfit&){return complete;}
 int wd_hold_set(const WearSet&){return 2;}
 int wd_main_sex(uint32_t){return sex;}
+int wd_clothing_body(){return sex;}
 struct Dress{double at=0; Outfit pieces; bool from_game=true;};
 std::map<uint32_t,Dress> g_gt_game;
 constexpr uint32_t PERSCHAR_JASON=12;

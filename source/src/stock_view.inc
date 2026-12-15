@@ -12,19 +12,19 @@ bool wd_stock_view(CcView& v, int k, const WearSet& w)
         id = i.h;
     }
     if (!id || wd_find(id)) return false; // retain the named shop colour picker
-    const int body = wd_main_sex(g_cc_who);
+    const int body = wd_clothing_body();
     const auto& indices = g_wd_extra_kind[k];
     int family = 0;
     for (auto n : indices) {
         const auto& x = g_wd_extra[n];
-        if (x.h == id && x.stock && body && wd_fits_sex(x.sex, body)) family = x.stock->family;
+        if (x.h == id && x.stock && body && (g_wd_wear_any || wd_fits_sex(x.sex, body)) && wd_extra_usable(x.h)) family = x.stock->family;
     }
     if (!family) return false;
     const WdSearch query(g_cc.search);
     std::unordered_set<uint32_t> members;
     for (auto n : indices) {
         const auto& x = g_wd_extra[n];
-        if (x.stock && !x.stock->shop && x.stock->family == family && wd_fits_sex(x.sex, body))
+        if (x.stock && !x.stock->shop && x.stock->family == family && (g_wd_wear_any || wd_fits_sex(x.sex, body)) && wd_extra_usable(x.h))
             members.insert(x.h);
     }
     if (query.exact && !members.count(query.id)) {

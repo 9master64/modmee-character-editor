@@ -33,6 +33,17 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.36.2
+
+### Clothing filter
+
+Open **F5 → Settings → Wardrobe → Clothing filter**. You can also use the switch in **Outfits** or at the top of **Clothes**. If Clothes opens on the item you are wearing, scroll up to see the switch.
+
+- **Fits body** shows compatible cuts for the current body, including a copied body. It uses the game’s catalogue and cannot guarantee a perfect fit on a reshaped character.
+- **All clothes** prefers matching cuts and lets you try other cuts. Incompatible pieces may clip or leave gaps around the body. This remains the default for new installations.
+
+Changing the filter leaves your outfit on. The choice applies across characters and persists as `wear_any` in `modmee.ini`. Saved outfits keep their body restrictions.
+
 ## New in 0.36.1
 
 ### Iris colour for Lucia and Jason
@@ -70,7 +81,7 @@ Press **Ctrl+Z** to undo the last copy. Use the character's own row to restore o
 - **Skin match** follows the head and body you actually wear. Choose **Body to head**, **Head to body** or **Off**. Adjust **Match strength** if the neck still shows a seam. Skin match adjusts brightness, so undertones can still differ.
 - **Face → Teeth** adds automatic fitting for a copied head and manual position controls.
 - **Body → More** corrects the head-size label and lets you measure additional controls. Stand still with Bounce off during measurement.
-- **Fit, naked and motion** adds adult anatomy options and lower hair colour. Clothing from a different build may clip. Set `wear_any=0` to limit the wardrobe to matching cuts.
+- **Fit, naked and motion** adds adult anatomy options and lower hair colour. Use the clothing filter to limit the wardrobe to matching cuts.
 - **Walking style** uses speed settings by default. Full walk animations are experimental and off by default. Combat transitions still need in-game verification.
 
 ## Fixed in 0.35.2
