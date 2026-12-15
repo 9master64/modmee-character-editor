@@ -173,7 +173,10 @@ struct WearSet { std::map<int, std::vector<Item>> kinds; facecopy::Face face; bo
 WearSet g_wear, g_wear_alt;
 bool g_wear_cross = false;
 void wd_write(FILE*, const WearSet&, const char* = "") {}
-uint32_t g_wd_gen = 0;
+uint32_t g_wd_gen = 0, g_load_over_gen = 0;
+struct { bool on = true; double since = 1; } g_subj;
+uintptr_t copy_actor = 13;
+uintptr_t player_ptr() { return copy_actor; }
 bool g_wd_changed_in_subj = false;
 uint32_t g_cc_who = PERSCHAR_LUCIA;
 std::string g_cc_note;
@@ -626,6 +629,32 @@ int main(int argc, char** argv)
 
     // ---- dropped or stale callbacks: a preview left behind is given back, never kept or moved onto someone else
     {
+        // Keep can be dispatched before fc_tick sees an owner or page change.
+        for (int fault=0; fault<5; ++fault) {
+            fresh();
+            const WearSet committed = g_wear;
+            copy_person(MIA);
+            if (fault==0) ++g_load_over_gen;
+            if (fault==1) ++copy_actor;
+            if (fault==2) ++g_subj.since;
+            if (fault==3) g_cc.page = P_SAVED;
+            if (fault==4) g_cc.open = false;
+            fc_keep();
+            CHECK(!g_fc.on && g_wear == committed && g_cc_undo.empty() && fs("jaw_s") == 0.05f);
+        }
+        // A newer assignment owns the same set. Old Cancel must leave it alone.
+        fresh();
+        copy_person(MIA);
+        g_wear.face.model = ZOE;
+        g_fs_v[fs_find("jaw_s")] = 0.09f;
+        fc_cancel("another draft");
+        CHECK(!g_fc.on && g_wear.face.model == ZOE && fs("jaw_s") == 0.09f);
+        // Another control changed during this preview. Only our changes roll back.
+        fresh();
+        copy_person(MIA);
+        g_fs_v[fs_find("jaw_s")] = 0.07f;
+        fc_cancel("slider edited");
+        CHECK(!g_fc.on && !g_wear.face.on() && fs("jaw_s") == 0.07f && fs("nose_w") == -0.03f);
         // another page
         fresh();
         WearSet before = g_wear;

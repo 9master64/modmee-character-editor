@@ -369,6 +369,12 @@ int main(){
         v.rows[row].arg=3;v.preset_who=0;assert(!ev.matches_row(v));
         bp::press(A_BP_APPLY,2);assert(!bp::saved.body && bp::confirmed);
         bp::press(A_BP_CANCEL,0);step(6);assert(worn==start && g_cc_undo.empty());
+        // A different copy can have an identical outfit after confirmation.
+        pick(3);
+        ++actor;
+        bp::press(A_BP_APPLY,3);
+        assert(!bp::saved.body && !bp::preview.body && g_cc_undo.empty());
+        step(7);assert(worn==start);
         for(int fault=0;fault<9;fault++){
             reject=fault==0;corrupt=fault==1;refused=fault==2;resident_now=fault!=3;
             lost=fault==4;waiting=fault==5;
