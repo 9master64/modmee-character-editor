@@ -632,7 +632,7 @@ def build_and_run():
         check("copy modes build and run offline", False, "copy_modes.inc, CpyFrom (creator.inc) or wear.inc pieces not found")
         return
     code = (CPP.replace("@@CMFROM@@", cmfrom)
-               .replace("@@WDKINDS@@", "constexpr int WD_N = 43;\n" + kinds.group(0))
+               .replace("@@WDKINDS@@", '#include "core/wardrobe.hpp"\nconstexpr int WD_N = 43;\n' + kinds.group(0))
                .replace("@@PAGES@@", pages))
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:

@@ -601,10 +601,39 @@ struct CompanionActor {
     RefusedPiece refused;
     vise::NativeHandle h{};
     uint64_t seq=0;
-    bool applied=false, pending=false, seen=false, awaiting_source=false, queued_switch=false;
+    modmee::Delivery<uint64_t,std::vector<Item>> delivery;
+    bool seen=false, awaiting_source=false, queued_switch=false;
     int index=-1;
     double at=0;
     std::vector<Item> clothes,repair_row,style_row;
+    bool pending() const { return delivery.loading(); }
+    bool verifying() const { return delivery.awaiting(); }
+    bool confirmed() const { return delivery.state()==modmee::Phase::Matched; }
+    void discard() {
+        delivery.reset();
+        index=-1;
+    }
+    bool owns(const std::vector<Item>& cached) const {
+        return index>=0 && !cached.empty() && cached==delivery.expected();
+    }
+    void accepted(uint64_t event) {
+        seq=event;
+        at=g_now;
+        // A fresh native event can reuse a matching cached collection.
+        if (!pending() || delivery.key()!=event) delivery.begin(event,delivery.expected());
+        delivery.accept(event,true);
+    }
+    // An accepted request may still show the previous outfit. Never learn
+    // that frame as a portrait or hand a failed collection to a later event.
+    void observe(uint64_t event,const std::vector<Item>& shown,bool identity,bool garments) {
+        if (!verifying()) return;
+        const auto& target=delivery.expected();
+        if (event!=seq || target.empty()) { discard(); return; }
+        const bool matches=identity && garments && !story_body::LookProof::from(target).mismatch(shown) &&
+            (style_row.empty() || (outfit_parts::complete(target,shown,false) && g_companion_style.removals_hold(shown)));
+        delivery.observe(event,modmee::readback(matches,g_now-at>=3.0));
+        if (!verifying() && !confirmed()) discard();
+    }
 };
 std::unordered_map<uintptr_t,CompanionActor> g_companion_actors;
 #include "wheel.inc"
@@ -2405,22 +2434,23 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         entry.visible.clear();
         entry.from_switch=false;
     }
-    if (a.applied) {
+    if (a.verifying()) {
         const auto shown=capture(h);
-        if (shown.empty()) return true;
         const bool identity=choice.valid(shown);
         const bool garments=a.repair_row.empty() ? companion_clothes(shown)==a.clothes :
             CopyAppearance::keeps(shown,a.clothes);
-        logf("companion: %08x actor=%llu load=%u event=%llu cut=%d model %016llx equipped=%d garments=%d pieces=%zu",
+        a.observe(seq,shown,identity,garments);
+        if (a.verifying()) return true;
+        logf("companion: %08x actor=%llu load=%u event=%llu cut=%d model %016llx confirmed=%d garments=%d pieces=%zu",
              who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,int(cut),
-             (unsigned long long)choice.model,identity,garments,shown.size());
-        a.applied=false;
+             (unsigned long long)choice.model,a.confirmed(),garments,shown.size());
+        if (!a.confirmed() && a.seq==seq) return true;
     }
     // The damaged portrait and the healthy world copy can arrive in
     // either order. Revisit a rejection once when its evidence appears.
     const bool source_changed=investigate && !a.refused.item &&
         (a.awaiting_source ? (!entry.visible.empty() && !entry.from_switch) : (entry.from_switch || entry.visible.empty()) && a.index<0);
-    if (a.seen && a.seq==seq && !a.pending && !source_changed) {
+    if (a.seen && a.seq==seq && !a.pending() && !source_changed) {
         if (!a.refused.resumed(companion_available(a.refused.item, resident))) return true;
         a.seen = false;  // this tick can still have no readable body
     }
@@ -2428,8 +2458,8 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     auto now=capture(h);
     if (now.empty()) return true;
     a.awaiting_source=false;
-    if (investigate && !a.applied && a.repair_row.empty() && choice.valid(now) && CopyAppearance::legal(now) &&
-        !a.pending && (entry.from_switch || entry.visible.empty() || !choice.valid(entry.visible))) {
+    if (investigate && a.repair_row.empty() && choice.valid(now) && CopyAppearance::legal(now) &&
+        !a.pending() && (entry.from_switch || entry.visible.empty() || !choice.valid(entry.visible))) {
         entry.visible=now;
         entry.model=choice.model; entry.selected=choice.source; entry.body_meshes=g_cfg.body_meshes;
         entry.from_switch=false;
@@ -2452,8 +2482,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
                 (who==PERSCHAR_JASON ? story_body::identity_piece(story_body::lucia,i.h)
                                      : story_body::identity_piece(story_body::jason,i.h)));
     }))) {
-        a.pending=false;
-        a.index=-1;
+        a.discard();
         // If the script tick is still acquiring verified evidence, do
         // not pin this rejection as final for the lifetime of this actor.
         a.awaiting_source=investigate && (entry.from_switch || entry.visible.empty());
@@ -2467,14 +2496,13 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     const bool style=who==PERSCHAR_LUCIA && !repair && g_cfg.custom_looks;
     const bool valid=choice.valid(now);
     const auto styled=style ? g_companion_style.companion(valid ? now : choice.source,now) : std::vector<Item>{};
-    if (a.pending && a.style_row!=styled) { a.pending=false; a.index=-1; }
-    if (a.pending && (clothes!=a.clothes || repair!=(!a.repair_row.empty()) ||
-        (repair && (a.repair_row!=now || a.queued_switch!=entry.from_switch)))) { a.pending=false; a.index=-1; }
-    if (a.pending) a.seq=seq;
-    if (!a.pending) {
+    if (a.pending() && (a.seq!=seq || a.style_row!=styled || clothes!=a.clothes ||
+        repair!=(!a.repair_row.empty()) || (repair && (a.repair_row!=now || a.queued_switch!=entry.from_switch))))
+        a.discard();
+    if (!a.pending()) {
         a.seen=true; a.seq=seq;
         if (valid && (!style || wd_exact_same(now,styled))) {
-            if (a.clothes!=clothes || a.style_row!=styled) a.index=-1;
+            if (a.clothes!=clothes || a.style_row!=styled) a.discard();
             return true;
         }
         auto want=repair ? entry.restore(identity,now) : ShowerOutfit::combine(style ? styled : choice.source,now,gt_preview_piece);
@@ -2498,23 +2526,25 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
         a.repair_row=repair ? now : std::vector<Item>{};
         a.style_row=styled;
         a.queued_switch=repair && entry.from_switch;
-        a.clothes=std::move(clothes); a.index=idx; a.pending=true; a.at=g_now;
+        a.delivery.begin(seq,std::move(want));
+        a.clothes=std::move(clothes); a.index=idx; a.at=g_now;
         return true;
     }
-    if (a.index<0 || g_now-a.at>15) { a.pending=false; a.index=-1; return true; }
+    if (a.index<0 || static_cast<size_t>(a.index)>=g_gt_outs.size() || g_now-a.at>15) { a.discard(); return true; }
     auto& o=g_gt_outs[static_cast<size_t>(a.index)];
+    if (!a.owns(o.want)) { a.discard(); return true; }
     uint64_t token=0;
     if (gt_fits_raw(o.look,0,&token)!=1 || seq!=g_other_dresses.last(p)) return true;
-    a.pending=false;
-    if (valid && (!style || wd_exact_same(now,styled))) return true;
+    if (valid && (!style || wd_exact_same(now,styled))) { a.discard(); return true; }
     if (repair && (!choice.valid(o.want) || !CopyAppearance::keeps(o.want,clothes) ||
-        entry.restore(identity,now)!=o.want)) return true;
+        entry.restore(identity,now)!=o.want)) { a.discard(); return true; }
     std::pair<uint64_t,uint64_t> req{};
     memcpy(&req.first,o.look,8); memcpy(&req.second,o.look+8,4);
-    a.applied=apply_request(h,req);
-    logf("companion: %08x actor=%llu load=%u event=%llu selected %016llx with %zu game garments, applied=%d cut=%d",
+    if (apply_request(h,req)) a.accepted(seq);
+    else a.discard();
+    logf("companion: %08x actor=%llu load=%u event=%llu selected %016llx with %zu game garments, accepted=%d cut=%d",
          who,(unsigned long long)actor,g_load_over_gen,(unsigned long long)seq,
-         (unsigned long long)choice.model,a.clothes.size(),a.applied,cut);
+         (unsigned long long)choice.model,a.clothes.size(),a.verifying(),cut);
     return true;
 }
 void companion_answer(GtRegs* r, uintptr_t ped, uint64_t event) noexcept
@@ -2547,14 +2577,16 @@ try {
     auto it=g_companion_actors.find(ped);
     if (it==g_companion_actors.end() || it->second.index<0 || !it->second.repair_row.empty()) return;
     auto& a=it->second;
+    if (static_cast<size_t>(a.index)>=g_gt_outs.size() || a.verifying()) return;
     const auto& o=g_gt_outs[static_cast<size_t>(a.index)];
+    if (!a.owns(o.want) || g_other_dresses.last(ped)!=event) return;
     if (!story_body::own(c.who,story_body::inspect(game)) || companion_clothes(game)!=a.clothes) return;
     if (c.who==PERSCHAR_LUCIA && (g_companion_revision!=g_character_revision[0] ||
         (g_cfg.custom_looks && g_companion_style.companion(c.source,game)!=a.style_row))) return;
     uint64_t token=0,rec=0;
     if (!rd(reinterpret_cast<uintptr_t>(r)+sizeof(GtRegs)+0x28,token) || gt_fits_raw(o.look,token,&rec)!=1) return;
     gt_hand(r,o.look);
-    a.pending=false; a.applied=true;
+    a.accepted(event);
 } catch (...) { ++g_gt_faults; }
 void gt_cb(GtRegs* r)
 {

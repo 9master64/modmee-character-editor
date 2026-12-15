@@ -152,7 +152,7 @@ uint32_t g_pending=0,PERSCHAR_LUCIA=11;
 using Outfit=std::vector<Item>;
 Outfit worn,queue,g_wd_seen;
 Outfit capture(Handle){return worn;}
-Outfit coll_items(uint32_t){return queue;}
+Outfit coll_items(uint32_t,bool* complete=nullptr){if(complete)*complete=true;return queue;}
 unsigned applies=0;
 void logf(const char*,...);
 struct Put {

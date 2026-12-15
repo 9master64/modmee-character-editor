@@ -174,6 +174,27 @@ int main(){
     for(int i=0;i<12 && !applies;++i) run(1);
     ++g_load_over_gen;lost=false;run(24);
     check("old acceptance cannot be committed after a load",applies==1 && pinned() && bytes(ol_file(J))==prior);
+    init();ol_ask(2,123,"short read");
+    for(int i=0;i<12 && g_ol.st!=OlState::Apply;++i) run(1);
+    truncated=true;run(1);truncated=false;
+    check("partial API read cannot authorize application",!applies && pinned());
+    // A matching head and torso are insufficient proof of a whole look.
+    // These pieces use known 1.0.2.1 places, with synthetic variants.
+    for (const auto part : List{{0x90355d25,base},{0x6324c736,base},
+                               {0xca00e972,base},{0x8595c4c1,base}}) {
+        init(); record.items.push_back(part); ol_ask(2,123,"variant");
+        for(int i=0;i<12 && g_ol.st!=OlState::Apply;++i) run(1);
+        auto it=std::find(requested.begin(),requested.end(),part);
+        assert(it!=requested.end()); ++it->v; run(1);
+        check("wrong detail in built collection cannot apply",!applies && pinned());
+        init(); lost=true; record.items.push_back(part); ol_ask(2,123,"late");
+        for(int i=0;i<12 && !applies;++i) run(1);
+        const auto complete=requested;
+        worn=complete; assert(std::erase(worn,part)==1); run(2);
+        check("missing detail cannot confirm or save",ol_busy() && bytes(ol_file(J))==prior);
+        worn=complete; std::reverse(worn.begin(),worn.end()); run(3);
+        check("complete reordered readback commits once",ol_on() && applies==1 && bytes(ol_file(J))!=prior);
+    }
     printf("%d/%d passed\n",passed,total);
     return passed!=total;
 }

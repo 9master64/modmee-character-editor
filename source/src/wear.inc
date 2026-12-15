@@ -23,28 +23,18 @@
 constexpr int WD_N = static_cast<int>(std::size(wd::CATS));
 // kinds that hold several pieces at once (each in its own place): makeup, nails, tattoos, necklaces, watches,
 // bracelets, rings, piercings & earrings - a click puts a piece on or takes it off again
-inline bool wd_stack(int k) { return k == 36 || k == 37 || k == 38 || k == 22 || k == 23 || k == 24 || k == 25 || k == 39; }
+#include "core/wardrobe.hpp"
+inline bool wd_stack(int k) { return modmee::wardrobe::stack(k); }
 // kinds that can be taken off altogether (not hair, its colour, the beard's colour or the eyebrows: a body keeps those)
 inline bool wd_can_none(int k) { return k != 31 && k != 32 && k != 34 && k != 35; }
-inline bool wd_full_body(int k) { return k == 7 || k == 8 || k == 9 || k == 29; }
-inline bool wd_top_bottom(int k) { return (k >= 0 && k <= 6) || (k >= 10 && k <= 14); }
+inline bool wd_full_body(int k) { return (modmee::wardrobe::bit(k)&modmee::wardrobe::suits)!=0; }
+inline bool wd_top_bottom(int k) { return (modmee::wardrobe::bit(k)&(modmee::wardrobe::tops|modmee::wardrobe::bottoms))!=0; }
 // Clothing categories can compete even with distinct physical slots. Resolve
 // these alternatives before the game sees the list, independent of item order.
-constexpr uint64_t wd_bit(int k) { return k >= 0 && k < 64 ? 1ull << k : 0; }
+constexpr uint64_t wd_bit(int k) { return modmee::wardrobe::bit(k); }
 constexpr uint64_t wd_alternatives(int k)
 {
-    constexpr auto one = wd_bit(7) | wd_bit(8) | wd_bit(9) | wd_bit(29);
-    constexpr auto tops = wd_bit(0) | wd_bit(1);
-    constexpr auto mid = wd_bit(2) | wd_bit(3);
-    constexpr auto upper = tops | mid | wd_bit(4) | wd_bit(5) | wd_bit(6);
-    constexpr auto lower = wd_bit(10) | wd_bit(11) | wd_bit(12) | wd_bit(13) | wd_bit(14);
-    const auto self = wd_bit(k);
-    if (self & one) return (one | upper | lower) & ~self;
-    if (self & lower) return (one | lower) & ~self;
-    if (self & tops) return (one | tops | wd_bit(6)) & ~self;
-    if (self & mid) return (one | mid | wd_bit(6)) & ~self;
-    if (k == 6) return one | tops | mid;
-    return (self & upper) ? one : 0;
+    return modmee::wardrobe::blocked(k);
 }
 // clothing that comes off with Naked (jewellery, hair, makeup and tattoos stay on)
 inline bool wd_cloth(int k) { return k >= 0 && k < WD_N && wd::CATS[k].group == 0 && !(k >= 22 && k <= 25); }
@@ -947,6 +937,7 @@ void wd_write(FILE* f, const WearSet& w, const char* pre = "")
         fprintf(f, "\n");
     }
 }
+#include "core/profile.hpp"
 // one line of a file: true if it was a wardrobe line. Picks are the catalog's pieces of that kind, or what the one
 // wore in it (a stacking kind keeps what was on); "was" lists any pieces. "piece" alone means the base variant.
 bool wd_read_line(const char* line, WearSet& w)
@@ -968,29 +959,20 @@ bool wd_read_line(const char* line, WearSet& w)
     if (!was && !base && strncmp(line, "wear ", 5))
         return false;
     const char* p = line + (was ? 8 : base ? 9 : 5);
-    char* e = nullptr;
-    const long k = strtol(p, &e, 10);
-    if (e == p || k < 0 || k >= WD_N)
-        return true;
+    int k=0;
     std::vector<Item> v;
-    for (p = e; *p && v.size() < (base ? 128u : 64u);) {
-        while (*p == ' ' || *p == '\t')
-            ++p;
-        if (!*p || *p == '\r' || *p == '\n')
-            break;
-        const unsigned long h = strtoul(p, &e, 16);
-        if (e == p)
-            break;
-        p = e;
-        unsigned long vv = WD_BASE;
-        if (*p == ':') {
-            vv = strtoul(p + 1, &e, 16);
-            if (e == p + 1)
-                break;
-            p = e;
+    if (!modmee::ProfileRow(p).decode(WD_N,base ? 128u : 64u,WD_BASE,k,v)) return true;
+    // Original profiles wrote the two unnamed tattoos after the ordinary
+    // tattoo stack, as category 42. Preserve the stack and its removals.
+    if (k==42 && !v.empty() && std::all_of(v.begin(),v.end(),[](Item x) {
+            return x.h==0xa5cb7a04u || x.h==0xeae86823u;
+        })) {
+        auto& rows=was ? w.was : base ? w.base : w.kinds;
+        for (auto x:v) {
+            if (!was && !base && wd_item_in(w.tattoo_off,x.h)) continue;
+            if (!wd_item_in(rows[38],x.h)) rows[38].push_back(x);
         }
-        if (h && !wd_item_in(v, static_cast<uint32_t>(h)))
-            v.push_back(Item{static_cast<uint32_t>(h), static_cast<uint32_t>(vv)});
+        return true;
     }
     if (was)
         w.was[static_cast<int>(k)] = std::move(v);

@@ -79,6 +79,8 @@ bool apply_request(Ped p,Request){
 """ + part(catalog,'constexpr int WD_N =','const wd::Piece* wd_find(') + fn(catalog,'const wd::Piece* wd_find(') + part(catalog,'bool wd_garment(int k)', '// The same garment') + r"""
 struct WdKit {std::vector<uint32_t> items;};
 std::vector<WdKit> g_wd_kits;
+#include "stock_states.inc"
+#include "outfit_parts.hpp"
 """ + part(wear,'bool wd_preview_complete(', '// A piece of the set that is not') + r"""
 WdPut g_wd_copy,g_wd_keep;
 void ava_read1614(const WdPut*,uint32_t,const char*,const List*){}

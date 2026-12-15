@@ -1,6 +1,9 @@
 // Pure outfit checks, also compiled by tests/test_story_body.cpp. The story heads are NOT in zt::HEADS.
 // The human catalog maps 144e6ee3 and 1ffa54dc to the slot of the 581 loaded heads. 9b098d4e is
 // another part altogether. Never infer a body from that piece, a tooth, a haircut, or an item count.
+#include "appearance_slots.hpp"
+#include "core/appearance.hpp"
+#include "core/delivery.hpp"
 namespace story_body {
 constexpr uint32_t face = 0xea24b45e, head = 0x378ad10c, upper = 0x3817131d, lower = 0x44925bfd;
 constexpr uint32_t hair = 0x864b03ae, colour = 0x83bc550a, base = 0x44e21c90;
@@ -129,6 +132,33 @@ bool own(uint32_t who, const Seen& s)
 // worn on the day the default tables were captured. A donor, conflicting
 // slots or incomplete anatomy cannot supply a new story kit.
 constexpr uint32_t shape_slot=0x1e047664;
+// Freeze the effective single-slot details of the composed request. A
+// successful identity check alone says nothing about dye, eyes or shape.
+// The field historically called "face" is the eyes slot in the catalogue.
+// Clothing, stacked decorations and unrequested slots are independent.
+struct LookProof {
+    using Value=modmee::Appearance<Item>;
+    Value value;
+    static LookProof from(const std::vector<Item>& row) {
+        return {Value::resolve(row,[](Item item) {
+            using modmee::Layer;
+            const auto live=place(item.h);
+            switch (live ? live : appearance_slots::baked_slot(item.h)) {
+            case face: return Layer::Eyes;
+            case head: return Layer::Head;
+            case upper: return Layer::Upper;
+            case lower: return Layer::Lower;
+            case hair: return Layer::Hair;
+            case colour: return Layer::Dye;
+            case shape_slot: return Layer::Shape;
+            default: return Layer::Other;
+            }
+        })};
+    }
+    const char* mismatch(const std::vector<Item>& row) const {
+        return modmee::label(value.difference(from(row).value));
+    }
+};
 bool keep_shape(uint32_t who,const std::vector<Item>& source,std::vector<Item>& out)
 {
     if (!own(who,inspect(source)) || !own(who,inspect(out))) return false;

@@ -22,11 +22,11 @@ Item single(const Row& row, int k)
 void put(Row& row, Item i, int k)
 {
     if (!known(i,k)) return;
-    const auto slots=wd_places(i.h);
     std::erase_if(row,[&](Item old) {
         if (old.h==i.h) return true;
-        return wd_kind_of(old.h)==k && !story_body::essential(story_body::place(old.h)) &&
-               (k!=ink || wd_share_place(slots,wd_places(old.h)));
+        // Tattoos can share a projection region. Remove only an exact ID
+        // above, or an explicitly removed tattoo in the saved profile.
+        return k!=ink && wd_kind_of(old.h)==k && !story_body::essential(story_body::place(old.h));
     });
     row.push_back(i);
 }
@@ -58,15 +58,23 @@ struct Baseline {
 // wardrobe, clothing, or in-progress editor state is shared with a companion.
 struct Profile {
     WearSet picks;
+    bool removals_hold(const Row& shown) const {
+        if (!picks.has(ink)) return true;
+        const bool clear=picks.kinds.at(ink).empty() && !picks.partial(ink);
+        return std::none_of(shown.begin(),shown.end(),[&](Item i) {
+            return wd_item_in(picks.tattoo_off,i.h) || (clear && known(i,ink));
+        });
+    }
     void read(FILE* file) {
         picks={};
         if (!file) return;
         char line[4096];
         while (fgets(line,sizeof line,file)) {
             if (strncmp(line,"wear 31 ",8) && strncmp(line,"wear 32 ",8) &&
-                strncmp(line,"wear 38 ",8) && strncmp(line,"wear 38\n",8) &&
+                strncmp(line,"wear 38 ",8) && strncmp(line,"wear 38\n",8) && strncmp(line,"wear 42 ",8) &&
                 strncmp(line,"wear 38\r",8) && strncmp(line,"wearoff 38 ",11)) continue;
             wd_read_line(line,picks);
+            picks.kinds.erase(42); // ignore unrelated legacy rows
         }
     }
     Row companion(Row selected,const Row& native) const {

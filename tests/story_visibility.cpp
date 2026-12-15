@@ -82,7 +82,8 @@ bool coll_valid(uint32_t c) { return c!=0; }
 uint32_t coll_new() { return 1; }
 void coll_release(uint32_t) {}
 bool coll_capture_appearance(uint32_t,Ped) { return true; }
-List coll_items(uint32_t c) { return c==1 ? app : requested; }
+bool truncated=false;
+List coll_items(uint32_t c,bool* complete=nullptr) { if(complete)*complete=!truncated; return c==1 ? app : requested; }
 List capture(Ped p) { assert(exists(p)); return worn; }
 uint32_t equipped_outfit(Ped) { return 1; }
 int wd_kind_of(uint32_t) { return -1; }

@@ -1565,22 +1565,11 @@ bool wd_prepare_close(uint32_t who, std::vector<Item>& items, std::vector<Item>&
 }
 // A wardrobe request for an editor copy or a player must keep all
 // requested body slots and garments after the game builds its collection.
+#include "outfit_parts.hpp"
 bool wd_preview_complete(const std::vector<Item>& wanted, const std::vector<Item>& built)
 {
-    for (const auto& x : wanted) {
-        if (g_pe.on) break;
-        if (!wd_garment(wd_kind_of(x.h)) || contains(built, x.h)) continue;
-        // A shop kit may expand into several different IDs.
-        const auto* p = wd_find(x.h);
-        if (!p) return false;
-        const auto i = size_t(p - wd::PIECES);
-        if (i >= g_wd_kits.size() || g_wd_kits[i].items.empty()) return false;
-        for (auto h : g_wd_kits[i].items)
-            if (!contains(built, h)) return false;
-    }
-    const auto a = story_body::inspect(wanted), b = story_body::inspect(built);
-    return (!a.f.h || a.f.h == b.f.h) && (!a.h.h || a.h.h == b.h.h) &&
-           (!a.u.h || a.u.h == b.u.h) && (!a.l.h || a.l.h == b.l.h);
+    if (!g_pe.on && !outfit_parts::complete(wanted,built,true)) return false;
+    return !story_body::LookProof::from(wanted).mismatch(built);
 }
 #include "wardrobe_backend_1021.inc"
 
@@ -3039,7 +3028,7 @@ void wd_copy_tick(CcDoll& d)
         }
     }
     if (g_wd_copy.st == 1) {
-        const int r = g_wd_copy.poll(d.h, &g_wd_copy_last);
+        const int r = g_wd_copy.poll(d.h, &g_wd_delivery.expected());
         if (r != 0) {
             g_wd_copy_next = g_now + (r > 0 ? 0.6 : 2.0);
             g_wd_delivery.complete(g_wd_ticket, r > 0);
@@ -3138,7 +3127,7 @@ void wd_copy_tick(CcDoll& d)
         // All other pieces already showed. Only a still-empty slot is
         // evidence of a hidden pick. The exact Undo gets the usual retry.
         const bool second = first && h.waited_for_slot;
-        if (second && !h.partial_return(cur)) g_wd_delivery.observe(g_wd_delivery.belongs_to(target) && wd_exact_same(cur, g_wd_copy_last));
+        if (second && !h.partial_return(cur)) g_wd_delivery.observe(g_wd_delivery.belongs_to(target) && wd_exact_same(cur, g_wd_delivery.expected()));
         if ((second && !h.needs_retry(cur)) || (!just_put && !(g_wd_copy_tries == 0 && h.partial_return(cur)))) {
             h.unread = false;
             // The sample that rebuilds a cancelled request is not a readback.
@@ -3257,7 +3246,7 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_skip_set = wd_cur();
     }
     else if (wd_awaiting_read() && !restoring) {  // just put on: a piece of the set not on the copy now does not show on it
-        g_wd_delivery.observe(g_wd_delivery.belongs_to(target) && wd_exact_same(cur, g_wd_copy_last));
+        g_wd_delivery.observe(g_wd_delivery.belongs_to(target) && wd_exact_same(cur, g_wd_delivery.expected()));
         // A mask can temporarily displace a cap and glasses. Do not blacklist
         // those pieces for the real outfit when only the preview omitted them.
         WearSet fit;
@@ -3378,7 +3367,7 @@ void wd_copy_tick(CcDoll& d)
         real.preview_gen = g_wd_gen;  // even a refused second try-on leaves the first on the copy
     std::string why;
     if (g_wd_copy.ask(want, &why)) {
-        g_wd_ticket = g_wd_delivery.begin(target, g_wd_gen);
+        g_wd_ticket = g_wd_delivery.begin(target, g_wd_gen,want);
         // A first try-on or thumbnail can beat the second outfit sample.
         // The copy still wears its starting outfit until the request is polled.
         // If the saved outfit needed its own request, the game has applied it:

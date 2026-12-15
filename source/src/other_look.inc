@@ -40,12 +40,15 @@ struct OlState {
     double at = 0, t0 = 0, next = 0, settle_at = 0;
     int settle = 0, tries = 0;
     std::vector<Item> reset_clothes;
-    uintptr_t request_actor = 0;
-    uint32_t request_load = 0;
-    bool verify_back = false, check_selected = false;
-    // Acceptance starts streaming. Only the owner of this request can
-    // confirm the selected source and advance the saved player profile.
-    bool verify_apply = false, resubmitted = false;
+    struct Owner {
+        uintptr_t actor;
+        uint32_t load, who;
+        bool copy;
+        double visit;
+        bool operator==(const Owner&) const = default;
+    };
+    modmee::Delivery<Owner,story_body::LookProof> delivery;
+    bool check_selected = false, resubmitted = false;
     std::vector<Item> last_cap;
     std::vector<Item> items;  // the person's pieces that go onto him (no clothes)
     std::vector<Item> own;    // his own pieces that came off (no clothes)
@@ -226,7 +229,7 @@ void ol_stop_replay()
 {
     if (!g_ol.replaying()) return;
     ol_drop(g_ol.coll);
-    g_ol.verify_apply = false;
+    g_ol.delivery.reset();
     g_ol.st = OlState::On;
     g_ol.was_on = false;
     g_ol.next = g_now + 2.0;
@@ -322,7 +325,7 @@ void ol_load(uint32_t who)
 void ol_back_failed()
 {
     ol_drop(g_ol.coll);
-    g_ol.verify_back = false;
+    g_ol.delivery.reset();
     if (g_ol_backing_real) ol_load(OL_JASON);
     else g_ol.st = g_ol.items.empty() ? OlState::Off : OlState::On;
     g_ol_backing_real = g_ol_own_asked = false;
@@ -346,7 +349,7 @@ void orig_cancel(uint32_t who);  // orig.inc
 void ol_fail(const char* why)
 {
     g_ol_bare = false;  // Naked asked for through the look: not on after a failure (the clothes list stays for the next time the look goes on)
-    g_ol.verify_apply = false;
+    g_ol.delivery.reset();
     logf("whole look: stopped - %s", why);
     if (!g_ol.read_only)
         g_cc_note = std::string("Could not take that look: ") + why + ".";
@@ -899,6 +902,9 @@ void hv_tick()
 std::vector<Item> reset_outfit(uint32_t who, const std::vector<Item>& body, const std::vector<Item>& worn);
 void ol_tick()
 {
+    const auto owner=[] {
+        return OlState::Owner{player_ptr(),g_load_over_gen,g_ol.who,g_subj.on,g_subj.on ? g_subj.since : 0.0};
+    };
     const uint32_t who = g_who_played;
     if (!who)
         return;
@@ -1290,8 +1296,7 @@ void ol_tick()
             return;
         }
         o.id = coll_request_id(o.coll);
-        o.request_actor = player_ptr();
-        o.request_load = g_load_over_gen;
+        o.delivery.begin(owner(),story_body::LookProof::from(want));
         o.check_selected = !hers && story_body::selected(story_body::inspect(want), want, o.items,
                                                          g_cfg.body_meshes, o.who);
         if (!hers && !o.check_selected && (full_pending(o.who) ||
@@ -1311,19 +1316,20 @@ void ol_tick()
             return;
         }
         // A load or a stand-in handoff invalidates a prepared collection.
-        if ((coll_valid(o.coll) || o.verify_back || o.verify_apply) &&
-            (o.request_actor != player_ptr() || o.request_load != g_load_over_gen)) {
+        if ((coll_valid(o.coll) || o.delivery.awaiting()) && o.delivery.key()!=owner()) {
+            const bool loaded=o.delivery.key().load!=g_load_over_gen;
             ol_drop(o.coll);
-            o.verify_back = o.verify_apply = false;
+            o.delivery.reset();
+            if (loaded && o.st==OlState::Back) { ol_back_failed(); return; }
             if (o.st == OlState::Apply) {
-                if (o.request_load != g_load_over_gen)
+                if (loaded)
                     ol_fail("the game loaded during the look change");
                 else
                     o.st = OlState::Hold; // rebuild on the new copy or on the player at close
             }
             return;
         }
-        if (o.st == OlState::Back && !o.verify_back && !coll_valid(o.coll)) {
+        if (o.st == OlState::Back && !o.delivery.awaiting() && !coll_valid(o.coll)) {
             if (un_manual_on()) {
                 g_cc_note = "Switch Naked off first.";
                 if (g_ol_backing_real)  // the played one: his own look is asked for again once Naked is off
@@ -1350,19 +1356,20 @@ void ol_tick()
                 ol_back_failed();
                 return;
             }
-            o.request_actor = player_ptr();
-            o.request_load = g_load_over_gen;
+            o.delivery.begin(owner(),story_body::LookProof::from(want));
             o.id = coll_request_id(o.coll);
             o.at = g_now;
             return;
         }
         bool ok = false;
-        if (o.verify_apply) {
+        if (o.delivery.awaiting() && o.st==OlState::Apply) {
             const auto worn = capture(me);
-            ok = story_body::selected(story_body::inspect(worn),worn,o.items,g_cfg.body_meshes,o.who);
-            if (!ok && g_now - o.at < 3.0) return;
-            o.verify_apply = false;
+            const char* missing=o.delivery.expected().mismatch(worn);
+            ok = !missing && story_body::selected(story_body::inspect(worn),worn,o.items,g_cfg.body_meshes,o.who);
+            ok=o.delivery.observe(owner(),modmee::readback(ok,g_now-o.at>=3.0));
+            if (o.delivery.awaiting()) return;
             if (!ok) {
+                if (missing) logf("whole look: readback disagrees with requested %s",missing);
                 // One bounded resubmission of a new choice. A replay already
                 // has a retry budget and must remain interruptible by F5.
                 if (!o.replaying() && !o.resubmitted) {
@@ -1374,13 +1381,13 @@ void ol_tick()
                 ol_fail("could not confirm the selected body on this character");
                 return;
             }
-        } else if (o.verify_back) {
+        } else if (o.delivery.awaiting()) {
             // Native acceptance only starts the dress. Keep the selection
             // recoverable until the same actor actually has the native body.
-            const auto seen = story_body::inspect(capture(me));
-            ok = story_body::own(OL_JASON, seen) && seen.f == story_body::inspect(o.reset_clothes).f;
-            if (!ok && g_now - o.at < 3.0) return;
-            o.verify_back = false;
+            const auto worn=capture(me);
+            ok=story_body::own(OL_JASON,story_body::inspect(worn)) && !o.delivery.expected().mismatch(worn);
+            ok=o.delivery.observe(owner(),modmee::readback(ok,g_now-o.at>=3.0));
+            if (o.delivery.awaiting()) return;
         } else {
             if (!request_loaded(o.id)) {
                 if (g_now - o.at > 30) ol_fail("the look did not load in 30 s");
@@ -1393,8 +1400,11 @@ void ol_tick()
             // The generic safety gate also accepts a valid native body.
             // That is not a successful request for a specific donor.
             if (o.st == OlState::Apply && o.check_selected) {
-                const auto actual = coll_items(o.coll);
-                if (!story_body::selected(story_body::inspect(actual), actual, o.items, g_cfg.body_meshes, o.who)) {
+                bool complete=false;
+                const auto actual = coll_items(o.coll,&complete);
+                const char* missing=o.delivery.expected().mismatch(actual);
+                if (!complete || missing || !story_body::selected(story_body::inspect(actual), actual, o.items, g_cfg.body_meshes, o.who)) {
+                    if (missing) logf("whole look: collection disagrees with requested %s",missing);
                     ol_fail("the loaded outfit does not contain the selected body");
                     return;
                 }
@@ -1405,15 +1415,12 @@ void ol_tick()
                 if (o.st == OlState::Apply) finish_outfit(o.who);
             }
             ol_drop(o.coll);
-            if (ok && o.st == OlState::Apply && o.check_selected) {
-                o.verify_apply = true;
-                o.at = g_now;
-                return;
-            }
-            if (ok && o.st == OlState::Back) {
-                o.verify_back = true;
-                o.at = g_now;
-                return;
+            if (ok && (o.st==OlState::Back || o.check_selected)) {
+                ok=o.delivery.accept(owner(),true);
+                if (ok) {
+                    o.at=g_now;
+                    return;
+                }
             }
         }
         if (o.st == OlState::Back) {

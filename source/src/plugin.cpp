@@ -47,6 +47,11 @@
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
+#include "core/delivery.hpp"
+#include "core/appearance.hpp"
+#include "core/profile.hpp"
+#include "core/wardrobe.hpp"
+#include "core/preview.hpp"
 #include <vector>
 #include <functional>
 #include <thread>

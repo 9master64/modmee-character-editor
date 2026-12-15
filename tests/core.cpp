@@ -1,0 +1,91 @@
+// Build without the game, Windows SDK, platform adapter or generated data.
+#include <cassert>
+#include <cstdio>
+#include <vector>
+#include "core/appearance.hpp"
+#include "core/delivery.hpp"
+#include "core/profile.hpp"
+#include "core/preview.hpp"
+#include "core/wardrobe.hpp"
+
+struct Part {
+    unsigned h,v;
+    bool operator==(const Part&) const = default;
+};
+using Row=std::vector<Part>;
+using namespace modmee;
+int main() {
+    using Editor=Preview<Row,Part>;
+    Editor session;
+    Row changes{{10,2}};
+    Editor::Input focus{Editor::Command::Focus,{1,false,false},0,17,2,1.0,true};
+    assert(session.transition(focus)==Editor::Effect::None);
+    focus.now+=0.4;
+    assert(session.transition(focus)==Editor::Effect::Begin);
+    session.preview(changes,{},false,false);
+    changes.front().v=3;
+    assert(session.committed(focus.target)->front().v==2);
+    assert(!session.committed({2,false,false}));
+    focus.command=Editor::Command::Cancel;
+    assert(session.transition(focus)==Editor::Effect::Restore);
+    assert(!session.active());
+    // Independent state oracle, including reentry, stale callbacks and late
+    // observations. Apply an accepted result at most once per selection.
+    constexpr unsigned traces=117649;
+    for (unsigned seq=0;seq<traces;++seq) {
+        Delivery<unsigned,Row> tx;
+        unsigned events=seq,id=0;
+        bool waiting=false,accepted=false;
+        for (int step=0;step<6;++step,events/=7) {
+            switch (events%7) {
+            case 0: {
+                Row row={{++id,10}};
+                tx.begin(id,row); row[0].v=11;
+                assert(tx.expected().front().v==10);
+                waiting=true;accepted=false;break;
+            }
+            case 1:
+                assert(tx.accept(id,true)==waiting);
+                if (waiting) {waiting=false;accepted=true;}
+                break;
+            case 2:
+                assert(tx.observe(id,Evidence::Match)==accepted);
+                accepted=false;break;
+            case 3:
+                assert(!tx.accept(id+1,true) && !tx.observe(id+1,Evidence::Match));break;
+            case 4:
+                assert(!tx.observe(id,Evidence::Mismatch));accepted=false;break;
+            case 5:
+                tx.reset();waiting=accepted=false;break;
+            case 6:
+                assert(!tx.observe(id,Evidence::Pending));break;
+            }
+            assert(waiting==tx.loading() && accepted==tx.awaiting());
+        }
+    }
+    for(int a=0;a<43;++a) for(int b=0;b<43;++b) {
+        const bool left=wardrobe::blocked(a)&wardrobe::bit(b);
+        const bool right=wardrobe::blocked(b)&wardrobe::bit(a);
+        assert(left==right && (a!=b || !left));
+    }
+    assert(wardrobe::stack(38) && !wardrobe::stack(31));
+    assert(wardrobe::blocked(7)&wardrobe::bit(12));
+    assert(!(wardrobe::blocked(4)&wardrobe::bit(0)));
+    const auto inspect=[](Row row) {
+        return Appearance<Part>::resolve(row,[](Part p){return static_cast<Layer>(p.h);});
+    };
+    const auto first=inspect({{1,1},{2,5},{1,2}});
+    assert(first.difference(inspect({{2,5},{1,2},{7,9}}))==Layer::Other);
+    assert(first.difference(inspect({{1,2},{2,5},{1,1}}))==Layer::Head);
+    Row result{{42,17}};
+    int kind=21;
+    for (auto s:{"","-1","43","1bad","2 aba:","2 ab:3 zz","2 0","4 123456789",
+                 "2 12:123456789","2 dead:1 dead:2","2 1 2 3","2 0000ef42\n38"}) {
+        assert(!ProfileRow(s).decode(43,2,7,kind,result));
+        assert(kind==21 && result==Row({{42,17}}));
+    }
+    assert(ProfileRow("38 aB 0xcd:0\r\n").decode(43,2,7,kind,result));
+    assert(kind==38 && result==Row({{171,7},{205,0}}));
+    assert(ProfileRow("38\n").decode(43,2,7,kind,result) && result.empty());
+    puts("PASS standalone core: 117649 event traces, 1849 category pairs, layer order and atomic profile rows");
+}

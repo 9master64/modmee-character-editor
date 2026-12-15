@@ -56,7 +56,10 @@ void tickets() {
     wardrobe::Delivery q;
     const wardrobe::Target actor{42,10,10,3,false,false};
     for(unsigned n=0;n<1000;++n) {
-        const auto a=q.begin(actor,n);
+        Outfit input={{11,n}};
+        const auto a=q.begin(actor,n,input);
+        input.front().v++;
+        assert(q.expected().front().v==n);
         q.reset();
         const auto b=q.begin(actor,n);
         assert(a.sequence<b.sequence && !q.current(a,actor,n) && !q.complete(a,true));

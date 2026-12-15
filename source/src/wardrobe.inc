@@ -2147,6 +2147,8 @@ constexpr Piece PIECES[6311] = {
     {0xCD71CB0DU, 39, 4102, 2016, 2}, {0x3FC7A60FU, 40, 4103, 4104, 1}, {0xE267091FU, 40, 4103, 4104, 2}, {0x052BB0D0U, 40, 4103, 4105, 1},
     {0x2D949F89U, 40, 4103, 4105, 2}, {0x14A3ED98U, 40, 4103, 4106, 2}, {0x27DAF62EU, 40, 4103, 4106, 1}, {0xAD01C06AU, 40, 4103, 4107, 1},
     {0xF33AAAC6U, 40, 4103, 4107, 2}, {0x492B56B6U, 40, 4108, 4109, 2}, {0xB29F0BB8U, 40, 4108, 4109, 1}, {0x83675BCEU, 41, 4110, 0, 0},
-    {0x9092F625U, 41, 4111, 0, 0}, {0xA5CB7A04U, 42, 0, 0, 0}, {0xEAE86823U, 42, 0, 0, 0},
+    // Keep the original indices for saved rows. Both unnamed items are
+    // tattoo layers in the updated catalogue, still subject to kit checks.
+    {0x9092F625U, 41, 4111, 0, 0}, {0xA5CB7A04U, 38, 0, 0, 0}, {0xEAE86823U, 38, 0, 0, 0},
 };
 }  // namespace wd

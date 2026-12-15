@@ -19,7 +19,7 @@
 //    The All clothes setting permits other cuts, which may clip.
 // The core (namespace dv2) is plain C++ with no game calls: tests/dress_v2.py compiles it offline.
 // ------------------------------------------------------------------------------------------------
-#include "people_slots.inc"
+#include "appearance_slots.hpp"
 namespace dv2 {
 enum Layer : uint8_t { BODY = 0, ANATOMY = 1, WARDROBE = 2, EXTRA = 3, NLAYERS = 4 };
 inline const char* layer_name(int l)
@@ -28,18 +28,7 @@ inline const char* layer_name(int l)
     return l >= 0 && l < NLAYERS ? n[l] : "?";
 }
 // ---- the baked table (people_slots.inc)
-inline uint32_t baked_slot(uint32_t h)
-{
-    size_t lo = 0, hi = std::size(ps::PIECES);
-    while (lo < hi) {
-        const size_t m = lo + (hi - lo) / 2;
-        if (ps::PIECES[m].h < h)
-            lo = m + 1;
-        else
-            hi = m;
-    }
-    return lo < std::size(ps::PIECES) && ps::PIECES[lo].h == h ? ps::PIECES[lo].slot : 0;
-}
+using appearance_slots::baked_slot;
 inline int baked_place_kind(uint32_t slot)
 {
     if (!slot)

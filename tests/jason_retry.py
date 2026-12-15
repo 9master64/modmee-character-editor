@@ -14,7 +14,7 @@ code = code[:code.index('void select_look(')]
 code = code.replace(part(code, 'void ol_ask(int kind,', 'bool bc_other() {'),
                     'void ol_ask(int,uint64_t,const std::string&);\n')
 code = code.replace('struct SpawnTask {};','struct SpawnTask {unsigned prog,key;};')
-code = code.replace('bool on=false; uint32_t real_who=0;', 'bool on=false,cross=false; uint32_t real_who=0,who=0;')
+code = code.replace('bool on=false; uint32_t real_who=0;', 'bool on=false,cross=false; uint32_t real_who=0,who=0; double since=0;')
 code = code.replace('bool ol_hold_make(){return true;}','bool ol_hold_make();')
 code = code.replace("Ped real_player_ped() { return me; }","Ped real_player_ped() { return g_subj.on ? Ped{2,3} : me; }")
 code = code.replace('bool exists(Ped p) { return bs_same(p,me); }','bool exists(Ped p) { return bs_same(p,me) || p.lo==3; }')

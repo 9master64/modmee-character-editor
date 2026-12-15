@@ -48,7 +48,9 @@ struct WardrobeBackend1021 {
         if (tw_wait(h))  // (edit_twin=1: 1 s at most, so this change is covered too)
             return 0;
         if (request_loaded(req)) {
-            if (preview && !wd_preview_complete(*preview, coll_items(coll))) {
+            bool complete=false;
+            const auto built=preview ? coll_items(coll,&complete) : std::vector<Item>{};
+            if (preview && (!complete || !wd_preview_complete(*preview, built))) {
                 logf("wardrobe: skipped incomplete outfit after %.0f ms", (g_now-at)*1000);
                 drop();
                 return -1;

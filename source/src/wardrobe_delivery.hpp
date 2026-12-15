@@ -1,4 +1,5 @@
 #pragma once
+#include "core/delivery.hpp"
 
 // One request replaces the *whole* outfit. Per-slot tickets would allow an old
 // outfit to overwrite an unrelated edit. A ticket never owns a game resource.
@@ -22,34 +23,30 @@ struct Ticket {
 
 class Delivery {
 public:
-    enum class Phase { Idle, Loading, AwaitingRead, Matched, Diverged, Failed };
+    using Phase=modmee::Phase;
 
-    Ticket begin(Target target, uint32_t revision) {
-        ticket = {target, revision, ++serial};
-        phase = Phase::Loading;
-        return ticket;
+    Ticket begin(Target target, uint32_t revision,const std::vector<Item>& draft={}) {
+        request.begin({target, revision, ++serial}, draft);
+        return request.key();
     }
+    const std::vector<Item>& expected() const { return request.expected(); }
     void reset() {
-        phase = Phase::Idle;
-        ticket = {};
+        request.reset();
     }
-    bool belongs_to(Target target) const { return phase != Phase::Idle && target == ticket.target; }
+    bool belongs_to(Target target) const { return state() != Phase::Idle && target == request.key().target; }
     bool current(Ticket id, Target target, uint32_t revision) const {
-        return phase == Phase::Loading && id == ticket && belongs_to(target) && ticket.revision == revision;
+        return request.loading() && id == request.key() && belongs_to(target) && id.revision == revision;
     }
     bool complete(Ticket id, bool accepted) {
-        if (phase != Phase::Loading || id != ticket) return false;
-        phase = accepted ? Phase::AwaitingRead : Phase::Failed;
-        return true;
+        return request.accept(id,accepted);
     }
     void observe(bool matches) {
-        if (awaiting()) phase = matches ? Phase::Matched : Phase::Diverged;
+        request.observe(request.key(),modmee::readback(matches,true));
     }
-    bool awaiting() const { return phase == Phase::AwaitingRead; }
-    Phase state() const { return phase; }
+    bool awaiting() const { return request.awaiting(); }
+    Phase state() const { return request.state(); }
 private:
     uint64_t serial = 0; // never reset when a copy leaves
-    Ticket ticket{};
-    Phase phase = Phase::Idle;
+    modmee::Delivery<Ticket,std::vector<Item>> request;
 };
 }
