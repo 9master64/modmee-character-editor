@@ -1,6 +1,11 @@
 // Script thread only. Body presets never ask either whole-look machine for a
 // person, spawn a donor, or edit an NPC. A pick is tried on the F5 copy first.
+#include "appearance_session.hpp"
 namespace body_preset {
+appearance::Owner preview_owner() {
+    return {player_ptr(), g_cc_who, g_load_over_gen, g_subj.on ? g_subj.since : 0, g_subj.on};
+}
+appearance::Preview session;
 Choice saved, preview;
 bool browsing = false, confirmed = false;
 Checked kept; // the last committed overlay, independent of a temporary preview
@@ -61,6 +66,7 @@ void stop()
 void cancel()
 {
     stop();
+    session = {};
     confirmed = false;
     preview = {};
 }
@@ -685,7 +691,7 @@ bool shortened(const Items& actual)
 void tick()
 {
     if (browsing && (!g_cc.open || g_cc.page != P_PEOPLE || cc_people_edit())) leave();
-    if (preview.body && (!visit.same() || !g_subj.on || g_subj.real_who != g_cc_who || g_subj.who != g_cc_who ||
+    if (preview.body && (!session.current(preview_owner()) || !visit.same() || !g_subj.on || g_subj.real_who != g_cc_who || g_subj.who != g_cc_who ||
                          preview != current(preview.body))) cancel();
     if (browsing && !visit.same() && g_subj.on && g_subj.real_who == g_cc_who)
         visit = {g_cc_who,g_load_over_gen,real_player_ptr(),g_subj.since,current(0)};
@@ -909,7 +915,9 @@ void rows(CcView& v)
                              distance(reference,active.pair) : noEstimate;
         cc_row(v,4,"Preview: " + name(preview.body) + "   " + tone(estimate));
         cc_row(v,0,confirmed ? "Apply body" : "Loading preview...",A_BP_APPLY,index_of(preview.body),name(preview.body));
+        v.rows.back().transaction = session.sequence;
         cc_row(v,0,"Cancel preview",A_BP_CANCEL);
+        v.rows.back().transaction = session.sequence;
     }
     cc_row(v,0,"Whole look",A_BP_WHOLE,0,"Choose a head and body together");
     if (!g_cfg.body_meshes || g_bs_on || g_subj.cross || (g_subj.on && g_subj.real_who != id.who)) {
@@ -1272,7 +1280,8 @@ void press(int act, int k)
     if (act == A_BP_APPLY) {
         Checked fresh;
         if (!confirmed || !preview.body || k != index_of(preview.body)) return;
-        if (active.id != preview || !check(preview,fresh) ||
+        if (!session.current(preview_owner()) || !g_cc.open || preview != current(preview.body) ||
+            active.id != preview || !check(preview,fresh) ||
             !(fresh.pair.u == active.pair.u && fresh.pair.l == active.pair.l && fresh.base.h == active.base.h) ||
             !active.worn(g_cc_who,capture(player_ped()))) {
             fail("Preview changed. Pick the body again.");
@@ -1287,6 +1296,7 @@ void press(int act, int k)
     if (act != A_BP_PICK || k < -1) return;
     if (k >= 0 && (size_t(k) >= cc_people_hashes().size() || std::find(catalog.begin(),catalog.end(),k) == catalog.end())) return;
     cancel();
+    session = appearance::Preview::begin(preview_owner());
     preview = current(k < 0 ? original : cc_people_hashes()[k]);
     g_cc_note = "Loading " + name(preview.body) + ". Your saved body is unchanged.";
 }

@@ -177,7 +177,8 @@ constexpr float CC_MIN_CTL=-.5f, CC_MAX_CTL=1.5f;
 double g_cc_slots_at;
 void cc_guard(bool){} void cc_pad_toggle(){} void cc_publish(){} void cpy_log(const char*){}
 void cc_slot_new(){assert(false);}
-bool importRunning=false, cancelImport=false;
+#include "import_switch.hpp"
+appearance::ImportSwitch importSwitch;
 void live_cancel() {} // no in-flight story pick in this NPC world fixture
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){

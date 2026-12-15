@@ -4935,7 +4935,7 @@ bool clothing_rgb::busy()
 {
     // Temporary outfits can still be replaced by the wardrobe on this tick.
     return (g_cc.open && (su_tryon_on() || wd_copy_asking() || tb_file_set())) ||
-           g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off || importRunning || importPending;
+           g_bs_sv != 0 || g_bs_sq != 0 || g_bs.st != BodySwap::Off || importSwitch.busy();
 }
 
 bool clothing_rgb::eligibleWorld()
@@ -5119,8 +5119,8 @@ void VISE_CALL on_tick(void*, double dt)
     if (!bs_hold && imported::playtick(dt)) {
         rig::stop();
         hh_clear_targets();
-        if (importRunning && (GetAsyncKeyState(VK_F5)&0x8000 || GetAsyncKeyState(VK_ESCAPE)&0x8000))
-            cancelImport=true;
+        if (importSwitch.running() && (GetAsyncKeyState(VK_F5)&0x8000 || GetAsyncKeyState(VK_ESCAPE)&0x8000))
+            importSwitch.cancel();
         return;
     }
     if (bs_hold) {

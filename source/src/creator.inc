@@ -936,6 +936,7 @@ struct CcRow {
     bool shareable = false, naming = false, copyClothes = false;
     bool copyFace = false;  // Copy face (12-13): the row's "Copy face" button (chip 104; face_copy_ui.inc)
     int tag = 0;  // ui2: 1 the None card of a category, 2 its Default card (kind 6, pic 50/52)
+    uint64_t transaction = 0;  // stamped on actions bound to a particular draft
     uint32_t outfitFp = 0;
     bool garment_pick = false;  // a fitted, selectable clothing card on a story character
     uint32_t dye_item = 0; // actual item ID, independent of the thumbnail and its cache key
@@ -976,6 +977,7 @@ struct CcView {
     // ui1: the top bar (SAVE LOOK, RESET) and a wardrobe page's extras
     bool can_save = false, can_reset = false;
     int npc_session = 0;
+    uint64_t view_session = 0;
     uint32_t preset_who = 0;  // body preset list on the People page
     uint32_t npc_controls_who = 0;  // whose measured list the NPC body-part rows index
     std::vector<std::string> worn;  // the "wearing now" chips (a click on a chip's x takes it off: ev 26 a = index)
@@ -996,8 +998,10 @@ struct CcEv {
                           // 23 remove the saved character of row a, 24 kind a of the kinds strip
     float f = 0;
     int npc_session = 0, tab = -1, act = 0, arg = 0;
+    uint64_t view_session = 0;
     uint32_t preset_who = 0;  // body preset list on the People page
     uint32_t npc_controls_who = 0;
+    uint64_t transaction = 0;  // stamped on actions bound to a particular draft
     uint32_t outfitFp = 0;
     uint32_t hair_key = 0;
     int hair_who = 0;
@@ -1006,6 +1010,14 @@ struct CcEv {
     uint32_t dye_session = 0;
     bool matches_row(const CcView& v) const
     {
+        if (tab >= 0) {
+            if (view_session != v.view_session) return false;
+            const bool valid = a >= 0 && a < static_cast<int>(v.rows.size());
+            if (transaction || (valid && v.rows[a].transaction))
+                return valid && tab == v.tab && transaction == v.rows[a].transaction &&
+                       act == v.rows[a].act && arg == v.rows[a].arg && npc_session == v.npc_session &&
+                       preset_who == v.preset_who;
+        }
         if (type == 31 || type == 32) {
             if (!garment_key || !dye_session || a < 0 || a >= static_cast<int>(v.rows.size())) return false;
             const auto& row = v.rows[a];
@@ -1278,6 +1290,8 @@ void cc_ev(int type, int a = 0, float f = 0)
         e.garment_who = v.who;
         e.npc_controls_who = v.npc_controls_who;
         e.preset_who = v.preset_who;
+        e.view_session = v.view_session;
+        e.transaction = v.rows[a].transaction;
         e.outfitFp = v.rows[a].outfitFp;
         if (type == 31 || type == 32) {
             e.garment_key = v.rows[a].dye_item;
@@ -1304,10 +1318,12 @@ void cc_ev(int type, int a = 0, float f = 0)
     if (g_ccui.ev.size() < 256) {
         // Two clicks can see the same panel before the selection is drawn.
         // Only a consecutive selection of the same haircut counts as a press.
+        static uint64_t select_session = 0;
         static uint32_t select_view = 0;
         static int select_row = -1;
-        if (type == 6 && e.hair_key && select_view == v.ver && select_row == a)
+        if (type == 6 && e.hair_key && select_session == v.view_session && select_view == v.ver && select_row == a)
             e.type = 4, e.f = -1.f;
+        select_session = v.view_session;
         select_view = v.ver;
         select_row = e.type == 6 && e.hair_key ? a : -1;
         g_ccui.ev.push_back(e);
@@ -9059,7 +9075,8 @@ std::string cc_flags(int n, int on)
 #include "iris_live.inc"
 static_assert(material_rgb::irisTrack == SU_IRIS && SU_IRIS != SU_CUSTOM && material_rgb::irisTrack != material_rgb::garmentTrack,
               "The iris wheel needs its own track");
-bool importRunning=false, cancelImport=false, importPending=false;
+#include "import_switch.hpp"
+appearance::ImportSwitch importSwitch;
 #ifndef MODMEE_CHARACTER
 namespace imported { void rows(CcView&); void press(int,int); }
 #endif
@@ -10478,6 +10495,8 @@ void cc_build(CcView& v)
     char b[96];
     v.rows.clear();
     v.dye_session = 0;
+    static appearance::ViewSession session;
+    v.view_session = session.observe(fc_owner(), g_wear_cross);
     v.preset_who = 0;
     v.kinds.clear(), v.kind_changed.clear(), v.kind = -1;
     v.tabs.clear();
@@ -11904,7 +11923,7 @@ void cc_pad_toggle()
 }
 void cc_toggle()
 {
-    if (importRunning) { cancelImport=true; return; }
+    if (importSwitch.running()) { importSwitch.cancel(); return; }
     if (g_cc_release.pending) {
         logf("FIX3 release: open ignored while the previous pad release is pending");
         return;

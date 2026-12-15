@@ -166,8 +166,8 @@ std::string cc_person_tags(int){return "";}
 int sex;
 int wd_sex_of_model(uint64_t m){return m==ids[5]?3-sex:sex;}
 bool cc_people_edit(){return g_pe.on;}
-struct CcRow{int kind=0,act=0,arg=0;std::string text,value;bool on=false;int wk=-1;uint32_t key=0,outfitFp=0;bool garment_pick=false;int dye_rgb=-1;uint32_t dye_item=0;};
-struct CcView{std::vector<CcRow> rows;std::string keys; int tab=0,npc_session=0;uint32_t npc_controls_who=0,preset_who=0;int who=0;uint32_t dye_session=0;};
+struct CcRow{int kind=0,act=0,arg=0;std::string text,value;bool on=false;int wk=-1;uint64_t transaction=0;uint32_t key=0,outfitFp=0;bool garment_pick=false;int dye_rgb=-1;uint32_t dye_item=0;};
+struct CcView{uint64_t view_session=0;std::vector<CcRow> rows;std::string keys; int tab=0,npc_session=0;uint32_t npc_controls_who=0,preset_who=0;int who=0;uint32_t dye_session=0;};
 """ + part(editor,'struct CcEv {','\n};') + r"""
 };
 constexpr int P_PEOPLE=-2;
@@ -364,7 +364,10 @@ int main(){
         const int row=std::find_if(v.rows.begin(),v.rows.end(),[](auto r){return r.kind==0;})-v.rows.begin();
         assert(v.rows.at(row).act==A_BP_APPLY && v.rows[row].arg==3);
         CcEv ev{4,row};ev.tab=v.tab;ev.preset_who=who;ev.act=A_BP_APPLY;ev.arg=3;
-        assert(ev.matches_row(v));
+        ev.transaction=v.rows[row].transaction;
+        assert(ev.transaction && ev.matches_row(v));
+        ++v.rows[row].transaction;assert(!ev.matches_row(v));
+        --v.rows[row].transaction;assert(ev.matches_row(v));
         v.rows[row].arg=2;assert(!ev.matches_row(v));
         v.rows[row].arg=3;v.preset_who=0;assert(!ev.matches_row(v));
         bp::press(A_BP_APPLY,2);assert(!bp::saved.body && bp::confirmed);

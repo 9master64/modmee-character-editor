@@ -15,8 +15,12 @@ using Transfer=bool(*)(H,H,uintptr_t,uintptr_t,uint32_t);
 using Step=int(*)(uint64_t,double,int,DWORD,Transfer,uintptr_t*);
 Step entry=nullptr;
 constexpr uint64_t magic=0x4d4d434800320001ULL;
+int bank=-1;
+appearance::ImportSwitch::Target target() {
+    return {real_player_ptr(), g_who_played, g_load_over_gen, {bank, importedKit}};
+}
 bool take(H me,H body,uintptr_t actor,uintptr_t prog,uint32_t key){
-    if(!importRunning||cancelImport||g_bs.st!=BodySwap::Off||!bs_same(real_player_ped(),me)||bs_same(me,body)||
+    if(!importSwitch.accepts(target())||g_bs.st!=BodySwap::Off||!bs_same(real_player_ped(),me)||bs_same(me,body)||
        !actor||actor==real_player_ptr()||ped_ptr_by_handle(body)!=actor||!bs_same(entity_guid(actor),body)||
        !key||!prog||!bs_in_maker(prog,key)||g_who_played!=PERSCHAR_LUCIA||!who_fresh()||!allowed()||
        !row::quiet_world()||*bs_unsafe(me,true)||entity_model(body)!=CC_DOLL_MODEL||g_bs_sv||g_bs_sq||
@@ -36,7 +40,7 @@ bool take(H me,H body,uintptr_t actor,uintptr_t prog,uint32_t key){
     logf("PLAY21 transfer actor=%llx position difference %.3f owner=%u",actor,err,key);
     if(!std::isfinite(err)||err>.6f||!bs_same(me,real_player_ped())||!allowed())return false;
     auto hurt=bs_hurt_get(me);
-    if(hurt<0)return false;
+    if(hurt<0||!importSwitch.accepts(target()))return false;
     request_model(CC_DOLL_MODEL);
     if(!bs_change_to(body)){model_unneeded(CC_DOLL_MODEL);logf("PLAY21 handover refused");return false;}
     auto& B=g_bs;
@@ -50,7 +54,6 @@ bool take(H me,H body,uintptr_t actor,uintptr_t prog,uint32_t key){
 }
 HMODULE heldModule{};
 void release();
-int bank=-1;
 
 bool blocked32[8]{};
 #include "characters/slot_kits.inc"
@@ -90,6 +93,7 @@ void fail(const std::string& why){
     logf("Character import: %s",why.c_str());
 }
 void rows(CcView& v){
+    const bool importPending=importSwitch.pending();
     if(g_cc_who!=PERSCHAR_LUCIA || g_subj.cross || g_pe.on)return;
     static uint64_t due=0;
     static int last=-1, display=-1, alternative=-1;
@@ -119,18 +123,24 @@ void rows(CcView& v){
     }
     cc_row(v,0,importPending?"Cancel character switch":"Play imported character",importPending?983:981,choice,
            std::to_string(choice)+"   "+name);
+    if(importPending)v.rows.back().transaction=importSwitch.sequence();
     if(!importPending && alternative>=0 && alternative!=choice)
         cc_row(v,0,"Next imported character",982,choice);
     if(!note.empty())cc_row(v,4,note);
 }
 void press(int action,int i){
-    if(action==983){importPending=false;fail("Switch cancelled.");return;}
-    if(importPending||importRunning||!present(i)||i!=choice||g_subj.cross||g_cc_who!=PERSCHAR_LUCIA)return;
+    if(action==983){
+        if(importSwitch.pending()){importSwitch.cancel();fail("Switch cancelled.");}
+        return;
+    }
+    if(action!=981 && action!=982)return;
+    if(importSwitch.busy()||!present(i)||i!=choice||g_subj.cross||g_cc_who!=PERSCHAR_LUCIA)return;
     if(action==982){choice=locate(i+1);note.clear();return;}
     if(!row::lucia()||g_bs_on||!allowed())return fail("Wait until Lucia is free and saving has finished.");
     bank=choice;
     if(!attach())return fail("Character module unavailable. Check your installation.");
-    importPending=true;deadline=GetTickCount64()+100000;
+    if(!importSwitch.arm(target()))return fail("Character changed. Select the character again.");
+    deadline=GetTickCount64()+100000;
     fail("Close F5 and stay still through both views. F5 returns to Lucia.");
 }
 void release(){if(entry){entry=nullptr;if(heldModule)FreeLibrary(heldModule);heldModule=nullptr;}}
@@ -140,15 +150,20 @@ bool gameFront(){
     return GetWindowThreadProcessId(GetForegroundWindow(),&pid)&&pid==GetCurrentProcessId();
 }
 bool playtick(double dt){
-    static uint64_t clearSince=0,reported=0;
+    static uint64_t clearSince=0,reported=0,last=0;
+    if(last!=importSwitch.sequence()){last=importSwitch.sequence();clearSince=0;}
     const auto ms=GetTickCount64();
-    if (!importPending&&!importRunning) {clearSince=0;return false;}
+    if (!importSwitch.busy()) return false;
+    if(!importSwitch.matches(target()) || in_load()){
+        importSwitch.cancel();
+        if(!importSwitch.busy()){fail("Character changed. Switch cancelled.");return false;}
+    }
     if(g_bs_sv||g_bs_sq||g_cc.open||g_subj.on||g_bs.st!=BodySwap::Off)clearSince=0;
     else if(!clearSince)clearSince=ms;
-    bool begin=!importRunning;
+    const bool begin=importSwitch.pending();
     LASTINPUTINFO li{sizeof(li),0};
     if(begin){
-        if(ms>=deadline){importPending=false;fail("Import timed out. Try again.");return false;}
+        if(ms>=deadline){importSwitch.cancel();fail("Import timed out. Try again.");return false;}
         if(g_cc.open||!clearSince||ms-clearSince<3500)return false;
         auto why=bs_unsafe(real_player_ped(),true);
         if(!who_fresh()||!allowed()||!row::quiet_world()||!row::lucia()||
@@ -173,17 +188,18 @@ bool playtick(double dt){
                 logf("PLAY38 yielded the closed editor camera");
             if(h->cb||h->busy)return false;
         }
-        importPending=false;importRunning=true;cancelImport=false;deadline=ms+54000;
+        if(!importSwitch.start(target())){importSwitch.cancel();fail("Character changed. Switch cancelled.");return false;}
+        deadline=ms+54000;
         logf("PLAY21 test starting");
     }
-    if(ms>=deadline||g_bs_sv||g_bs_sq||g_cc.open)cancelImport=true;
+    if(ms>=deadline||g_bs_sv||g_bs_sq||g_cc.open)importSwitch.cancel();
     uintptr_t actor=0;
-    int result=entry(magic,dt,cancelImport?3:begin?1:2,li.dwTime,take,&actor);
+    int result=entry(magic,dt,importSwitch.draining()?3:begin?1:2,li.dwTime,take,&actor);
     if(!marked&&actor&&!g_editor_peds.count(actor)){marked=actor;g_editor_peds[actor]=0;}
     if(result==1&&ms<deadline+15500)return true;
     if(result==1)logf("PLAY25 preparation timed out; editor resumed");
     if(marked&&!actor){g_editor_peds.erase(marked);marked=0;}
-    importRunning=false;
+    importSwitch.finish();
     logf("PLAY21 result=%d",result);
     if(result==-1)fail("Import paused before loading. Try again.");
     else if(result==2)fail("F5 returns to Lucia.");

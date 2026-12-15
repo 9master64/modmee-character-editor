@@ -547,13 +547,13 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         next_find = 0;
         return;
     }
-    const size_t bytes = size_t(h.n) * 8;
+    const FaceBackend1021 backend(h);
     if (check && (h.mine || !h.applied.empty())) {  // still what we left there?
         std::vector<uint64_t> now(h.n);
-        if (fm_read(h.at + 0x80, now.data(), bytes)) {
+        if (backend.read(h, now)) {
             const std::vector<uint64_t>& expect = h.mine ? h.cur : h.orig;
-            if (memcmp(now.data(), expect.data(), bytes) != 0) {
-                if (h.mine && !memcmp(now.data(), h.orig.data(), bytes))
+            if (now != expect) {
+                if (h.mine && now == h.orig)
                     ++puts_back;  // the game put its own back: ours goes in again below
                 else {           // other words: the game loaded the head again, maybe changed. That is its own now.
                     h.orig = now;
@@ -573,14 +573,13 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     }
     // The CPU stream can outlive the renderer's copy. Re-submit a verified
     // edit or reset once for a new actor/visit, without rewriting positions.
-    const double visit = g_subj.on ? g_subj.since : 0;
+    const auto& context = backend.owner;
     const auto present = [&](const std::vector<uint64_t>& words) {
-        h.display = {player_ptr(), visit, g_load_over_gen, !fm_present(h, words)};
+        h.display = {context.actor, context.visit, context.load, !backend.submit(h, words)};
     };
     if (check && want == h.applied && h.display.actor) {
-        const uintptr_t actor = player_ptr();
-        const bool changed = actor != h.display.actor || visit != h.display.visit || g_load_over_gen != h.display.load;
-        if ((changed || h.display.pending) && fm_ped_head(actor) == h.at) {
+        const bool changed = context.actor != h.display.actor || context.visit != h.display.visit || context.load != h.display.load;
+        if (changed || h.display.pending) {
             present(h.mine ? h.cur : h.orig);
             if (changed)
                 logf("face mesh: rechecked %s's unchanged stream after handoff or load (editor copy %d)", FM_WHO[w], int(g_subj.on));
@@ -595,7 +594,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         next_find = 0;
         return;
     }
-    if (fm_ped_head(player_ptr()) != h.at)
+    if (!backend.attached(h))
         return;  // the body does not wear this head at this moment (a look just changed): the next look at it sorts it out
     if (!fm_holds(h, h.mine ? h.cur : h.orig)) {  // not exactly what was left there: never written over (looked at again)
         logf("face mesh: the head %s shows (%p) does not hold what was left in it - nothing written, taken anew", FM_WHO[w], reinterpret_cast<void*>(h.at));
@@ -605,7 +604,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     }
     if (!any) {  // all at the start: the game's own words, exactly
         if (h.mine) {
-            if (!fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), bytes))
+            if (backend.write(h, h.orig) != FaceBackend1021::Result::Written)
                 return;  // Keep the original and the pending reset until a verified write succeeds.
             present(h.orig);
             logf("face mesh: %s's face is back as the game made it", FM_WHO[w]);
@@ -653,9 +652,9 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     // Only check off-cycle for a change that would actually be written.
     if (!check && release_shared(h.at)) return;
     // The drawable or stream may have changed while computing the new positions.
-    if (fm_ped_head(player_ptr()) != h.at || !fm_holds(h, h.mine ? h.cur : h.orig))
-        return;
-    if (!fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(out.data()), bytes)) {
+    const auto result = backend.write(h, out);
+    if (result == FaceBackend1021::Result::Stale) return;
+    if (result == FaceBackend1021::Result::Fault) {
         face_display::report("could not write the face positions");
         logf("face mesh: writing %s's head faulted - left alone", FM_WHO[w]);
         h = FmHead{};

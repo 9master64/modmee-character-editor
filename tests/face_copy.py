@@ -192,7 +192,7 @@ struct { bool on = false; } g_pe;
 struct { bool cmp = false, open = true; int page = 0, sel = 0; } g_cc;
 enum CcPage { P_PEOPLE = -2, P_SAVED = -5, P_FACEPAGE = -3 };
 enum CcAct { A_NONE, A_PERSON, A_NEAREST, A_SLOT, A_OTHER, A_FC_KEEP, A_FC_CANCEL, A_FC_RESTORE };
-struct CcRow { int kind = 0; std::string text, value; int act = A_NONE, arg = 0; bool copyFace = false; };
+struct CcRow { int kind = 0; std::string text, value; int act = A_NONE, arg = 0; bool copyFace = false; uint64_t transaction = 0; };
 struct CcView { std::vector<CcRow> rows; };
 void cc_row(CcView& v, int kind, const std::string& text, int act = A_NONE, int arg = 0, const std::string& value = {}, bool = false)
 {

@@ -9,9 +9,15 @@
 // differ), only an adult's, never a story character's.
 bool cc_face_wait();  // (below)
 using FcSliders = std::vector<std::pair<std::string, float>>;
+#include "appearance_session.hpp"
+appearance::Owner fc_owner() {
+    return {player_ptr(), g_cc_who, g_load_over_gen, g_subj.on ? g_subj.since : 0, g_subj.on};
+}
 struct FcPending {
     bool on = false;
-    uint32_t who = 0;
+    appearance::Preview session;
+    facecopy::Face draft;
+    std::vector<float> sliders;
     bool cross = false;
     int page = 0, sel = -1;  // where it was begun (and the row: Cancel goes back to it)
     bool focus = false;      // the next view puts the choice on Keep
@@ -252,7 +258,9 @@ void fc_begin(FcDonor d)
     ++g_wd_gen;
     g_wd_changed_in_subj = true;
     g_fc.on = true;
-    g_fc.who = g_cc_who;
+    g_fc.session = appearance::Preview::begin(fc_owner());
+    g_fc.draft = g_wear.face;
+    g_fc.sliders.assign(g_fs_v, g_fs_v + FS_N);
     g_fc.cross = g_wear_cross;
     g_fc.page = g_cc.page;
     g_fc.sel = g_cc.sel;
@@ -271,35 +279,37 @@ void fc_begin(FcDonor d)
     logf("copy face: preview of %s on %s (model %016llx, %zu pieces, %zu face sliders)", d.title.c_str(), who.c_str(),
          static_cast<unsigned long long>(nf.model), nf.pieces.size(), d.sliders.size());
 }
-bool fc_same_place() { return g_fc.on && g_fc.who == g_cc_who && g_fc.cross == g_wear_cross && !g_pe.on && g_fc.pre; }
+appearance::FaceEffect fc_decide(appearance::FaceAction action) {
+    const bool moved = g_fc.cross != g_wear_cross;
+    const auto& set = moved ? g_wear_alt : g_wear;
+    return appearance::face_action(action, g_fc.session, fc_owner(), g_pe.on, moved,
+                                   g_cc.open && g_cc.page == g_fc.page,
+                                   g_fc.pre && set.face == g_fc.draft);
+}
+bool fc_same_place() {
+    return g_fc.on && fc_decide(appearance::FaceAction::Check) == appearance::FaceEffect::Continue;
+}
 void fc_cancel(const char* why, bool said)
 {
-    if (!g_fc.on)
-        return;
-    const bool same = fc_same_place();
-    // the same character, its other set in place now (the body changed sex under the preview): the face goes back to the set
-    // it was put on
-    const bool moved = !same && g_fc.pre && g_fc.who == g_cc_who && g_fc.cross != g_wear_cross && !g_pe.on;
-    if (moved) {
-        g_wear_alt.face = g_fc.pre->fc;
-        for (int c = 0; c < FS_N && c < static_cast<int>(g_fc.pre->fs.size()); ++c)
-            if (facecopy::face_key(FS_CTLS[c].key) || facecopy::head_key(FS_CTLS[c].key))
-                g_fs_v[c] = g_fc.pre->fs[c];
+    if (!g_fc.on) return;
+    const auto result = fc_decide(appearance::FaceAction::Cancel);
+    const bool same = result == appearance::FaceEffect::Restore;
+    const bool moved = result == appearance::FaceEffect::RestoreOtherSet;
+    if (same || moved) {
+        (same ? g_wear : g_wear_alt).face = g_fc.pre->fc;
+        bool newer = false;
+        for (int c = 0; c < FS_N && c < static_cast<int>(g_fc.pre->fs.size()); ++c) {
+            if (g_fc.sliders[c] == g_fc.pre->fs[c]) continue;
+            if (g_fs_v[c] == g_fc.sliders[c]) g_fs_v[c] = g_fc.pre->fs[c];
+            else newer = true;
+        }
         g_fs_dirty = true;
         ++g_wd_gen;
+        if (same && !newer) g_wd_changed_in_subj = g_fc.subj_changed;
     }
-    if (same) {
-        g_wear.face = g_fc.pre->fc;
-        for (int c = 0; c < FS_N && c < static_cast<int>(g_fc.pre->fs.size()); ++c)
-            if (facecopy::face_key(FS_CTLS[c].key) || facecopy::head_key(FS_CTLS[c].key))
-                g_fs_v[c] = g_fc.pre->fs[c];
-        g_fs_dirty = true;
-        ++g_wd_gen;
-        g_wd_changed_in_subj = g_fc.subj_changed;
-    }
-    if (said) {
+    if (said && same) {
         g_cc.sel = g_fc.sel;
-        g_cc_note = "Cancelled: " + fc_who() + "'s face is as it was.";
+        g_cc_note = "Cancelled the face preview.";
     }
     logf("copy face: preview of %s cancelled (%s)%s", g_fc.name.c_str(), why, same ? "" : moved ? " - given back to the set it was put on" : " - another character: nothing to give back");
     g_fc = FcPending{};
@@ -326,7 +336,7 @@ void fc_keep()
 {
     if (!g_fc.on)
         return;
-    if (!fc_same_place()) {
+    if (fc_decide(appearance::FaceAction::Keep) != appearance::FaceEffect::Commit) {
         fc_cancel("kept on another character", false);
         return;
     }
@@ -372,10 +382,7 @@ void fc_tick()
 {
     if (!g_fc.on)
         return;
-    const char* why = !g_cc.open ? "the editor closed" : g_fc.who != g_cc_who ? "another character" : g_fc.cross != g_wear_cross ? "another body"
-                      : g_pe.on ? "a person of the world" : g_cc.page != g_fc.page ? "another page" : nullptr;
-    if (why)
-        fc_cancel(why, false);
+    if (!fc_same_place()) fc_cancel("preview context changed", false);
 }
 // a press: chip 104 on a row with copyFace, or the rows of this file. true: done
 bool fc_press(const CcRow& r, int chip)
@@ -426,11 +433,13 @@ void fc_rows(CcView& v, bool scope)
         cc_row(v, 2, "COPY FACE - PREVIEW");
         const bool loading = g_wear.face.on() && !wd_face_ready(g_wear.face);
         cc_row(v, 0, "Keep " + g_fc.name + "'s face", A_FC_KEEP, 0, loading ? "loading their face..." : "Enter / A", true);
+        v.rows.back().transaction = g_fc.session.sequence;
         if (g_fc.focus) {
             g_cc.sel = static_cast<int>(v.rows.size()) - 1;
             g_fc.focus = false;
         }
         cc_row(v, 0, "Cancel - " + who + "'s face as it was", A_FC_CANCEL, 0, "Esc / B");
+        v.rows.back().transaction = g_fc.session.sequence;
     } else if (g_wear.face.on()) {
         cc_row(v, 0, "Restore original face", A_FC_RESTORE, 0,
                fc_resting() ? g_wear.face.name + "'s (resting: a whole look is on)" : g_wear.face.name + "'s face on now");

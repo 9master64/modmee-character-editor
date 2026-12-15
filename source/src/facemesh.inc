@@ -563,6 +563,8 @@ uintptr_t fm_ped_head(uintptr_t ped)
     return 0;
 }
 // ---- headmesh (12-15): the head a person wears, of ANY kind, read off the person ------------------------------------
+#include "face_backend_1021.inc"
+
 // A copied NPC head on Lucia shows her gums at its nostrils and
 // below its lips. The teeth fit (teeth_fit.inc) only measured heads the finder above lists - the protagonists' kind
 // (FM_SIG_L0, the 8983-vertex story heads); test22/23 listed only those two, so Andy's and Ali's heads were never measured.
@@ -805,8 +807,7 @@ void fm_head_route(int w, uintptr_t at)
     if (h.at == at)
         return;
     const auto give_up = [](FmHead& x, const char* who) {
-        if (x.at && x.mine && fm_holds(x, x.cur) && fm_write(x.at + 0x80, reinterpret_cast<const uint8_t*>(x.orig.data()), size_t(x.n) * 8)) {
-            fm_present(x, x.orig);
+        if (FaceBackend1021::release(x)) {
             g_fm_ours.erase(x.at);
             logf("face mesh: the head at %p is no longer the one %s shows - it is back as the game made it", reinterpret_cast<void*>(x.at), who);
         }
@@ -850,9 +851,7 @@ void fm_shutdown()
     }
     // A reload keeps the game running: the shapes written stay until the game reloads the head. Undo first.
     for (FmHead& h : g_fmh) {  // the face sliders' shapes: the game's own words back (the next copy puts them on again)
-        if (h.mine && fm_holds(h, h.cur))  // only into a head that still holds exactly our words
-            if (fm_write(h.at + 0x80, reinterpret_cast<const uint8_t*>(h.orig.data()), size_t(h.n) * 8))
-                fm_present(h, h.orig);
+        FaceBackend1021::release(h);
         h = FmHead{};
     }
 }

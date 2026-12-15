@@ -3782,7 +3782,8 @@ void haircut_clicks(){
     assert(q.size()==2 && q[0].type==6 && q[1].type==4 && q[1].f==-1.f);
     for(const auto& e:q){
         assert(e.matches_row(v));
-        auto now=v;now.rows[1].key++;assert(!e.matches_row(now));
+        auto now=v;now.view_session++;assert(!e.matches_row(now));
+        now=v;now.rows[1].key++;assert(!e.matches_row(now));
         now=v;now.rows[1].arg++;assert(!e.matches_row(now));
         now=v;now.who=2;assert(!e.matches_row(now));
         now=v;now.tab++;assert(!e.matches_row(now));
@@ -3791,7 +3792,9 @@ void haircut_clicks(){
     cc_ev(6,1);++v.ver;cc_ev(6,1);assert(q.back().type==6);
     cc_ev(1,2);cc_ev(6,1);assert(q.back().type==6);
     ++v.ver;r.wk=17;cc_ev(6,1);cc_ev(6,1);assert(q.back().type==6);
-    puts("PASS haircut double click, stale rows, lead and tab changes, unrelated clicks");
+    r.wk=31;cc_ev(6,1);++v.view_session;cc_ev(6,1);
+    assert(q.back().type==6 && q.back().matches_row(v) && !q[q.size()-2].matches_row(v));
+    puts("PASS haircut double click, stale rows, lead, session and tab changes, unrelated clicks");
 }
 void garment_clicks(){
     auto& v=g_ccw.v;
