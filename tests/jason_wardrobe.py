@@ -7,7 +7,7 @@ root = Path(__file__).resolve().parents[1]
 src = root / "source/src"
 look = (src / "other_look.inc").read_text()
 gate = (src / "dressgate.inc").read_text()
-wait = gate[gate.index("bool ol_recovery_wait()"):].split("\n}", 1)[0] + "\n}\n"
+wait = gate[gate.index("bool ol_recovery_wait(bool mirror)"):].split("\n}", 1)[0] + "\n}\n"
 compose = look[look.index("std::vector<Item> ol_want("):].split("\n}", 1)[0] + "\n}\n"
 layers = gate[gate.index("std::vector<Item> retain_layers("):].split("\n}", 1)[0] + "\n}\n"
 shower = gate[gate.index("struct ShowerOutfit {"):gate.index("ShowerOutfit g_shower;")]
@@ -30,7 +30,9 @@ bool headSeen;
 bool fs_head_visible(uintptr_t actor,uint32_t who){
     return headSeen && actor==real_player_ptr() && who==PERSCHAR_JASON;
 }""")
+fixture = fixture.replace('bool on=false; uint32_t real_who=0;', 'bool on=false,cross=false; uint32_t real_who=0,who=0;')
 code = fixture + r"""
+bool mf_editor_open(){return g_cc.open;}
 bool g_ol_kick, g_ol_kick_real, g_ol_kick_force, g_ol_bare;
 bool ol_try_cached(uint64_t){return false;}
 bool ol_cross(){return false;}
@@ -177,6 +179,21 @@ int main(){
         tick(); assert(ol_on() && !g_ol.fresh && g_ol.settled==worn);
         init(add); worn=stock; g_subj.on=true;
         tick(); assert(ol_on() && !g_ol.tries);
+        // Only the played character's same-body editor copy can recover
+        // through an open panel. Keep all other busy reasons intact.
+        for (int why=0; why<9; ++why) {
+            init(add); worn=stock; g_cc.open=true;
+            g_subj.on=why!=1; g_subj.cross=why==2;
+            g_subj.who=why==3?PERSCHAR_LUCIA:PERSCHAR_JASON;
+            g_subj.real_who=why==4?PERSCHAR_LUCIA:PERSCHAR_JASON;
+            working=why==5; g_game_cut=why==6; g_gt_pend=why==7?1:-1;
+            g_story_manual=why==8?1:0;
+            tick();
+            assert((g_ol.st==OlState::Find)==(why==0));
+            assert(g_ol.tries==(why==0?1:0) && !g_ol.played.actor);
+            g_cc.open=working=g_game_cut=false;
+            g_subj={};g_story_manual=0;
+        }
         init(add); tick(); g_now+=1;
         worn=stock; g_ol.tries=4; g_ol.at=g_now;
         tick(); assert(ol_on() && g_ol.tries==4);

@@ -1096,9 +1096,11 @@ const char* gt_why_not(uint32_t who, bool activity = false)
         return "her look is going on";
     return "";
 }
-bool ol_recovery_wait()
+bool ol_recovery_wait(bool mirror)
 {
-    return g_gt_pend >= 0 || g_game_cut || g_cc.open || g_pe.on || g_story_manual ||
+    // The active-look tick also monitors Jason's own F5 copy. The open
+    // panel still blocks recovery on the player and every unrelated copy.
+    return g_gt_pend >= 0 || g_game_cut || (g_cc.open && !mirror) || g_pe.on || g_story_manual ||
            orig_due_for(OL_JASON) || story_saving() || wd_at_work();
 }
 std::vector<Item> want_from(const std::vector<Item>& lucia);

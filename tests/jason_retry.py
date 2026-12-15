@@ -35,6 +35,7 @@ uncache = fn(other,'void ol_uncache()\n{') if 'void ol_uncache()\n{' in other el
 code = code.replace('bool orig_due_for(uint32_t) { return false; }', 'bool orig_due_for(uint32_t);')
 code += r"""
 using namespace story_body;
+bool mf_editor_open(){return g_cc.open;}
 uint64_t vise::game::model_hash64(const char*){return 123;}
 constexpr unsigned GT_MAX=255, MODEL_REQUEST_INDEX_MASK=65535;
 double g_ol_put_at;
@@ -66,7 +67,7 @@ List orig_appearance(uint32_t who){List ret;for(auto p:story_body::jason)ret.pus
 List retain_layers(uint32_t,List,const List&,const List* = nullptr);
 """ + part(gate,'struct ShowerOutfit {','ShowerOutfit g_shower;') + fn(gate,'bool gt_preview_piece(const Item& i)\n{') + \
 part(gate,'std::vector<Item> companion_clothes(const std::vector<Item>& row) {','// Sample the played actor') + \
-fn(gate,'bool ol_recovery_wait()') + fn(orig,'std::vector<Item> reset_outfit(') + fn(orig,'std::vector<Item> reset_body(') + r"""
+fn(gate,'bool ol_recovery_wait(bool mirror)') + fn(orig,'std::vector<Item> reset_outfit(') + fn(orig,'std::vector<Item> reset_body(') + r"""
 WdPut g_wd_copy;
 bool g_load_now;
 float g_cc_size=1,g_other_size=1,CC_MIN_SIZE=1;

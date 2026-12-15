@@ -594,7 +594,8 @@ std::vector<Item> gt_game_cloth(uint32_t who);  // dressgate.inc: the clothes of
 bool wd_at_work();                              // wear_ui.inc: the wardrobe is putting the body his look machine looks at right just now
 // A look of the other sex is on him (or is being put on): a woman's on Jason.
 bool ol_cross() { return g_ol.who == OL_JASON && g_ol.model && wd_sex_of_model(g_ol.model) == 1; }
-bool ol_recovery_wait();  // dressgate.inc
+bool mf_editor_open();  // creator.inc
+bool ol_recovery_wait(bool mirror);  // dressgate.inc
 extern bool g_game_cut;
 std::vector<Item> ol_want(const std::vector<Item>& cur)
 {
@@ -1535,17 +1536,24 @@ void ol_tick()
             back += own_on(i.h) && !kept(i.h) && std::find(o.stays.begin(), o.stays.end(), i.h) == o.stays.end();
         // A complete stock body or another NPC can arrive before the
         // first readback. Never learn that body as the selected donor.
-        if (!g_subj.on && !g_bs_on && o.who == OL_JASON && o.model) {
+        // A reset on the same-character editor copy is not a tolerated
+        // accessory. Never turn a preview observation into a player receipt.
+        const bool mirror = g_subj.on && mf_editor_open() && !g_subj.cross && g_subj.who == o.who &&
+                            g_subj.real_who == o.who && g_cc_who == o.who && g_who_played == o.who;
+        if ((!g_subj.on || mirror) && !g_bs_on && o.who == OL_JASON && o.model) {
             const auto seen = story_body::inspect(cur);
             if (story_body::selected(seen, cur, o.items, g_cfg.body_meshes, o.who)) {
-                if (o.played.actor != real_player_ptr() || o.played.load != g_load_over_gen || o.played.source != o.items)
+                if (!mirror && (o.played.actor != real_player_ptr() || o.played.load != g_load_over_gen ||
+                                o.played.source != o.items))
                     o.played = {real_player_ptr(),g_load_over_gen,o.items};
             } else if (story_body::own(o.who, seen) ||
-                       (o.exact && seen.h.h && seen.u.h && seen.l.h && !story_body::foreign_anatomy(o.who, cur))) {
+                       (mirror && g_cfg.body_meshes && !story_body::foreign_anatomy(o.who,cur) &&
+                        story_body::selected(seen,cur,o.items,false,o.who)) ||
+                       (!mirror && o.exact && seen.h.h && seen.u.h && seen.l.h && !story_body::foreign_anatomy(o.who, cur))) {
                 const auto target = story_body::inspect(want0);
                 if (target.h.h && target.h.h != 0x1ffa54dc &&
                     story_body::selected(target, want0, o.items, g_cfg.body_meshes, o.who)) {
-                    if (ol_recovery_wait()) return;
+                    if (ol_recovery_wait(mirror)) return;
                     o.fresh = false;
                     if (!back) back = 1;
                 }

@@ -15,6 +15,12 @@ The private branch starts at fa727d0. It retains the 0.36.4 file names, settings
 | Clothing geometry | core/mesh.hpp, clothmesh.inc | Prepare all detail levels, check ownership before each write and verify again at the end. On failure, reverse completed writes only where ownership still matches. Failed verification remains visible and retryable. This cannot hide individual interim frames or guarantee recovery from a partial native write. |
 | Face and lifetime | face_backend_1021.inc, facemesh.inc, core/worker.hpp | Check the resulting face positions. Join mesh and thumbnail jobs before unload. Slow file operations can still delay a clean unload. |
 
+## Jason preview recovery
+
+The editor watches a player's body and an F5 copy separately. When Jason's own body reappears on his matching editor copy, the copy can now recover without treating the reset as a tolerated accessory for 20 seconds. Only the matching actor, editor selection and player are eligible. Cross-character copies and busy story, wardrobe and save operations do not get this exception. A matching preview never becomes proof of a successful change on the player. Existing retry limits remain in force.
+
+Run `python -B tests/jason_timeline.py` to replay the elapsed timing of the Basketball Casual report. Two synthetic outfits stand in for the NPCs. The test monitors the 28 times at which the original log reported failures in each of five update intervals. The reference arm introduces a partial torso and leg reset. A separate stress arm also forces 21 complete native redresses at reported recovery times. Those full resets are simulated inputs. The log alone cannot establish that the game performed them. It is possible to see the previous body while a switch is in flight. The checks require recovery, a responsive selector, a successful follow-up request and an unchanged player profile.
+
 ## Reproduce
 
 Run `python -B tools/check_editor.py --all -j 5` in the project environment. The new runtime and mesh tests use Clang with AddressSanitizer and UndefinedBehaviorSanitizer. The extra private outfit corpus is optional and excluded from the source archive. The catalogue comparison reads the local Kerosene reference data using the tool described below.
