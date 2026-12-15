@@ -114,7 +114,7 @@ bool internal_request(uint32_t){return true;}
 Request coll_request_id(uint32_t){return {};}
 bool request_loaded(Request){return !waiting;}
 bool tw_wait(Ped){return false;}
-bool wd_preview_complete(const List&,const List&){return false;}
+bool wd_preview_complete(const List& a,const List& b){return orig_sorted(a)==orig_sorted(b);}
 bool apply_request(Ped p,Request){
     assert(exists(p) && !cut && !g_bs_sv && !g_bs_sq && !g_cc.open);
     ++applies;

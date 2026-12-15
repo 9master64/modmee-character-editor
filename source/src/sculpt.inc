@@ -435,7 +435,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
             g_fs_seen_actor = 0;
             confirmed = slider.head = 0;
             for (auto& h : g_fmh)
-                if (h.display.actor) h.display.pending = true;
+                if (h.display.owner.actor) h.display.pending = true;
             absent_since = -1;
             if (g_now >= quiet_until && (g_fmh[0].at || g_fmh[1].at))
                 logf("face mesh: %s - the heads are left alone until 8 s after it, then looked for again",
@@ -575,15 +575,13 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     // edit or reset once for a new actor/visit, without rewriting positions.
     const auto& context = backend.owner;
     const auto present = [&](const std::vector<uint64_t>& words) {
-        h.display = {context.actor, context.visit, context.load, !backend.submit(h, words)};
+        h.display.record(context,backend.submit(h, words));
     };
-    if (check && want == h.applied && h.display.actor) {
-        const bool changed = context.actor != h.display.actor || context.visit != h.display.visit || context.load != h.display.load;
-        if (changed || h.display.pending) {
-            present(h.mine ? h.cur : h.orig);
-            if (changed)
-                logf("face mesh: rechecked %s's unchanged stream after handoff or load (editor copy %d)", FM_WHO[w], int(g_subj.on));
-        }
+    if (check && want == h.applied && h.display.due(context)) {
+        const bool changed = !(context == h.display.owner);
+        present(h.mine ? h.cur : h.orig);
+        if (changed)
+            logf("face mesh: rechecked %s's unchanged stream after handoff or load (editor copy %d)", FM_WHO[w], int(g_subj.on));
     }
     const bool editing = g_subj.on && mf_editor_open() && h.mine && !h.applied.empty() && want != h.applied;
     if (slider.wait(editing ? h.at : 0, g_subj.since, want, g_now, g_cfg.f5_slider_ms) || want == h.applied)

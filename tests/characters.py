@@ -1,5 +1,9 @@
 """Cross-check the importer and runtime without game assets."""
 import json
+import hashlib
+import struct
+import zlib
+from unittest.mock import patch
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -7,6 +11,8 @@ from tempfile import TemporaryDirectory
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'tools/characters'))
 import pack
+import installation
+from installation import publish
 import slot_contract
 from gta6imp.name64 import name64
 from gta6imp.autokit import joaat
@@ -22,7 +28,8 @@ assert [s['i'] for s in slots]==list(range(8))
 assert len({k for s in slots for k in s['keys']+s['names']})==64
 assert len({s['kit'] for s in slots})==8
 with TemporaryDirectory() as tmp:
-    d=Path(tmp)
+    d=Path(tmp)/"modmee_characters"
+    d.mkdir()
     for i,s in enumerate(slots):
         assert joaat(s['stem'])==s['kit']
         base=s['stem']+'_whole'
@@ -41,14 +48,63 @@ with TemporaryDirectory() as tmp:
         try:pack.select(d,i)
         except ValueError:pass
         else:raise AssertionError('Selected an incomplete slot')
-        (slot/'pack/verified.txt').touch()
+        ready=d/'ready'
+        slot.rename(ready)
+        mesh=ready/'kits/additem-arm3-f'
+        mesh.mkdir(parents=True)
+        lines=[f"kit {s['kit']:08x} {s['stem']}"]
+        manifest={}
+        for suffix in ('','+hi','+lo'):
+            stem=base+suffix
+            data=stem.encode()
+            (mesh/(stem+'.zdd')).write_bytes(data)
+            manifest[stem]=dict(bytes=len(data),sha256=hashlib.sha256(data).hexdigest())
+            lines.append(f"file {stem}.zdd {len(data)}")
+        (mesh/'additem.txt').write_text('\n'.join(lines))
+        (mesh/'manifest.txt').write_text(json.dumps(manifest))
+        (ready/'asked.txt').write_text('CUSTOM MODEL ATLAS')
+        buf=bytearray(131328)
+        buf[:4]=b'RDS5'
+        buf[256:260]=b'ETPF'
+        struct.pack_into('<5Q',buf,352,*sorted(s['keys']))
+        (ready/'pack/variants.ttpf').write_bytes(buf)
+        (ready/'pack/verified.txt').write_text(f"{len(buf)} {zlib.crc32(buf)} CUSTOM MODEL ATLAS")
+        module=d/'character.bin'
+        module.write_bytes(b'fixture')
+        dest=d.parent/f'modmee_character_{i}.asi'
+        prev=(d/'selected.txt').read_bytes() if i else None
+        def check_rollback():
+            assert not dest.exists() and not slot.exists() and ready.is_dir() and module.is_file()
+            assert ((d/'selected.txt').read_bytes() if (d/'selected.txt').exists() else None)==prev
+        faults=[(installation,"select"),(installation.os,"fsync")]
+        if installation.os.name!="nt": faults.append((installation.os,"link"))
+        for target,method in faults:
+            with patch.object(target,method,side_effect=OSError("busy")):
+                try: publish(ready,module,d,s)
+                except OSError:pass
+                else:raise AssertionError('Publication fault ignored')
+                check_rollback()
+        dest.write_bytes(b'previous')
+        try:publish(ready,module,d,s)
+        except ValueError:pass
+        else:raise AssertionError('Existing module replaced')
+        assert dest.read_bytes()==b'previous' and not slot.exists()
+        dest.unlink()
+        publish(ready,module,d,s)
+        for path in [*(slot/'kits/additem-arm3-f').glob('*.zdd'),slot/'pack/variants.ttpf',slot/'pack/verified.txt',slot/'kits/additem-arm3-f/additem.txt']:
+            original=path.read_bytes()
+            path.write_bytes(bytes([original[0]^1])+original[1:])
+            try:pack.select(d,i)
+            except ValueError:pass
+            else:raise AssertionError(f'Changed input accepted {path.name}')
+            path.write_bytes(original)
         pack.select(d,i)
         assert (d/'selected.txt').read_text().split()==[str(i),str(s['kit'])]
     for name in REFERENCES:(d/(name+'.zdd')).write_bytes(b'wrong resource')
     try:load_rig(d,'fr1')
     except ValueError as e:assert 'Wrong reference' in str(e)
     else:raise AssertionError('Wrong game resources accepted')
-print('PASS eight import slots, 64 distinct keys, selection and rig guards')
+print('PASS eight import slots, 64 distinct keys, rollback, occupied slots, 48 changed assets, selection and rig guards')
 
 assert pack.joint_map(["root=Hips", "Body:chest=Chest"]) == {"root": "Hips", "Body:chest": "Chest"}
 for bad in [["root=other"], ["root=Hips", "hip=Hips"], ["root=Hips", "root=Neck"], ["=Head"]]:

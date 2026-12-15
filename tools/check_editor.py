@@ -8,7 +8,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("core", "wheel", "jason_wardrobe", "bed_body", "world_copy", "garment", "preview_trace", "appearance_session", "import_switch", "jason_retry", "lucia_style", "tryon", "surprise",
+CHECKS = ("core", "rebuild", "wheel", "jason_wardrobe", "bed_body", "world_copy", "garment", "preview_trace", "appearance_session", "import_switch", "jason_retry", "lucia_style", "tryon", "surprise",
           "palettes", "isolation", "editor_pose", "clothcolour", "face_copy", "copy_modes", "bodysteal", "bodyback", "body_tabs", "sliders")
 
 

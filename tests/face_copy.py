@@ -239,7 +239,18 @@ bool nearest_person(vise::NativeHandle, uintptr_t& p, vise::NativeHandle& g, uin
     p = 7, g = {7, 7}, m = g_near_model, d = 1.5f;
     return true;
 }
-std::vector<Item> capture(vise::NativeHandle) { return g_near_items; }
+vise::NativeHandle player_ped(){ return {1,1}; }
+int deliveryFault=0;
+std::vector<Item> capture(vise::NativeHandle ped) {
+    if (ped.lo==7) return g_near_items;
+    auto items=g_wear.face.pieces;
+    if (!items.empty()) {
+        if (deliveryFault==1) items.pop_back();
+        if (deliveryFault==2) ++items.back().v;
+        if (deliveryFault==3) { items.push_back(items.front()); ++items.back().v; }
+    }
+    return items;
+}
 bool src_adult(const std::vector<Item>& w, uintptr_t, uint64_t m, std::string& why, float = -1.f)
 {
     for (const Item& i : w) if (in(zt::CHILD_ITEMS, i.h)) return why = "a child's piece", false;
@@ -583,6 +594,24 @@ int main(int argc, char** argv)
     // ---- Jason, a man's face (head and face part)
     {
         fresh(PERSCHAR_JASON);
+        for (int fault:{1,2,3}) {
+            CHECK(copy_person(ANDY));
+            deliveryFault=fault;
+            CcView loading,ready;
+            fc_rows(loading,true);
+            fc_press(loading.rows[1],0);
+            CHECK(fc_pending() && g_cc_undo.empty());
+            deliveryFault=0;
+            fc_rows(ready,true);
+            CHECK(ready.rows[1].transaction!=loading.rows[1].transaction);
+            fc_press(loading.rows[1],0);
+            CHECK(fc_pending() && g_cc_undo.empty());
+            deliveryFault=fault;
+            fc_press(ready.rows[1],0);
+            CHECK(fc_pending() && g_cc_undo.empty());
+            deliveryFault=0;
+            fc_cancel("fixture",false);
+        }
         CHECK(copy_person(ANDY) && g_wear.face.model == ANDY && g_wear.face.pieces.size() == 2 && has(g_cc_note, "on Jason"));
         fc_press(plain(A_FC_KEEP), 0);
         CHECK(g_wear.face.on() && g_cc_undo.size() == 1);

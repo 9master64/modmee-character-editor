@@ -101,6 +101,7 @@ DWORD WINAPI fm_find_thread(void*)
     return 0;
 }
 // The face sliders' heads: 0 Lucia, 1 Jason. orig = the game's own position words, cur = ours while they are in.
+#include "appearance_session.hpp"
 struct FmHead {
     uintptr_t at = 0;
     uint32_t n = 0;
@@ -111,12 +112,7 @@ struct FmHead {
     bool mine = false;          // cur is in the game's memory
     // A presentation belongs to this stream and actor, including a reset.
     // Dropping the head discards any pending request with it.
-    struct {
-        uintptr_t actor = 0;
-        double visit = 0;
-        uint32_t load = 0;
-        bool pending = false;
-    } display;
+    appearance::Presentation display;
 };
 FmHead g_fmh[2];
 const char* FM_WHO[2] = {"Lucia", "Jason"};

@@ -10,11 +10,12 @@
 bool cc_face_wait();  // (below)
 using FcSliders = std::vector<std::pair<std::string, float>>;
 #include "appearance_session.hpp"
+#include "core/equipment.hpp"
 appearance::Owner fc_owner() {
     return {player_ptr(), g_cc_who, g_load_over_gen, g_subj.on ? g_subj.since : 0, g_subj.on};
 }
 struct FcPending {
-    appearance::Preview session;
+    appearance::VerifiedPreview session;
     facecopy::Face draft;
     std::vector<float> sliders;
     bool cross = false;
@@ -24,7 +25,7 @@ struct FcPending {
     std::string name;
     std::unique_ptr<CcSnap> pre;  // before the preview: Cancel puts the face and the face sliders back; Keep makes it the Undo step
 } g_fc;
-bool fc_pending() { return g_fc.session.sequence != 0; }
+bool fc_pending() { return g_fc.session.cancel_id() != 0; }
 struct FcDonor {
     facecopy::Face face;  // off: the character's own face (a saved character of their own look: only its face shape)
     FcSliders sliders;    // the face sliders that come with it (none for a person of the world: their face as they have it)
@@ -256,7 +257,7 @@ void fc_begin(FcDonor d)
     fc_sliders_put(d.sliders);
     ++g_wd_gen;
     g_wd_changed_in_subj = true;
-    g_fc.session = appearance::Preview::begin(fc_owner());
+    g_fc.session.begin(fc_owner());
     g_fc.draft = g_wear.face;
     g_fc.sliders.assign(g_fs_v, g_fs_v + FS_N);
     g_fc.cross = g_wear_cross;
@@ -280,7 +281,7 @@ void fc_begin(FcDonor d)
 appearance::FaceEffect fc_decide(appearance::FaceAction action) {
     const bool moved = g_fc.cross != g_wear_cross;
     const auto& set = moved ? g_wear_alt : g_wear;
-    return appearance::face_action(action, g_fc.session, fc_owner(), g_pe.on, moved,
+    return appearance::face_action(action, g_fc.session.snapshot(), fc_owner(), g_pe.on, moved,
                                    g_cc.open && g_cc.page == g_fc.page,
                                    g_fc.pre && set.face == g_fc.draft);
 }
@@ -330,12 +331,25 @@ std::string fc_head_bones_note(const std::string& his)
     return std::string(" The teeth go into their mouth (Face page, Teeth: Auto)") + (teeth ? ", their own teeth with it" : "") +
            (rested ? "; " + his + " head size, ear and teeth sliders rest under it" : "") + ".";
 }
-void fc_keep()
+bool fc_observe()
+{
+    const auto& face=g_fc.draft;
+    // A shape-only slot has no donor pieces. Its sliders are local edits.
+    const bool seen=!face.on() || (wd_face_ready(face) &&
+        modmee::face_present(face,capture(player_ped()),&story_body::place));
+    g_fc.session.observe(seen && g_fc.session.current(fc_owner()));
+    return g_fc.session.verified();
+}
+void fc_keep(uint64_t ticket=0)
 {
     if (!fc_pending())
         return;
     if (fc_decide(appearance::FaceAction::Keep) != appearance::FaceEffect::Commit) {
         fc_cancel("kept on another character", false);
+        return;
+    }
+    if (!fc_observe() || (ticket && ticket!=g_fc.session.apply_id())) {
+        g_cc_note = "Waiting for the selected face. Keep when it is ready.";
         return;
     }
     g_cc_undo.push_back(std::move(*g_fc.pre));  // one Undo step: the face and face shape from before
@@ -386,11 +400,11 @@ void fc_tick()
 bool fc_press(const CcRow& r, int chip)
 {
     if (r.act == A_FC_KEEP) {
-        fc_keep();
+        fc_keep(r.transaction);
         return true;
     }
     if (r.act == A_FC_CANCEL) {
-        fc_cancel("Cancel", true);
+        if (!r.transaction || r.transaction==g_fc.session.cancel_id()) fc_cancel("Cancel", true);
         return true;
     }
     if (r.act == A_FC_RESTORE) {
@@ -429,15 +443,15 @@ void fc_rows(CcView& v, bool scope)
     const std::string who = fc_who();
     if (fc_pending() && fc_same_place()) {
         cc_row(v, 2, "COPY FACE - PREVIEW");
-        const bool loading = g_wear.face.on() && !wd_face_ready(g_wear.face);
+        const bool loading = !fc_observe();
         cc_row(v, 0, "Keep " + g_fc.name + "'s face", A_FC_KEEP, 0, loading ? "loading their face..." : "Enter / A", true);
-        v.rows.back().transaction = g_fc.session.sequence;
+        v.rows.back().transaction = g_fc.session.apply_id();
         if (g_fc.focus) {
             g_cc.sel = static_cast<int>(v.rows.size()) - 1;
             g_fc.focus = false;
         }
         cc_row(v, 0, "Cancel - " + who + "'s face as it was", A_FC_CANCEL, 0, "Esc / B");
-        v.rows.back().transaction = g_fc.session.sequence;
+        v.rows.back().transaction = g_fc.session.cancel_id();
     } else if (g_wear.face.on()) {
         cc_row(v, 0, "Restore original face", A_FC_RESTORE, 0,
                fc_resting() ? g_wear.face.name + "'s (resting: a whole look is on)" : g_wear.face.name + "'s face on now");

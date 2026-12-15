@@ -508,6 +508,7 @@ void cpy_everything(const CcRow& r)
         live_begin(cc_other(), true);
         return;
     }
+    if (r.arg < 0 || r.arg >= static_cast<int>(g_people.size())) return;
     lc_arm(r.arg);  // their clothes too, once the look is on (lc_tick: one Undo step)
     if (body_preset::saved.body) {
         body_preset::select({});
@@ -517,6 +518,7 @@ void cpy_everything(const CcRow& r)
         g_cc_zone[0] = g_cc_zone[1] = g_cc_zone[2] = 0;
         cc_touch();
     }
+    lc_staged();  // synchronous refusal must restore the cleared body and skin
     cc_pick_person(r.arg);
 }
 
@@ -543,7 +545,9 @@ void cpy_press_person(const CcRow& r)
     switch (mode) {
     case CPY_ALL:
         cpy_everything(r);
+        if (r.act!=A_NEAREST && !lc_unconfirmed()) break;
         walk_copy_person(r, true);  // walkstyle: their walk too (in the look's Undo step)
+        lc_staged();
         break;
     case CPY_WALK:  // walkstyle: just their walk (one Undo step)
         walk_copy_person(r, false);

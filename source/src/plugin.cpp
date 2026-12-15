@@ -48,8 +48,10 @@
 #include <unordered_set>
 #include <utility>
 #include "core/delivery.hpp"
+#include "core/equipment.hpp"
+#include "core/whole.hpp"
 #include "core/appearance.hpp"
-#include "core/profile.hpp"
+#include "core/document.hpp"
 #include "core/wardrobe.hpp"
 #include "core/preview.hpp"
 #include <vector>
@@ -2332,6 +2334,8 @@ bool never_learn(const std::vector<Item>& items, const std::vector<uint32_t>& ba
     last.clear(), rounds = 0;
     return true;
 }
+bool wd_preview_complete(const std::vector<Item>& wanted,const std::vector<Item>& built);
+#include "look_backend_1021.inc"
 bool dress(vise::NativeHandle ped, const std::vector<Item>& items, const char* why)
 {
     g_wc.dress.fetch_add(1, std::memory_order_relaxed);
@@ -2368,9 +2372,14 @@ bool dress(vise::NativeHandle ped, const std::vector<Item>& items, const char* w
     }
     const auto got = coll_items(c);
     if (g_cfg.apply_mode == 1 && g_req_ok) {
+        if (!g_look_backend.begin(c,items)) {
+            coll_release(c);
+            g_dress_waited=1;
+            logf("dress(%s): outfit request declined",why);
+            return false;
+        }
         if (coll_valid(g_pending))
             coll_release(g_pending);
-        internal_request(c);
         g_pending_reset.clear();
         g_pending = c;
         g_pending_ped = ped;
@@ -2379,7 +2388,7 @@ bool dress(vise::NativeHandle ped, const std::vector<Item>& items, const char* w
         logf("dress(%s): %zu items (%d refused: %s), collection holds %zu; requested, waiting to apply", why, items.size(), refused, ref.c_str(), got.size());
         return true;
     }
-    const bool ok = coll_force_apply(c, ped);
+    const bool ok = !got.empty() && wd_preview_complete(items,got) && coll_force_apply(c, ped);
     coll_release(c);
     logf("dress(%s): %zu items (%d refused: %s), collection held %zu, force-apply=%d", why, items.size(), refused, ref.c_str(), got.size(), ok);
     return ok;
@@ -4810,6 +4819,12 @@ void menu_shutdown()
 #include "haircol.inc"
 #include "dress_v2.inc"  // dress2 (modmee.ini dress_v2): the one composer's core and the baked places (people_slots.inc)
 #include "creator.inc"
+LookBackend1021::Key LookBackend1021::current() const
+{
+    return {player_ptr(),g_subj.on ? g_subj.who : g_who_played,g_load_over_gen,g_wd_gen,
+            g_cfg.src_model,g_cfg.head_model,g_subj.on ? g_subj.since : 0,
+            g_lc.on ? g_lc.at : 0,g_subj.on,g_subj.cross,g_cfg.enabled};
+}
 #include "local_observations.inc"
 #include "exact_pick.inc"
 #include "skin.inc"
@@ -5226,25 +5241,25 @@ void VISE_CALL on_tick(void*, double dt)
 
     // request-mode apply finishing
     if (coll_valid(g_pending)) {
-        if (!is_lucia || ped.lo != g_pending_ped.lo || ped.hi != g_pending_ped.hi) {
-            logf("the player changed before the look loaded - dropped (not applied)");
-            coll_release(g_pending);
-            g_pending = 0xFFFFFFFF;
-        } else if (request_loaded(g_pending_id)) {
-            const bool current = g_pending_reset.empty() || gt_same_clothes(g_pending_reset, capture(ped));
-            const bool ok = current && story_collection_ok(ped, g_pending) && apply_request(ped, g_pending_id);
-            if (!ok && full_reselect(PERSCHAR_LUCIA)) g_lc.submitted = 0;
-            if (!current && !g_cfg.enabled && !g_subj.on) g_own_back_real = true;
-            if (ok && g_subj.on) g_next = g_now;  // verify the preview on the next pass
-            g_pending_reset.clear();
-            logf("request loaded after %.1fs, apply=%d", g_now - g_pending_at, ok);
-            coll_release(g_pending);
-            g_pending = 0xFFFFFFFF;
-        } else if (g_now - g_pending_at > 30) {
-            logf("request did not load in 30s - dropped");
-            coll_release(g_pending);
-            g_pending = 0xFFFFFFFF;
-        }
+        using Decision=LookBackend1021::Decision;
+        const bool same=is_lucia && ped.lo==g_pending_ped.lo && ped.hi==g_pending_ped.hi;
+        const double elapsed=g_now-g_pending_at;
+        auto decision=g_look_backend.poll(same,elapsed,false);
+        if (decision==Decision::Wait)
+            decision=g_look_backend.poll(same,elapsed,request_loaded(g_pending_id));
+        if (decision==Decision::Wait) return;
+        const bool current=decision==Decision::Apply &&
+            (g_pending_reset.empty() || gt_same_clothes(g_pending_reset,capture(ped)));
+        const bool ok=current && g_look_backend.apply(ped,g_pending,g_pending_id);
+        if (!ok) g_look_backend.delivery.reset();
+        if (!ok && full_reselect(PERSCHAR_LUCIA) && g_lc.submitted==player_ptr()) g_lc.submitted=0;
+        if (!ok && !g_pending_reset.empty() && !g_cfg.enabled && !g_subj.on && is_lucia)
+            g_own_back_real=true;
+        if (!ok || g_subj.on) g_next=g_now;
+        logf("look request after %.1fs, current=%d apply=%d",elapsed,current,ok);
+        g_pending_reset.clear();
+        coll_release(g_pending);
+        g_pending=0xFFFFFFFF;
         return;
     }
 
@@ -5903,7 +5918,8 @@ void VISE_CALL on_tick(void*, double dt)
     // The usual keeper compares hashes and can miss an explicit request
     // for another variant of the same garment. Submit that selection once.
     const bool reselect = full_reselect(PERSCHAR_LUCIA);
-    const bool redress = reselect && g_lc.submitted != pptr && !gt_same_clothes(now, want);
+    const bool redress = (reselect && g_lc.submitted != pptr && !gt_same_clothes(now, want)) ||
+        (full_pending(PERSCHAR_LUCIA) && story_body::LookProof::from(want).mismatch(now));
     if (!converged(now, want, &missing, &extra, true) || redress) {
         // The same pieces can arrive in a different order at each game swap.
         // Group retry history by content. Preserve live order for dressing.

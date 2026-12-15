@@ -39,6 +39,7 @@ fixture = fixture.replace('int cc_look_now()', 'int cc_look_now(); void cc_pick_
 fixture = fixture.replace('void cc_pick_person(int)', 'void unused_pick(int)')
 code = fixture[:fixture.index('struct WdPut {')] + r"""
 #include <filesystem>
+#include "core/document.hpp"
 namespace trialwear {void keepBoth(){} void keep(){}}
 namespace inktest { bool active(){return false;} }
 bool lab_close_hold(const List&){return false;}
@@ -86,7 +87,12 @@ WdPut g_wd_copy,g_wd_keep;
 void ava_read1614(const WdPut*,uint32_t,const char*,const List*){}
 """ + fixture[fixture.index('struct { void request('):] + r"""
 constexpr int MOVEFILE_REPLACE_EXISTING=1;
-bool MoveFileExW(const char* a,const char* b,int){return std::rename(a,b)==0;}
+bool can_move=true, g_cc_dirty=false;
+bool whole_loading=false;
+bool lc_unconfirmed(){return whole_loading;}
+double g_cc_save_at=0;
+std::filesystem::path cc_char_file(){return "live.txt";}
+bool MoveFileExW(const char* a,const char* b,int){return can_move && std::rename(a,b)==0;}
 FILE* _wfopen(const char* p,const wchar_t* mode){return fopen(p,*mode=='r'?"rb":"wb");}
 const std::filesystem::path g_dir=".";
 float src_stature(uintptr_t){return 0;}
@@ -170,15 +176,15 @@ int wd_sex_of_model(uint64_t m){return m==ids[5]?3-sex:sex;}
 bool cc_people_edit(){return g_pe.on;}
 struct CcRow{int kind=0,act=0,arg=0;std::string text,value;bool on=false;int wk=-1;uint64_t transaction=0;uint32_t key=0,outfitFp=0;bool garment_pick=false;int dye_rgb=-1;uint32_t dye_item=0;};
 struct CcView{uint64_t view_session=0;std::vector<CcRow> rows;std::string keys; int tab=0,npc_session=0;uint32_t npc_controls_who=0,preset_who=0;int who=0;uint32_t dye_session=0;};
-""" + part(editor,'struct CcEv {','\n};') + r"""
-};
+#include "core/menu.hpp"
+using CcEv = editor_input::Event;
 constexpr int P_PEOPLE=-2;
 std::filesystem::path cc_slot_file(int){return "slot.txt";}
 """ + fn(plugin,'std::string trim(std::string s)') + fn(editor,'std::string cc_lower(') + \
     part(editor,'enum CcAct {','struct CcState {') + fn(editor,'void cc_row(CcView& v, int kind,') + \
     part(editor,'struct CcName {','bool g_cc_ctl_v2') + fn(editor,'int cc_look_now()\n{') + \
     fn(editor,'std::string cc_look_name()\n{') + fn(editor,'int cc_head_now()') + fn(editor,'std::string cc_head_name()\n{') + \
-    part(editor,'namespace body_preset {','uint32_t g_character_revision') + fn(editor,'void cc_load_from(const std::filesystem::path& file, std::string* look)\n{') + \
+    part(editor,'namespace body_preset {','void cc_load()') + \
     'constexpr unsigned WD_BASE_HISTORY=0x44e21c90u;\n'+part(catalog,'bool wd_restore_cut(', 'bool wd_salon_cut(' if 'bool wd_salon_cut(' in catalog else 'Item wd_salon_cut(').replace('WD_BASE','WD_BASE_HISTORY')+part(editor,'struct CutHistory {','CcSnap g_cc_cmp_keep') + fn(editor,'void cc_slot_load(int n)') + r"""
 List wd_merge(const List& w,const WearSet&,bool,bool=false){assert(false);return w;}
 constexpr uint32_t WD_BASE=0x44e21c90;
@@ -440,6 +446,31 @@ int main(){
         const auto second=worn;
         cc_undo(false);step(6);assert(first==worn);cc_undo(true);step(6);assert(second==worn);
         cc_save_to("slot.txt",true); cc_save_to("live.txt",false);assert(std::filesystem::exists("slot.txt") && std::filesystem::exists("live.txt"));
+        can_move=false;
+        g_cc_skin=51;
+        const auto generation=g_character_revision[j];
+        g_cc_dirty=true;
+        whole_loading=true;
+        cc_save();
+        assert(g_cc_dirty && g_character_revision[j]==generation && cc_pending_files.empty());
+        assert(!cc_save_to("slot.txt",true));
+        whole_loading=false;
+        cc_save();
+        assert(g_cc_dirty && g_character_revision[j]==generation && g_cc_save_at>g_now);
+        assert(cc_pending_files.count("live.txt") && !cc_pending_files.count("slot.txt"));
+        modmee::Document unchanged;
+        assert(unchanged.read(fopen("live.txt","rb"),WD_N));
+        assert(std::find(unchanged.lines.begin(),unchanged.lines.end(),"skin 22")!=unchanged.lines.end());
+        assert(std::find(cc_pending_files.at("live.txt").lines.begin(),cc_pending_files.at("live.txt").lines.end(),"skin 51")!=cc_pending_files.at("live.txt").lines.end());
+        can_move=true;
+        g_cc_skin=22;
+        cc_save();
+        assert(!g_cc_dirty && g_character_revision[j]==generation+1 && !cc_pending_files.count("live.txt"));
+        std::ofstream("slot.txt")<<"# Modmee profile 2\nsize 1.0\nskin 1\n";
+        const auto undoBefore=g_cc_undo.size();
+        cc_slot_load(1);
+        assert(g_cc_skin==22 && g_cc_undo.size()==undoBefore && g_cc_note.find("Incomplete")!=std::string::npos);
+        assert(cc_save_to("slot.txt",true));
         file(3,parts(3),1.f);
         const auto count=g_cc_undo.size();cc_slot_load(1);
         assert(count==g_cc_undo.size() && g_cc_note.find("unavailable")!=std::string::npos);
@@ -447,7 +478,13 @@ int main(){
         apply(-1);assert(inspect(worn).u.h==(j?0xb9bab173u:0x492eee75u)&&without(worn)==without(start));
         cc_slot_load(1);step(6);assert(worn==second && bp::saved.body==ids[3]);
         bp::leave();g_subj.on=g_cc.open=false;worn=start;
-        cc_load_from("live.txt",nullptr);step(7);
+        can_move=false;
+        assert(!cc_save_to("live.txt",false));
+        std::ofstream("other.txt")<<"skin 19\n";
+        assert(cc_load_from("other.txt",nullptr) && g_cc_skin==19);
+        assert(cc_load_from("live.txt",nullptr) && g_cc_skin==22);
+        can_move=true;
+        assert(cc_save_to("live.txt",false));step(7);
         assert(worn==second && story_ok(who,worn) && g_fs_v[0]==.25f && g_cc_over.at(999)==.3f && g_cc_skin==22 && g_cc_warmth==-13);
         std::ofstream("old.txt")<<"skin 9\n";
         std::string l;cc_load_from("old.txt",&l);step(7);

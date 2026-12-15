@@ -63,10 +63,10 @@ check("the people are the Copy page's list (cc_face_people: its search and filte
 check("Lucia and Jason only (not a person of the world)", "bool here()" in ws and "!g_pe.on" in (between(ws, "bool here()", "\n}\n") or ""), "no guard")
 check("Copy page: a Walk chip (copy just their walk) and Everything copies the walk too",
       '"Everything|Clothes|Body|Head|Hair|Makeup & tattoos|Walk"' in cm and "case CPY_WALK:" in cm and "walk_copy_person(r, false);" in cm
-      and "cpy_everything(r);\n        walk_copy_person(r, true);" in cm and "walk_own_press();" in cm, "chip or Everything missing")
+      and "cpy_everything(r);" in cm and "walk_copy_person(r, true);" in cm and "!lc_unconfirmed()" in cm and "walk_own_press();" in cm, "chip or Everything missing")
 check("the People page's own row knows the Walk mode", '"makeup and tattoos", "walk"}' in creator and "mode == CPY_WALK ? walk_now_text()" in creator, "own row")
-save = between(creator, "void cc_save_to(", "\n}\n") or ""
-load = between(creator, "void cc_load_from(", "\n}\n") or ""
+save = between(creator, "bool cc_save_to(", "\n}\n") or ""
+load = between(creator, "void cc_apply_profile(", "\n}\n") or ""
 check("saved with the character: the walkstyle line written (not for the own walk), read back, reset before a file is read",
       'std::string g_walk_pick = "walkstyle 0";' in creator and 'if (g_walk_pick.rfind("walkstyle 0", 0) != 0)' in save
       and 'fprintf(f, "%s\\n", g_walk_pick.c_str());' in save and 'g_walk_pick = "walkstyle 0";' in load

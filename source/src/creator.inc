@@ -258,7 +258,7 @@ extern Choice saved;
 extern bool browsing;
 void write(FILE* f);
 float control(uint32_t who, uint32_t id, float value);
-bool slot_ok(const std::filesystem::path& file);
+bool slot_ok(const modmee::Document& document);
 Choice parse(const char* line);
 void select(Choice choice);
 void leave();
@@ -283,11 +283,19 @@ std::string worn_line();
 extern std::string wornNote;
 void rematch();  // the ped read again (the skin match from what is worn) as at an outfit event
 }
-void cc_save_to(const std::filesystem::path& file, bool slot)
+// A failed rename keeps a verified snapshot for this character, never for
+// another character. A failed slot save must not appear on the Saved page.
+std::map<std::filesystem::path,modmee::Document> cc_pending_files;
+bool cc_file_blocked = false;
+bool lc_unconfirmed();
+bool cc_save_to(const std::filesystem::path& file, bool slot)
 {
+    if (lc_unconfirmed()) return false;
     fc_cancel("the character is being saved");  // Copy face: a preview is never written (Keep makes it the character's)
-    const auto tmp = g_dir / L"modmee_character.tmp";
+    auto tmp = file;
+    tmp += ".pending";
     if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
+        fprintf(f, "%s\n", modmee::Document::header);
         fprintf(f, "# Modmee character creator: what you chose on F5. Delete this file to go back to the base look.\n");
         if (slot) {
             fprintf(f, "look %s\n", cc_look_name().c_str());  // a saved character: the person it sits on
@@ -330,18 +338,36 @@ void cc_save_to(const std::filesystem::path& file, bool slot)
 #endif
         cm_write(f);  // the shape of worn pieces (clothmesh.inc)
         wd_write_both(f, su_wear_for_file());
-        fclose(f);
-        MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
+        fprintf(f,"%s\n",modmee::Document::trailer);
+        const bool ok = fflush(f)==0 && !ferror(f);
+        if (fclose(f)!=0 || !ok) return false;
+        modmee::Document staged;
+        if (!staged.read(_wfopen(tmp.c_str(), L"rb"), WD_N)) return false;
+        if (!MoveFileExW(tmp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+            if (!slot) cc_pending_files[file]=std::move(staged);
+            return false;
+        }
+        cc_pending_files.erase(file);
+        return true;
     }
+    return false;
 }
 uint32_t g_character_revision[2]{};
 void cc_save()
 {
-    cc_save_to(cc_char_file(), false);
+    if (lc_unconfirmed()) return;  // stay dirty until confirmation or rollback
+    if (cc_file_blocked || !cc_save_to(cc_char_file(), false)) {
+        g_cc_dirty = true;
+        g_cc_save_at = g_now + 5.0;
+        g_cc_note = cc_file_blocked ? "Profile unreadable. Autosave paused. Save to a new slot." :
+                                     "Character save failed. Retrying in five seconds.";
+        logf("creator: %s",g_cc_note.c_str());
+        return;
+    }
     ++g_character_revision[g_cc_who == PERSCHAR_JASON ? 1 : 0];
     g_cc_dirty = false;
 }
-void cc_load_from(const std::filesystem::path& file, std::string* look)
+void cc_apply_profile(const modmee::Document& document, std::string* look)
 {
     g_wear = {};
     g_wear_alt = {};
@@ -373,79 +399,93 @@ void cc_load_from(const std::filesystem::path& file, std::string* look)
     g_cf_dirty = true;
     g_jg_dirty = true;
     g_cm_v.clear();
-    if (FILE* f = _wfopen(file.c_str(), L"rb")) {
-        char line[2400];
-        while (fgets(line, sizeof line, f)) {
-            unsigned id = 0;
-            float v = 0;
-            char key[40] = {};
-            unsigned long long full = 0;
-            if (!strncmp(line,"bodypreset ",11)) {
-                const auto choice = body_preset::parse(line);
-                if (choice.who == g_cc_who) body_preset::select(choice);
-            } else if (sscanf(line, "full_look %llx", &full) == 1) {
-                g_full_model = full;  // only used after an independently validated model matches
-            } else if (cpy_read_from(line)) {  // copy modes: "copyfrom <part> <model> <name>"
-            } else if (!strncmp(line, "walkstyle ", 10)) {  // walkstyle: the pick (walkstyle.inc checks it before use)
-                g_walk_pick = trim(line);
-            } else if (wd_read_line(line, g_wear)) {
-            } else if (facecopy::read_line(line, g_wear.face)) {  // Copy face: "copyface ...", checked again before it goes on
-            } else if (cm_read_line(line)) {  // "cloth <piece> <row> <metres>"
-            } else if (line[0] == 'x' && wd_read_line(line + 1, g_wear_alt)) {  // the set for the other sex's body
-            } else if (line[0] == 'x' && facecopy::read_line(line + 1, g_wear_alt.face)) {
-            } else if (hc_read_line(line)) {  // "haircol ...": any colour for hair and beard
-            } else if (!strncmp(line, "look ", 5)) {
-                if (look)
-                    *look = trim(line + 5) + look->substr(std::min(look->size(), look->find('\t')));
-            } else if (!strncmp(line, "headfrom ", 9)) {
-                if (look)
-                    *look = look->substr(0, look->find('\t')) + "\t" + trim(line + 9);
-            } else if (sscanf(line, "face %39s %f", key, &v) == 2) {
-                if (const int c = fs_find(key); c >= 0 && std::isfinite(v))
-                    g_fs_v[c] = std::clamp(v, FS_CTLS[c].lo, FS_CTLS[c].hi);
-            } else if (sscanf(line, "jiggle %39s %f", key, &v) == 2) {
-                if (const int c = jg_find(key); c >= 0 && std::isfinite(v))
-                    g_jg_v[c] = std::clamp(v, JG_CTLS[c].lo, JG_CTLS[c].hi);
-            } else if (sscanf(line, "fit %39s %f", key, &v) == 2) {
-                for (int c = 0; c < CF_N; ++c)
-                    if (std::isfinite(v) && !strcmp(key, CF_CTLS[c].key))
-                        g_cf_v[c] = std::clamp(v, CF_CTLS[c].lo, FIT_HI);
+    for (const auto& row : document.lines) {
+        const char* line=row.c_str();
+        unsigned id = 0;
+        float v = 0;
+        char key[40] = {};
+        unsigned long long full = 0;
+        if (!strncmp(line,"bodypreset ",11)) {
+            const auto choice = body_preset::parse(line);
+            if (choice.who == g_cc_who) body_preset::select(choice);
+        } else if (sscanf(line, "full_look %llx", &full) == 1) {
+            g_full_model = full;  // only used after an independently validated model matches
+        } else if (cpy_read_from(line)) {  // copy modes: "copyfrom <part> <model> <name>"
+        } else if (!strncmp(line, "walkstyle ", 10)) {  // walkstyle: the pick (walkstyle.inc checks it before use)
+            g_walk_pick = trim(line);
+        } else if (wd_read_line(line, g_wear)) {
+        } else if (facecopy::read_line(line, g_wear.face)) {  // Copy face: "copyface ...", checked again before it goes on
+        } else if (cm_read_line(line)) {  // "cloth <piece> <row> <metres>"
+        } else if (line[0] == 'x' && wd_read_line(line + 1, g_wear_alt)) {  // the set for the other sex's body
+        } else if (line[0] == 'x' && facecopy::read_line(line + 1, g_wear_alt.face)) {
+        } else if (hc_read_line(line)) {  // "haircol ...": any colour for hair and beard
+        } else if (!strncmp(line, "look ", 5)) {
+            if (look)
+                *look = trim(line + 5) + look->substr(std::min(look->size(), look->find('\t')));
+        } else if (!strncmp(line, "headfrom ", 9)) {
+            if (look)
+                *look = look->substr(0, look->find('\t')) + "\t" + trim(line + 9);
+        } else if (sscanf(line, "face %39s %f", key, &v) == 2) {
+            if (const int c = fs_find(key); c >= 0 && std::isfinite(v))
+                g_fs_v[c] = std::clamp(v, FS_CTLS[c].lo, FS_CTLS[c].hi);
+        } else if (sscanf(line, "jiggle %39s %f", key, &v) == 2) {
+            if (const int c = jg_find(key); c >= 0 && std::isfinite(v))
+                g_jg_v[c] = std::clamp(v, JG_CTLS[c].lo, JG_CTLS[c].hi);
+        } else if (sscanf(line, "fit %39s %f", key, &v) == 2) {
+            for (int c = 0; c < CF_N; ++c)
+                if (std::isfinite(v) && !strcmp(key, CF_CTLS[c].key))
+                    g_cf_v[c] = std::clamp(v, CF_CTLS[c].lo, FIT_HI);
 #ifdef MODMEE_ANATOMY
-            } else if (int gi = 0; sscanf(line, "gen %d %f", &gi, &v) == 2) {
-                if (gi >= 1 && gi <= GN_N && std::isfinite(v))
-                    g_gn_v[gi - 1] = std::clamp(v, GN_LO[gi - 1], GN_HI[gi - 1]);
+        } else if (int gi = 0; sscanf(line, "gen %d %f", &gi, &v) == 2) {
+            if (gi >= 1 && gi <= GN_N && std::isfinite(v))
+                g_gn_v[gi - 1] = std::clamp(v, GN_LO[gi - 1], GN_HI[gi - 1]);
 #endif
-            } else if (int zh = 0, zu = 0, zl = 0; sscanf(line, "skinzone %d %d %d", &zh, &zu, &zl) == 3) {
-                g_cc_zone[0] = std::clamp(zh, -100, 100), g_cc_zone[1] = std::clamp(zu, -100, 100), g_cc_zone[2] = std::clamp(zl, -100, 100);
-            } else if (int sv = 0; sscanf(line, "skin %d", &sv) == 1) {
-                g_cc_skin = std::clamp(sv, -100, 100);
-            } else if (int temp = 0; sscanf(line, "warmth %d", &temp) == 1) {
-                g_cc_warmth = std::clamp(temp,-100,100);
-            } else if (int wv = 0; sscanf(line, "wet %d", &wv) == 1) {
-                g_cc_wet = std::clamp(wv, 0, 100);
-            } else if (int mk = 0; sscanf(line, "marks %d", &mk) == 1) {
-                g_cc_marks = mk & 7;
-            } else if (sscanf(line, "head %x", &id) == 1)
-                g_cc_head = std::binary_search(std::begin(zt::HEADS), std::end(zt::HEADS), id) ? id : 0;  // adult heads only
-            else if (sscanf(line, "size %f", &v) == 1)
-                g_cc_size = v > 0 ? std::clamp(v, CC_MIN_SIZE, CC_MAX_SIZE) : 0;
-            else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && g_cc_over.size() < 2000) {
-                if (id == 0x0b8484e2u)  // sliders 12-15: the old More slider "Hand and fingers (left)" was a head size (CC_HEAD_SIZE_2):
-                    logf("creator: a saved %.2f on 0b8484e2 (the old 'Hand and fingers (left)' = head size) is not applied - head size is "
-                         "on the Face page, capped (adults only)", v);  // uncapped, it would undo FS_HEAD_MAX
-                else
-                    g_cc_over[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);
-            }
+        } else if (int zh = 0, zu = 0, zl = 0; sscanf(line, "skinzone %d %d %d", &zh, &zu, &zl) == 3) {
+            g_cc_zone[0] = std::clamp(zh, -100, 100), g_cc_zone[1] = std::clamp(zu, -100, 100), g_cc_zone[2] = std::clamp(zl, -100, 100);
+        } else if (int sv = 0; sscanf(line, "skin %d", &sv) == 1) {
+            g_cc_skin = std::clamp(sv, -100, 100);
+        } else if (int temp = 0; sscanf(line, "warmth %d", &temp) == 1) {
+            g_cc_warmth = std::clamp(temp,-100,100);
+        } else if (int wv = 0; sscanf(line, "wet %d", &wv) == 1) {
+            g_cc_wet = std::clamp(wv, 0, 100);
+        } else if (int mk = 0; sscanf(line, "marks %d", &mk) == 1) {
+            g_cc_marks = mk & 7;
+        } else if (sscanf(line, "head %x", &id) == 1)
+            g_cc_head = std::binary_search(std::begin(zt::HEADS), std::end(zt::HEADS), id) ? id : 0;  // adult heads only
+        else if (sscanf(line, "size %f", &v) == 1)
+            g_cc_size = v > 0 ? std::clamp(v, CC_MIN_SIZE, CC_MAX_SIZE) : 0;
+        else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && g_cc_over.size() < 2000) {
+            if (id == 0x0b8484e2u)  // sliders 12-15: the old More slider "Hand and fingers (left)" was a head size (CC_HEAD_SIZE_2):
+                logf("creator: a saved %.2f on 0b8484e2 (the old 'Hand and fingers (left)' = head size) is not applied - head size is "
+                     "on the Face page, capped (adults only)", v);  // uncapped, it would undo FS_HEAD_MAX
+            else
+                g_cc_over[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);
         }
-        fclose(f);
-        logf("creator: %zu body sliders, size %.3f, skin tone %d %% and %zu wardrobe kinds read from %ls", g_cc_over.size(), g_cc_size, g_cc_skin, g_wear.kinds.size(),
-             file.filename().c_str());
-    } else
-        logf("creator: no %ls yet - this character starts with the game's own look", file.filename().c_str());
+    }
+}
+bool cc_load_from(const std::filesystem::path& file, std::string* look)
+{
+    modmee::Document document;
+    const auto pending=cc_pending_files.find(file);
+    const bool retry=!look && pending!=cc_pending_files.end();
+    const bool loaded=retry || document.read(_wfopen(file.c_str(), L"rb"),WD_N);
+    if (!loaded && look) return false;
+    if (!look) {
+        // A missing file is normal on the first visit. On a failed read never
+        // keep the other actor's settings and never overwrite the bad file.
+        std::error_code ec;
+        cc_file_blocked = !loaded && (std::filesystem::exists(file,ec) || ec);
+        if (cc_file_blocked) logf("creator: invalid profile %ls, autosave paused",file.filename().c_str());
+    }
+    cc_apply_profile(retry ? pending->second : document,look);
+    return loaded;
 }
 void cc_load()
 {
-    cc_load_from(cc_char_file(), nullptr);
+    const auto file=cc_char_file();
+    cc_load_from(file, nullptr);
+    g_cc_dirty=cc_pending_files.count(file)!=0;
+    g_cc_save_at=g_now+1.0;
     wd_sex_sync();
 }
 std::string cc_lower(std::string s)
@@ -992,68 +1032,8 @@ struct CcView {
     std::string bake_kind, bake_what;    // the kind ("Hats") and the piece being photographed now
     bool bake_rack = false;              // rel31: the rack takes them (the editor's copy is not touched): no curtain, a small pill
 };
-struct CcEv {
-    int type = 0, a = 0;  // 1 tab, 2 slider to f, 3 reset row, 4 button (f: which choice of a row of choices), 5 close, 6 choose row, 7 drag-on-body on/off, 8/9 body dot dragged sideways / up by f, 10 body dot reset,
-                          // 13 a typed character, 14 undo, 15 redo, 16/17 compare held / let go, 18 character (a: 1 Lucia, 2 Jason), 19 view button a, 20/21 view turned sideways / up by f, 22 zoom by f,
-                          // 23 remove the saved character of row a, 24 kind a of the kinds strip
-    float f = 0;
-    int npc_session = 0, tab = -1, act = 0, arg = 0;
-    uint64_t view_session = 0;
-    uint32_t preset_who = 0;  // body preset list on the People page
-    uint32_t npc_controls_who = 0;
-    uint64_t transaction = 0;  // stamped on actions bound to a particular draft
-    uint32_t outfitFp = 0;
-    uint32_t hair_key = 0;
-    int hair_who = 0;
-    uint32_t garment_key = 0;
-    int garment_who = 0;
-    uint32_t dye_session = 0;
-    bool matches_row(const CcView& v) const
-    {
-        if (tab >= 0) {
-            if (view_session != v.view_session) return false;
-            const bool valid = a >= 0 && a < static_cast<int>(v.rows.size());
-            if ((transaction || (valid && v.rows[a].transaction)) &&
-                (!valid || tab != v.tab || transaction != v.rows[a].transaction ||
-                 act != v.rows[a].act || arg != v.rows[a].arg || npc_session != v.npc_session ||
-                 preset_who != v.preset_who)) return false;
-        }
-        if (type == 31 || type == 32) {
-            if (!garment_key || !dye_session || a < 0 || a >= static_cast<int>(v.rows.size())) return false;
-            const auto& row = v.rows[a];
-            return garment_who == v.who && tab == v.tab && !npc_session && !v.npc_session &&
-                   !preset_who && !v.preset_who && garment_key == row.dye_item && act == row.act && arg == row.arg &&
-                   (type == 31 || (dye_session == v.dye_session && row.dye_rgb >= 0));
-        }
-        // Material discovery runs independently of the list. A newer set of
-        // editable layers invalidates a drag, not an unchanged wardrobe button.
-        if ((type == 29 || type == 30 || type == 2 || type == 3) && dye_session != v.dye_session) return false;
-        if (type == 4 && !garment_key && tab >= 0 && (dye_session || v.dye_session) &&
-            (a < 0 || a >= static_cast<int>(v.rows.size()) || tab != v.tab || garment_who != v.who ||
-             act != v.rows[a].act || arg != v.rows[a].arg)) return false;
-        if (garment_key || (type == 4 && tab >= 0 && a >= 0 && a < static_cast<int>(v.rows.size()) && v.rows[a].garment_pick))
-            return garment_key && garment_who == v.who && tab == v.tab && !npc_session && !v.npc_session &&
-                   !preset_who && !v.preset_who && a >= 0 && a < static_cast<int>(v.rows.size()) &&
-                   v.rows[a].garment_pick && garment_key == v.rows[a].key && act == v.rows[a].act && arg == v.rows[a].arg;
-        // A fit suggestion can move the haircut cards between click and dispatch.
-        if (hair_who)
-            return hair_who == v.who && tab == v.tab && !v.npc_session && !preset_who && !v.preset_who &&
-                   a >= 0 && a < static_cast<int>(v.rows.size()) && v.rows[a].wk == 31 &&
-                   hair_key == v.rows[a].key && act == v.rows[a].act && arg == v.rows[a].arg;
-        // A late click must never turn into a different body, Apply, or a whole look.
-        if (tab >= 0 && (preset_who || v.preset_who))
-            return preset_who && preset_who == v.preset_who && tab == v.tab &&
-                   a >= 0 && a < static_cast<int>(v.rows.size()) && act == v.rows[a].act && arg == v.rows[a].arg;
-        if ((type==4 || type==23 || type==6) && !npc_session && !v.npc_session &&
-            (outfitFp || (a>=0 && a<static_cast<int>(v.rows.size()) && v.rows[a].outfitFp)))
-            return outfitFp && garment_who==v.who && a>=0 && a<static_cast<int>(v.rows.size()) && tab==v.tab &&
-                   act==v.rows[a].act && arg==v.rows[a].arg && outfitFp==v.rows[a].outfitFp;
-        if (tab < 0 || (!npc_session && !v.npc_session))
-            return true;  // not a row event, or neither view is an NPC edit
-        return npc_session > 0 && npc_session == v.npc_session && npc_controls_who == v.npc_controls_who && tab == v.tab &&
-               a >= 0 && a < static_cast<int>(v.rows.size()) && act == v.rows[a].act && arg == v.rows[a].arg;
-    }
-};
+#include "core/menu.hpp"
+using CcEv = editor_input::Event;
 // "Drag on the body": dots on the played character's body parts, grabbed with the mouse. The game thread
 // says where they are on the screen (fractions of the game's picture) and what they stand at; the panel thread draws
 // them in a see-through window over the game and sends the drags back.
@@ -1282,39 +1262,9 @@ void cc_ev(int type, int a = 0, float f = 0)
     // Use the panel's displayed rows. The game may already have published a different list.
     const CcView& v = g_ccw.v;
     CcEv e{type, a, f};
-    e.dye_session = v.dye_session;
-    if (type == 2 || type == 3 || type == 4 || type == 6 || type == 23 || type == 31 || type == 32) {
-        if (a < 0 || a >= static_cast<int>(v.rows.size()))
-            return;
-        e.npc_session = v.npc_session, e.tab = v.tab, e.act = v.rows[a].act, e.arg = v.rows[a].arg;
-        e.garment_who = v.who;
-        e.npc_controls_who = v.npc_controls_who;
-        e.preset_who = v.preset_who;
-        e.view_session = v.view_session;
-        e.transaction = v.rows[a].transaction;
-        e.outfitFp = v.rows[a].outfitFp;
-        if (type == 31 || type == 32) {
-            e.garment_key = v.rows[a].dye_item;
-        } else if ((type == 4 || type == 6) && v.rows[a].garment_pick) {
-            if (!v.rows[a].key || v.npc_session || (v.who != 1 && v.who != 2))
-                return;
-            e.garment_key = v.rows[a].key;
-            // A mouse click on a clothing card or swatch is an explicit choice.
-            // Arrow and pad navigation still use the cancellable try-on.
-            if (type == 6) e.type = 4, e.f = -1.f;
-        }
-        if ((type == 6 || type == 4) && (v.who == 1 || v.who == 2) && !v.npc_session && v.rows[a].wk == 31)
-            e.hair_key = v.rows[a].key, e.hair_who = v.who;
-    }
+    if (!e.bind(v)) return;
     std::lock_guard<std::mutex> lk(g_ccui.mx);
-    if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && type == 2 && g_ccui.ev.back().matches_row(v)) {
-        g_ccui.ev.back().f = f;
-        return;
-    }
-    if (!g_ccui.ev.empty() && g_ccui.ev.back().type == type && g_ccui.ev.back().a == a && (type == 8 || type == 9 || type == 11 || type == 12 || type == 20 || type == 21 || type == 22)) {
-        g_ccui.ev.back().f += f;
-        return;
-    }
+    if (!g_ccui.ev.empty() && g_ccui.ev.back().merge(e,v)) return;
     if (g_ccui.ev.size() < 256) {
         // Two clicks can see the same panel before the selection is drawn.
         // Only a consecutive selection of the same haircut counts as a press.
@@ -2746,7 +2696,7 @@ struct CcPad {
     uint32_t was = 0, mute = 0;   // mute: down when the editor opened or closed; such a button counts again once let go
     double since[16] = {}, next[16] = {};
     double a_at = -1;             // A went down on a slider at (held 0.5 s: the slider goes back to its start)
-    int a_sel = -1, a_page = -1;
+    CcEv slider_reset, wheel_reset;
     uint32_t tab_btn = 0;         // the bumper that changed the page and is still down, the page it left
     int tab_from = -1, tab_sel = 0;
     double used = -1e9, kb = -1e9;  // the last time the pad / the keyboard worked the editor
@@ -4104,8 +4054,6 @@ void cc_slots_scan()
         g_cc_slots.push_back(s);
     }
 }
-void cc_save_to(const std::filesystem::path& file, bool slot);
-void cc_load_from(const std::filesystem::path& file, std::string* look);
 void cc_start_name(int n)
 {
     for (const auto& s : g_cc_slots)
@@ -4118,6 +4066,7 @@ void cc_start_name(int n)
 }
 void cc_slot_new()
 {
+    if (lc_unconfirmed()) { g_cc_note="Wait for the selected look before saving."; return; }
     std::error_code ec;
     std::filesystem::create_directories(g_dir / L"modmee_saved", ec);
     int n = 1;
@@ -4127,7 +4076,10 @@ void cc_slot_new()
         g_cc_note = "All 40 places are taken: remove one first (select it, press Delete).";
         return;
     }
-    cc_save_to(cc_slot_file(n), true);
+    if (!cc_save_to(cc_slot_file(n), true)) {
+        g_cc_note = "Could not save this character.";
+        return;
+    }
     cc_slots_scan();
     if (std::none_of(g_cc_slots.begin(),g_cc_slots.end(),[n](const CcSlot& s){return s.n==n;})) {
         g_cc_note = "Could not save this character.";
@@ -4143,14 +4095,19 @@ void cc_slot_load(int n)
     std::error_code ec;
     if (!std::filesystem::exists(cc_slot_file(n), ec))
         return;
-    if (!body_preset::slot_ok(cc_slot_file(n))) {
+    modmee::Document document;
+    if (!document.read(_wfopen(cc_slot_file(n).c_str(), L"rb"),WD_N)) {
+        g_cc_note = "Incomplete saved character. Current character unchanged.";
+        return;
+    }
+    if (!body_preset::slot_ok(document)) {
         g_cc_note = "Body preset or head unavailable. Current character unchanged.";
         return;
     }
     lc_cancel();
     cc_mark(-1);
     std::string look;
-    cc_load_from(cc_slot_file(n), &look);
+    cc_apply_profile(document, &look);
     if (auto* controls = f5_controls(sk_model_of(player_ptr())))
         controls->manual.clear();  // choosing a different slot ends the old manual overrides
     g_cc_retry_all = true;
@@ -9954,6 +9911,8 @@ struct LookClothes {
     std::unique_ptr<CcSnap> prior;
     uintptr_t submitted = 0;
     double settle = 0;
+    uint32_t load = 0;
+    modmee::WholeDraft effects;
 } g_lc;
 void full_target(uint32_t who, uint64_t model)
 {
@@ -9975,7 +9934,23 @@ bool full_pick(uint32_t who, uint64_t model)
            (full_pending(who) ? model == g_lc.target : model == g_full_model);
 }
 uint64_t lc_model() { return cc_other() ? (g_cc_who == PERSCHAR_JASON && ol_on() ? g_ol.model : 0) : (g_cfg.enabled ? g_cfg.src_model : 0); }
-void lc_cancel() { live_cancel(); g_lc = {}; }
+bool lc_unconfirmed()
+{
+    return g_lc.on && g_lc.prior && g_cc_who==g_lc.who;
+}
+void lc_staged()
+{
+    if (lc_unconfirmed() && g_lc.want>=0)
+        g_lc.effects.stage(*g_lc.prior,!body_preset::saved.body,g_cc_zone,g_walk_pick);
+}
+void lc_cancel()
+{
+    if (lc_unconfirmed() && !g_pe.on)
+        g_lc.effects.cancel(*g_lc.prior,!body_preset::saved.body,g_cc_zone,g_walk_pick,
+                            [](const auto& choice){body_preset::select(choice);});
+    live_cancel();
+    g_lc = {};
+}
 // before the look is asked for (the Undo step holds the look and the clothes from before)
 void lc_arm(int want)
 {
@@ -9987,6 +9962,7 @@ void lc_arm(int want)
     su_surprise_cancel();
     g_lc.on = true;
     g_lc.at = g_now;
+    g_lc.load = g_load_over_gen;
     g_lc.want = want;
     g_lc.who = g_cc_who;
     g_lc.prior = std::make_unique<CcSnap>(cc_snap_take());
@@ -10168,16 +10144,14 @@ bool lc_clothes_ready(const std::vector<Item>& worn, bool lucia)
     if (lucia && g_lc.submitted != player_ptr()) return false;
     if (!g_lc.settle) g_lc.settle = g_now + 1.5;
     if (g_now < g_lc.settle) return false;
-    for (const auto& i : want)
-        if (gt_preview_piece(i) && !contains(worn, i.h)) return false;
-    return true;
+    return modmee::variations_present(want,worn,gt_preview_piece,WD_BASE);
 }
 void lc_tick()
 {
     LookClothes& s = g_lc;
     if (!s.on)
         return;
-    if (g_cc_who != s.who || g_pe.on) {
+    if (g_cc_who != s.who || g_pe.on || s.load!=g_load_over_gen) {
         lc_cancel();
         logf("full look: cancelled after character change");
         return;
@@ -10200,6 +10174,7 @@ void lc_tick()
     const auto worn = capture(player_ped());
     if (worn.empty() || !story_body::selected(story_body::inspect(worn), worn, source, g_cfg.body_meshes, s.who)) return;
 
+    if (lucia && !g_look_backend.confirmed(want_from_plain(worn),worn)) return;
     if (!lc_clothes_ready(worn, lucia)) return;
 
     // Commit once, after the selected body comes back from the actual actor.
@@ -10212,6 +10187,7 @@ void lc_tick()
     g_cc_redo.clear();
     g_cc_undo_key = 0;
     g_full_model = m;
+    s.prior.reset();  // the committed snapshot is owned by Undo now
     lc_cancel();
     wd_copy_reset();
     g_wear = {};
@@ -11035,7 +11011,7 @@ void cc_build(CcView& v)
         g_cc.sel = (g_cc.sel + 1) % n;
     v.sel = g_cc.sel;
     if (material_rgb::garmentActive()) v.dye_session = clothing_rgb::session;
-    v.note = g_cc_note;
+    v.note = cc_file_blocked ? "Profile unreadable. Autosave paused. Save to a new slot." : g_cc_note;
     v.open = g_cc.open;
     v.grab = CC_GRAB && !g_pe.on && !(g_subj.on && g_subj.cross) ? (g_cg_on ? 1 : 0) : -1;  // the dots move the played character's sliders: never on a person
     v.can_undo = !g_pe.on && !g_cc_undo.empty();
@@ -11563,7 +11539,7 @@ void cc_publish()
         }
         note_seen = g_cc_note;
     }
-    v.note = g_cc_note;
+    v.note = cc_file_blocked ? "Profile unreadable. Autosave paused. Save to a new slot." : g_cc_note;
     tb_fill(v);  // ui2: the pictures' keys and states, the bake's curtain
     for (auto& r : v.rows)  // a reset waiting for its second press says so
         if (r.kind == 0 && su_conf_pending(r))
@@ -13161,6 +13137,7 @@ int fs_mesh_who() { return g_cc_who == PERSCHAR_JASON ? 1 : (!g_cc_who || g_cc_w
 void cc_who_sync()
 {
     if (g_cc.loaded && g_who_played && g_who_played != g_cc_who) {  // another story character: their own choices, never the other one's
+        lc_cancel();
         fc_cancel("another character");  // Copy face: a preview is given back before that character's file is written
         su_prev_back("another character");  // shop-ui: a try-on is given back to the set it was made on, before that set goes
         if (g_cc_dirty)
@@ -13445,7 +13422,7 @@ void cc_tick()
                 gn_put(c);
     }
 #endif
-    if (g_cc_dirty && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
+    if (g_cc_dirty && !cc_file_blocked && !lc_unconfirmed() && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
         cc_save();
     static CcKey kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
     // (owner 12-11) the editor reads its own key in every build: nothing else reacts to F5
@@ -13751,15 +13728,13 @@ void cc_tick()
         auto words = [&](int i) { return now.rows[i].kind == 2 || now.rows[i].kind == 3 || (now.rows[i].kind == 4 && now.rows[i].pic != 30); };  // (B2: the wheel can be chosen)
         // the pad's A held half a second on a slider: back to its start (the keyboard's Delete); a tap does nothing there
         if (ph.a) {
-            g_cpad.a_at = g_cc.sel < n && now.rows[g_cc.sel].kind == 1 ? g_now : -1;
-            g_cpad.a_sel = g_cc.sel;
-            g_cpad.a_page = g_cc.page;
+            g_cpad.slider_reset = {editor_input::Reset,g_cc.sel};
+            g_cpad.a_at = g_cpad.slider_reset.bind(now) && now.rows[g_cc.sel].kind==1 ? g_now : -1;
         }
-        if (!ph.a_down)
+        if (!ph.a_down || g_cc.sel!=g_cpad.slider_reset.a || !g_cpad.slider_reset.matches_row(now))
             g_cpad.a_at = -1;
         else if (g_cpad.a_at >= 0 && g_now - g_cpad.a_at >= 0.5) {
-            if (g_cc.sel == g_cpad.a_sel && g_cc.page == g_cpad.a_page && g_cc.sel < n && now.rows[g_cc.sel].kind == 1)
-                cc_set_row(now.rows[g_cc.sel], false, 0, 0, true);
+            cc_set_row(now.rows[g_cc.sel], false, 0, 0, true);
             g_cpad.a_at = -1;
             g_cpad.mute |= cpad::A;
         }
@@ -13798,11 +13773,15 @@ void cc_tick()
             bool& key_dirty = g_hc_keys.dirty;
             double& key_at = g_hc_keys.at;
             int& key_t = g_hc_keys.t;
+            if (g_cc.sel!=wrow || pu || pd || !g_cpad.wheel_reset.matches_row(now)) pad_a_at=-1;
             if (wrow >= 0 && g_cc.sel == wrow && !(pu || pd)) {
                 const int t = now.rows[wrow].arg;
                 const bool sh = GetAsyncKeyState(VK_SHIFT) < 0 || ph.a_down;
-                if (ph.a)
-                    pad_a_at = g_now, pad_moved = false;
+                if (ph.a) {
+                    g_cpad.wheel_reset={editor_input::Reset,wrow};
+                    pad_a_at=g_cpad.wheel_reset.bind(now) ? g_now : -1;
+                    pad_moved=false;
+                }
                 if (!ph.a_down)
                     pad_a_at = -1;
                 if ((lf || rt || (sh && (up || dn))) && t >= 0 && (t < HC_N || material_rgb::owns(t)) && (!g_pe.on || t == material_rgb::garmentTrack)) {
@@ -13947,6 +13926,7 @@ void cc_shutdown()
     if (g_ccm.st)
         cc_meas_end("the mod is being reloaded");
     cc_cmp(false);
+    lc_cancel();
     fc_cancel("the mod is being reloaded");
     su_prev_back("the mod is being reloaded");
     if (g_cc_dirty)

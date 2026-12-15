@@ -64,6 +64,10 @@ int main(){
         if(i==5)++worn;
         if(i==6)++live[0];
         if(i<5)assert(view.observe(FaceBackend1021::current(),false)!=original);
+        if(i<6) {
+            Words untouched{42,43};
+            assert(!backend.read(h,untouched) && untouched==Words({42,43}));
+        }
         assert(backend.write(h,h.cur)==Result::Stale);
         assert(!backend.submit(h,h.orig));
         assert(!writes && !submits);

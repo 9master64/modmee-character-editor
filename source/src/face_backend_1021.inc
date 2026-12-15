@@ -18,8 +18,12 @@ struct FaceBackend1021 {
                fm_ped_head(owner.actor) == stream;
     }
     bool read(const FmHead& head, Words& out) const {
-        return head.at == stream && stream && head.n && head.n == out.size() &&
-               fm_read(stream + 0x80, out.data(), out.size() * sizeof(uint64_t));
+        if (!head.n || head.n!=out.size() || !attached(head)) return false;
+        Words observed(head.n);
+        if (!fm_read(stream + 0x80, observed.data(), observed.size() * sizeof(uint64_t)) ||
+            !attached(head)) return false;
+        out.swap(observed);
+        return true;
     }
     static Result replace(const FmHead& head, const Words& expected, const Words& next) {
         if (next.size() != head.n || !fm_holds(head, expected)) return Result::Stale;

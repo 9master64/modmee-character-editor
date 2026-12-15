@@ -9,6 +9,7 @@ from tools import wholechar, custom_rig, verify_wholechar, model_palette
 from tools.local_gltf import assembled
 import pool as tx
 import slot_contract
+import installation
 from PIL import Image
 import numpy as np
 sha=tx.sha
@@ -132,12 +133,8 @@ def slots():
     return slot_contract.load()
 
 def select(folder,index):
-    profile=slots()[index]
-    target=folder/str(index)
-    require((target/'custom.txt').is_file() and (target/'pack/verified.txt').is_file(),'Missing character')
-    with tempfile.NamedTemporaryFile('w',dir=folder,delete=False) as f:
-        f.write(f"{index} {profile['kit']}\n")
-    Path(f.name).replace(folder/'selected.txt')
+    require(type(index) is int and 0<=index<8,'Invalid slot')
+    installation.select(folder,slots()[index])
 
 def joint_map(items):
     result = {}
@@ -175,6 +172,7 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
         print('Verified',len(obj.faces),'triangles, three model files and five texture mip chains.')
     (stage/'asked.txt').write_text('CUSTOM MODEL ATLAS')
     (stage/'custom.txt').write_text(model.stem,encoding='utf-8')
+    installation.verify_assets(stage,profile)
 
 def main():
     if not __debug__:raise ValueError('Run without -O to enable verification')
@@ -250,14 +248,7 @@ def main():
         module=stage/'character.bin'
         shutil.copyfile(template,module)
         require(sha(module.read_bytes())==sha(template.read_bytes()),'Incomplete module')
-        ready.rename(folder/str(i))
-        # Publish only complete files. Never overwrite a slot or a loaded module.
-        dest=root/f'modmee_character_{i}.asi'
-        if os.name=='nt':
-            module.rename(dest)  # Windows refuses to rename over an existing file.
-        else:
-            os.link(module,dest)
-        select(folder,i)
+        installation.publish(ready,module,folder,profile)
     print('Selected slot',i,'- open F5 > Character > Play imported character as Lucia.')
 
 if __name__=='__main__':

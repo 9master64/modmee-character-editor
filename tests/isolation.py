@@ -313,6 +313,7 @@ bool g_cc_dirty=false,g_cc_retry_all=false;
 int g_shape_hold=0;
 const std::vector<std::pair<uint32_t,float>>* g_shape_base;
 std::vector<int> g_cc_undo,g_cc_redo;
+void lc_cancel(){}
 void cc_load(){} void cc_save(){assert(false);}
 std::filesystem::path cc_char_file(){return {};}
 ''' + extract('void cc_who_sync()\n{', '// ---- SMOOTH') + extract(

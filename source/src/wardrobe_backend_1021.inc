@@ -2,6 +2,7 @@
 // primitives are supplied by the plugin (or the offline game fixture).
 // The caller owns the script context and must drop before leaving it.
 struct WardrobeBackend1021 {
+    std::vector<Item> expected;
     int st = 0;  // 1 asked of the game
     uint32_t coll = 0xFFFFFFFF;
     std::pair<uint64_t, uint64_t> req{};
@@ -10,6 +11,7 @@ struct WardrobeBackend1021 {
     {
         if (coll_valid(coll))
             coll_release(coll);
+        expected.clear();
         coll = 0xFFFFFFFF, st = 0;
     }
     // the pieces asked of the game; false: refused (nothing is put on: never half of it)
@@ -35,6 +37,7 @@ struct WardrobeBackend1021 {
                 *refused = std::to_string(bad) + " of " + std::to_string(want.size()) + " refused: " + ref;
             return false;
         }
+        expected=want;
         req = coll_request_id(c);
         coll = c, pending.id = 0xFFFFFFFF, at = g_now, st = 1;
         return true;
@@ -45,12 +48,14 @@ struct WardrobeBackend1021 {
     {
         if (st != 1)
             return -1;
+        if (expired()) { drop(); return -1; }
         if (tw_wait(h))  // (edit_twin=1: 1 s at most, so this change is covered too)
             return 0;
         if (request_loaded(req)) {
             bool complete=false;
-            const auto built=preview ? coll_items(coll,&complete) : std::vector<Item>{};
-            if (preview && (!complete || !wd_preview_complete(*preview, built))) {
+            const auto built=coll_items(coll,&complete);
+            if (!complete || built.empty() || !wd_preview_complete(expected,built) ||
+                (preview && *preview!=expected && !wd_preview_complete(*preview,built))) {
                 logf("wardrobe: skipped incomplete outfit after %.0f ms", (g_now-at)*1000);
                 drop();
                 return -1;
@@ -60,10 +65,6 @@ struct WardrobeBackend1021 {
                 logf("wardrobe: preview request %s after %.0f ms", ok ? "applied" : "refused", (g_now-at)*1000);
             drop();
             return ok ? 1 : -1;
-        }
-        if (expired()) {
-            drop();
-            return -1;
         }
         return 0;
     }

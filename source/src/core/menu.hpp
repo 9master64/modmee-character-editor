@@ -1,0 +1,93 @@
+#pragma once
+#include <cstdint>
+
+namespace editor_input {
+enum Action {
+    Tab=1, Slider, Reset, Press, Close, Select, ToggleDrag, X, Y, ResetDot, AltX, AltY,
+    Text, Undo, Redo, Compare, Release, Character, Camera, Rotate, Tilt, Zoom, Remove,
+    Category, Colour=29, ClearColour, OpenDye, Dye
+};
+inline bool row_event(int action) {
+    switch (action) {
+    case Slider: case Reset: case Press: case Select: case Remove: case OpenDye: case Dye: return true;
+    default: return false;
+    }
+}
+
+struct Event {
+    int type=0, a=0;
+    float f=0;
+    int npc_session=0, tab=-1, act=0, arg=0;
+    uint64_t view_session=0;
+    uint32_t preset_who=0, npc_controls_who=0;
+    uint64_t transaction=0;
+    uint32_t outfitFp=0, hair_key=0;
+    int hair_who=0;
+    uint32_t garment_key=0;
+    int garment_who=0;
+    uint32_t dye_session=0;
+    int row_kind=-1;
+    bool stamped=false;
+
+    template<class View>
+    bool bind(const View& v) {
+        stamped=true;
+        view_session=v.view_session;
+        npc_session=v.npc_session;
+        npc_controls_who=v.npc_controls_who;
+        garment_who=v.who;
+        dye_session=v.dye_session;
+        if (!row_event(type)) return true;
+        if (a<0 || a>=static_cast<int>(v.rows.size())) return false;
+        const auto& r=v.rows[a];
+        tab=v.tab; act=r.act; arg=r.arg; row_kind=r.kind;
+        transaction=r.transaction;
+        preset_who=v.preset_who;
+        outfitFp=r.outfitFp;
+        if (type==OpenDye || type==Dye) garment_key=r.dye_item;
+        else if (type==Press || type==Select) {
+            if (r.garment_pick) {
+                if (!r.key || npc_session || (v.who!=1 && v.who!=2)) return false;
+                garment_key=r.key;
+                if (type==Select) type=Press, f=-1.f;
+            }
+            if (r.wk==31 && (v.who==1 || v.who==2) && !npc_session)
+                hair_key=r.key, hair_who=v.who;
+        }
+        return true;
+    }
+    template<class View>
+    bool matches_row(const View& v) const {
+        // Always let go of Compare and let the owner close the menu.
+        if (type==Close || type==Release) return true;
+        if ((stamped || tab>=0) && (view_session!=v.view_session || garment_who!=v.who ||
+            npc_session!=v.npc_session || npc_controls_who!=v.npc_controls_who)) return false;
+        if ((type==Colour || type==ClearColour || type==Slider || type==Reset || type==Dye)
+            && dye_session!=v.dye_session) return false;
+        if (!row_event(type)) return true;
+        if (a<0 || a>=static_cast<int>(v.rows.size()) || tab!=v.tab || preset_who!=v.preset_who) return false;
+        const auto& r=v.rows[a];
+        if (act!=r.act || arg!=r.arg || transaction!=r.transaction ||
+            (row_kind>=0 && row_kind!=r.kind)) return false;
+        if (type==OpenDye || type==Dye)
+            return garment_key && dye_session && !npc_session && !preset_who &&
+                   garment_key==r.dye_item && (type==OpenDye || r.dye_rgb>=0);
+        if (type==Press || type==Select) {
+            if (garment_key || r.garment_pick)
+                return garment_key && !npc_session && !preset_who && r.garment_pick && garment_key==r.key;
+            if (hair_who || (r.wk==31 && !npc_session && (v.who==1 || v.who==2)))
+                return hair_who==v.who && r.wk==31 && !preset_who && hair_key==r.key;
+        }
+        return outfitFp==r.outfitFp;
+    }
+    template<class View>
+    bool merge(const Event& newer,const View& v) {
+        if (type!=newer.type || a!=newer.a || !matches_row(v)) return false;
+        switch(type) {
+        case Slider: f=newer.f; return true;
+        case X: case Y: case AltX: case AltY: case Rotate: case Tilt: case Zoom: f+=newer.f; return true;
+        default: return false;
+        }
+    }
+};
+}

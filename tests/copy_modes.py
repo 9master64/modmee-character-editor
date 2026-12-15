@@ -208,6 +208,8 @@ std::atomic<int> g_bc_want{-1};
 // the other paths the modes use (their own tests cover them): what was asked is recorded
 std::vector<std::string> g_calls;
 void lc_cancel() {}
+void lc_staged() {}
+bool lc_unconfirmed(){return true;}
 void lc_arm(int k) { g_calls.push_back("lc_arm " + std::to_string(k)); }
 void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* outfit)
 {

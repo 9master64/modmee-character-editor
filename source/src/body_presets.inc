@@ -1,6 +1,7 @@
 // Script thread only. Body presets never ask either whole-look machine for a
 // person, spawn a donor, or edit an NPC. A pick is tried on the F5 copy first.
 #include "appearance_session.hpp"
+#include "core/equipment.hpp"
 namespace body_preset {
 appearance::Owner preview_owner() {
     return {player_ptr(), g_cc_who, g_load_over_gen, g_subj.on ? g_subj.since : 0, g_subj.on};
@@ -53,7 +54,7 @@ struct Job {
     vise::NativeHandle ped{};
     uint32_t load = 0, wardrobe = 0;
     double since = 0, visit = 0;
-    bool reading = false, restoring = false;
+    modmee::Equipment<Items> delivery;
     bool back = false;  // bodyback: the one re-dress that puts the character's own body back (watch.due)
 } job;
 
@@ -284,20 +285,17 @@ bool check(Choice id, Checked& out)
 }
 // Validate a local slot before loading even its sliders or asking for its
 // look. Older files lack the optional line and use their original path.
-bool slot_ok(const std::filesystem::path& file)
+bool slot_ok(const modmee::Document& document)
 {
-    FILE* f = _wfopen(file.c_str(),L"rb");
-    if (!f) return false;
     int count = 0;
     Choice id;
     std::string look, head;
-    char line[2400];
-    while (fgets(line,sizeof line,f)) {
+    for (const auto& row:document.lines) {
+        const char* line=row.c_str();
         if (!strncmp(line,"bodypreset ",11)) { id = parse(line); ++count; }
         else if (!strncmp(line,"look ",5)) look = trim(line+5);
         else if (!strncmp(line,"headfrom ",9)) head = trim(line+9);
     }
-    fclose(f);
     if (!count) return true;
     if (count != 1 || id.who != g_cc_who || !g_cfg.body_meshes) return false;
     const int sex = id.who == PERSCHAR_JASON ? 2 : 1;
@@ -573,7 +571,7 @@ void fail(const char* reason)
         give_back(reason);
         return;
     }
-    g_cc_note = job.restoring ? "Body preset: rollback unverified. Check your outfit." :
+    g_cc_note = job.delivery.restoring() ? "Body preset: rollback unverified. Check your outfit." :
                  std::string("Body preset: ") + reason;
     logf("%s",g_cc_note.c_str());
     const bool was_preview = preview.body != 0;
@@ -705,13 +703,13 @@ void tick()
             next = 0;
             if (job.actor) stop(); // the previous request belonged to the copy
         }
-        if (!job.reading && active.id != played.id) active = played;
+        if (!job.delivery.reading() && active.id != played.id) active = played;
     }
     watch_worn();  // bodyback: at an outfit event, what is worn (skin match, a person's body under an own choice)
     if (!job.actor && !saved.body && !preview.body && !active.id.body && !kept.id.body && !watch.due) return;
     follow();
     if (job.actor && (!same_actor() || job.wardrobe != g_wd_gen || g_now-job.since > 10)) {
-        if (!preview.body && !job.restoring && g_cfg.body_keep) race("Body request interrupted by an outfit change or timed out");
+        if (!preview.body && !job.delivery.restoring() && g_cfg.body_keep) race("Body request interrupted by an outfit change or timed out");
         else fail("Preview interrupted or timed out. Previous choice kept.");
         return;
     }
@@ -796,33 +794,34 @@ void tick()
         job.want = plain;
         replace(job.want,job.checked.pair);
         job.checked.join(target.who,job.want);
+        job.delivery.start(orig_sorted(job.want));
+        if (job.before==job.want) job.delivery.accepted();
     }
     if (job.target != target || !same_actor()) { stop(); return; }
-    const auto request = job.restoring ? job.checked.id : target;
+    const auto request = job.delivery.restoring() ? job.checked.id : target;
     if (!resident(request.body)) return;
     if (job.put.st && request_loaded(job.put.req)) {
         Checked fresh;
-        if ((!job.restoring || request.body) && (!check(request,fresh) || !(fresh.pair.u == job.checked.pair.u && fresh.pair.l == job.checked.pair.l &&
+        if ((!job.delivery.restoring() || request.body) && (!check(request,fresh) || !(fresh.pair.u == job.checked.pair.u && fresh.pair.l == job.checked.pair.l &&
                                       fresh.base.h == job.checked.base.h))) {
             fail("Record changed while loading. Previous choice kept.");
             return;
         }
     }
-    if (job.reading || job.before == job.want) {
+    if (job.delivery.reading()) {
         const auto actual = capture(job.ped);
-        if (orig_sorted(actual) != orig_sorted(job.want)) {
-            if (job.reading && !job.restoring && g_now-job.since >= 1.0 && shortened(actual)) {
-                job.restoring = true;
-                job.reading = false;
+        if (!job.delivery.verify(orig_sorted(actual))) {
+            if (!job.delivery.restoring() && g_now-job.since >= 1.0 && shortened(actual)) {
                 job.checked = job.previous;
                 job.want = std::move(job.before);
+                job.delivery.start(orig_sorted(job.want),true);
                 job.before = actual;
                 job.since = g_now;
             }
             return;
         }
-        if (job.restoring) {
-            job.restoring = false;
+        if (job.delivery.restoring()) {
+            job.delivery = {};
             changed();
             fail("Incomplete outfit. Previous outfit restored.");
             return;
@@ -861,8 +860,9 @@ void tick()
     if (!request_loaded(job.put.req) || tw_wait(job.ped)) return;
     // A late completion cannot undo a haircut, outfit change, or a newer
     // selection. Compare every variant before allowing the native call.
-    if (capture(job.ped) != job.before || orig_sorted(coll_items(job.put.coll)) != orig_sorted(job.want)) {
-        if (!preview.body && !job.restoring && g_cfg.body_keep) race("Outfit changed or incomplete under the body request");
+    if (capture(job.ped) != job.before || orig_sorted(job.want) != job.delivery.expected() ||
+        orig_sorted(coll_items(job.put.coll)) != job.delivery.expected()) {
+        if (!preview.body && !job.delivery.restoring() && g_cfg.body_keep) race("Outfit changed or incomplete under the body request");
         else fail("Outfit changed or incomplete. Previous choice kept.");
         return;
     }
@@ -876,7 +876,7 @@ void tick()
     }
     job.previous = previous.worn(target.who,job.before) ? previous : Checked{};
     job.since = g_now;
-    job.reading = true;
+    job.delivery.accepted();
 }
 
 std::vector<int> catalog, gaps;

@@ -8,6 +8,7 @@
 constexpr uint32_t OL_JASON = 0x072B3FF4u;  // joaat32("player_jason")
 bool wd_recorded_clothing(uint32_t h);  // wear.inc
 extern bool g_wd_extra_done;
+extern uint32_t g_wd_gen;
 bool ol_clothing(uint32_t h)
 {
     if (is_wearable(h) || h == 0x016A3A89u || h == 0xD4E2C10Du || h == 0x08006A1Cu)
@@ -42,7 +43,7 @@ struct OlState {
     std::vector<Item> reset_clothes;
     struct Owner {
         uintptr_t actor;
-        uint32_t load, who;
+        uint32_t load, who, wardrobe;
         bool copy;
         double visit;
         bool operator==(const Owner&) const = default;
@@ -903,7 +904,7 @@ std::vector<Item> reset_outfit(uint32_t who, const std::vector<Item>& body, cons
 void ol_tick()
 {
     const auto owner=[] {
-        return OlState::Owner{player_ptr(),g_load_over_gen,g_ol.who,g_subj.on,g_subj.on ? g_subj.since : 0.0};
+        return OlState::Owner{player_ptr(),g_load_over_gen,g_ol.who,g_wd_gen,g_subj.on,g_subj.on ? g_subj.since : 0.0};
     };
     const uint32_t who = g_who_played;
     if (!who)

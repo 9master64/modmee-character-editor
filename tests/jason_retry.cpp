@@ -174,6 +174,13 @@ int main(){
     for(int i=0;i<12 && !applies;++i) run(1);
     ++g_load_over_gen;lost=false;run(24);
     check("old acceptance cannot be committed after a load",applies==1 && pinned() && bytes(ol_file(J))==prior);
+    init();ol_ask(2,123,"edited while loading");
+    for(int i=0;i<12 && g_ol.st!=OlState::Apply;++i) run(1);
+    ++g_wd_gen;
+    run(1);
+    check("wardrobe edit invalidates the old collection",!applies && g_ol.st==OlState::Hold);
+    run(12);
+    check("rebuilt collection confirms once after an edit",applies==1 && ol_on());
     init();ol_ask(2,123,"short read");
     for(int i=0;i<12 && g_ol.st!=OlState::Apply;++i) run(1);
     truncated=true;run(1);truncated=false;

@@ -32,6 +32,7 @@ class VerifiedPreview {
     uint64_t receipt{};
 public:
     void begin(Owner target) { draft = Preview::begin(target); receipt = 0; }
+    const Preview& snapshot() const { return draft; }
     bool current(Owner now) const { return draft.current(now); }
     void observe(bool matched) {
         if (!matched || !draft.sequence) receipt = 0;
@@ -55,6 +56,16 @@ public:
         }
         return visible.sequence;
     }
+};
+
+// Only a successful submission for the same character, load and visit
+// suppresses another refresh. Renderer loss invalidates presentation alone.
+struct Presentation {
+    Owner owner{};
+    bool pending=false;
+    bool active() const { return owner.actor!=0; }
+    bool due(Owner now) const { return active() && (pending || !(owner==now)); }
+    void record(Owner now,bool sent) { owner=now; pending=!sent; }
 };
 
 enum class FaceAction { Check, Keep, Cancel };

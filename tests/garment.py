@@ -3774,6 +3774,29 @@ struct {CcView v;} g_ccw;
 struct {std::mutex mx;std::vector<CcEv> ev;} g_ccui;
 """ + section('creator.inc','void cc_ev(int type,','int cc_px(') + r"""
 void haircut_clicks(){
+    {
+        auto& v=g_ccw.v; auto& q=g_ccui.ev;
+        v={};v.rows.resize(1);v.who=1;v.view_session=7;
+        v.rows[0].arg=12;
+        for (int t:{2,3,4,6,23}) {
+            cc_ev(t,0);
+            auto e=q.back();
+            assert(e.matches_row(v));
+            auto next=v; ++next.rows[0].arg;assert(!e.matches_row(next));
+            next=v; ++next.rows[0].act;assert(!e.matches_row(next));
+            next=v; ++next.tab;assert(!e.matches_row(next));
+            next=v; next.rows.clear();assert(!e.matches_row(next));
+            next=v; ++next.who;assert(!e.matches_row(next));
+        }
+        q.clear();
+        for(int t:{8,9,10,11,12,14,15,16,23,29,30}) {
+            cc_ev(t,0);
+            assert(q.back().matches_row(v));
+            ++v.view_session;assert(!q.back().matches_row(v));
+            const auto n=q.size();cc_ev(t,0);assert(q.size()==n+1);
+        }
+        q.clear();v={};
+    }
     auto& v=g_ccw.v;
     v.who=1;v.ver=1;v.rows.resize(2);
     auto& r=v.rows[1];r.wk=31;r.key=42;r.act=A_WD_PIECE;r.arg=7;
