@@ -14,6 +14,9 @@ code=fixture+r'''
 List built;
 int writes=0;
 bool requestOK=true,all=true,allowed=true,applied=true;
+bool coll_valid(uint32_t c){return c==1;}
+std::pair<uint64_t,uint64_t> liveId{10,11};
+auto coll_request_id(uint32_t){return liveId;}
 bool internal_request(uint32_t){return requestOK;}
 bool story_collection_ok(vise::NativeHandle,uint32_t){return allowed;}
 bool wd_preview_complete(const List& wanted,const List& have){
@@ -21,6 +24,7 @@ bool wd_preview_complete(const List& wanted,const List& have){
 }
 List coll_items(uint32_t,bool* complete){*complete=all;return built;}
 bool apply_request(vise::NativeHandle,std::pair<uint64_t,uint64_t>){++writes;return applied;}
+#include "stream_backend_1021.inc"
 #include "look_backend_1021.inc"
 LookBackend1021::Key live;
 LookBackend1021::Key LookBackend1021::current() const {return live;}
@@ -34,6 +38,14 @@ int main() {
     requestOK=false;
     assert(!api.begin(1,saved));
     requestOK=true;
+    liveId={};assert(!api.begin(1,saved));
+    liveId={10,11};built=saved;
+    assert(api.begin(1,built));
+    assert(!api.apply({1,1},2,liveId) && !api.apply({1,1},1,{10,12}));
+    ++liveId.second;
+    assert(api.poll(true,2,true)==D::Discard && !api.apply({1,1},1,{10,11}));
+    liveId={10,11};
+    assert(!writes);
     for(int i=0;i<11;++i) {
         live=owner;built=saved;
         assert(api.begin(1,built));
@@ -53,29 +65,37 @@ int main() {
         case 9:live.cross=true;break;
         case 10:live.enabled=false;break;
         }
-        assert(api.poll(true,2,true)==D::Discard && !api.apply({1,1},1,{0,0}));
+        assert(api.poll(true,2,true)==D::Discard && !api.apply({1,1},1,{10,11}));
     }
     live=owner;
     for (size_t i=0;i<saved.size();++i) {
         assert(api.begin(1,saved));
         built=saved;
         ++built[i].v;
-        assert(!api.apply({1,1},1,{0,0}));
+        assert(!api.apply({1,1},1,{10,11}));
         assert(api.begin(1,saved));
         built=saved;
         built.erase(built.begin()+i);
-        assert(!api.apply({1,1},1,{0,0}));
+        assert(!api.apply({1,1},1,{10,11}));
     }
     built=saved;
-    all=false;assert(api.begin(1,saved) && !api.apply({1,1},1,{0,0}));
-    all=true;allowed=false;assert(api.begin(1,saved) && !api.apply({1,1},1,{0,0}));
+    all=false;assert(api.begin(1,saved) && !api.apply({1,1},1,{10,11}));
+    all=true;allowed=false;assert(api.begin(1,saved) && !api.apply({1,1},1,{10,11}));
     allowed=true;assert(!writes);
-    applied=false;assert(api.begin(1,saved) && !api.apply({1,1},1,{0,0}));
+    applied=false;assert(api.begin(1,saved) && !api.apply({1,1},1,{10,11}));
+    assert(!api.confirmed(saved,saved));
     applied=true;assert(api.begin(1,saved));
     std::reverse(built.begin(),built.end());
-    assert(api.apply({1,1},1,{0,0}) && !api.apply({1,1},1,{0,0}) && writes==2);
+    assert(api.apply({1,1},1,{10,11}) && !api.apply({1,1},1,{10,11}) && writes==2);
+    ++live.load;assert(!api.confirmed(saved,built));
+    live=owner;
     ++built[1].v;assert(!api.confirmed(saved,built));
     --built[1].v;assert(api.confirmed(saved,built));
+    ++built[1].v;
+    assert(!api.confirmed(built,built)); // new observation agrees with itself but lost the chosen variant
+    --built[1].v;
+    assert(api.confirmed(saved,built));
+    ++live.visit;assert(!api.confirmed(saved,built));
     puts("PASS Lucia look adapter: 11 stale contexts, timeout, handle, 10 missing or changed layers, rejection and readback");
 
     modmee::Equipment<List> body;

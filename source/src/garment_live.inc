@@ -6,6 +6,7 @@ struct LiveEdit {
     size_t index = 0;
     int rgb = 0, page = 0;
     bool card = false;
+    modmee::material::Session target{};
 } pending;
 int lastValue = -1;
 double nextWrite = 0;
@@ -74,13 +75,14 @@ struct RequestedCard {
     int page = 0, kind = 0;
     uintptr_t copy = 0;
     double until = 0, deadline = 0;
+    uint32_t load=0;
 } requested;
 void cancelCard() { requested = {}; }
 void requestCard(uint32_t item, int kind)
 {
     if (!item || !g_cc.open || !material_rgb::clothes() || g_pe.on || g_cc.cmp) return;
     pending = {};
-    requested = {item,g_cc_who,g_wd_gen,g_cc.page,kind,actor(),g_now+3.0,g_now+12.0};
+    requested = {item,g_cc_who,g_wd_gen,g_cc.page,kind,actor(),g_now+3.0,g_now+12.0,g_load_over_gen};
     g_cc_note = "Checking the colour layers on this item...";
     logf("Custom colour: requested item %08x",item);
 }
@@ -100,7 +102,7 @@ void checkCard()
     if (!requested.item) return;
     const auto q = requested;
     if (open || !material_rgb::clothes() || g_cc.page != q.page || g_cc_who != q.who ||
-        g_wd_gen != q.outfit || g_wd_sel[cc_wd_index(g_cc.page)] != q.kind ||
+        g_load_over_gen!=q.load || g_wd_gen != q.outfit || g_wd_sel[cc_wd_index(g_cc.page)] != q.kind ||
         (q.copy && actor() && q.copy != actor())) {
         cancelCard();
         return;
@@ -162,7 +164,7 @@ void cardColour(const CcRow& r, bool expand, int hsv)
     if (h >= 360 || s > 100 || v > 100) return;
     const auto c = su_hsv(float(h), float(s)/100, float(v)/100);
     const int rgb = int(std::lround(c.r*255))*65536 + int(std::lround(c.g*255))*256 + int(std::lround(c.b*255));
-    pending = {session,g_cc_who,worn[i].g.item,i,rgb,g_cc.page,true};
+    pending = {session,g_cc_who,worn[i].g.item,i,rgb,g_cc.page,true,materialSession()};
 }
 void processLive(bool finish)
 {
@@ -175,11 +177,11 @@ void processLive(bool finish)
     else checkCard();
     if (material_rgb::garmentActive() && current < worn.size() && material_rgb::garment.rgb != lastValue) {
         lastValue = material_rgb::garment.rgb;
-        pending = {session,g_cc_who,worn[current].g.item,current,lastValue,g_cc.page,false};
+        pending = {session,g_cc_who,worn[current].g.item,current,lastValue,g_cc.page,false,materialSession()};
     }
     if (!pending.generation) return;
     const auto edit = pending;
-    if (edit.generation != session || edit.page != g_cc.page || edit.owner != g_cc_who ||
+    if (edit.target!=materialSession() || edit.generation != session || edit.page != g_cc.page || edit.owner != g_cc_who ||
         edit.index >= worn.size() || worn[edit.index].g.item != edit.item ||
         worn[edit.index].g.actor != actor() || (edit.card ? !cardReady() : !material_rgb::garmentActive() || current != edit.index)) {
         pending = {};

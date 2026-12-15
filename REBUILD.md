@@ -1,8 +1,35 @@
-# Modmee private rebuild, second integration
+# Modmee private rebuild 3
+
+The private branch starts at fa727d0. It retains the 0.36.4 file names, settings and plugin ABI. This is an incremental rebuild. It has no changes to the installed game, saves or public releases.
+
+## What runs where
+
+| Boundary | New owner | Guarantees and limits |
+|---|---|---|
+| Panel publication | core/view.hpp | Script publishes complete rows and action bindings under the existing lock. Comparisons include invisible changes such as the preview transaction and material. |
+| Input | core/menu.hpp | A bounded queue coalesces motion. Release and Close can displace ordinary input. Slider, wheel and reset captures expire on incompatible views. Dye actions use the item independently of the thumbnail. |
+| Layout and presentation | core/panel.hpp, shopui.inc | One measured layout supplies card lines, swatches, scrolling, hit testing and visible ranges. Only a presented frame accepts mouse actions. Device failure retries with a bounded delay. The camera reads a single atomic panel correction. |
+| Native requests | native_outfit_1021.inc, stream_backend_1021.inc, core/stream.hpp | Collection writes check both halves of the request ID at apply. World copies, NPC edits and restoration also check actor, load, original inventory, deadline and build completeness. Owner-specific adapters still manage collections. The dress gate receives game-owned events and checks those independently. |
+| Whole looks | look_backend_1021.inc, wear_ui.inc | The last verified body stays subject to verification until clothing settles. NPC kit checks include hair, dye, tattoos and supported clothing categories. An outfit may be refused if the game silently normalizes the requested state. |
+| Material delivery | core/material.hpp | Preview and world edits share a commit check. Confirm the same owner, part, route, donor and parameter state before accepting a changed material block. This verifies a block transition. Actual RGB still needs visual inspection. |
+| Clothing geometry | core/mesh.hpp, clothmesh.inc | Prepare all detail levels, check ownership before each write and verify again at the end. On failure, reverse completed writes only where ownership still matches. Failed verification remains visible and retryable. This cannot hide individual interim frames or guarantee recovery from a partial native write. |
+| Face and lifetime | face_backend_1021.inc, facemesh.inc, core/worker.hpp | Check the resulting face positions. Join mesh and thumbnail jobs before unload. Slow file operations can still delay a clean unload. |
+
+## Reproduce
+
+Run `python -B tools/check_editor.py --all -j 5` in the project environment. The new runtime and mesh tests use Clang with AddressSanitizer and UndefinedBehaviorSanitizer. The extra private outfit corpus is optional and excluded from the source archive. The catalogue comparison reads the local Kerosene reference data using the tool described below.
+
+For the Windows panel test, configure the usual CMake SDK paths and add `-DMODMEE_PANEL_TEST=ON`. Build target `panel_test` in Release. Run `panel_test.exe --soak` in an empty output directory. The process calls the real Direct2D painter with synthetic slider and wardrobe rows. It writes two transparent PNGs. It never starts the game or initializes the plugin. Timings cover repeated bitmap drawing only. They exclude live game work, screen presentation, real thumbnail streaming, input and controller latency. The same ordinary drawing workload was also run against 0.36.4 on KL. The stress loop runs only on the candidate.
+
+## Remaining work
+
+The production UI still uses Win32, Direct2D, the original page builders and parts of the input dispatch. The version-specific plugin still owns game hooks, equipment calls, sculpt math, wardrobe probes and story coordination. These paths have not all moved behind independent interfaces. The renderer tests cover a synthetic panel and simulated resources. Live NPC identity, salon purchases, companion appearance, animation, mesh seams, frame times and long-session behavior require in-game checks. Use the live checklist below with isolated profiles before any rollout.
+
+## Previous integration at fa727d0
 
 This candidate extends the private 43e4c4f branch. The 0.36.4 binary interface and file names remain in place. The review archive contains the changes, offline results and Windows checks. No public release or in-game validation is implied.
 
-## Changes in this build
+### Changes in the previous build
 
 * **Saving**. The editor stages and validates a complete profile before applying a saved slot or changing Undo. It checks flush, close, re-read and replacement before advancing a saved revision. Each destination gets its own temporary file. After a failed replacement the script keeps a verified snapshot for that path and retries when the character is active. Unreadable live profiles pause autosave. Slots remain available for saving to a different file.
 * **Menu and controller**. A value-only event in `core/menu.hpp` records the actor session, tab, action, argument, row kind and relevant preview or material identity. Rebuilding the menu can invalidate a queued slider, button, delete or colour event. A held controller reset checks the same binding. Closing and releasing Compare remain available.
@@ -10,7 +37,7 @@ This candidate extends the private 43e4c4f branch. The 0.36.4 binary interface a
 * **Bodies and full looks**. The body picker freezes its requested list separately from the mutable collection. A rollback starts a separate delivery. Copy Everything defers character saves during selection and restores the body, skin zones and walk it changed on cancellation if those values still belong to the draft. Jason invalidates a pending collection on wardrobe edits. Lucia's queued path checks request acceptance, ownership, expiry and the built collection. The late reselect fallback checks explicit non-default garment variants. Empty and truncated collections cannot authorize a wardrobe write.
 * **Importer**. Python checks the manifest, all three mesh hashes, slot kit, five texture keys, bank length and CRC before publishing or selecting. Installation reserves the slot, publishes the directory then the module and finally changes selection. An ordinary failure reverses publication in the temporary staging area. This assumes a closed game and an unmodified plugin directory during install.
 
-## Boundaries
+### Scope at fa727d0
 
 The architecture is still incremental. Existing Windows UI drawing, native game hooks, mesh deformation, garment rendering, import conversion, shop integration and long-running story loops remain in use. The new core controls specific decisions inside them. There is no claim of complete replacement, live feature parity or compatibility with another game version.
 

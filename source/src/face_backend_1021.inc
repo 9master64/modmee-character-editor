@@ -27,8 +27,9 @@ struct FaceBackend1021 {
     }
     static Result replace(const FmHead& head, const Words& expected, const Words& next) {
         if (next.size() != head.n || !fm_holds(head, expected)) return Result::Stale;
-        return fm_write(head.at + 0x80, reinterpret_cast<const uint8_t*>(next.data()),
-                        next.size() * sizeof(uint64_t)) ? Result::Written : Result::Fault;
+        if (!fm_write(head.at + 0x80, reinterpret_cast<const uint8_t*>(next.data()),
+                      next.size() * sizeof(uint64_t))) return Result::Fault;
+        return fm_holds(head,next) ? Result::Written : Result::Stale;
     }
     Result write(const FmHead& head, const Words& next) const {
         if (!attached(head)) return Result::Stale;

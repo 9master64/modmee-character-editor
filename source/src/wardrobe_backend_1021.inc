@@ -12,12 +12,14 @@ struct WardrobeBackend1021 {
         if (coll_valid(coll))
             coll_release(coll);
         expected.clear();
+        req={};
         coll = 0xFFFFFFFF, st = 0;
     }
     // the pieces asked of the game; false: refused (nothing is put on: never half of it)
     bool ask(const std::vector<Item>& want, std::string* refused)
     {
         drop();
+        if (want.empty()) return false;
         const uint32_t c = coll_new();
         if (!coll_valid(c))
             return false;
@@ -32,13 +34,12 @@ struct WardrobeBackend1021 {
         insert_items(c, want, &bad, &ref, &bad_h);
         for (uint32_t h : bad_h)
             wd_extra_refused(h);  // a person's own piece of a set: left out of the sets for a while, the rest goes on
-        if (bad > 0 || !internal_request(c)) {
+        if (bad > 0 || !stream_start(c,req)) {
             if (refused)
                 *refused = std::to_string(bad) + " of " + std::to_string(want.size()) + " refused: " + ref;
             return false;
         }
         expected=want;
-        req = coll_request_id(c);
         coll = c, pending.id = 0xFFFFFFFF, at = g_now, st = 1;
         return true;
     }
@@ -48,7 +49,7 @@ struct WardrobeBackend1021 {
     {
         if (st != 1)
             return -1;
-        if (expired()) { drop(); return -1; }
+        if (expired() || g_now<at || !stream_current(coll,req)) { drop(); return -1; }
         if (tw_wait(h))  // (edit_twin=1: 1 s at most, so this change is covered too)
             return 0;
         if (request_loaded(req)) {
@@ -60,7 +61,7 @@ struct WardrobeBackend1021 {
                 drop();
                 return -1;
             }
-            const bool ok = story_collection_ok(h, coll) && apply_request(h, req);
+            const bool ok = story_collection_ok(h, coll) && stream_apply(h,coll,req);
             if (preview)
                 logf("wardrobe: preview request %s after %.0f ms", ok ? "applied" : "refused", (g_now-at)*1000);
             drop();

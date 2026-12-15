@@ -1568,7 +1568,9 @@ bool wd_prepare_close(uint32_t who, std::vector<Item>& items, std::vector<Item>&
 #include "outfit_parts.hpp"
 bool wd_preview_complete(const std::vector<Item>& wanted, const std::vector<Item>& built)
 {
-    if (!g_pe.on && !outfit_parts::complete(wanted,built,true)) return false;
+    // A catalogue kit can resolve to multiple inventory entries even on
+    // an NPC. The editor owner must not switch off validation of its parts.
+    if (!outfit_parts::complete(wanted,built,true)) return false;
     return !story_body::LookProof::from(wanted).mismatch(built);
 }
 #include "wardrobe_backend_1021.inc"

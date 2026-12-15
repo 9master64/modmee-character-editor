@@ -111,7 +111,7 @@ void insert_items(uint32_t,const List& items,int* bad,std::string*,std::vector<u
 }
 void wd_extra_refused(uint32_t){}
 bool internal_request(uint32_t){return true;}
-Request coll_request_id(uint32_t){return {};}
+Request coll_request_id(uint32_t c){return {c,1};}
 bool request_loaded(Request){return !waiting;}
 bool tw_wait(Ped){return false;}
 bool wd_preview_complete(const List& a,const List& b){return orig_sorted(a)==orig_sorted(b);}
@@ -123,6 +123,7 @@ bool apply_request(Ped p,Request){
     if(!lost) worn=requested;
     return true;
 }
+#include "stream_backend_1021.inc"
 #include "wardrobe_backend_1021.inc"
 WdPut g_wd_keep;
 struct { void request(uint32_t,uint32_t){} } g_orig_guard;

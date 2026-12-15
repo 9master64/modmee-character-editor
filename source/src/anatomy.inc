@@ -399,7 +399,7 @@ void bn_redress_tick()
             }
             return;
         }
-        const bool ok = story_collection_ok(g_bn_rd.ped, g_bn_rd.coll) && apply_request(g_bn_rd.ped, g_bn_rd.id);
+        const bool ok = story_collection_ok(g_bn_rd.ped, g_bn_rd.coll) && stream_apply(g_bn_rd.ped,g_bn_rd.coll,g_bn_rd.id);
         logf("anatomy: the new choice is on=%d after %.2f s", ok, g_now - g_bn_rd.at);
         bn_rd_drop();
         return;

@@ -15,6 +15,7 @@ guard = plugin[plugin.index("bool clothing_rgb::eligibleWorld()"):plugin.index("
 guard = guard.split("#ifdef MODMEE_CHARACTER")[0].replace("clothing_rgb::eligibleWorld", "eligibleWorld")
 code = r"""
 #include "garment_rgb.hpp"
+#include "core/material.hpp"
 #include <cassert>
 #include <cmath>
 #include <cstdio>
@@ -70,7 +71,8 @@ bool busy(){return saving;}
 uintptr_t actor(){return 1;}
 uintptr_t real_player_ptr(){return 2;}
 struct CcDoll {enum State {Off,On} st=Off;} g_doll;
-struct {bool on=false;} g_subj;
+struct {bool on=false;double since=0;} g_subj;
+uint32_t g_load_over_gen=0;
 struct {bool pending=false;} g_cc_release;
 bool g_bs_on=false;
 uintptr_t g_doll_leaving=0;
@@ -89,6 +91,7 @@ bool anyRoute(int bit){return (anyBits&bit)!=0;}
 void logf(const char*,...){}
 bool safe_read(uintptr_t a,void* p,size_t n){memcpy(p,(void*)a,n);return true;}
 Snapshot doll,player;
+bool ignored=false;
 bool sample(uintptr_t ped,unsigned slot, Snapshot& s){
     auto& a=ped==1?doll:player;
     if(a.g.slot!=slot)return false;
@@ -98,6 +101,7 @@ bool sample(uintptr_t ped,unsigned slot, Snapshot& s){
 bool invoke(const Garment& g,uintptr_t arg){
     auto& a=g.actor==1?doll:player;
     ++calls;
+    if(ignored)return true;
     // Restore: the piece's own preset, or (no preset, route 2) the default block 0.
     if(arg==g.preset){a.offset=g.preset?3840:0;return true;}
     uintptr_t tab=0,param=0;
@@ -169,8 +173,12 @@ void check(){
     g_who_played=9;advance();g_who_played=7;
     player.g.item=11;advance();player.g.item=10;player.g.piece=51;
     advance(1);assert(calls==1);
-    advance(1);assert(calls==2&&player.offset==0x1ff0018);
-    advance(100);assert(calls==2);
+    ++g_load_over_gen;
+    advance(1);assert(calls==1 && choices[0].pending);
+    ignored=true;advance(1);ignored=false;
+    assert(calls==2 && choices[0].pending && player.offset==3840);
+    advance(1);assert(calls==3 && !choices[0].pending && player.offset==0x1ff0018);
+    advance(100);assert(calls==3);
     for(int visit=0;visit<12;++visit){
         g_cc.open=true;doll.offset=3840;edits.clear();
         advance();assert(doll.offset==player.offset && edits.size()==1);
@@ -202,6 +210,9 @@ void check(){
     g_now+=.11;processLive();assert(calls==before+2 && doll.offset==0x100ff00);
     drag(240);++session;g_now+=.2;processLive();assert(calls==before+2);
     drag(120);assert(calls==before+2);
+    cardColour(row,false,(100<<7)|100);assert(pending.generation);++g_load_over_gen;g_now+=.2;processLive();assert(calls==before+2);
+    cardColour(row,false,(100<<7)|100);assert(pending.generation);++g_wd_gen;g_now+=.2;processLive();assert(calls==before+2);
+    puts("PASS material generation change, ignored renderer request and delayed wheel cancellation");
     cardColour(row,true,0);processLive();
     assert(open && material_rgb::garment.rgb==0x00ff00 && calls==before+2);
     material_rgb::garment.rgb=0x123456;processLive();assert(doll.offset==0x1123456);
@@ -224,6 +235,7 @@ void check(){
     worn.pop_back();
     requestCard(11,0);processLive();assert(!open);
     g_now+=3.01;processLive();assert(!open && !requested.item && g_cc_note.find("No editable")!=std::string::npos);
+    requestCard(10,0);++g_load_over_gen;processLive();assert(!open && !requested.item);
     requestCard(10,0);++g_wd_gen;processLive();assert(!open && !requested.item);
     requestCard(10,0);++g_cc_who;processLive();--g_cc_who;assert(!open && !requested.item);
     requestCard(10,0);g_cc.page=4;processLive();assert(!open && !requested.item);

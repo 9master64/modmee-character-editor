@@ -80,7 +80,7 @@ std::vector<uint64_t> cc_people_hashes(){return {123};}
 ) + section(ui, 'int wd_sex_of_model(', '// The body main character') + section(
     plugin, 'int insert_items(', '// The built-in person'
 ) + section(plugin, 'bool converged(', '// Frame size.') + section(
-    plugin, 'struct WorldDress {', 'struct CopyState {'
+    plugin, 'struct WorldDress {', 'using PendingOutfit='
 ) + section(creator, 'struct WorldSelf {', 'bool companion_tick(') + section(
     gate, 'bool gt_preview_piece(const Item& i)\n{', 'bool gt_copy_activity('
 ) + section(gate, 'std::vector<Item> companion_clothes(', '// Keep the selected face/body.') + r'''
@@ -118,6 +118,7 @@ int alpha=255;
 int cc_q(uint64_t q,H){return q==0x805BFB3500369134ULL;}
 int story_alpha(H){return alpha;}
 bool apply_request(H h,std::pair<uint64_t,uint64_t>){assert(live && h.lo==2);worn=built;++applies;return true;}
+#include "stream_backend_1021.inc"
 std::unordered_map<uintptr_t,double> g_editor_peds;
 std::set<uintptr_t> g_wself_peds;
 uintptr_t doll=0,g_doll_leaving=0,g_tw_ptr=0;

@@ -732,22 +732,39 @@ void remember(const Snapshot &source, uint32_t rgb, bool restore)
 }
 bool busy();
 bool eligibleWorld();
+using MaterialResult=modmee::material::Result;
+modmee::material::Session materialSession()
+{
+    const bool editor=g_cc.open;
+    return {editor ? actor() : eligibleWorld() ? real_player_ptr() : 0,
+            editor ? g_cc_who : g_who_played,g_load_over_gen,g_wd_gen,
+            editor && g_subj.on ? g_subj.since : 0,editor,g_pe.on};
+}
+MaterialResult submitMaterial(const modmee::material::Session& owner,const Snapshot& s,
+                              uintptr_t argument,Snapshot& after)
+{
+    return modmee::material::commit(s,after,
+        [&]{return owner.actor && owner.actor==s.g.actor && owner==materialSession() && !busy();},
+        [&](Snapshot& snap){return sample(owner.actor,s.g.slot,snap);},
+        [&]{return invoke(s.g,argument);});
+}
 void sync()
 {
     static double due = 0;
-    static uintptr_t last = 0;
+    static modmee::material::Session last{};
     static std::vector<Snapshot> previous;
     recall(choices);
     if (fault || choices.empty() || g_pe.on || g_load_screen || g_load_now)
     {
-        last = 0;
+        last = {};
         return;
     }
     if (g_now < due)
         return;
     due = g_now + 0.45;
-    bool editor = g_cc.open;
-    auto ped = editor ? actor() : eligibleWorld() ? real_player_ptr() : 0;
+    const auto key=materialSession();
+    const bool editor=key.editor;
+    const auto ped=key.actor;
     static double reportAt = 0;
     const bool report = !editor && g_now >= reportAt;
     if (report)
@@ -756,10 +773,10 @@ void sync()
     {
         if (report)
             logf("Garment RGB waiting for player %d, busy %d, profile %d", !!ped, busy(), profile());
-        last = 0;
+        last = {};
         return;
     }
-    auto owner = editor ? g_cc_who : g_who_played;
+    const auto owner=key.who;
     std::vector<Snapshot> all;
     for (unsigned i = 0; i < 64; ++i)
     {
@@ -769,10 +786,10 @@ void sync()
     }
     if (report)
         logf("Garment RGB player %08x, %zu layered items, %zu choices, stable %d", owner, all.size(), choices.size(),
-             last == ped && all == previous);
-    if (last != ped || all != previous)
+             last == key && all == previous);
+    if (last != key || all != previous)
     {
-        last = ped;
+        last = key;
         previous = all;
         return;
     }
@@ -823,15 +840,21 @@ void sync()
             ++it;
             continue;
         }
-        Snapshot before, after;
-        if (!sample(ped, s.g.slot, before) || before != s)
+        Snapshot after;
+        const auto result=submitMaterial(key,s,pick.restore ? s.g.preset : uintptr_t(copy.preset.data()),after);
+        if (result==MaterialResult::Stale || result==MaterialResult::Changed) {
+            last={};
             return;
-        if (!invoke(s.g, pick.restore ? s.g.preset : uintptr_t(copy.preset.data())) || !sample(ped, s.g.slot, after) ||
-            after.g != s.g || after.params != s.params)
-        {
-            fault = true;
+        }
+        if (result==MaterialResult::Refused) {
+            fault=true;
             logf("Garment RGB stopped after a failed refresh");
             return;
+        }
+        if (result==MaterialResult::Unchanged) {
+            ++pick.retries;
+            ++it;
+            continue;
         }
         logf("Garment RGB %s %s %u #%06x %u -> %u route %u", editor ? "preview" : "world", pick.restore ? "restore" : "wear",
              s.g.slot, pick.rgb, s.offset, after.offset, unsigned(s.route));
@@ -931,29 +954,21 @@ void press(int action, int rev, bool live = false)
         g_cc_note = "The material changed. Reselect the piece.";
         return;
     }
-    Snapshot before;
-    if (!sample(actor(), s.g.slot, before) || before != s)
-    {
-        g_cc_note = "Outfit changed. Wait for it to settle.";
-        return;
-    }
-    due = g_now + .10;
-    if (!invoke(s.g, undo ? s.g.preset : uintptr_t(copy.preset.data())))
-    {
-        fault = true;
-        logf("Garment RGB request failed, disabled");
-        g_cc_note = "Preview disabled for this session.";
-        return;
-    }
     Snapshot after;
-    if (!sample(actor(), s.g.slot, after) || after.g != s.g || after.params != s.params)
-    {
-        fault = true;
-        logf("Garment RGB postcondition failed");
-        g_cc_note = "Material changed during preview.";
+    const auto result=submitMaterial(materialSession(),s,undo ? s.g.preset : uintptr_t(copy.preset.data()),after);
+    if (result==MaterialResult::Stale || result==MaterialResult::Changed) {
+        ++session;
+        ++revision;
+        g_cc_note="Outfit changed. Wait for it to settle.";
         return;
     }
-
+    due=g_now+.10;
+    if (result==MaterialResult::Refused) {
+        fault=true;
+        logf("Garment RGB request failed, disabled");
+        g_cc_note="Preview disabled for this session.";
+        return;
+    }
     if (undo)
     {
         if (after.offset == s.offset && s.offset != it->base.offset)

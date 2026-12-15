@@ -52,6 +52,8 @@ void fc_cancel(const char*,bool=false){}
 ''' + extract('struct WearSet {', 'int wd_hold_set(', wear) + extract('void wd_write(FILE*', '// one line of a file:', wear) + r'''
 ''' + extract('struct CtlFight {','extern uint64_t g_src_active', plugin) + r'''
 struct IdOut {};
+#include "core/stream.hpp"
+using PendingOutfit=modmee::OutfitChange<std::vector<Item>>;
 ''' + extract('struct PeSession {', 'extern bool g_npc_browse') + extract('struct CcNpc {', '// The pieces that make the body') + extract('struct NpcEdit {', 'bool g_npc_loaded') + r'''
 struct NpcRestore {
     uint64_t model, only;
@@ -280,7 +282,8 @@ void switches(){
     fflush(stdout);
     assert(!leaks && !retained && !replayed && fresh==12);
 }
-''' + extract('struct CcRow {', '\n// "Drag on the body":') + extract('enum CcAct {','struct CcState {') + r'''
+#include "core/view.hpp"
+''' + extract('enum CcAct {','struct CcState {') + r'''
 using ULONGLONG=uint64_t;
 struct Grab {uint32_t ver=0;};
 struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
@@ -373,13 +376,14 @@ void ReleaseCapture(){
     capture=0;
     mouse(WM_CAPTURECHANGED);
 }
-std::string tb_sig(const CcView&){return {};}
 void publish(){
     CcView v;
     cc_build(v);
     v.open=true;
-''' + extract('    std::string sig = v.base +', '\n}') + r'''
+    std::lock_guard<std::mutex> lk(g_ccui.mx);
+    publish_panel(g_ccui.view,std::move(v));
 }
+struct {int drag=0;bool mine=false;} g_suwh;
 void refresh(){
     // The panel drains input first, then copies the newest published view.
 ''' + extract('            DispatchMessageW(&m);\n        }\n', '        if (!game || !IsWindow(game))').split('}\n',1)[1] + r'''

@@ -110,8 +110,10 @@ const char* un_manual_set(bool on)
             nk_drop();
             return "Nothing could be taken off.";
         }
-        internal_request(g_nk.coll);
-        g_nk.id = coll_request_id(g_nk.coll);
+        if (!stream_start(g_nk.coll,g_nk.id)) {
+            nk_drop();
+            return "The outfit request was declined.";
+        }
         g_nk.ped = me;
         g_nk.saved = worn;
         g_nk.st = NkState::Strip;
@@ -157,7 +159,7 @@ void nk_tick()
         }
         return;
     }
-    const bool ok = story_collection_ok(g_nk.ped, g_nk.coll) && apply_request(g_nk.ped, g_nk.id);
+    const bool ok = story_collection_ok(g_nk.ped, g_nk.coll) && stream_apply(g_nk.ped,g_nk.coll,g_nk.id);
     logf("naked: %s=%d after %.2f s", strip ? "clothes off" : "dressed again", ok, g_now - g_nk.at);
     nk_drop();
     if (strip && ok)

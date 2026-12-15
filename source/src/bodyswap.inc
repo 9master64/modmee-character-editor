@@ -822,7 +822,7 @@ bool bs_tick(int load)
                 return false;
             }
             if (request_loaded(B.id)) {
-                const bool ok = apply_request(B.body, B.id);
+                const bool ok = stream_apply(B.body,B.coll,B.id);
                 coll_release(B.coll);
                 B.coll = 0xFFFFFFFF;
                 B.dressed = true, B.dressed_at = g_now;

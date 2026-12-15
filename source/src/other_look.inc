@@ -1410,7 +1410,7 @@ void ol_tick()
                     return;
                 }
             }
-            ok = story_collection_ok(me, o.coll) && apply_request(me, o.id);
+            ok = story_collection_ok(me, o.coll) && stream_apply(me,o.coll,o.id);
             if (ok && !g_subj.on) {
                 g_ol_put_at = g_now;
                 if (o.st == OlState::Apply) finish_outfit(o.who);

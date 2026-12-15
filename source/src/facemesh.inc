@@ -61,6 +61,14 @@ bool fm_parse(uintptr_t at, const uint8_t* b, FmBlob& o)
     ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(at + noff), &o.nrm8, 8, &got);
     return o.n > 0 && o.n < 200000;
 }
+std::atomic<bool> g_fm_stopping{false};
+void fm_join(HANDLE& thread)
+{
+    if (!thread) return;
+    WaitForSingleObject(thread,INFINITE);
+    CloseHandle(thread);
+    thread=nullptr;
+}
 DWORD WINAPI fm_find_thread(void*)
 {
     FmFind& J = g_fmf;
@@ -71,11 +79,12 @@ DWORD WINAPI fm_find_thread(void*)
     uintptr_t a = 0x10000;
     MEMORY_BASIC_INFORMATION mbi{};
     uint64_t total = 0;
-    while (VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof mbi) == sizeof mbi && J.found.size() < 64) {
+    while (VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof mbi) == sizeof mbi && J.found.size() < 64 && !g_fm_stopping) {
         const uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = base + mbi.RegionSize;
         const bool ok = mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (mbi.Protect & 0xFF) != 0;
         if (ok)
             for (uintptr_t p = (base + 0xFFFF) & ~uintptr_t(0xFFFF); p + 0x80 <= end; p += 0x10000) {
+                if (g_fm_stopping) break;
                 uint64_t v = 0;
                 SIZE_T got = 0;
                 if (!ReadProcessMemory(me, reinterpret_cast<const void*>(p), &v, 8, &got) || got != 8)
@@ -193,13 +202,12 @@ void fm_assign_heads()
 }
 void fm_find_start(bool say)
 {
-    if (g_fmf.state.load() != 0)
+    if (g_fm_stopping || g_fmf.state.load() != 0)
         return;
     g_fmf.found.clear();
     g_fmf.say = say;
     g_fmf.state.store(1);
-    if (g_fmf.th)
-        CloseHandle(g_fmf.th);
+    fm_join(g_fmf.th);
     g_fmf.th = CreateThread(nullptr, 0, fm_find_thread, nullptr, 0, nullptr);
     if (g_fmf.th)
         SetThreadPriority(g_fmf.th, THREAD_PRIORITY_BELOW_NORMAL);
@@ -277,7 +285,7 @@ DWORD WINAPI fm_walk_thread(void*)
     {
         uintptr_t a = 0x10000;
         MEMORY_BASIC_INFORMATION mbi{};
-        while (VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof mbi) == sizeof mbi) {
+        while (!g_fm_stopping && VirtualQuery(reinterpret_cast<const void*>(a), &mbi, sizeof mbi) == sizeof mbi) {
             const uintptr_t base = reinterpret_cast<uintptr_t>(mbi.BaseAddress), end = base + mbi.RegionSize;
             if (mbi.State == MEM_COMMIT && !(mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) && (mbi.Protect & 0xFF) != 0 && mbi.Type != MEM_IMAGE) {
                 if (!regs.empty() && regs.back().hi == base)
@@ -354,7 +362,7 @@ DWORD WINAPI fm_walk_thread(void*)
     constexpr size_t NODE = 0x400, MAX_HEAP = 30000, MAX_RES = 400000;
     constexpr int HEAP_DEPTH = 4, RES_DEPTH = 12;
     std::vector<uint64_t> buf(NODE / 8);
-    for (size_t qi = 0; qi < nodes.size() && W.hits.size() < 200; ++qi) {
+    for (size_t qi = 0; qi < nodes.size() && W.hits.size() < 200 && !g_fm_stopping; ++qi) {
         const Node nd = nodes[qi];
         const size_t len = std::min<size_t>(NODE, room(nd.at)) & ~size_t(7);
         if (len < 8 || !fm_copy(buf.data(), nd.at, len))
@@ -413,10 +421,9 @@ DWORD WINAPI fm_walk_thread(void*)
 }
 void fm_walk_start(uintptr_t ped, uintptr_t seed, bool say)
 {
-    if (g_fmw.state.load() != 0 || !ped)
+    if (g_fm_stopping || g_fmw.state.load() != 0 || !ped)
         return;
-    if (g_fmw.th)
-        CloseHandle(g_fmw.th), g_fmw.th = nullptr;
+    fm_join(g_fmw.th);
     g_fmw.hits.clear(), g_fmw.notes.clear();
     g_fmw.heap_nodes = g_fmw.res_nodes = g_fmw.res_ptrs = 0;
     g_fmw.res_lo = g_fmw.res_hi = 0;
@@ -835,16 +842,9 @@ void fm_head_route(int w, uintptr_t at)
 }
 void fm_shutdown()
 {
-    if (g_fmw.th) {
-        WaitForSingleObject(g_fmw.th, 60000);
-        CloseHandle(g_fmw.th);
-        g_fmw.th = nullptr;
-    }
-    if (g_fmf.th) {
-        WaitForSingleObject(g_fmf.th, 60000);
-        CloseHandle(g_fmf.th);
-        g_fmf.th = nullptr;
-    }
+    g_fm_stopping=true;
+    fm_join(g_fmw.th);
+    fm_join(g_fmf.th);
     // A reload keeps the game running: the shapes written stay until the game reloads the head. Undo first.
     for (FmHead& h : g_fmh) {  // the face sliders' shapes: the game's own words back (the next copy puts them on again)
         FaceBackend1021::release(h);

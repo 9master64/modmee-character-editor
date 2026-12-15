@@ -17,7 +17,7 @@ static uint32_t g_who_played=11, g_load_over_gen=0;
 static struct { bool on; uint32_t who; double since; } g_subj{true,11,1};
 static Words live;
 static int writes=0, submits=0;
-static bool writable=true, ready=true;
+static bool writable=true, ready=true, ignored=false;
 uintptr_t player_ptr(){return actor;}
 uintptr_t fm_ped_head(uintptr_t a){return actor==a ? worn : 0;}
 bool fm_holds(const FmHead& h,const Words& words){
@@ -31,6 +31,7 @@ bool fm_read(uintptr_t at,void* out,size_t n){
 bool fm_write(uintptr_t at,const uint8_t* data,size_t n){
     assert(at==600+0x80 && n==live.size()*8);
     if(!writable)return false;
+    if(ignored)return true;
     ++writes;
     std::memcpy(live.data(),data,n);
     return true;
@@ -81,6 +82,9 @@ int main(){
     writable=false;
     assert(backend.write(h,h.cur)==Result::Fault && live==h.orig);
     writable=true;
+    ignored=true;
+    assert(backend.write(h,h.cur)==Result::Stale && live==h.orig);
+    ignored=false;
     assert(backend.write(h,h.cur)==Result::Written && live==h.cur);
     h.mine=true;
     ready=false;

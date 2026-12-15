@@ -54,6 +54,11 @@
 #include "core/document.hpp"
 #include "core/wardrobe.hpp"
 #include "core/preview.hpp"
+#include "core/panel.hpp"
+#include "core/stream.hpp"
+#include "core/material.hpp"
+#include "core/mesh.hpp"
+#include "core/worker.hpp"
 #include <vector>
 #include <functional>
 #include <thread>
@@ -668,42 +673,7 @@ bool coll_force_apply(uint32_t c, vise::NativeHandle ped)
     }
     return coll_force_apply_plain(c, ped);
 }
-std::pair<uint64_t, uint64_t> coll_request_id(uint32_t c)
-{
-    vise::NativeCall nc{};
-    nc.push_u32(c);
-    if (!call(nat::GET_APPEARANCE_OF_OUTFIT_COLLECTION, nc))
-        return {0, 0};
-    return {nc.return_u64(0), nc.return_u64(1) & 0xFFFFFFFFull};
-}
-bool request_loaded(std::pair<uint64_t, uint64_t> id)
-{
-    vise::NativeCall nc{};
-    nc.push_u64(id.first);
-    nc.push_u64(id.second);
-    return call(nat::HAS_OUTFIT_REQUEST_LOADED, nc) && nc.return_bool();
-}
-// SMOOTH (owner 12-11 13:55; the close hold in creator.inc): every put-on the mod asks of the game, by body and time
-// (the last 16). The hold at the editor's close reads it: was anything put on the played one since, when, how often.
-struct ApplyNote {
-    vise::NativeHandle h{};
-    double at = -1e9;
-};
-ApplyNote g_apply_notes[16];
-unsigned g_apply_note_n = 0;
-bool apply_request(vise::NativeHandle ped, std::pair<uint64_t, uint64_t> id)
-{
-    g_wc.outfit.fetch_add(1, std::memory_order_relaxed);
-    g_apply_notes[g_apply_note_n++ & 15] = ApplyNote{ped, g_now};
-    tw_before_apply(ped);
-    GtOwn own;
-    vise::NativeCall nc{};
-    nc.push_handle(ped);
-    nc.push_u64(id.first);
-    nc.push_u64(id.second);
-    nc.push_bool(false);
-    return call(nat::APPLY_INVENTORY_ITEM_TO_PED, nc) && nc.return_bool();
-}
+#include "native_outfit_1021.inc"
 
 // ------------------------------------------------------------------------------------------------
 // Outfit pool reads and the internal request (Z-ROX engine::outfit_items / outfit_request)
@@ -752,6 +722,8 @@ bool internal_request(uint32_t c)
 }
 
 // ------------------------------------------------------------------------------------------------
+#include "stream_backend_1021.inc"
+
 // Ped model + own outfit request (Z-ROX engine.rs request_model_wearing): credit KLVS and Z-ROX
 // ------------------------------------------------------------------------------------------------
 bool g_wear_ok = false;
@@ -2383,7 +2355,7 @@ bool dress(vise::NativeHandle ped, const std::vector<Item>& items, const char* w
         g_pending_reset.clear();
         g_pending = c;
         g_pending_ped = ped;
-        g_pending_id = coll_request_id(c);
+        g_pending_id = g_look_backend.id;
         g_pending_at = g_now;
         logf("dress(%s): %zu items (%d refused: %s), collection holds %zu; requested, waiting to apply", why, items.size(), refused, ref.c_str(), got.size());
         return true;
@@ -3827,7 +3799,18 @@ struct WorldDress {
         return true;
     }
 };
+using PendingOutfit=modmee::OutfitChange<std::vector<Item>>;
+bool apply_outfit_change(const PendingOutfit& change,vise::NativeHandle h,uint32_t c,StreamId id)
+{
+    if (!change.current(h,g_load_over_gen,g_now) || !stream_current(c,id)) return false;
+    bool complete=false;
+    const auto built=coll_items(c,&complete);
+    const auto live=capture(h);
+    return change.ready(h,g_load_over_gen,g_now,live,built,complete,wd_preview_complete)
+        && stream_apply(h,c,id);
+}
 struct CopyState {
+    PendingOutfit change;
     uint32_t pending = 0xFFFFFFFF;
     std::pair<uint64_t, uint64_t> id{};
     double at = 0, next = 0;
@@ -3961,9 +3944,13 @@ void dress_copies(vise::NativeHandle player)
             cs.next = 0;
         }
         if (coll_valid(cs.pending)) {
-            if (request_loaded(cs.id)) {
+            if (!cs.change.current(g,g_load_over_gen,g_now) || !stream_current(cs.pending,cs.id) ||
+                (g_subj.on && p==real_player_ptr())) {
+                coll_release(cs.pending);
+                cs.pending=0xFFFFFFFF;
+            } else if (request_loaded(cs.id)) {
                 const bool ok = (!cs.dress.native || story_body::stripped(PERSCHAR_LUCIA,capture(g))) &&
-                    (!other || cs.dress.serial == g_other_dresses.last(p)) && apply_request(g, cs.id);
+                    (!other || cs.dress.serial == g_other_dresses.last(p)) && apply_outfit_change(cs.change,g,cs.pending,cs.id);
                 logf("copy %p: look applied=%d after %.1fs", reinterpret_cast<void*>(p), ok, g_now - cs.at);
                 coll_release(cs.pending);
                 cs.pending = 0xFFFFFFFF;
@@ -4045,9 +4032,9 @@ void dress_copies(vise::NativeHandle player)
             src_gone("her items were refused (cutscene copy)");
             continue;
         }
-        internal_request(c);
+        if (!stream_start(c,cs.id)) { coll_release(c); continue; }
+        cs.change.begin(g,g_load_over_gen,g_now,items,want);
         cs.pending = c;
-        cs.id = coll_request_id(c);
         cs.at = g_now;
         if (g_cfg.shape)
             do_shape(p, true);
@@ -4430,6 +4417,7 @@ void source_reset()
     if (coll_valid(g_pending))
         coll_release(g_pending);
     g_pending = 0xFFFFFFFF;
+    g_look_backend.delivery.reset();
     bool added = false;
     for (const auto& i : g_src_items)
         if (!is_wearable(i.h))
@@ -4929,6 +4917,7 @@ bool sync_story_actor()
             coll_release(g_pending);
             g_pending = 0xffffffff;
         }
+        g_look_backend.delivery.reset();
         g_pending_reset.clear();
         g_played_look = {};
         g_preview_look = {};

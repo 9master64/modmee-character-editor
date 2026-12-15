@@ -423,7 +423,7 @@ void tw_sync_tick(const CcDoll& d)
     }
     if (t.sync == 1) {
         if (request_loaded(t.req)) {
-            const bool ok = apply_request(t.h, t.req);
+            const bool ok = stream_apply(t.h,t.coll,t.req);
             tw_sync_drop();
             ++t.sync_tries, ++t.syncs;
             if (ok)

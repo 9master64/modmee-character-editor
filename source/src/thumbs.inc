@@ -202,34 +202,35 @@ struct TbLook {
     double cand_since = 0, next = 0;
     int adopted = 0;
 } g_tbl;
+modmee::Maintenance g_tb_cleaner;
+void tb_join() { g_tb_cleaner.stop(); }
 void tb_looks_prune(uint32_t keep_now)
 {
     const std::wstring root = g_su_thumb_dir + L"looks";
     const int keep = std::max(1, g_tbt.looks_keep);
-    std::thread([root, keep, keep_now]() {
-        try {  // (a detached thread: an exception would end the game - the non-throwing forms, and a catch-all besides)
-            std::error_code ec;
-            std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> dirs;
-            for (auto it = std::filesystem::directory_iterator(root, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
-                const std::filesystem::directory_entry& e = *it;
-                const std::wstring nm = e.path().filename().wstring();
-                std::error_code ec2;
-                if (!e.is_directory(ec2) || nm.size() != 8 || nm.find_first_not_of(L"0123456789abcdef") != std::wstring::npos)
-                    continue;  // only the look folders this file makes
-                if (wcstoul(nm.c_str(), nullptr, 16) == keep_now)
-                    continue;
-                dirs.push_back({e.last_write_time(ec2), e.path()});
-            }
-            if (static_cast<int>(dirs.size()) < keep)
-                return;
-            std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
-            for (size_t i = static_cast<size_t>(keep - 1); i < dirs.size(); ++i) {
-                std::error_code ec3;
-                std::filesystem::remove_all(dirs[i].second, ec3);
-            }
-        } catch (...) {
+    g_tb_cleaner.start([root,keep,keep_now](std::stop_token stop) {
+        std::error_code ec;
+        std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> dirs;
+        for (auto it = std::filesystem::directory_iterator(root, ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec)) {
+            if (stop.stop_requested()) return;
+            const std::filesystem::directory_entry& e = *it;
+            const std::wstring nm = e.path().filename().wstring();
+            std::error_code ec2;
+            if (!e.is_directory(ec2) || nm.size() != 8 || nm.find_first_not_of(L"0123456789abcdef") != std::wstring::npos)
+                continue;  // only the look folders this file makes
+            if (wcstoul(nm.c_str(), nullptr, 16) == keep_now)
+                continue;
+            dirs.push_back({e.last_write_time(ec2), e.path()});
         }
-    }).detach();
+        if (static_cast<int>(dirs.size()) < keep)
+            return;
+        std::sort(dirs.begin(), dirs.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+        for (size_t i = static_cast<size_t>(keep - 1); i < dirs.size(); ++i) {
+            std::error_code ec3;
+            if (stop.stop_requested()) return;
+            std::filesystem::remove_all(dirs[i].second, ec3);
+        }
+    });
 }
 uint32_t tb_look_sig()  // the editor's copy's own script only (its pieces are read)
 {
@@ -861,7 +862,7 @@ void tb_rack_tick()
             if (request_loaded(p.put.req)) {
                 if (skin)
                     c.skin_at = R.skin_any_at = g_now;
-                const bool ok = apply_request(c.h, p.put.req);
+                const bool ok = stream_apply(c.h,p.put.coll,p.put.req);
                 p.put.drop();
                 p.st = ok ? 3 : -1, p.t_on = g_now;
                 if (ok && !c.dressed)
@@ -2337,15 +2338,6 @@ void tb_fill(CcView& v)
         v.bake_rack = g_tb.mode == 2 && !g_tb.one.key;
         v.bake_what = g_tb.one.key ? g_tb.one.name : g_tb.what == "waiting" ? std::string("Getting the next pieces ready") : g_tb.what;
     }
-}
-std::string tb_sig(const CcView& v)
-{
-    std::string s = "T" + std::to_string(v.tgen) + "/" + std::to_string(v.tbody) + "/" + std::to_string(v.tlook) + "/" + std::to_string(v.who_key) + "/" +
-                    std::to_string(v.load_key) + "/" + std::to_string(v.bake_i) + "/" + std::to_string(v.bake_n) + (v.bake_rack ? "r" : "") + v.bake_kind + "|" + v.bake_what + "|";
-    for (const CcRow& r : v.rows)
-        if (r.ps || r.kind == 8)
-            s += std::to_string(r.ps) + ":" + std::to_string(r.key) + ",";
-    return s;
 }
 // a saved character: its portrait (the face view for a moment, behind the curtain)
 void tb_after_slot_save(int n)

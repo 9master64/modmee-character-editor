@@ -272,6 +272,7 @@ bool apply_request(Handle,Request){
     if(response!=Response::Delayed)worn=contains(queue,mask.h)?trial:queue;
     return true;
 }
+#include "stream_backend_1021.inc"
 """ + section('wear_ui.inc','bool wd_exact_same(', 'bool wd_exact_live(') + section(
     'wear_ui.inc','std::vector<Item> wd_on_main(', '// A worn piece in one of the kinds') + section(
     'wear_ui.inc','#include "wardrobe_backend_1021.inc"','std::string wd_names(') + section(
@@ -3769,7 +3770,7 @@ void preview_save_then_keep(){
 
 #include <mutex>
 namespace panel {
-""" + section('creator.inc','struct CcRow {','\n// "Drag on the body":') + r"""
+#include "core/view.hpp"
 struct {CcView v;} g_ccw;
 struct {std::mutex mx;std::vector<CcEv> ev;} g_ccui;
 """ + section('creator.inc','void cc_ev(int type,','int cc_px(') + r"""

@@ -66,7 +66,7 @@ Row capture(H h){return worn[h.lo];}
 Row orig_sorted(Row a){std::sort(a.begin(),a.end(),[](Item x,Item y){return x.h<y.h;});return a;}
 bool request_loaded(int){return ready;}
 Row coll_items(int c){return pool.at(c);}
-bool apply_request(H h,int req){assert(h.lo<=2);worn[h.lo]=pool.at(req);++writes;return true;}
+bool stream_apply(H h,int c,int req){assert(c==req);assert(h.lo<=2);worn[h.lo]=pool.at(req);++writes;return true;}
 void logf(const char*,...){}
 #include "bed_body.inc"
 Row hollow(uint32_t w){

@@ -64,7 +64,7 @@ void inspect_actor(Check& c,uint32_t who,uintptr_t p,vise::NativeHandle h,bool m
         c.put.drop();c.done=true;return;
     }
     c.done=true;
-    c.verify=apply_request(h,c.put.req);
+    c.verify=stream_apply(h,c.put.coll,c.put.req);
     c.put.drop();
     c.before.sequence=sequence();
     logf("bed: %08x %s added %zu missing body parts, applied=%d",who,main?"player":"companion",

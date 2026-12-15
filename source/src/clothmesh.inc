@@ -51,6 +51,8 @@ struct CmPiece {
     bool regions[CM_N] = {};  // which rows do something on it
     CmVals applied{};
     bool has_applied = false;
+    bool unsettled = false;
+    double retry_at = 0;
 };
 std::vector<CmPiece> g_cm;  // the pieces the played body wears now, as far as they could be told beyond doubt
 int g_cm_sel = 0;           // the editor's chosen piece (index in the offered ones)
@@ -660,6 +662,7 @@ bool cm_words(const CmLod& L, const CmVals& v, std::vector<uint64_t>& out, uint8
 // Puts words (and the header, when it is not the one in the block) into level L, if it still holds exactly what we left.
 bool cm_put(CmLod& L, const std::vector<uint64_t>& words, const uint8_t* hdr, const char* what)
 {
+    if (!hdr || !L.n || words.size()!=L.n) return false;
     const std::vector<uint64_t>& expect = L.mine ? L.cur : L.orig;
     if (!cm_holds(L, L.mine ? L.hdr_now : L.hdr, expect)) {
         logf("cloth shape: piece %u level %p does not hold what was left in it - nothing written (%s)", L.el, reinterpret_cast<void*>(L.at), what);
@@ -682,8 +685,12 @@ bool cm_put(CmLod& L, const std::vector<uint64_t>& words, const uint8_t* hdr, co
     L.cur = words;
     memcpy(L.hdr_now, hb, 0x80);
     L.mine = !back;
-    if (!cm_holds(L, L.hdr_now, L.cur))
-        logf("cloth shape: piece %u level %p read back DIFFERENT after the write (%s)", L.el, reinterpret_cast<void*>(L.at), what);
+    if (!cm_holds(L, L.hdr_now, L.cur)) {
+        logf("cloth shape: piece %u level %p changed during readback (%s)", L.el, reinterpret_cast<void*>(L.at), what);
+        cm_lose(L.at,L.orig,L.cur);
+        L.mine=false;
+        return false;
+    }
     if (L.mine) {
         CmOurs& o = g_cm_ours[L.at];
         o.orig = L.orig, o.cur = L.cur;
@@ -729,35 +736,62 @@ void cm_apply(CmPiece& P)
     if (!widen)
         for (float& x : v)
             x = std::min(x, 0.f);  // looser leaves the box: only with the box switch
-    if (P.has_applied && v == P.applied)
-        return;
-    const bool none = v == zero;
-    if (none) {
-        const int n = cm_give_back(P, "back as made");
-        if (n)
-            logf("cloth shape: piece %u (%s) is back as the game made it - %d of %zu levels", P.el, cm_kind_name(P.kind), n, P.lods.size());
-        P.applied = v, P.has_applied = true;
+    if ((P.has_applied && v==P.applied) || g_now<P.retry_at) return;
+    const bool none=v==zero;
+    if (none && !P.unsettled && std::none_of(P.lods.begin(),P.lods.end(),[](const auto& l){return l.mine;})) {
+        P.applied=v;
+        P.has_applied=true;
         return;
     }
-    int done = 0, boxes = 0;
-    uint32_t moved = 0, clamped = 0;
-    float most = 0;
-    for (CmLod& L : P.lods) {
-        std::vector<uint64_t> words;
-        uint8_t hdr[0x80];
-        CmShape st;
-        if (!cm_words(L, v, words, hdr, st, widen)) {
-            if (L.mine && cm_put(L, L.orig, L.hdr, "nothing to move on this level"))
-                ++done;
-            continue;
+    struct Change {
+        std::vector<uint64_t> before,after;
+        uint8_t oldHeader[0x80]{},header[0x80]{};
+        bool needed=false;
+    };
+    std::vector<Change> plan(P.lods.size());
+    int done=0,boxes=0;
+    uint32_t moved=0,clamped=0;
+    float most=0;
+    for (size_t i=0;i<P.lods.size();++i) {
+        const auto& L=P.lods[i];
+        auto& step=plan[i];
+        if (!L.n || L.orig.size()!=L.n) continue; // rejected by preflight below
+        step.before=L.mine ? L.cur : L.orig;
+        memcpy(step.oldHeader,L.mine ? L.hdr_now : L.hdr,0x80);
+        CmShape st{};
+        if (none || !cm_words(L,v,step.after,step.header,st,widen)) {
+            step.after=L.orig;
+            memcpy(step.header,L.hdr,0x80);
         }
-        if (cm_put(L, words, hdr, "shape")) {
-            ++done;
-            moved += st.moved, clamped += st.clamped, most = std::max(most, st.most);
-            boxes += memcmp(hdr, L.hdr, 0x80) != 0;
-        }
+        step.needed=step.before!=step.after || memcmp(step.oldHeader,step.header,0x80);
+        moved+=st.moved;
+        clamped+=st.clamped;
+        most=std::max(most,st.most);
+        boxes+=memcmp(step.header,L.hdr,0x80)!=0;
     }
-    P.applied = v, P.has_applied = true;
+    const auto result=modmee::mesh::submit(P.lods.size(),[&](size_t i) {
+        const auto& l=P.lods[i];
+        return l.orig.size()==l.n && cm_holds(l,l.mine ? l.hdr_now : l.hdr,l.mine ? l.cur : l.orig);
+    },[&](size_t i) {
+        const auto& step=plan[i];
+        if (!step.needed) return true;
+        if (!cm_put(P.lods[i],step.after,step.header,none ? "restore" : "shape")) return false;
+        ++done;
+        return true;
+    },[&](size_t i) {
+        const auto& step=plan[i];
+        return !step.needed || cm_put(P.lods[i],step.before,step.oldHeader,"restore previous shape");
+    });
+    P.unsettled=result!=modmee::mesh::Outcome::Applied;
+    P.has_applied=!P.unsettled;
+    if (P.unsettled) {
+        P.retry_at=g_now+1.0;
+        logf("cloth shape: piece %u not confirmed, result %d",P.el,int(result));
+        return;
+    }
+    P.retry_at=0;
+    P.applied=v;
+    if (none) return;
     static double next_log = 0;
     if (g_now >= next_log || clamped || boxes) {
         next_log = g_now + 2.0;
@@ -795,9 +829,13 @@ void cm_tick(bool rest, bool open)
     static double next_scan = 0, last_tick = 0, next_find = 0;
     static uint32_t who_seen = 0;
     static uintptr_t ped_seen = 0;
+    static bool scanned=false;
+    static uint32_t load_seen=0;
     const bool gap = last_tick > 0 && g_now - last_tick > 1.0;
     last_tick = g_now;
-    if (rest || g_load_now || bs_game_switching() || gap || g_who_played != who_seen) {
+    if (rest || g_load_now || bs_game_switching() || gap || g_who_played != who_seen || load_seen!=g_load_over_gen) {
+        load_seen=g_load_over_gen;
+        scanned=false;
         // a load or a switch moves the pieces' memory: nothing is written now, nor for 8 s after; then looked at again
         if (!g_cm.empty() && g_now >= g_cm_quiet_until)
             logf("cloth shape: %s - the clothes are left alone until 8 s after it, then looked at again",
@@ -819,6 +857,7 @@ void cm_tick(bool rest, bool open)
         return;
     const uintptr_t ped = player_ptr();
     if (g_now >= next_scan || ped != ped_seen || g_cm_dirty) {
+        scanned=false;
         next_scan = g_now + 1.0;
         if (g_fm_blobs.empty()) {  // the resource memory is told by a story head: look for one (at most every 10 s)
             if (g_fmf.state.load() == 0 && g_now >= next_find) {
@@ -833,6 +872,8 @@ void cm_tick(bool rest, bool open)
             return;  // the body is not readable this moment: what we hold stays as it is, looked at next second
         std::vector<CmPiece> now;
         cm_build(c, now, false, nullptr);  // blocks that hold our shape are judged by the game's words we kept
+        if (!ped || ped!=player_ptr() || load_seen!=g_load_over_gen || who_seen!=g_who_played) return;
+        scanned=true;
         ped_seen = ped;
         g_cm_dirty = false;
         const auto same = [](const CmPiece& a, const CmPiece& b) {
@@ -905,8 +946,8 @@ void cm_tick(bool rest, bool open)
             ++i;
         }
     }
-    for (CmPiece& P : g_cm)
-        cm_apply(P);
+    if (!scanned || !ped || ped!=ped_seen) return;
+    for (CmPiece& P : g_cm) cm_apply(P);
 }
 // the pieces the editor offers (with rows)
 std::vector<CmPiece*> cm_offered()

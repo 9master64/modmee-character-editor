@@ -122,27 +122,32 @@ int cc_row_h(const CcRow& r)
         return su_help_h(r.text);
     return cc_px(HGT[r.kind >= 0 && r.kind < 10 ? r.kind : 0]);
 }
-// where row i starts in the list (panel thread). The rows' tops are added up once per view, size and scale: the paint
-// asks for every row, and with whole wardrobe lists (up to ~1100 pieces, 12-10) adding up from the top each time was n^2
-int cc_row_y(int i)
+// Panel thread only. All geometry consumers share this measurement.
+const modmee::panel::Layout& su_layout()
 {
-    static std::vector<int> top;
-    static uint32_t ver = 0xffffffffu;
-    static size_t cnt = ~size_t(0);
-    static float sc = -1;
-    static int ww = -1, wh = -1;
-    static bool op = false, rd = false;
-    const auto& rows = g_ccw.v.rows;
-    const bool ready = su_help_ready();
-    if (ver != g_ccw.v.ver || cnt != rows.size() || sc != g_ccw.s || ww != g_ccw.W || wh != g_ccw.H || op != g_ccw.v.open || rd != ready) {
-        ver = g_ccw.v.ver, cnt = rows.size(), sc = g_ccw.s, ww = g_ccw.W, wh = g_ccw.H, op = g_ccw.v.open, rd = ready;
-        top.assign(rows.size() + 1, 0);
-        for (size_t k = 0; k < rows.size(); ++k)
-            top[k + 1] = top[k] + (rows[k].kind == 6 && rows[k].pic == 50
-                ? su_measure_line(rows, k) : cc_row_h(rows[k]));
+    static modmee::panel::Layout layout;
+    struct Key {
+        uint32_t ver;
+        size_t count;
+        float scale;
+        int width,height;
+        bool open,fonts;
+        bool operator==(const Key&) const = default;
+    };
+    static Key prior{};
+    const auto& w=g_ccw;
+    const auto& rows=w.v.rows;
+    const Key key{w.v.ver,rows.size(),w.s,w.W,w.H,w.v.open,su_help_ready()};
+    if (!(prior==key)) {
+        layout.build(static_cast<int>(rows.size()),[&](int i){
+            const auto& r=rows[i];
+            return r.kind==6 && r.pic==50 ? su_measure_line(rows,i) : cc_row_h(r);
+        });
+        prior=key;
     }
-    return top[static_cast<size_t>(std::clamp(i, 0, static_cast<int>(rows.size())))];
+    return layout;
 }
+int cc_row_y(int i) { return su_layout().top(i); }
 // ui1 snap 2: the card a row is drawn in (a style of a piece card is drawn as a swatch of the card's first line)
 int su_card_head(const CcView& v, int i)
 {
@@ -151,17 +156,8 @@ int su_card_head(const CcView& v, int i)
     return i;
 }
 // where row i's line starts in the list: a card further along a line of the grid stands at the top of the line
-int su_row_top(const CcView& v, int i)
-{
-    while (i > 0 && i < int(v.rows.size()) && su_is_card(v.rows[i]) && v.rows[i].pic != 50) --i;
-    return cc_row_y(i);
-}
-int su_row_hh(const CcView& v, int i)
-{
-    if (i < 0 || i >= int(v.rows.size())) return 0;
-    if (!su_is_card(v.rows[i])) return cc_row_h(v.rows[i]);
-    return cc_row_y(i + 1) - su_row_top(v, i);
-}
+int su_row_top(const CcView&, int i) { return su_layout().top(i); }
+int su_row_hh(const CcView&, int i) { return su_layout().extent(i); }
 // the last line of the card that starts at row i
 int su_card_end(const CcView& v, int i)
 {
@@ -261,7 +257,7 @@ struct SuGfx {
     HGDIOBJ old = nullptr;
     void* bits = nullptr;
     int W = 0, H = 0;
-    bool ok = false, failed = false;
+    bool ok = false;
 } g_su;
 template <class T> void su_rel(T*& p)
 {
@@ -411,19 +407,25 @@ void su_free_fmt()
     }
     g_su.fmt_s = 0;
 }
+void su_free_surface()
+{
+    if (g_su.mem) {
+        if (g_su.old) SelectObject(g_su.mem,g_su.old);
+        DeleteDC(g_su.mem);
+    }
+    if (g_su.dib) DeleteObject(g_su.dib);
+    g_su.mem=nullptr;
+    g_su.dib=nullptr;
+    g_su.old=nullptr;
+    g_su.bits=nullptr;
+    g_su.W=g_su.H=0;
+}
 void su_free()
 {
     su_thumbs_free();
     su_free_fmt();
     su_rel(g_su.rt);
-    if (g_su.mem) {
-        if (g_su.old)
-            SelectObject(g_su.mem, g_su.old);
-        DeleteDC(g_su.mem);
-    }
-    if (g_su.dib)
-        DeleteObject(g_su.dib);
-    g_su.mem = nullptr, g_su.dib = nullptr, g_su.old = nullptr, g_su.bits = nullptr, g_su.W = g_su.H = 0;
+    su_free_surface();
     su_rel(g_su.dw);
     su_rel(g_su.f);
     g_su.ok = false;
@@ -432,11 +434,8 @@ bool su_init()
 {
     if (g_su.ok)
         return true;
-    if (g_su.failed)
-        return false;
     if (FAILED(D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, &g_su.f)) ||
         FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, __uuidof(IDWriteFactory), reinterpret_cast<IUnknown**>(&g_su.dw)))) {
-        g_su.failed = true;
         su_free();
         return false;
     }
@@ -444,7 +443,6 @@ bool su_init()
                                                                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 0, 0,
                                                                    D2D1_RENDER_TARGET_USAGE_NONE, D2D1_FEATURE_LEVEL_DEFAULT);
     if (FAILED(g_su.f->CreateDCRenderTarget(&p, &g_su.rt))) {
-        g_su.failed = true;
         su_free();
         return false;
     }
@@ -511,16 +509,10 @@ bool su_fonts(float s)
 }
 bool su_target(int W, int H)
 {
-    if (g_su.dib && g_su.W == W && g_su.H == H)
-        return true;
-    if (g_su.mem) {
-        if (g_su.old)
-            SelectObject(g_su.mem, g_su.old);
-        DeleteDC(g_su.mem);
-    }
-    if (g_su.dib)
-        DeleteObject(g_su.dib);
-    g_su.mem = nullptr, g_su.dib = nullptr, g_su.old = nullptr, g_su.bits = nullptr, g_su.W = g_su.H = 0;
+    if (W<=0 || H<=0) return false;
+    if (g_su.dib && g_su.W==W && g_su.H==H) return true;
+    // Resize transaction. Do not release the last valid bitmap until
+    // both allocation and selection of its replacement have succeeded.
     BITMAPINFO bi{};
     bi.bmiHeader.biSize = sizeof bi.bmiHeader;
     bi.bmiHeader.biWidth = W;
@@ -529,12 +521,22 @@ bool su_target(int W, int H)
     bi.bmiHeader.biBitCount = 32;
     bi.bmiHeader.biCompression = BI_RGB;
     HDC sdc = GetDC(nullptr);
-    g_su.mem = CreateCompatibleDC(sdc);
-    g_su.dib = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &g_su.bits, nullptr, 0);
-    ReleaseDC(nullptr, sdc);
-    if (!g_su.mem || !g_su.dib || !g_su.bits)
+    if (!sdc) return false;
+    HDC mem=CreateCompatibleDC(sdc);
+    void* bits=nullptr;
+    HBITMAP dib=mem ? CreateDIBSection(sdc,&bi,DIB_RGB_COLORS,&bits,nullptr,0) : nullptr;
+    ReleaseDC(nullptr,sdc);
+    HGDIOBJ old=dib && bits ? SelectObject(mem,dib) : nullptr;
+    if (!old || old==HGDI_ERROR) {
+        if (mem) DeleteDC(mem);
+        if (dib) DeleteObject(dib);
         return false;
-    g_su.old = SelectObject(g_su.mem, g_su.dib);
+    }
+    su_free_surface();
+    g_su.mem=mem;
+    g_su.dib=dib;
+    g_su.bits=bits;
+    g_su.old=old;
     g_su.W = W, g_su.H = H;
     return true;
 }
@@ -1712,10 +1714,11 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
 {
     ID2D1DCRenderTarget* rt = g_su.rt;
     const RECT rc{0, 0, W, H};
-    if (FAILED(rt->BindDC(g_su.mem, &rc)))
+    if (FAILED(rt->BindDC(g_su.mem, &rc))) {
+        su_free();
         return false;
+    }
     const float s = w.s;
-    su_fonts(s);
     rt->BeginDraw();
     rt->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
@@ -1999,8 +2002,11 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             cut = t;
     };
     const SuGrid G = su_grid();
+    const auto& layout=su_layout();
+    const auto window=layout.visible(static_cast<int>(std::floor(dsc))-1,
+                                     static_cast<int>(std::ceil(dsc))+room+1);
     int vis_lo = -1, vis_hi = -1;  // ui2 B2: the cards drawn (thumbs.inc takes their pictures first)
-    for (int i = 0; i < n; ++i) {
+    for (int i=window.first; i<window.end; ++i) {
         const CcRow& r = v.rows[i];
         if (r.kind == 6 && r.pic == 51)  // ui1 snap 2: one more style of a card: a swatch on it
             continue;
@@ -2017,7 +2023,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             su_draw_card(d, rt, v, w, i, xx, yy, line, s, static_cast<float>(L.top), static_cast<float>(L.bot));
             continue;
         }
-        const float y = static_cast<float>(L.top + cc_row_y(i)) - dsc, rh = static_cast<float>(cc_row_h(r));
+        const float y = static_cast<float>(L.top + layout.top(i)) - dsc, rh = static_cast<float>(layout.extent(i));
         if (y + rh < L.top || y > L.bot)
             continue;
         const float cy = static_cast<float>(cc_row_y(i)) + rh / 2;  // drawn as chosen while the sliding bar covers its middle
@@ -2860,9 +2866,8 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             vx += vw[i];
         }
     }
-    if (rt->EndDraw() == static_cast<HRESULT>(D2DERR_RECREATE_TARGET)) {
+    if (FAILED(rt->EndDraw())) {
         su_free();
-        g_su.failed = false;
         w.dirty = true;  // draw it again on the new device
         return false;
     }
@@ -2873,20 +2878,21 @@ bool su_render(const CcView& v, CcWin& w, int W, int H)
 {
     if (!su_init() || !su_target(W, H))
         return false;
-    su_fonts(w.s);
+    if (!su_fonts(w.s)) return false;
     return su_paint_into(v, w, W, H);
 }
 // put the bitmap on the window (it covers the game window: x, y its top left on the screen)
-void su_present(HWND wnd, int x, int y, int alpha = 255)
+bool su_present(HWND wnd, int x, int y, int alpha = 255)
 {
-    if (!g_su.mem)
-        return;
+    if (!g_su.mem) return false;
     HDC sdc = GetDC(nullptr);
+    if (!sdc) return false;
     POINT dst{x, y}, src{0, 0};
     SIZE sz{g_su.W, g_su.H};
     BLENDFUNCTION bf{AC_SRC_OVER, 0, static_cast<BYTE>(std::clamp(alpha, 0, 255)), AC_SRC_ALPHA};
-    UpdateLayeredWindow(wnd, sdc, &dst, &sz, g_su.mem, &src, 0, &bf, ULW_ALPHA);
+    const BOOL ok=UpdateLayeredWindow(wnd, sdc, &dst, &sz, g_su.mem, &src, 0, &bf, ULW_ALPHA);
     ReleaseDC(nullptr, sdc);
+    return ok!=FALSE;
 }
 // the bitmap as a PNG with its see-through-ness (straight alpha, as a PNG wants it)
 bool su_save_png(const std::wstring& path)
@@ -2930,10 +2936,5 @@ int su_row_at(const CcLay& L, int x, int y)
 {
     if (x < L.list_x0 || x >= L.list_x1 || y < L.top || y >= L.bot)
         return -1;
-    for (int i = 0; i < static_cast<int>(g_ccw.v.rows.size()); ++i) {
-        const int ry = L.top + cc_row_y(i) - su_scroll_now();
-        if (y >= ry && y < ry + cc_row_h(g_ccw.v.rows[i]))
-            return i;
-    }
-    return -1;
+    return su_layout().hit(y-L.top+su_scroll_now());
 }

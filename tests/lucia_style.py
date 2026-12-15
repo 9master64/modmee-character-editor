@@ -158,6 +158,10 @@ int main(){
     g_wd_kits.at(idx).items={cut.h,tips.h};
     assert(!outfit_parts::complete({cut},{cut},false));
     assert(outfit_parts::complete({cut},{cut,tips},false));
+    assert(!outfit_parts::complete({cut,a,b},{cut,tips,a},true));
+    assert(!outfit_parts::complete({cut,a,b},{cut,tips,a,{b.h,b.v+1}},true));
+    assert(outfit_parts::complete({cut,a,b},{b,cut,a,tips},true));
+    puts("PASS composite NPC kits with two tattoo variants in a single region");
     puts("PASS accepted vs displayed, timeout, stale cache, shared tattoo regions, legacy saves, haircut kit completeness");
     puts("PASS shop dispatch and cancellation, 10 owner and activity guards, missing cosmetics, stale companion requests and settled outfits");
 }
