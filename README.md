@@ -33,6 +33,34 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.36.0
+
+### Copy one part of a look
+
+Open **F5 → Someone's look**, choose a **Copy** mode, then select an adult from the list or choose **The nearest person** within four metres. The line below the choices shows which parts you have on.
+
+| Copy mode | What changes |
+|---|---|
+| Everything | The person's whole look, outfit and available walking style. |
+| Clothes | Their outfit and accessories. Your head and body stay in place. |
+| Body | Their body shape and skin. Your head, hair and clothes stay in place. |
+| Head | Their head and face. The head must match the body's sex. |
+| Hair | Hairstyle, hair colour, beard and eyebrows. |
+| Makeup & tattoos | Makeup, nails and tattoos. |
+| Walk | Walking style. You can also choose your own walk under **Fit, naked and motion**. |
+
+Press **Ctrl+Z** to undo the last copy. Use the character's own row to restore one part. **Back to the original** restores the original character. Clothes changes no longer reapply a copied body after you restore the original.
+
+### Fine-tune the fit
+
+- **Skin match** follows the head and body you actually wear. Choose **Body to head**, **Head to body** or **Off**. Adjust **Match strength** if the neck still shows a seam. Skin match adjusts brightness, so undertones can still differ.
+- **Face → Teeth** adds automatic fitting for a copied head and manual position controls.
+- **Body → More** corrects the head-size label and lets you measure additional controls. Stand still with Bounce off during measurement.
+- **Fit, naked and motion** adds adult anatomy options and lower hair colour. Clothing from a different build may clip. Set `wear_any=0` to limit the wardrobe to matching cuts.
+- **Walking style** uses speed settings by default. Full walk animations are experimental and off by default. Combat transitions still need in-game verification.
+
+Live iris recolouring is disabled. Existing imported material and offline texture export tools are unchanged.
+
 ## Fixed in 0.35.2
 
 - Switching from a one-piece to separates restores a compatible top or bottom from wardrobe history or the character's original outfit when available. The editor also checks that a new top leaves existing pants in place.
@@ -454,7 +482,7 @@ are at the bottom right.
 | Page | What is on it |
 |---|---|
 | **Character** | Who you edit (see above). |
-| **1 Someone's look** | "Back to the original" at the top puts Lucia or Jason back to how the game made them (new in 0.30.0, see below). Pick an adult to use their face, body and outfit on either character. Choose **Copy clothes** for just their outfit. Type to search by name, narrow the list with the buttons (women or men, age group, skin), or press "Surprise me: just the look". "Surprise me: everything" makes a whole random character from the people the buttons show. The look that is on now is marked. If the look comes with sunglasses, a row takes them off or puts them back. **Experimental, Lucia only:** with a person's look on, the row "Head from another person" puts a second person's head (face, hair, make-up) on that body: click it, then click the person. The list then shows people of the body's skin type so that head and neck match. Click the row again to take the head off. |
+| **1 Someone's look** | Pick a [Copy mode](#copy-one-part-of-a-look) and select an adult. Search by name or filter by sex, age group or skin type. Restore one part with the character's own row, or choose **Back to the original**. |
 | **2 Face** | Head, jaw, chin, cheeks, eyes, ears, teeth and neck, in sections (jaw, chin, cheeks, nose and lips reshape the face itself), plus "Surprise me: a random face shape" and a reset. |
 | **3 Body** | "Body fat" and "Muscle" for the whole body at once, body size, skin tone, wet skin, a random body and a reset. Under it one page per part: Chest, Belly and waist, Hips and butt, Legs, Arms and shoulders, Back, Neck and head. |
 | **4 Hair and beard** | Hairstyles, hair colour presets, strand groups and lengths, beards, eyebrows and chest hair. |
@@ -463,7 +491,7 @@ are at the bottom right.
 | **7 Clothes** | Tops, shirts, hoodies, jackets, dresses, trousers, shorts, skirts, swimwear, shoes, socks, gloves, bags and more. |
 | **8 Jewellery and accessories** | Necklaces, watches, bracelets, rings, piercings, grills, hats, helmets, masks, glasses and headphones. |
 | **9 Outfits** | Save what is worn now (the Clothes and Jewellery pages) as an outfit, put a saved one on again with <kbd>Enter</kbd>, remove one with <kbd>Del</kbd> (it asks twice and moves the file into `modmee_saved\removed`), or "Surprise me" for a random outfit. Only outfits for the kind of body you edit are listed. They are kept as `modmee_saved\outfit_1.txt` and so on. |
-| **10 Fit, naked and motion** | The naked switch, bounce, clothes fit and build. |
+| **10 Fit, naked and motion** | Walking style, anatomy, bounce, clothes fit and build. |
 | **11 Saved characters** | Save what is on now as a character (person, body and face together), put a saved one back on, or remove it (it asks twice and moves the file into `modmee_saved\removed`). Lucia and Jason each have their own list. |
 | **More sliders** | Body controls the game has no public name for yet. Their names are guessed from the bones they moved when the list was measured, so expect some wrong ones. |
 | **12 Settings** | The three look switches of the menu (a person's look, keep shop haircuts and tattoos, naked), each with a line on what it does, plus **Language** when a language pack sits next to the plugin. |
@@ -747,7 +775,10 @@ always agree.
 | `frame` | Only with a look on. 0 keeps Lucia's smaller size; 1 gives her the person's size. |
 | `custom_looks` | 0: always the person's own look, shop choices ignored. |
 | `glasses` | 0 leaves the look's sunglasses off (also a row on page 1 of the panel). |
-| `head_model` | Experimental "Head from": the model of the person whose head is on (set by the panel; 0 = off). |
+| `head_model` | A compatible head for Lucia while she is wearing another person's look. Zero switches it off. |
+| `skin_match`, `skin_match_gain` | 1 matches the body to the head, 2 matches the head to the body and 0 switches matching off. Strength defaults to 100 percent. |
+| `walk_style`, `walk_motion` | Choose a walking style with `walk_style=1`. Experimental animation changes require `walk_motion=1`. Both characters start with their own walk. |
+| `wear_any` | 1 allows clothing made for a different build. 0 limits the wardrobe to matching cuts. |
 | `knee_fix` | 1 adjusts loose clothes to match taller legs. 0 restores the previous cloth motion. |
 | `f5_clean_cards` | 1 keeps the editor camera on your character and blocks window captures. 0 allows the older picture rack and still covers. |
 | `f5_lamp_tls`, `f5_face_hold`, `f5_reveal` | 1 keeps the lights and face steadier and gives the character time to finish loading. Each can be disabled with 0. |
@@ -790,7 +821,7 @@ searching, saved character names and file paths keep their English keys.
 | [`plugins/`](plugins) | The data files that ship next to the mod: the people list, the slider lists for Lucia and Jason, a measured body shape, and the menu language packs (`modmee_language.*.tsv`). |
 | [`source/`](source) | The full source of the loader (`modmee.asi`) and the mod (`modmee_core.dll`). |
 | [`assets/`](assets) | Pictures for this page. |
-| [Releases](https://github.com/Modmee/modmee-character-editor/releases) | The built mod, ready to copy into VISE's `plugins` folder. On this test branch the built mod is in `plugins/` too. |
+| [Releases](https://github.com/Modmee/modmee-character-editor/releases) | The built mod, ready to copy into VISE's `plugins` folder. |
 
 ## Not in this package
 
@@ -803,10 +834,7 @@ searching, saved character names and file paths keep their English keys.
   [Found a bug?](#found-a-bug)).
 - Standing height for taller bodies (`stand`) is new in 0.21.0: checked standing still; walking, chairs and
   cars less so. Set `stand=0` if it looks wrong and report it.
-- "Head from another person" is experimental (new in 0.22.0), for Lucia only, not Jason. Skin tones are not
-  blended: the list offers people of the same skin type, and with a different one the neck can show a line.
-  Both people go through the adults-only check; if either is refused, or the game does not take the mix,
-  Lucia's own look comes back. Saved characters remember the head.
+- **Copy → Head** needs a compatible adult head. On Jason, return to his own look before copying a head. On Lucia, an existing whole look can also take a compatible head from the list. If you see a seam, include the donor name and the `copy face:` lines from `modmee.log` in your report.
 - Some body controls are still unnamed (see the page "More sliders").
 - New in 0.23.0: the wardrobe, people of the world, the full-screen view and the skin tone. A mission
   outfit that stays on for a few seconds while you have control can be taken for a shop pick; pick the

@@ -67,6 +67,7 @@ uintptr_t played=11;
 uintptr_t real_player_ptr(){return played;}
 """ + section(gate,"struct ShowerOutfit {","unsigned activity_layers(") + r"""
 bool shower_active(uint32_t who){return g_shower.active(who,real_player_ptr(),g_load_over_gen,g_now);}
+bool fc_story_ok(uint32_t,const List&){return false;}  // Copy face (face_copy_ui.inc): no copied face in this test
 constexpr uint64_t g_lucia_model=101, CC_DOLL_JASON=102;
 uintptr_t player_ptr(){return real_player_ptr();}
 uint64_t sk_model_of(uintptr_t){return g_who_played==PERSCHAR_JASON?CC_DOLL_JASON:g_lucia_model;}

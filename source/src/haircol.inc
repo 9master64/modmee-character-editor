@@ -3,7 +3,7 @@
 // groom mixes), each a row of 16 colours from the root to the tip. The choice below describes one set of our own for the
 // hair of the head and one for beard, eyebrows and chest hair. Nothing here touches the game: haircol_game.inc enters
 // the sets in the game's tables and names them on the character's hair (how the game does it: HANDOVER-feat-b.md).
-constexpr int HC_N = 2;  // 0: the hair of the head; 1: beard, eyebrows and chest hair
+constexpr int HC_N = 3;  // 0: the hair of the head; 1: beard, eyebrows and chest hair; 2: the lower (pubic) hair
 // A snapshot of the rendered palette. Preserve even non-linear game gradients on
 // untouched strands. Zero in either selector means all groups or the full length.
 struct HcMapColours {
@@ -30,10 +30,19 @@ struct HcCol {
 };
 struct HcSpec {
     HcCol t[HC_N];
-    bool any() const { return t[0].on || t[1].on; }
+    bool any() const
+    {
+        for (const auto& c : t)
+            if (c.on)
+                return true;
+        return false;
+    }
     bool operator==(const HcSpec&) const = default;
 };
 HcSpec g_cc_hair;  // the edited character's (g_cc_who): kept in their character file with the sliders
+// The words for a target in the log and the panel.
+const char* hc_target_name(int t) { return t == 2 ? "lower hair" : t ? "beard and eyebrows" : "the hair"; }
+const char* hc_target_title(int t) { return t == 2 ? "Lower hair" : t ? "Beard and brows" : "Hair"; }
 const char* hc_note(int t);  // haircol_game.inc: why any colour does not show now, in the panel's words (nullptr: it does)
 
 void hc_clamp(HcCol& c)

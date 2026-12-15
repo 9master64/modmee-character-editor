@@ -562,6 +562,241 @@ uintptr_t fm_ped_head(uintptr_t ped)
         }
     return 0;
 }
+// ---- headmesh (12-15): the head a person wears, of ANY kind, read off the person ------------------------------------
+// A copied NPC head on Lucia shows her gums at its nostrils and
+// below its lips. The teeth fit (teeth_fit.inc) only measured heads the finder above lists - the protagonists' kind
+// (FM_SIG_L0, the 8983-vertex story heads); test22/23 listed only those two, so Andy's and Ali's heads were never measured.
+// Here the head is read from the person, whatever its kind (reads only, guarded; game thread, a few ms; teeth_fit_game.inc
+// asks at most once a second while a copied head waits to be measured, then never again for that head):
+//  - PROVEN (fm ped walks 12-10, fm_ped_head in game): the person's appearance list (fm_ped_head above) holds the pieces
+//    shown, 0x50 bytes each with up to three model pointers 0x18 apart, lowest detail first (Lucia's head: 599 / 2958 /
+//    8983 vertices, her top 2365 / 5821 / 10440); a model's vertex blob lies two pointer steps from the model inside the
+//    game's resource memory (her head: model +0xb0, then +0x368).
+//  - GUESS (T-HM1): an NPC head is a piece of the same kind - its model leads in two steps to a 0x4042 blob with the same
+//    0x80-byte header - only with its own vertex count, stream table and quantisation, so the signature finder never
+//    lists it. Every blob of every piece is decoded by its axis mode (+0x6C, teethfit::decode) and the one shaped like a
+//    head is taken (teethfit::pick_head: a face measured, a head's size, not the own story head).
+//  - GUESS (T-HM2): one body's pieces share the body's model space (metres, Z up, the face to -Y: the story heads sit at
+//    0.42..0.71 m in it, Jason's 8 cm higher than Lucia's). Where a head sits in it does not matter to the fit (each head's
+//    mouth is taken from its own eye line); the logged eye-line offset to the own head says where it sits.
+#include "teeth_fit.inc"
+struct FmWorn {
+    uintptr_t at = 0;      // the head's vertex blob
+    uint32_t n = 0, mode = 0;
+    int piece = -1;        // its place in the appearance list
+    uint32_t pieces = 0;   // pieces in the list
+    uint64_t nrm8 = 0;
+    float lo[3] = {}, hi[3] = {}, cx = 0;
+    teethfit::Mouth m;
+    size_t blobs = 0;      // blobs looked at (of every piece)
+    bool own_only = false; // nothing found but the own story head (the copied head not on the body yet)
+    bool deep = false;     // found three pointer steps from its piece (GUESS T-HM1b), not two
+    std::string why;       // nothing found: why
+};
+// The reservation `seed` lies in (no cache: fm_res_range's cache stays the listed heads' for clothmesh.inc and fm_ped_head)
+bool fm_reservation(uintptr_t seed, uintptr_t& lo, uintptr_t& hi)
+{
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!seed || VirtualQuery(reinterpret_cast<const void*>(seed), &mbi, sizeof mbi) != sizeof mbi || !mbi.AllocationBase || mbi.State != MEM_COMMIT)
+        return false;
+    const uintptr_t ab = reinterpret_cast<uintptr_t>(mbi.AllocationBase);
+    uintptr_t a = ab;
+    MEMORY_BASIC_INFORMATION m2{};
+    for (int guard = 0; guard < 400000 && VirtualQuery(reinterpret_cast<const void*>(a), &m2, sizeof m2) == sizeof m2 && reinterpret_cast<uintptr_t>(m2.AllocationBase) == ab; ++guard)
+        a = reinterpret_cast<uintptr_t>(m2.BaseAddress) + m2.RegionSize;
+    lo = ab, hi = a;
+    return hi > lo;
+}
+// The head the person `ped` wears, measured (any kind). The played character's own story head is never taken (own_w: 0
+// Lucia, 1 Jason): the piece holding the blob at own_at (where `own` was measured), or a piece whose head has exactly the
+// own head's shape (it moved), or - own_at not known - one whose first normals name it (fm_name: they only tell a woman's
+// head of this kind from a man's, 12-10). own also tells the head among several head-shaped pieces (teethfit::pick_head).
+bool fm_worn_head(uintptr_t ped, int own_w, const teethfit::Mouth& own, uintptr_t own_at, FmWorn& out)
+{
+    out = FmWorn{};
+    const auto plain = [](uint64_t v) { return v >= 0x10000 && v < 0x00007FFFFFFFFFFFull && !(v & 7); };
+    uint64_t handler = 0, app = 0, arr = 0;
+    uint32_t cnt = 0;
+    if (!ped || !fm_copy(&handler, ped + 0x28, 8) || !plain(handler) || !fm_copy(&app, handler + 0x150, 8) || !plain(app)) {
+        out.why = "no appearance on the body";
+        return false;
+    }
+    if (!fm_copy(&cnt, app + 0x28, 4) || !fm_copy(&arr, app + 0x30, 8) || cnt == 0 || cnt > 64 || !plain(arr)) {
+        out.why = "no list of pieces on the body";
+        return false;
+    }
+    out.pieces = cnt;
+    std::vector<uint64_t> el(size_t(cnt) * 10);
+    if (!fm_copy(el.data(), arr, el.size() * 8)) {
+        out.why = "the list of pieces could not be read";
+        return false;
+    }
+    const auto node = [](uintptr_t at, uint64_t* dst) -> size_t {  // as fm_ped_head: up to 0x400 bytes, never past an unreadable page
+        if (fm_copy(dst, at, 0x400))
+            return 0x400 / 8;
+        const size_t len = std::min<size_t>(0x1000 - (at & 0xFFF), 0x400) & ~size_t(7);
+        return len >= 8 && fm_copy(dst, at, len) ? len / 8 : 0;
+    };
+    struct Hit {
+        uintptr_t at;
+        uint32_t n, mode;
+        int piece;
+        float base[3], step[3];
+        uint64_t nrm8;
+    };
+    std::vector<Hit> hits;
+    std::unordered_set<uint64_t> seen;
+    uint64_t a[128], b[128];
+    // the game's resource memory: one reservation of gigabytes (0x2F00000000..0x3500000000 in the logs), found once
+    static uintptr_t lo = 0, hi = 0;
+    const auto in_res = [&](uint64_t v) { return v >= lo && v < hi && !(v & 7); };
+    const auto probe = [&](uint64_t v, int piece) {  // a vertex blob of any kind at v?
+        if ((v & 0xF) || !in_res(v))
+            return;
+        uint32_t w0 = 0;
+        if (!fm_copy(&w0, v, 4) || w0 != 0x4042)
+            return;
+        uint8_t hdr[0x80];
+        FmBlob blob;
+        if (!fm_copy(hdr, v, sizeof hdr) || !fm_parse(v, hdr, blob) || blob.n < 800)
+            return;
+        uint32_t mode = 0;
+        memcpy(&mode, hdr + 0x6c, 4);
+        int sx, sy, sz;
+        if (!teethfit::axes(mode, sx, sy, sz) || std::any_of(hits.begin(), hits.end(), [&](const Hit& x) { return x.at == v; }))
+            return;
+        Hit h{v, blob.n, mode, piece, {}, {}, blob.nrm8};
+        memcpy(h.base, blob.base, 12), memcpy(h.step, blob.step, 12);
+        hits.push_back(h);
+    };
+    // the walk from piece e's models: `steps` pointer steps inside the resource memory (2: the chain proven for the story
+    // heads; 3: the fallback below), at most `budget` objects read in all
+    uint64_t c3[128];
+    size_t budget = 12000;
+    const auto walk = [&](uint32_t e, int steps) {
+        bool modelled = false;
+        for (int l = 0; l < 3; ++l) {
+            const uint64_t model = el[size_t(e) * 10 + size_t(l) * 3];
+            if (!plain(model) || !seen.insert(model).second)
+                continue;
+            if (!in_res(model)) {
+                uintptr_t rlo = 0, rhi = 0;
+                if (!fm_reservation(model, rlo, rhi) || rhi - rlo < (uintptr_t(1) << 30) || !(model >= rlo && model < rhi))
+                    continue;  // not in the game's resource memory
+                lo = rlo, hi = rhi;
+            }
+            modelled = true;
+            const size_t na = node(model, a);
+            for (size_t i = 0; i < na; ++i) {
+                probe(a[i], int(e));
+                if (!in_res(a[i]) || seen.size() > budget || !seen.insert(a[i]).second)
+                    continue;
+                const size_t nb = node(a[i], b);
+                for (size_t k = 0; k < nb; ++k) {
+                    probe(b[k], int(e));
+                    if (steps < 3 || !in_res(b[k]) || seen.size() > budget || !seen.insert(b[k]).second)
+                        continue;
+                    const size_t nc = node(b[k], c3);
+                    for (size_t j = 0; j < nc; ++j)
+                        probe(c3[j], int(e));
+                }
+            }
+        }
+        return modelled;
+    };
+    std::vector<uint32_t> bare;  // pieces with a model in the resource memory but no blob of 800+ vertices two steps from it
+    for (uint32_t e = 0; e < cnt && hits.size() < 64; ++e) {
+        const size_t before = hits.size();
+        if (walk(e, 2) && hits.size() == before)
+            bare.push_back(e);
+    }
+    std::string no_blob;
+    for (size_t i = 0; i < bare.size() && i < 16; ++i)
+        no_blob += (i ? " " : "; pieces with no blob of 800+ vertices two steps away: ") + std::to_string(bare[i]);
+    // the blobs found: which is the head (index into hits, -1 none; why_not: the reason)
+    std::vector<teethfit::Cand> cands;
+    const auto judge = [&](std::string& why_not, bool& own_seen, bool& faceless) -> int {
+        // the own story head's piece (all its details): the blob where its measure was taken, else (not known) its normals
+        std::unordered_set<int> own_pieces;
+        for (const Hit& h : hits)
+            if (own_at ? h.at == own_at : own_w >= 0 && own_w < 2 && !strncmp(fm_name(h.nrm8), FM_WHO[own_w], strlen(FM_WHO[own_w])))
+                own_pieces.insert(h.piece);
+        cands.assign(hits.size(), teethfit::Cand{});
+        std::vector<double> P;
+        std::vector<uint64_t> words;
+        for (size_t i = 0; i < hits.size(); ++i) {
+            const Hit& h = hits[i];
+            teethfit::Cand& c = cands[i];
+            c.n = h.n, c.piece = h.piece;
+            words.assign(h.n, 0);
+            if (!fm_copy(words.data(), h.at + 0x80, size_t(h.n) * 8))
+                continue;
+            if (const auto it = g_fm_ours.find(h.at); it != g_fm_ours.end() && it->second.cur == words && it->second.orig.size() == words.size())
+                words = it->second.orig;  // our face-slider shape is in it: the game's own words are measured
+            if (!teethfit::decode(words.data(), h.n, h.base, h.step, h.mode, P, c.lo, c.hi) || !teethfit::head_box(c.lo, c.hi))
+                continue;  // (only head-sized blobs are measured: the rest is clothes, hair, body)
+            c.m = teethfit::measure_at(P, h.n, c.lo, c.hi, c.cx);
+        }
+        // a piece whose most detailed head has exactly the own head's shape is the own head (moved to another address)
+        for (const teethfit::Cand& c : cands)
+            if (c.m.ok && teethfit::same_shape(c.m, own) &&
+                std::none_of(cands.begin(), cands.end(), [&](const teethfit::Cand& x) { return x.piece == c.piece && x.m.ok && x.n > c.n; }))
+                own_pieces.insert(c.piece);
+        std::string sized;  // head-sized blobs that are not the own head (for the log when none is taken)
+        for (size_t i = 0; i < hits.size(); ++i) {
+            const Hit& h = hits[i];
+            teethfit::Cand& c = cands[i];
+            c.own = own_pieces.count(c.piece) > 0;
+            if (!c.own && !c.m.ok && teethfit::head_box(c.lo, c.hi) && sized.size() < 400) {
+                char t[200];
+                snprintf(t, sizeof t, "%s%p %u vertices mode %u piece %d x %.3f..%.3f y %.3f..%.3f z %.3f..%.3f", sized.empty() ? "" : "; ", reinterpret_cast<void*>(h.at), h.n,
+                         h.mode, h.piece, c.lo[0], c.hi[0], c.lo[1], c.hi[1], c.lo[2], c.hi[2]);
+                sized += t;
+            }
+        }
+        const int k = teethfit::pick_head(cands, own);
+        own_seen = std::any_of(cands.begin(), cands.end(), [](const teethfit::Cand& c) { return c.own; });
+        faceless = !sized.empty();
+        if (k < 0)
+            why_not = std::to_string(hits.size()) + " vertex blobs on " + std::to_string(cnt) + " pieces, none shaped like a head" +
+                      (own_seen ? " other than the own story head" : "") + (sized.empty() ? std::string() : " - head-sized but no face found in: " + sized);
+        return k;
+    };
+    std::string why_not;
+    bool own_seen = false, faceless = false;
+    int k = hits.empty() ? -1 : judge(why_not, own_seen, faceless);
+    if (hits.empty())
+        why_not = "no vertex blob two steps from any of the " + std::to_string(cnt) + " pieces";
+    // GUESS (T-HM1b): no head two steps from any piece - one step more from the pieces that had no blob at all (a head kept in
+    // another kind of resource, a dictionary of heads), within its own budget of objects read
+    // test29: also when the own story head is still listed on the body - live (test28, Ali's head worn per the rig check) the
+    // own head stayed listed for 40 s, so this never ran
+    if (k < 0 && !bare.empty()) {
+        const size_t before = hits.size();
+        seen.clear(), budget = 20000;  // (the objects of the first walk are read again from these pieces)
+        for (uint32_t e : bare)
+            if (hits.size() < 64)
+                walk(e, 3);
+        if (hits.size() > before) {
+            std::string why3;
+            if ((k = judge(why3, own_seen, faceless)) >= 0)
+                out.deep = true;
+            else
+                why_not = why3 + " (three steps from the pieces without one)";
+        }
+    }
+    out.blobs = hits.size();
+    if (k < 0) {
+        out.own_only = own_seen && !faceless;
+        out.why = why_not + no_blob;
+        return false;
+    }
+    const Hit& h = hits[size_t(k)];
+    const teethfit::Cand& c = cands[size_t(k)];
+    out.at = h.at, out.n = h.n, out.mode = h.mode, out.piece = h.piece, out.nrm8 = h.nrm8, out.cx = c.cx, out.m = c.m;
+    memcpy(out.lo, c.lo, 12), memcpy(out.hi, c.hi, 12);
+    return true;
+}
 // Character w's sliders shape the head at `at` from now on (0: none). A head given up gets the game's own words back
 // if ours are still in it; a head taken starts from the game's own words.
 void fm_head_route(int w, uintptr_t at)

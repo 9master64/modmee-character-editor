@@ -112,6 +112,7 @@ struct WdPut {
 struct { void request(uint32_t,uint32_t){} } g_orig_guard;
 void gt_prime_body(uint32_t,const List&) {}
 bool fs_head_visible(uintptr_t,uint32_t){return false;}
+bool fc_story_ok(uint32_t,const std::vector<Item>&){return false;}  // Copy face (face_copy_ui.inc): no copied face here
 #include "story_repair.inc"
 void advance(int n=30) {
     while(n--){

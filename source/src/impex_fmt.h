@@ -11,7 +11,8 @@
 //   ---
 //   <the lines of the saved character's file or of the person's saved change, as the editor writes them>
 //   pname <piece> <name>        the pieces' names (a piece this game does not have is named in the log when skipped)
-//   rec ...                     (person) the record of the person whose look they wear (rec person / item / dof / sure)
+//   rec ...                     (person) the record of the person whose look they wear (rec person / item / dof / sure);
+//                               (saved) the record of a copied face's person (rec person / item) - checked again on import
 #pragma once
 #include <algorithm>
 #include <cctype>
@@ -180,6 +181,108 @@ inline std::string hex64(unsigned long long m)
     snprintf(b, sizeof b, "%016llx", m);
     return b;
 }
+// Copy face (face_copy.inc): "copyface <16 hex model> <piece>:<variant>:<place> [one more]", "copyfacename <text>",
+// "copyfacebefore <face slider key> <number>". The written form back in out; false: drop the line. The places are the
+// head (first, always), the face part and (head_teeth=1, 12-15) the teeth; the editor checks the person (adults only, not a story character) again
+// before the face is ever worn.
+inline bool copyface_line(const std::string& bare, const std::string& val, std::string& out)
+{
+    if (bare == "copyfacename") {
+        const std::string t = clean_text(val, 80);
+        if (t.empty()) return false;
+        out = "copyfacename " + t;
+        return true;
+    }
+    if (bare == "copyfacebefore") {
+        const size_t s = val.find(' ');
+        if (s == std::string::npos || !is_key(val.substr(0, s))) return false;
+        const std::string num = trim(val.substr(s + 1));
+        char* end = nullptr;
+        const float v = strtof(num.c_str(), &end);
+        if (num.empty() || end == num.c_str() || *end || !std::isfinite(v) || v < -10.f || v > 10.f) return false;
+        out = "copyfacebefore " + val.substr(0, s) + " " + num;
+        return true;
+    }
+    if (bare != "copyface") return false;
+    const size_t s = val.find(' ');
+    if (s != 16 || val.find_first_not_of("0123456789abcdefABCDEF") != 16 || val.substr(0, 16) == "0000000000000000")
+        return false;
+    std::string pieces = trim(val.substr(17));
+    int n = 0;
+    for (size_t a = 0; a < pieces.size();) {
+        size_t b = pieces.find(' ', a);
+        if (b == std::string::npos) b = pieces.size();
+        const std::string one = pieces.substr(a, b - a);
+        unsigned h = 0, v = 0, pl = 0;
+        int used = 0;
+        if (one.size() != 26 || sscanf(one.c_str(), "%8x:%8x:%8x%n", &h, &v, &pl, &used) != 3 || used != 26 || !h ||
+            (pl != 0x378ad10cu && pl != 0xea24b45eu && pl != 0x96edae5cu) || (n == 0) != (pl == 0x378ad10cu) || ++n > 3)
+            return false;
+        a = pieces.find_first_not_of(' ', b);
+        if (a == std::string::npos) break;
+    }
+    if (!n) return false;
+    out = "copyface " + val.substr(0, 16) + " " + pieces;
+    return true;
+}
+// the model of the copied face in a character's lines (x: the set of the other sex's body), 0: none
+inline unsigned long long copyface_model(const std::vector<std::string>& body, bool x)
+{
+    const std::string k = x ? "xcopyface " : "copyface ";
+    for (const std::string& l : body)
+        if (l.rfind(k, 0) == 0 && l.size() >= k.size() + 16)
+            return strtoull(l.substr(k.size(), 16).c_str(), nullptr, 16);
+    return 0;
+}
+// Copied faces taken off a character's lines (their person's record did not pass on this PC). sets: 1 the set of the
+// character's own body ("copyface ..."), 2 the set of the other sex's body ("xcopyface ..."); those sets' face lines go.
+// When no copied face stays on the character, the face shape from before the copy goes back into the face slider lines
+// (is_face_key: the sliders a copy brings, facecopy::face_key), as Restore original face does in the editor: the own
+// body's set's 'before' when it had a face, else the other set's. true: a face was taken off.
+inline bool strip_copyface(std::vector<std::string>& body, int sets, const std::function<bool(const std::string&)>& is_face_key)
+{
+    std::vector<std::pair<std::string, std::string>> before[2];
+    std::vector<std::string> kept;
+    bool had[2] = {false, false};
+    for (const std::string& l : body) {
+        const int x = !l.empty() && l[0] == 'x' ? 1 : 0;
+        const std::string rest = l.substr(static_cast<size_t>(x));
+        if (!(sets & (1 << x)) || rest.rfind("copyface", 0) != 0) {
+            kept.push_back(l);
+            continue;
+        }
+        if (rest.rfind("copyface ", 0) == 0)
+            had[x] = true;
+        else if (rest.rfind("copyfacebefore ", 0) == 0) {
+            const std::string kv = trim(rest.substr(15));
+            const size_t s = kv.find(' ');
+            if (s != std::string::npos && is_face_key(kv.substr(0, s)))
+                before[x].emplace_back(kv.substr(0, s), trim(kv.substr(s + 1)));
+        }
+    }
+    body.swap(kept);
+    if (!had[0] && !had[1])
+        return false;
+    if (copyface_model(body, false) || copyface_model(body, true))
+        return true;  // (a face stays: its face shape too)
+    const auto& back = had[0] ? before[0] : before[1];
+    std::vector<std::string> out;
+    for (const std::string& l : body) {
+        if (l.rfind("face ", 0) == 0) {
+            const std::string kv = trim(l.substr(5));
+            if (is_face_key(kv.substr(0, kv.find(' '))))
+                continue;  // (the copy's face shape: replaced below)
+        }
+        out.push_back(l);
+    }
+    for (const auto& [k, v] : back) {
+        const float f = strtof(v.c_str(), nullptr);
+        if (std::isfinite(f) && f != 0)
+            out.push_back("face " + k + " " + v);
+    }
+    body.swap(out);
+    return true;
+}
 
 // the whole file as text
 inline std::string write(const Head& h, const std::vector<std::string>& body, const std::map<uint32_t, std::string>& names = {},
@@ -276,6 +379,10 @@ inline std::string for_slot(const std::string& row, bool swap)
 {
     if (swap && row.rfind("xwear",0) == 0) return row.substr(1);
     if (swap && row.rfind("wear",0) == 0) return "x" + row;
+    // a copied face goes with the wardrobe set of the body it was made for (Lucia's woman's face: Jason's set for a
+    // woman's body, and the other way round)
+    if (swap && row.rfind("xcopyface",0) == 0) return row.substr(1);
+    if (swap && row.rfind("copyface",0) == 0) return "x" + row;
     return row;
 }
 inline std::vector<std::string> saved_rows(const File& f, bool jason)
@@ -434,7 +541,15 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
                 ++f.dropped;
             continue;
         }
-        if (!saved && k == "rec") {
+        if (bare == "copyface" || bare == "copyfacename" || bare == "copyfacebefore") {  // Copy face: saved characters only
+            std::string o;
+            if (saved && copyface_line(bare, val, o))
+                f.body.push_back((k[0] == 'x' ? "x" : "") + o);
+            else
+                ++f.dropped;
+            continue;
+        }
+        if (k == "rec") {  // (person: the look's person; saved: a copied face's person - the editor checks it again)
             const size_t s2 = val.find(' ');
             const std::string rk = val.substr(0, s2), rv = s2 == std::string::npos ? std::string() : trim(val.substr(s2 + 1));
             if ((rk == "person" || rk == "item" || rk == "dof" || rk == "sure") && is_numbers(rv) && f.rec.size() < 600)

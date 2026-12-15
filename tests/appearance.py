@@ -23,7 +23,8 @@ code = (here / 'appearance.cpp').read_text()
 code = '#define EXPECTED 1\n' + code
 parts = {
     'identity': part('plugin.cpp','struct Item {','bool g_pool_ok ='),
-    'story': part('story_repair.inc','bool story_ok(', 'bool story_model('),
+    'story': part('story_repair.inc','bool story_ok_plain(', 'bool story_model(') +
+             'bool fc_story_ok(uint32_t,const std::vector<Item>&){return false;}  // Copy face: none here\n',
     'pose': part('sculpt.inc','bool pose_base(', 'void fs_adjust('),
     'mesh': cloth('enum { CM_ALL','std::vector<CmPiece> g_cm;') +
             part('facemesh.inc','void fm_dec(', 'void fm_decode_all(') +

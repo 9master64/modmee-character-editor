@@ -238,8 +238,8 @@ void su_hc_preset(int t, int chip)
     if (!su_hc_paint(t, p.h, p.s, p.v, A_HC_PRESET))
         return;
     su_hc_recent_push(t, p.h, p.s, p.v);
-    g_cc_note = std::string(t ? "Beard and eyebrows" : "The hair") + ": " + p.name + " (Undo goes back).";
-    logf("creator: any colour - %s preset %s", t ? "beard and eyebrows" : "hair", p.name);
+    g_cc_note = std::string(t ? hc_target_title(t) : "The hair") + ": " + p.name + " (Undo goes back).";
+    logf("creator: any colour - %s preset %s", t ? hc_target_name(t) : "hair", p.name);
 }
 // which preset the colour is now (-1: none)
 int su_hc_preset_now(const HcCol& c)
@@ -503,7 +503,7 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
             size_t designs = 0, pieces = 0;
             for (size_t q = a; q < es.size() && es[q].place == cur_place; ++q, ++pieces)
                 designs += q == a || es[q].base != es[q - 1].base;
-            // fewer words (owner 05:38 "much better ui"): "CHEST 2 · 12 · WEARING ROSE" - the area, which of its places, how many
+            // fewer words: "CHEST 2 · 12 · WEARING ROSE" - the area, which of its places, how many
             std::string head;
             const char* pname = cur_place ? su_tattoo_place_name(cur_place) : nullptr;  // ui2: the place's own name
             if (!cur_place)
@@ -581,10 +581,10 @@ void su_hc_wheel(int a, bool fin)
         return;
     if (!su_hc_paint(t, h, sv, vv, A_HC))
         return;
-    g_cc_note=std::string(t ? "Beard and brows" : g_hc_mode==HcMode::Tips ? "Tips" :
+    g_cc_note=std::string(t ? hc_target_title(t) : g_hc_mode==HcMode::Tips ? "Tips" :
                           g_hc_mode==HcMode::Base ? "Base" : "Strands")+" — "+hc_words(h,sv,vv);
     if (fin) {
         su_hc_recent_push(t, h, sv, vv);
-        logf("ui1: colour wheel - %s %d %d %d", t ? "beard and eyebrows" : "hair", h, sv, vv);
+        logf("ui1: colour wheel - %s %d %d %d", t ? hc_target_name(t) : "hair", h, sv, vv);
     }
 }

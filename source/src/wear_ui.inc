@@ -40,7 +40,9 @@ int wd_body_sex()
 // the equivalent cut before a hover can uncover the current outfit.
 bool g_wd_all = false;
 bool g_wd_keep_search = false;  // shop-ui: the next change of kind keeps what was typed (a search's jump to another kind)
-int wd_ui_sex() { return g_wd_all ? 0 : wd_body_sex(); }
+// dress2 (modmee.ini dress_v2=1): every list offers the pieces
+// of both sexes, as the Both sexes switch does (a piece made for the other body goes on as the game's piece: GUESS clipping)
+int wd_ui_sex() { return g_wd_all || dv2_on() || g_wd_wear_any ? 0 : wd_body_sex(); }
 int wd_main_sex(uint32_t who);
 #include "hairwear.inc"
 bool wd_hair_fitted() { return hairwear::active(g_cc_who, g_wear); }
@@ -130,6 +132,12 @@ void wd_extra_build()
     int recovered = 0;
     for (const auto h : hair_colours)
         recovered += g_wd_slot.try_emplace(h, 0x83BC550Au).second;
+    // dress2 (modmee.ini dress_v2=1): every adult person's piece has its place from the people dump (people_slots.inc), not
+    // only while its owner is in memory - the same filling of missing places as above, for all of them (live places win)
+    int baked = 0;
+    if (dv2_on())
+        for (const auto& b : ps::PIECES)
+            baked += g_wd_slot.try_emplace(b.h, b.slot).second;
     const double t0 = wd_ms();
     std::unordered_map<uint64_t, int> person;  // the people of the list, by model
     for (size_t i = 0; i < g_people.size(); ++i)
@@ -176,7 +184,7 @@ void wd_extra_build()
             ++body;
             continue;
         }
-        const int k = wd_kind_of(p.h);
+        const int k = dv2_on() ? dv2_kind(p.h) : wd_kind_of(p.h);  // dress2: else the kind the dump gave its place
         if (k < 0 || k >= WD_N) {
             ++no_kind;
             continue;
@@ -226,6 +234,8 @@ void wd_extra_build()
          masks, lib.counts[0], lib.counts[1], lib.counts[2], masks + g_wd_extra_kind[19].size(), lib.accepted.size(), lib.pending.size());
     logf("hair presets: %d catalog, %zu character colours, %zu extra tints, %d slots recovered, Vicki: %s", shop, g_wd_extra_kind[32].size() - lib.counts[3], lib.counts[3], recovered,
          vicki && vicki->kind == 32 ? vicki->label.c_str() : "unavailable");
+    if (dv2_on())
+        logf("dress v2: %d people's pieces got their place from the baked table (%zu baked; live places win)", baked, std::size(ps::PIECES));
     logf("wardrobe: %zu of people's own pieces offered besides the catalog (%zu of the %zu read have no kind of the wardrobe's, %zu are of people not on the list, %zu sit in a head's or body's place; %.0f ms) -%s",
          g_wd_extra.size(), no_kind, std::size(pp::PIECES), not_listed, body, wd_ms() - t0, l.c_str());
 }
@@ -387,7 +397,170 @@ int wd_hold_set(const WearSet& w)
         if (!w.has(k))
             for (const auto& i : v)
                 piece(i, false);
+    if (w.face.on()) {  // Copy face: the donor's model stays in memory while their face is worn (the same wait of 9 s)
+        WdOwner& ow = g_wd_owner[w.face.model];
+        if (g_now - ow.last > 30.0)
+            ow.since = g_now, ow.in = false;
+        ow.last = g_now;
+        const int h = hold_outfit(w.face.model);
+        if (h == 2) {
+            if (!ow.in)
+                ow.in = true, wd_owner_in(w.face.model);
+        } else {
+            ow.in = false;
+            if (h == 0 && g_now - ow.since < 9.0)
+                r = 0;
+        }
+    }
     return r;
+}
+// Copy face: a copied face is checked before it is ever worn - from a file too (a saved or imported character, an edited
+// one): only an adult's, read through the adults-only check of their record (modmee_people), the head among that
+// record's pieces, no story character's face and no child's piece. Then it waits for its owner in memory (wd_hold_set):
+// until then the body keeps the head it has.
+struct FcVerdict {
+    uint64_t model = 0;
+    uint32_t head = 0;
+    bool ok = false;
+};
+std::vector<FcVerdict> g_fc_verdicts;  // (a handful at most: one per face copied or read this session)
+bool fc_checked(const facecopy::Face& f, std::string* why = nullptr)
+{
+    if (!f.on())
+        return false;
+    // Recheck the destination before consulting the cached donor verdict.
+    const int body = wd_body_sex();
+    if (!body || wd_sex_of_model(f.model) != body) {
+        if (why) *why = "the head and body rigs do not match";
+        return false;
+    }
+    const uint32_t head = f.pieces.front().h;
+    for (const auto& v : g_fc_verdicts)
+        if (v.model == f.model && v.head == head) {
+            if (!v.ok && why)
+                *why = "this face could not be checked";
+            return v.ok;
+        }
+    std::string reason;
+    bool ok = !model_child(f.model);
+    if (!ok)
+        reason = "only adults can be copied";
+    for (const Item& i : f.pieces)
+        if (ok && (std::binary_search(std::begin(zt::CHILD_ITEMS), std::end(zt::CHILD_ITEMS), i.h) ||
+                   facecopy::story_part(story_body::lucia, i.h) || facecopy::story_part(story_body::jason, i.h)))
+            ok = false, reason = "it holds a piece no copied face may have";
+    if (ok) {
+        PersonRead r;
+        std::string w;
+        if (!person_load(f.model, r, &w))
+            ok = false, reason = w.empty() ? "no checked record of this person on this PC yet (Read everyone once on Saved characters)" : w;
+        else if (!std::any_of(r.items.begin(), r.items.end(), [&](const Item& x) { return x.h == head; }))
+            ok = false, reason = "the head is not this person's";
+    }
+    if (g_fc_verdicts.size() > 64)
+        g_fc_verdicts.erase(g_fc_verdicts.begin());
+    g_fc_verdicts.push_back({f.model, head, ok});
+    logf("copy face: %s's face (model %016llx, head %08x) %s%s", f.name.c_str(), static_cast<unsigned long long>(f.model), head,
+         ok ? "checked: adult, their own head" : "not worn - ", ok ? "" : reason.c_str());
+    if (why)
+        *why = reason;
+    return ok;
+}
+void fc_checked_forget(uint64_t model)  // a record read anew (Read everyone, a new copy): checked again on next use
+{
+    std::erase_if(g_fc_verdicts, [&](const FcVerdict& v) { return v.model == model; });
+}
+bool wd_face_drop_part()
+{
+#ifndef LOOK_ONLY
+    return g_cfg.fc_drop_part;  // GUESS (T-FC4): the body's own face part comes off under a head that brings none
+#else
+    return false;
+#endif
+}
+// A copied face goes on Lucia's and Jason's own bodies. While a whole look of another person is on, it rests (kept in the
+// set, not worn): her look machine and his take the look's head for the look itself - a head of someone else in its
+// place is "the look gone", and they put the whole look on again, at once and for as long as it takes (plugin.cpp: "a
+// head that did not go on is tried again"; wear_ui.inc: "her own look is back on her"). GUESS (T-FC11): with the
+// private switch fc_on_looks the face goes over a whole look too, its places left to the set (wd_face_place).
+bool fc_on_looks()
+{
+#ifndef LOOK_ONLY
+    return g_cfg.fc_on_looks;
+#else
+    return false;
+#endif
+}
+bool fc_resting() { return g_wear.face.on() && cc_look_now() != -1 && !fc_on_looks(); }
+bool wd_face_ready(const facecopy::Face& f)
+{
+    if (cc_look_now() != -1 && !fc_on_looks())
+        return false;
+    if (!fc_checked(f))
+        return false;
+    const auto it = g_wd_owner.find(f.model);
+    return it != g_wd_owner.end() && it->second.in && g_now - it->second.last <= 30.0;
+}
+std::vector<Item> wd_face_on(const std::vector<Item>& cur, const facecopy::Face& f)  // (wd_merge: last, over everything)
+{
+    return f.on() && wd_face_ready(f) ? facecopy::overlay(cur, f, &story_body::place, wd_face_drop_part()) : cur;
+}
+// 12-15 (live test23): "Lucia's own head" after a Copy -> Head left the F5 copy, then the played one, with no
+// head and no face part for ~5 s (the copied face's pieces went, nothing put the story head back; the body repair did).
+// A list of Lucia's or Jason's (one of their identity pieces in it) with no head gets their story head, and their face part
+// when it has none.
+template<size_t N> void wd_add_story_head(std::vector<Item>& out, const story_body::Part (&parts)[N], bool face_too)
+{
+    for (const auto& p : parts)
+        if (p.place == story_body::head || (face_too && p.place == story_body::face))
+            out.push_back(Item{p.h, p.variant});
+}
+std::vector<Item> wd_head_guard(const std::vector<Item>& cur)
+{
+    const auto s = story_body::inspect(cur);
+    if (s.has_lucia == s.has_jason)
+        return cur;
+    const bool lucia = s.has_lucia;
+    const uint32_t own_head = lucia ? 0x144e6ee3u : 0x1ffa54dcu, own_face = lucia ? 0x9b098d4eu : 0x90355d25u;
+    // test25 live: the F5 copy kept Ali's head after "Lucia's own head" (the set compares kinds only, so it looked
+    // satisfied). A head that is not the story head, with no face copied now (wd_merge calls this only then), no whole look
+    // and no "head from" person, is what a copied face left: it gives way to the story head (and its face part).
+    const bool look_head = cc_look_now() != -1 || cc_head_now() >= 0 ||
+                           (lucia ? g_cfg.enabled && contains(g_src_items, s.h.h) : g_ol.st != OlState::Off && contains(g_ol.items, s.h.h));
+    const bool leftover = s.h.h && s.h.h != own_head && !look_head;
+    if (s.h.h && !leftover)
+        return cur;
+    std::vector<Item> out;
+    for (const auto& i : cur) {
+        const uint32_t pl = story_body::place(i.h);
+        if (leftover && (pl == story_body::head || (pl == story_body::face && i.h != own_face)))
+            continue;
+        out.push_back(i);
+    }
+    const bool face_missing = !story_body::inspect(out).f.h;
+    if (lucia)
+        wd_add_story_head(out, story_body::lucia, face_missing);
+    else
+        wd_add_story_head(out, story_body::jason, face_missing);
+    static double said = -100;
+    if (g_now - said > 10) {
+        said = g_now;
+        logf("wardrobe: a list of %s's had %s - %s story head put in (%zu -> %zu pieces)", lucia ? "Lucia" : "Jason",
+             leftover ? "a copied face's head left over" : "no head", lucia ? "her" : "his", cur.size(), out.size());
+    }
+    return out;
+}
+// a piece in the places of the face worn now (head, face part): the set's business, as a kind it picks (the look machines
+// leave it to the keeper: never "the look's head is gone, the look goes on again")
+bool wd_face_place(uint32_t h)
+{
+    const facecopy::Face& f = g_wear.face;
+    if (!f.on() || !wd_face_ready(f))
+        return false;
+    if (wd_item_in(f.pieces, h))
+        return true;
+    const uint32_t pl = story_body::place(h);
+    return pl && (std::find(f.places.begin(), f.places.end(), pl) != f.places.end() || (pl == facecopy::P_FACE && wd_face_drop_part()));
 }
 // a piece of a look that is on now: Jason's whole look, the look on Lucia (people keep no "worn before": no rule asks for theirs)
 bool wd_look_piece(uint32_t h)
@@ -401,7 +574,7 @@ bool wd_extra_visible(const WdExtra& x, int sex)
 {
     if (x.stock) {
         const int body = sex ? sex : wd_body_sex();
-        return !g_pe.on && body && wd_fits_sex(x.sex, body);
+        return !g_pe.on && body && (g_wd_wear_any || wd_fits_sex(x.sex, body));
     }
     return x.kind == 19 || (x.kind == 32 && !g_pe.on) || wd_fits_sex(x.sex, sex);
 }
@@ -452,6 +625,8 @@ bool wd_main_set_kind(uint32_t h, uint32_t who)
     const uint32_t mine = g_cc_who ? g_cc_who : PERSCHAR_LUCIA;
     if (!who || who != mine || g_wear.empty())
         return false;
+    if (wd_face_place(h))
+        return true;  // Copy face: the head's places are the set's while a face is worn
     for (const auto& [k, v] : g_wear.kinds)
         if (wd_in_kind(k, h))
             return true;
@@ -465,6 +640,8 @@ bool wd_main_set_piece(uint32_t h, uint32_t who)
     if (!who || who != mine || g_wear.empty())
         return false;
     if (h == hairwear::choppy && hairwear::active(who, g_wear))
+        return true;
+    if (wd_face_place(h))
         return true;
     for (const auto& [k, v] : g_wear.kinds)
         if (wd_item_in(v, h))
@@ -583,8 +760,8 @@ void hc_wheel_default(int t, int k)
     else if (hc_wheel_only(k) && wd_cur().has(k))
         cr_default(k);
     else
-        g_cc_note = std::string(t ? "Beard and eyebrows" : "The hair") + (was ? ": the game's own colour again (Undo goes back)." : ": the game's own colour already.");
-    logf("ui2: colour wheel - %s: the game's own colour (any colour was %s)", t ? "beard and eyebrows" : "hair", was ? "on" : "off");
+        g_cc_note = std::string(t == 2 ? "Lower hair" : t ? "Beard and eyebrows" : "The hair") + (was ? ": the game's own colour again (Undo goes back)." : ": the game's own colour already.");
+    logf("ui2: colour wheel - %s: the game's own colour (any colour was %s)", t ? hc_target_name(t) : "hair", was ? "on" : "off");
 }
 
 bool cr_default_on(const WearSet& w, int k);  // cat_reset.inc (ui2: a category's Default card)
@@ -669,9 +846,11 @@ void wd_build(CcView& v, int page)
     }
     if (sel == 19)
         cc_row(v, 4, "All mask fits are shown. Search Mascot for animal heads. Fit varies by body.");
-    else if (!wheel)
+    else if (!wheel && !g_wd_wear_any)
         cc_row(v, 7, "Show pieces\x1f" "For this body|Both sexes", A_WD_ALL, 0, g_wd_all ? "01" : "10");
-    if (g_wd_all && !g_pe.on && wd_garment(sel))
+    if (g_wd_wear_any && !wheel && sel != 19)  // allow clothes on anyone - every piece is listed and goes on
+        cc_row(v, 4, "Every piece goes on anyone. Pieces made for the other body may sit loosely or clip.");
+    else if (g_wd_all && !g_pe.on && wd_garment(sel))
         cc_row(v, 4, "Matching cuts use this body's version in the same colour. Unavailable fits leave your outfit alone.");
     else if (g_wd_all && !wheel && sel != 19)
         cc_row(v, 4, "Pieces made for the other sex's body go on too. Some sit loosely or cut into the body, and a few do not show at all.");
@@ -885,7 +1064,7 @@ bool wd_stock_ready(const WdExtra& x)
     if (!x.stock) return true;
     const auto& s = *x.stock;
     const int body = wd_main_sex(g_cc_who);
-    return !g_pe.on && body && wd_fits_sex(x.sex, body) && x.h == s.item && x.v == s.state &&
+    return !g_pe.on && body && (g_wd_wear_any || wd_fits_sex(x.sex, body)) && x.h == s.item && x.v == s.state &&
            x.model == s.owner && x.kind == s.kind && x.sex == s.sex && wd_slot(x.h) == s.slot &&
            wd_extra_usable(x.h);
 }
@@ -1162,7 +1341,7 @@ std::vector<Item> wd_look_base(uint32_t who, const std::vector<Item>& cur)
         wd_cross_was_fix(who);  // (a look of the other sex: nothing of another body's clothes is "given back" onto this one)
         return ol_want(cur);
     }
-    if ((who == PERSCHAR_LUCIA || !who) && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && contains(cur, g_src_head))
+    if ((who == PERSCHAR_LUCIA || !who) && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && (contains(cur, g_src_head) || wd_face_place(g_src_head)))
         return want_from(cur);  // the look is on her (the person's head is): what her look machine keeps her in
     auto result = cur;
     body_preset::compose(who,result);
@@ -1580,6 +1759,7 @@ std::string wd_names(const std::vector<uint32_t>& hs)
 
 // ---- The editor's copy: what is picked goes on at once (in the copy's own script)
 WdPut g_wd_copy;
+bool (*g_dv2_copy_base)(const CcDoll& d, std::vector<Item>& base) = nullptr;  // dress2 (dress_v2_game.inc, dress_v2=1): the played one's list
 // A watch and a left bracelet can occupy different places in one category.
 // The normal merge preserves independent pieces, including a removed watch
 // or a cancelled try-on still on the copy. Track only those exact IDs.
@@ -1993,7 +2173,7 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
         g_wd_cancel_gen = ++g_wd_gen;
         g_wd_copy_check = false;
         g_wd_copy_next = 0;
-        g_cc_note = "That piece did not fit. Returning to the previous outfit.";
+        g_cc_note = "The game left that piece off. Previous outfit kept (modmee.log has the piece).";
         logf("wardrobe: missing garment %08x on %08x, returning to the previous outfit",absent,f.who);
     }
     f = {};
@@ -2915,7 +3095,7 @@ void wd_copy_tick(CcDoll& d)
     // Lucia's fresh copy wears her own look for a moment: her look machine dresses it, with the set laid over the look.
     // Asked for before that, the copy was dressed twice within a second - first in her own look with the set, then in the
     // person's (12-10). Waited for at most 4 s from the copy coming in.
-    if (!g_pe.on && !rec && d.who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && !contains(cur, g_src_head) &&
+    if (!g_pe.on && !rec && d.who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && !contains(cur, g_src_head) && !wd_face_place(g_src_head) &&
         g_now - d.at < 4.0) {
         look_wait = g_now + 0.15;
         return;
@@ -3121,6 +3301,8 @@ void wd_copy_tick(CcDoll& d)
             for (const auto& i : cur)
                 if (!contains(base, i.h) && contains(d.mirror, i.h))
                     base.push_back(i);
+        if (!rec && g_dv2_copy_base)
+            g_dv2_copy_base(d, base);  // dress2 (dress_v2=1): the copy starts from the list the played one is given
         const bool bare = wd_bare_for(d.who);
         WearSet we = gt_main_set(d.who);  // a kind the game made a new choice in gives way
         if (history) g_wd_accessory_history.preserve(cur, we);
@@ -3515,7 +3697,7 @@ void wd_exact_note(uint32_t who, std::vector<Item> items)
         logf("wardrobe: the copy of %s read only %zu pieces at the close - its list is not put on her (the set goes on as before)", name, items.size());
         return;
     }
-    if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && g_src_head && !contains(items, g_src_head)) {
+    if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && g_src_head && !contains(items, g_src_head) && !wd_face_place(g_src_head)) {
         logf("wardrobe: the copy of %s was read without the look's head at the close - its list is not put on her (the set goes on as before)", name);
         return;
     }
@@ -3575,6 +3757,18 @@ WdReadback g_wd_readback;
 namespace garment { void tick(bool preserve); bool pending(); }
 void wd_keep_tick()
 {
+    // Reopening releases the request, but a visit without edits can still
+    // resume the saved set. Keep only the player read it was based on.
+    static std::vector<Item> resume_before;
+    // The keeper may not have seen this close yet. Bind its player read
+    // to the interrupted visit, independently of the last keeper tick.
+    struct Visit {
+        uintptr_t actor;
+        uint32_t who, load, gen;
+        uint64_t look;
+        double kick;
+    };
+    static Visit resume{};
     // A new complete game outfit cancels a delayed editor request as well.
     const bool preserve=!g_cc.open && !g_subj.on && game_layers(g_who_played) && !game_style_due(g_who_played);
     // Defer even an already queued fit while the game owns the bed or shower outfit.
@@ -3583,6 +3777,7 @@ void wd_keep_tick()
         if (g_wd_keep.st == 1 && !garment::pending()) g_wd_keep.drop();
         g_wd_keep_done_at = g_now;  // the close hold has no saved set to wait for
         g_wd_exact = WdExact{};
+        resume_before.clear();
         return;
     }
     if (shower_active(g_who_played)) return;
@@ -3618,24 +3813,46 @@ void wd_keep_tick()
     auto cancel_close = [] {
         g_wd_keep.drop();
         g_wd_exact = {};
+        resume_before.clear();
         finish_outfit(g_who_played);
     };
+    const uint64_t look = g_who_played == PERSCHAR_JASON && g_ol.st != OlState::Off && g_ol.who == g_who_played ? g_ol.model
+                          : g_who_played == PERSCHAR_LUCIA && g_cfg.enabled                                     ? g_cfg.src_model + 1
+                                                                                                                : 0;
     // Do not carry a pending close into another editor visit.
     if (g_cc.open) {
-        if (guarded) cancel_close();
+        // A missing player read or a look still loading can delay even
+        // the first request. A completed write needs no such protection.
+        if (guarded || (!g_wd_exact.puts && !g_wd_exact.before.empty())) {
+            resume_before = std::move(g_wd_exact.before);
+            resume = {g_wd_exact.actor, g_wd_exact.who, g_wd_exact.load, g_wd_exact.gen, look, g_wd_keep_kick};
+            g_wd_exact = {};
+        }
+        if (!resume_before.empty() && g_wd_keep.st == 1) g_wd_keep.drop();
         return;
     }
     {  // the set, the played one or the look changed, or the editor closed with a changed set: afresh and at once
         // (12-09: after three tries that did not show in full the keeper waited a minute - also for a new set)
         // (the look put on again is the same look: what does not show stays known)
-        const uint64_t look = g_who_played == PERSCHAR_JASON && g_ol.st != OlState::Off && g_ol.who == g_who_played ? g_ol.model
-                              : g_who_played == PERSCHAR_LUCIA && g_cfg.enabled                                     ? g_cfg.src_model + 1
-                                                                                                                    : 0;
         const bool new_context = who_seen != g_who_played || look_seen != look || kick_seen != g_wd_keep_kick;
         const bool changed = gen_seen != g_wd_gen || new_context;
+        if (!resume_before.empty()) {
+            // Cancelling a try-on advances the generation but restores the
+            // opening picks. It does not authorize replacing a newer outfit.
+            const bool edited = resume.gen != g_wd_gen &&
+                (g_game_open_who != g_who_played || g_game_open_set != g_wear.kinds ||
+                 g_game_open_tattoo_off != g_wear.tattoo_off);
+            if (edited || resume.who != g_who_played || resume.load != g_load_over_gen ||
+                resume.look != look || resume.kick != g_wd_keep_kick ||
+                resume.actor != real_player_ptr() || g_wd_exact.who) {
+                if (g_wd_keep.st == 1) g_wd_keep.drop();
+                resume_before.clear();
+            }
+        }
         // Check the request deadline before the longer close receipt can
         // expire and let the keeper build the same outfit a second time.
-        if (guarded && !changed && g_wd_keep.expired() && g_wd_exact.current(g_who_played)) {
+        if (g_wd_keep.st == 1 && g_wd_keep.expired() &&
+            (!resume_before.empty() || (guarded && !changed && g_wd_exact.current(g_who_played)))) {
             cancel_close();
             return;
         }
@@ -3722,11 +3939,11 @@ void wd_keep_tick()
             logf("wardrobe: the set was asked for another body than the one played now - dropped, not put on");
             return;
         }
-        if (guarded) {
+        if (guarded || !resume_before.empty()) {
             // A failed capture cannot confirm or supersede this request.
             const auto live = capture(me);
             if (live.empty()) return;
-            if (!wd_exact_same(live, g_wd_exact.before)) {
+            if (!wd_exact_same(live, guarded ? g_wd_exact.before : resume_before)) {
                 cancel_close();
                 return;
             }
@@ -3740,6 +3957,7 @@ void wd_keep_tick()
             return;
         }
         const int r = g_wd_keep.poll(me, &asked);
+        if (r > 0) resume_before.clear();
         if (r > 0 && !wd_exact_live(g_who_played)) finish_outfit(g_who_played);
         if (r < 0 && wd_exact_live(g_who_played)) {
             const bool partial = !g_wd_exact.before.empty();
@@ -3788,6 +4006,10 @@ void wd_keep_tick()
     const auto cur = capture(me);
     if (cur.empty()) {
         fresh_since.clear();
+        return;
+    }
+    if (!resume_before.empty() && !wd_exact_same(cur, resume_before)) {
+        cancel_close();
         return;
     }
     if (wd_exact_live(g_who_played)) {  // note 7i: the copy's list from the close, as it is
@@ -3856,7 +4078,7 @@ void wd_keep_tick()
                 return;
             }
     }
-    if (g_who_played == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && g_src_head && !contains(cur, g_src_head)) {
+    if (g_who_played == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty() && g_src_head && !contains(cur, g_src_head) && !wd_face_place(g_src_head)) {  // (GUESS T-FC11: a copied face over the look)
         held("her own look is back on her - her look puts the person's look on again, with the set");
         return;  // the same for Lucia: her look's own checks put it right
     }

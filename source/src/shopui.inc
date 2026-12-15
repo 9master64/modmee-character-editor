@@ -53,7 +53,7 @@ CcLay su_lay_of(bool subs, bool chips = false)
 {
     CcLay L{};
     const int W = std::max(1, g_ccw.W), H = std::max(1, g_ccw.H);
-    // ui1 snap 2b (owner 05:38 "cards and much better ui"): wider, for a grid of picture cards; the categories are a rail of
+    // ui1 snap 2b: wider, for a grid of picture cards; the categories are a rail of
     // icons down the left edge, so the parts' strip and the list move up into the old strip's place
     L.pw = std::clamp(W * 37 / 100, cc_px(640), cc_px(860));
     L.head = cc_px(132);
@@ -785,6 +785,7 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
             const int nk = static_cast<int>(v.kinds.size());
             add(LR, "DPAD_LR", "Kind", 24, (std::max(v.kind, 0) + 1) % nk);
         }
+        if (r->copyFace) add("Ctrl+F","X","Copy face",4,v.sel,104.f);  // Copy face (face_copy_ui.inc)
         if (r->copyClothes) add("Ctrl+C","","Copy clothes",4,v.sel,103.f);
         if (r->shareable && !r->naming) {
             add("F2", "", "Rename", 4, v.sel, 101.f);
@@ -1367,7 +1368,7 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
     if (v.sel == row)  // chosen (the keys and the pad work it): a gold edge
         d.frame(x + 1 * s, y + 7 * s, wdt - 2 * s, rh - 14 * s, 14 * s, su_a(SU_GOLD, 0.85f), 2 * s);
     const bool material = r.arg >= 16;
-    const std::string label = material ? su_upper(r.text) : r.arg ? "BEARD & BROWS" : su_upper(r.text.substr(0,r.text.find(" - ")));
+    const std::string label = material ? su_upper(r.text) : r.arg == 2 ? "LOWER HAIR" : r.arg ? "BEARD & BROWS" : su_upper(r.text.substr(0,r.text.find(" - ")));
     d.text(SF_HEAD,label,rx,y+22*s,rw,20*s,su_a(SU_WHITE,0.7f));
     // Keep the exact RGB value entered on the sliders even when integer HSV
     // rounds to a nearby shade. While dragging, follow the cursor immediately.
@@ -2193,12 +2194,23 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             std::string gbase;
             if (r.copyClothes) {
                 const float bx=LX1-164*s;
-                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, bx - nx - 12*s, rh, fg,0,false);
-                fits(i==v.sel, r.text, bx - nx - 12*s);
+                const float fx=r.copyFace ? LX1-286*s : bx;  // Copy face: its button left of Copy clothes
+                d.text(sel ? SF_ROW_B : SF_ROW, r.text, nx, y, fx - nx - 12*s, rh, fg,0,false);
+                fits(i==v.sel, r.text, fx - nx - 12*s);
+                if (r.copyFace) {
+                    d.round(fx,y+5*s,114*s,rh-10*s,7*s,su_a(fg,0.13f));
+                    d.text(SF_SUBTAB,"Copy face",fx,y,114*s,rh,fg,1);
+                }
                 d.round(bx,y+5*s,150*s,rh-10*s,7*s,su_a(fg,0.13f));
                 d.text(SF_SUBTAB,"Copy clothes",bx,y,150*s,rh,fg,1);
             } else if (r.shareable) {
-                const float width = LX1 - nx - 226 * s;
+                const bool cf = r.copyFace && !r.naming;  // Copy face: a third button, left of Rename / Share
+                const float width = LX1 - nx - (cf ? 332 : 226) * s;
+                if (cf) {
+                    const float bx = LX1 - 322 * s;
+                    d.round(bx,y+5*s,99*s,rh-10*s,7*s,su_a(fg,0.13f));
+                    d.text(SF_SUBTAB,"Copy face",bx,y,99*s,rh,fg,1);
+                }
                 const auto font=sel ? SF_ROW_B : SF_ROW;
                 const auto title=r.naming ? su_name_tail(font,r.text,width-4*s) : r.text;
                 d.text(font, title, nx, y, width, rh, fg,0,false);

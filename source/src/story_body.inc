@@ -260,6 +260,19 @@ std::vector<Item> rebuild(uint32_t who, const std::vector<Item>& worn, Keep keep
 // An independently selected body is a pair of meshes, never a second outfit.
 // Only the exact verified pair may stand in for the base during story checks.
 // In particular it can never prove native defaults or a player switch.
+// bodysteal: a head the character wears by a copy now
+// (Copy -> Head = Copy face) stands for the base's own head when a chosen body is checked - the body no longer drops
+// out when a head is copied after it (body_presets.inc bp_head_copied; null in the tests that do not set it).
+inline bool (*g_bp_head_copied)(uint32_t who, uint32_t head) = nullptr;
+// bodyback (12-15): body_presets.inc own_back - a person's body pieces in a list give way to the character's own while
+// their body choice is their own (story_repair.inc's restore list); orig.inc's stored game outfit (appearance + wardrobe)
+// for story_repair.inc's one re-establish of an outfit record that reads empty. Null in the tests that do not set them.
+inline bool (*g_bp_own_back)(uint32_t who, std::vector<Item>& items, const char* why) = nullptr;
+inline std::vector<Item> (*g_story_outfit_back)(uint32_t who) = nullptr;
+inline bool (*g_bp_back_on)() = nullptr;  // modmee.ini body_back (body_presets.inc sets it; null: off, as test18)
+// bodysteal GUESS (body_align=2, off): the place only Lucia's story outfit fills ("fp" in the rig check line, her
+// 343c3d48): no adult person's piece takes it (people_slots.inc: 0 of 3562 pieces). Read as her hands and feet.
+constexpr uint32_t bp_story_join = 0x9d283797u, bp_story_join_piece = 0x343c3d48u;
 namespace body_preset {
 using Items = std::vector<Item>;
 using Shape = std::vector<std::pair<uint32_t,float>>;
@@ -297,6 +310,17 @@ struct Checked {
     Choice id;
     story_body::Seen base, pair;
     Shape controls;
+    int sex = 0;             // bodysteal: the body's sex (1 a woman's, 2 a man's; 0 the character's own / not known)
+    bool cross = false;      // bodysteal: a body of the other sex than the character (copy_any_sex=1)
+    bool drop_join = false;  // bodysteal GUESS (body_align=2): Lucia's story-only joining piece comes off with this pair
+    // the head worn: the base's own, or one a Copy -> Head put on (bodysteal: the chosen body stays under a copied head)
+    bool head_ok(uint32_t who, const Item& seen) const {
+        return seen == base.h || (seen.h && g_bp_head_copied && g_bp_head_copied(who, seen.h));
+    }
+    void join(uint32_t who, Items& items) const {  // bodysteal GUESS (body_align=2): her joining piece off under this pair
+        if (drop_join && who == id.who)
+            std::erase_if(items, [](const Item& i) { return story_body::place(i.h) == bp_story_join; });
+    }
     // Receipt of the exact body-only application. An ordinary whole-look
     // rebuild can have a shorter clothing list than the actor actually wears.
     struct Receipt {
@@ -312,7 +336,7 @@ struct Checked {
     bool worn(uint32_t who, const Items& items) const {
         if (!id.body || who != id.who || !complete(items) || story_body::foreign_anatomy(who,items)) return false;
         const auto seen = story_body::inspect(items);
-        return seen.h == base.h && seen.u == pair.u && seen.l == pair.l;
+        return head_ok(who, seen.h) && seen.u == pair.u && seen.l == pair.l;
     }
     bool retains(uint32_t who, const Items& look, const Items& live) const {
         if (look.size() >= live.size() || !worn(who,look) || !worn(who,live) ||
@@ -329,14 +353,19 @@ struct Checked {
     void compose(uint32_t who, Items& items) const {
         if (!id.body || who != id.who || !complete(items) || story_body::foreign_anatomy(who,items)) return;
         const auto seen = story_body::inspect(items);
-        if (seen.h == base.h && seen.u == base.u && seen.l == base.l) replace(items,pair);
+        if (head_ok(who, seen.h) && seen.u == base.u && seen.l == base.l) { replace(items,pair); join(who,items); }
     }
 };
 Checked active;
 // A subsequent whole look must never learn a preset as story anatomy.
 Items before_look(uint32_t who, Items worn)
 {
-    if (!active.id.look && active.worn(who,worn)) replace(worn,active.base);
+    if (!active.id.look && active.worn(who,worn)) {
+        replace(worn,active.base);
+        if (active.drop_join && who == active.id.who && worn.size() < 255 &&  // bodysteal GUESS (body_align=2): her piece back
+            std::none_of(worn.begin(),worn.end(),[](const Item& i){ return story_body::place(i.h) == bp_story_join; }))
+            worn.push_back({bp_story_join_piece, story_body::base});
+    }
     return worn;
 }
 } // namespace body_preset

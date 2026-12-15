@@ -79,6 +79,13 @@ bool activity_holds_target(uint32_t){return false;}
 bool who_fresh(){return true;}
 """ + guard + r"""
 bool profile(){return true;}
+void keep(const std::vector<Choice>&){}
+void recall(std::vector<Choice>&){}
+enum PieceStage:int{stLayered=0,stForced,stLists,stNotReady,stNoPreset,stFields,stNoTable,stNoBlock,stKeptBlock};
+int censusStage=-1, anyBits=0;
+int stageOf(uint32_t){return censusStage;}
+const char* stageName(int){return "stub";}
+bool anyRoute(int bit){return (anyBits&bit)!=0;}
 void logf(const char*,...){}
 bool safe_read(uintptr_t a,void* p,size_t n){memcpy(p,(void*)a,n);return true;}
 Snapshot doll,player;
@@ -91,7 +98,8 @@ bool sample(uintptr_t ped,unsigned slot, Snapshot& s){
 bool invoke(const Garment& g,uintptr_t arg){
     auto& a=g.actor==1?doll:player;
     ++calls;
-    if(arg==g.preset){a.offset=3840;return true;}
+    // Restore: the piece's own preset, or (no preset, route 2) the default block 0.
+    if(arg==g.preset){a.offset=g.preset?3840:0;return true;}
     uintptr_t tab=0,param=0;
     safe_read(arg+8,&tab,8);
     safe_read(tab+0x80,&param,8);

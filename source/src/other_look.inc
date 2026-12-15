@@ -516,7 +516,11 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
     }
     marks_note("on Jason", marks);
     if (g_ol_bare) {  // Naked is on: the look goes on without the clothes
-        return wd_on_main(std::move(w), g_ol.who, true);
+        auto bare = wd_on_main(std::move(w), g_ol.who, true);
+#ifdef MODMEE_ANATOMY
+        bn_dress(bare, &cur, g_ol.who, wd_sex_of_model(g_ol.model), g_ol.model, "Jason");  // anatomy.inc: the body's anatomy
+#endif
+        return bare;
     }
     // A look of the other sex brings its person's own clothes: his are made for his own body (12-10: a man's jacket
     // and beard on a woman's body in the editor, her chest through his shirt). His own, as he wore them when hers went
@@ -551,8 +555,13 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
         if (!contains(w, i.h))
             w.push_back(i);
     const bool preparing = !g_subj.on && g_ol.st == OlState::Hold;
-    return retain_layers(g_ol.who, wd_on_main(std::move(w), g_ol.who, un_manual_on()), cur,
-                         preparing ? &g_ol.items : nullptr);
+    auto out = retain_layers(g_ol.who, wd_on_main(std::move(w), g_ol.who, un_manual_on()), cur,
+                             preparing ? &g_ol.items : nullptr);
+#ifdef MODMEE_ANATOMY
+    if (!preparing)  // anatomy.inc: the look's body wears its anatomy (the prepared list is checked as it is; the next one has it)
+        bn_dress(out, &cur, g_ol.who, wd_sex_of_model(g_ol.model), g_ol.model, "Jason");
+#endif
+    return out;
 }
 // The naked switch builds his look from what the game says he wears, and that read leaves some of a person's
 // pieces out (12-08: 27 put on, 23 read back; without them the head was gone). With a look on, the list becomes
@@ -1642,4 +1651,3 @@ void ol_shutdown()
     ol_drop(g_ol.hold);
     ol_reset(0);
 }
-

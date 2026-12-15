@@ -26,7 +26,7 @@ def fn(text, start):
 fixture = (root/'tests/story_visibility.cpp').read_text().split('int main()')[0]
 fixture = fixture.replace('bool wd_piece_of_item(uint32_t) { return false; }','const Item* wd_piece_of_item(uint32_t) { return nullptr; }')
 fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,gen=0,load=0;double at=0;uintptr_t actor=0;List items,before;};')
-fixture = fixture.replace('body_meshes=true;', 'body_meshes=true,dress_gate=true,custom_looks=true,look_clothes=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
+fixture = fixture.replace('body_meshes=true;', 'body_meshes=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
 fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
     bool tick=true,cross=false,look_in=true; double since=1;''')
@@ -90,15 +90,20 @@ const std::filesystem::path g_dir=".";
 float src_stature(uintptr_t){return 0;}
 """ + part(plugin,'constexpr float SRC_MIN_STATURE', '// People the adult check refused') + fn(plugin,'bool person_load(') + r"""
 bool not_offered(uint64_t){return false;}
+#include "face_copy.inc"  // WearSet::face (Copy face); no face is copied in this test
+bool fc_pending(){return false;} void fc_cancel(const char*,bool=false){}
+bool wd_face_place(uint32_t){return false;}
 struct WearSet {
-    std::map<int,List> kinds,was,base; List tattoo_off;
-    bool empty() const{return kinds.empty() && was.empty();}
+    std::map<int,List> kinds,was,base; List tattoo_off; facecopy::Face face;
+    bool empty() const{return kinds.empty() && was.empty() && !face.on();}
     bool has(int k)const{return kinds.count(k);}
 }g_wear,g_wear_alt;
+std::string trim(std::string s);
+""" + part(editor,'struct CpyFrom {','uint32_t g_full_edit') + r"""
 List g_game_open_tattoo_off;
 bool g_wear_cross,g_cc_retry_all,g_fs_dirty,g_cf_dirty,g_jg_dirty;
 float g_cc_size,g_fs_v[1],g_jg_v[1],g_cf_v[1];
-int g_cc_warmth,g_cc_wet,g_cc_marks,g_cc_skin;
+int g_cc_warmth,g_cc_wet,g_cc_marks,g_cc_skin,g_cc_zone[3];
 uint32_t g_cc_head,g_full_edit;
 uint64_t g_full_model,g_bc_head_next,g_src_active,g_head_active;
 std::unordered_map<uint32_t,float> g_cc_over;
@@ -168,7 +173,7 @@ constexpr int P_PEOPLE=-2;
 std::filesystem::path cc_slot_file(int){return "slot.txt";}
 """ + fn(plugin,'std::string trim(std::string s)') + fn(editor,'std::string cc_lower(') + \
     part(editor,'enum CcAct {','struct CcState {') + fn(editor,'void cc_row(CcView& v, int kind,') + \
-    part(editor,'struct CcName {','const char* const CC_UNNAMED') + fn(editor,'int cc_look_now()\n{') + \
+    part(editor,'struct CcName {','bool g_cc_ctl_v2') + fn(editor,'int cc_look_now()\n{') + \
     fn(editor,'std::string cc_look_name()\n{') + fn(editor,'int cc_head_now()') + fn(editor,'std::string cc_head_name()\n{') + \
     part(editor,'namespace body_preset {','uint32_t g_character_revision') + fn(editor,'void cc_load_from(const std::filesystem::path& file, std::string* look)\n{') + \
     'constexpr unsigned WD_BASE_HISTORY=0x44e21c90u;\n'+part(catalog,'bool wd_restore_cut(', 'bool wd_salon_cut(' if 'bool wd_salon_cut(' in catalog else 'Item wd_salon_cut(').replace('WD_BASE','WD_BASE_HISTORY')+part(editor,'struct CutHistory {','CcSnap g_cc_cmp_keep') + fn(editor,'void cc_slot_load(int n)') + r"""
@@ -219,6 +224,7 @@ bool is_body_mesh(uint32_t h){return story_body::place(h)==story_body::upper||st
 }
 """ + part(plugin,'std::vector<Item> want_from(const std::vector<Item>& lucia) {', '\n') + '\n' + fn(other,'std::vector<Item> ol_want(') + r"""
 #include "local_colours.inc"
+#include "male_colours.inc"  // bodysteal skin match: BN_SKIN
 """ + fn((src/'skin.inc').read_text(),'const UnColour* sk_sample(') + r"""
 #include "body_presets.inc"
 struct CcDoll{Ped h{3,4};uint32_t who=0;bool crossed=false;};

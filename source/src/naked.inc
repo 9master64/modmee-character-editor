@@ -96,6 +96,14 @@ const char* un_manual_set(bool on)
             return "No free outfit: try again.";
         int refused = 0;
         std::string ref;
+#ifdef MODMEE_ANATOMY
+        {  // anatomy.inc: the body's anatomy goes on with Naked (a person's look's, or the lower anatomy chosen)
+            int sex = 0;
+            uint64_t model = 0;
+            bn_body_now(g_who_played, sex, model);
+            bn_dress(bare, &worn, g_who_played, sex, model, "Naked");
+        }
+#endif
         insert_items(g_nk.coll, bare, &refused, &ref);
         if (refused > 0) {
             logf("naked: the game refused %d of the body items (%s); nothing taken off", refused, ref.c_str());

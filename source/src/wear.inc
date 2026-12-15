@@ -18,6 +18,7 @@
 //   wearwas <kind> <piece:variant> ...  what was worn in that kind before (Lucia and Jason)
 // Adults only as everywhere: a person gets a set only through the editor, which only lets adults in.
 // ------------------------------------------------------------------------------------------------
+#include "face_copy.inc"  // Copy face (12-13): another adult's face, laid over whatever the body wears (WearSet::face)
 #include "wardrobe.inc"
 constexpr int WD_N = static_cast<int>(std::size(wd::CATS));
 // kinds that hold several pieces at once (each in its own place): makeup, nails, tattoos, necklaces, watches,
@@ -549,7 +550,9 @@ struct WearSet {
         if (k == 38) tattoo_off.clear();
         kinds.erase(k);
     }
-    bool empty() const { return kinds.empty() && was.empty(); }
+    facecopy::Face face;                         // Lucia, Jason: a face copied from another adult (Copy face); never a
+                                                 // person of the world's (their sets are read and written without it)
+    bool empty() const { return kinds.empty() && was.empty() && !face.on(); }
     bool has(int k) const { return kinds.count(k) != 0; }
     bool any_on(bool (*f)(int)) const
     {
@@ -561,6 +564,9 @@ struct WearSet {
 };
 std::vector<Item> g_game_open_tattoo_off;  // alongside g_game_open_set for edits to native tattoos
 int wd_hold_set(const WearSet& w);  // wear_ui.inc: the owners of people's own pieces in a set stay in memory
+std::vector<Item> wd_face_on(const std::vector<Item>& cur, const facecopy::Face& f);  // wear_ui.inc: the copied face
+std::vector<Item> wd_head_guard(const std::vector<Item>& cur);  // wear_ui.inc: never a story body without a head
+                                  // laid over what the body wears, once it may go on (checked, its owner in memory)
 bool wd_look_piece(uint32_t h);  // wear_ui.inc: a piece of the look that is on Lucia or Jason now
 bool wd_item_in(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.begin(), v.end(), [&](const Item& x) { return x.h == h; }); }
 
@@ -814,6 +820,12 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
             for (const auto& x : v)
                 if ((!stale || x.h != stale) && !contains(out, x.h) && !child(x.h))
                     out.push_back(x);
+    // Copy face: last, over whatever the body wears (its own head, a whole look's, a shop's). Only once the face is
+    // checked and its owner is in memory - until then the body keeps the head it has (never a body without one).
+    if (w.face.on())
+        out = wd_face_on(out, w.face);
+    else
+        out = wd_head_guard(out);
     return out;
 }
 // Ignore normal state changes made by the game, but distinguish a missing
@@ -832,7 +844,9 @@ bool wd_same(const std::vector<Item>& a, const std::vector<Item>& b)
 // the body wears what the set asks for
 bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare, bool player_hair = false, bool stock = true)
 {
-    return w.empty() || wd_same(wd_merge(cur, w, bare, player_hair, stock), cur);
+    if (w.empty())  // (12-15: an empty set still wants a head on a story body - wd_head_guard)
+        return wd_same(wd_head_guard(cur), cur);
+    return wd_same(wd_merge(cur, w, bare, player_hair, stock), cur);
 }
 // what a body wears in kind k now
 std::vector<Item> wd_worn_in(const std::vector<Item>& cur, int k)
@@ -851,6 +865,10 @@ std::vector<Item> wd_tattoos(const std::vector<Item>& seen, const WearSet& w)
     return items;
 }
 bool wd_garment(int k) { return (k >= 0 && k <= 16) || (k >= 26 && k <= 29); }
+// modmee.ini wear_any (default 1): a piece made
+// for the other body goes on as it is when this body has no cut of its own; the game's content tag for it is switched on
+// when it is put in an outfit (plugin.cpp ct_allow). 0: refused as before ("No matching fit").
+bool g_wd_wear_any = true;
 // The same garment can have separate catalogue entries for the two rigs.
 // Only an unambiguous name, colour and category match is interchangeable.
 int wd_garment_arg(int arg, int body)
@@ -859,11 +877,12 @@ int wd_garment_arg(int arg, int body)
     if (!wd_garment(wd_arg_kind(arg))) return arg;
     if (wd_arg_extra(arg)) {
         const auto& x = g_wd_extra[arg - WD_XARG];
-        return wd_fits_sex(x.sex, body) && wd_extra_usable(x.h) ? arg : -1;
+        return (g_wd_wear_any || wd_fits_sex(x.sex, body)) && wd_extra_usable(x.h) ? arg : -1;
     }
     const auto& p = wd::PIECES[arg];
     if (wd_fits(p, body)) return wd_usable(p) ? arg : -1;
-    if (!p.name) return -1;
+    const int as_is = g_wd_wear_any && wd_usable(p) ? arg : -1;  // wear_any: no cut for this body - the piece itself
+    if (!p.name) return as_is;
     static const auto matches = [] {
         std::map<uint64_t, int> index;
         for (const auto& q : wd::PIECES) {
@@ -877,7 +896,7 @@ int wd_garment_arg(int arg, int body)
     }();
     const auto key = (uint64_t(body) << 48) | (uint64_t(p.cat) << 32) | (uint64_t(p.name) << 16) | p.var;
     const auto it = matches.find(key);
-    return it != matches.end() && it->second >= 0 && wd_usable(wd::PIECES[it->second]) ? it->second : -1;
+    return it != matches.end() && it->second >= 0 && wd_usable(wd::PIECES[it->second]) ? it->second : as_is;
 }
 // Only fill unoccupied, compatible clothing slots. Never replace a new
 // choice, restore a deliberate None or infer fit for unknown body parts.
@@ -990,10 +1009,12 @@ WearSet g_wear;  // the edited main character's (g_cc_who): kept in their charac
 // the other sex's set start with "x" (xwear, xwearoff, xwearwas, xwearbase).
 WearSet g_wear_alt;
 bool g_wear_cross = false;  // g_wear is the set for the other sex's body now
-void wd_write_both(FILE* f)
+void wd_write_both(FILE* f)  // (Lucia's and Jason's character files only: the copied faces go with them)
 {
     wd_write(f, g_wear_cross ? g_wear_alt : g_wear);
     wd_write(f, g_wear_cross ? g_wear : g_wear_alt, "x");
+    facecopy::write(f, (g_wear_cross ? g_wear_alt : g_wear).face, "");
+    facecopy::write(f, (g_wear_cross ? g_wear : g_wear_alt).face, "x");
 }
 
 // ---- The editor's wardrobe pages

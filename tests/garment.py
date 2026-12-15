@@ -75,6 +75,10 @@ bool wd_usable(const wd::Piece& p){return choppyAvailable || p.h!=0x5063c02au;}
 bool contains(const std::vector<Item>& v,uint32_t h){
     return std::any_of(v.begin(),v.end(),[h](auto x){return x.h==h;});
 }
+#include "face_copy.inc"  // WearSet::face (Copy face); no face is copied in this test
+std::vector<Item> wd_face_on(const std::vector<Item>& c,const facecopy::Face&){return c;}
+std::vector<Item> wd_head_guard(const std::vector<Item>& c){return c;}
+bool wd_face_place(uint32_t){return false;}  // Copy face: no face copied here
 """ + section('wear.inc','struct WearSet {','WearSet g_wear;') + r"""
 int wardrobe_test(){
     constexpr uint32_t first=0x4d27f6a9u,second=0x823a5278u;
@@ -3332,6 +3336,80 @@ void close_readback(){
     puts("PASS 10 guarded close readback cases");
 }
 
+// A second visit with no edits can rebuild the saved pick. The first
+// close's player read must still match when the new request is applied.
+void reopened_outfit(){
+    Outfit glasses;
+    for(const auto& p:wd::PIECES)
+        if(p.cat==20 && wd_fits(p,1) && !contains(glasses,p.h))
+            glasses.push_back(wd_arg_item(int(&p-wd::PIECES)));
+    assert(glasses.size()>=3);
+    const auto who=PERSCHAR_LUCIA;
+    const Outfit base={{1,10},{2,20},{3,30},{4,40},{5,50},{6,60},{7,70},glasses[0]};
+    auto target=base;
+    target.back()=glasses[1];
+    auto tick=[&](double dt=.5){
+        keep=g_game_layers.keep(who,actor,g_load_over_gen);
+        g_now+=dt;
+        wd_keep_tick();
+    };
+    enum { unchanged, reordered, recoloured, removed, duplicate, cancelled, new_pick, native, late_colour, expired };
+    enum { requested, before_tick, missed_read };
+    for(int when=requested;when<=missed_read;++when)for(int mode=unchanged;mode<=expired;++mode){
+        g_now=std::ceil(g_now)+2;
+        ++g_wd_gen;
+        g_game_layers.observe(who,actor,g_load_over_gen,true);
+        g_game_layers.commit(who,actor,g_load_over_gen);
+        g_wear.kinds[20]={glasses[1]};
+        g_wear.was[20]={glasses[0]};
+        worn=base;
+        wd_exact_note(who,target);
+        g_wd_exact.before=base;
+        const auto writes=applies;
+        // Reopen before the keeper sees the close, after a failed capture,
+        // or while the first request is still waiting to be applied.
+        if(when==requested){
+            tick();
+            assert(g_wd_keep.st && queue==target);
+        }
+        worn.clear();
+        if(when!=before_tick)tick();
+        assert(bool(g_wd_keep.st)==(when==requested));
+        g_cc.open=true;
+        tick();
+        assert(!g_wd_keep.st && !g_wd_exact.who && applies==writes);
+        worn=base;
+        if(mode==reordered)std::reverse(worn.begin(),worn.end());
+        g_game_open_who=who;
+        g_game_open_set=g_wear.kinds;
+        if(mode==cancelled)g_wd_gen+=2;  // try on, then return to the opening picks
+        if(mode==recoloured || mode==native || mode==cancelled)++worn.back().v;
+        if(mode==removed)worn.pop_back();
+        if(mode==duplicate)worn.push_back(worn.front());
+        if(mode==new_pick){
+            ++g_wd_gen;
+            g_wear.kinds[20]={glasses[2]};
+            ++worn.back().v;
+        }
+        g_cc.open=false;
+        if(mode==native)g_game_layers.observe(who,actor,g_load_over_gen,true);
+        tick();
+        if(mode==late_colour || mode==expired){
+            assert(g_wd_keep.st && queue==target);
+            if(mode==late_colour)++worn.back().v;
+        }
+        const bool apply=mode==unchanged || mode==reordered || mode==new_pick;
+        auto expected=apply ? target : worn;
+        if(mode==new_pick)expected.back()=glasses[2];
+        tick(mode==expired ? 10.5 : .5);
+        tick();
+        assert(!g_wd_keep.st && applies==writes+apply && wd_exact_same(worn,expected));
+    }
+    keep=false;g_game_layers={};g_wear={};worn.clear();queue.clear();g_wd_keep_kick=0;
+    g_game_open_who=0;g_game_open_set.clear();
+    puts("PASS 30 reopened outfit cases");
+}
+
 void barber_readback(bool missing){
     const Item pick{0x6324c736,WD_BASE},other{0x1d013211,WD_BASE},tint{0x1f0805bf,37};
     const Outfit replacement={{0x12345678,7},tint,other,{0xe7cf39d5,WD_BASE}};
@@ -4244,6 +4322,7 @@ int main(){
     salon_follow();
     barber_timer();
     close_readback();
+    reopened_outfit();
     g_wd_kind_slots.assign(1,{});
     barber_readback(false);
     barber_readback(true);

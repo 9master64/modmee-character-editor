@@ -111,7 +111,7 @@ int st_bone_id(const char* name){
 struct CcCtl{unsigned id;bool rev=false;};
 std::vector<CcCtl> g_cc_ctls;
 std::map<unsigned,float> g_cc_over;
-int g_cc_skin,g_cc_warmth,g_cc_marks,g_cc_wet,againMask;
+int g_cc_skin,g_cc_warmth,g_cc_marks,g_cc_wet,againMask,g_cc_zone[3];
 std::string g_cc_note;
 constexpr float CC_MIN_CTL=-.5f,CC_MAX_CTL=1.5f,CC_MIN_SIZE=.942f,CC_MAX_SIZE=1.25f;
 float g_cc_size,g_other_size=1.f,g_src_frame=.942f;

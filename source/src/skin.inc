@@ -95,6 +95,7 @@ constexpr int SK_WHO = 64;
 struct SkWho {
     std::atomic<uint64_t> model{0};  // 64-bit model hash; 0 = free slot
     std::atomic<int> pct{0};         // -100..100: negative = lighter
+    std::atomic<int> zones{0};       // bodysteal skin match: per-zone amounts on top (sk_zpack), filled before model too
 };
 SkWho g_sk_who[SK_WHO];
 constexpr int SK_ZMASK = 0x17;  // zones we add to: 0 head, 1 upper, 2 lower, 4 (3 is hair and the like: it went grey)
@@ -107,11 +108,29 @@ std::atomic<uint32_t> g_sk_calls{0}, g_sk_adds{0}, g_sk_faults{0}, g_sk_full{0},
 thread_local bool t_sk_rebuild = false;  // this thread builds an appearance again on our behalf, with t_sk_pct
 thread_local int t_sk_pct = 0;
 thread_local int t_sk_body = 0;  // only on a verified actor rebuild, never published by model
+thread_local int t_sk_zones = 0;  // bodysteal: the per-zone amounts of that rebuild (sk_zpack)
 
-int sk_zone_tone(int tone, int shift, int zone)
+// bodysteal skin match: three
+// amounts on top of the one tone - [0] the head (zone 0), [1] the upper body (zone 1, and zone 4: GUESS T-BS9, the game's
+// fifth zone is read as the arms / hands with the torso), [2] the lower body (zone 2). Hair (zone 3) never. Packed into
+// one int (three signed bytes) so a reader on a game thread gets the three together.
+int sk_zpack(const int (&z)[3])
 {
-    // One correction for the entire body. Leave the head and hair alone.
-    return zone == 1 || zone == 2 || zone == 4 ? std::clamp(tone + shift, -100, 100) : tone;
+    int out = 0;
+    for (int i = 0; i < 3; ++i)
+        out |= (std::clamp(z[i], -100, 100) & 0xFF) << (8 * i);
+    return out;
+}
+int sk_zof(int packed, int i) { return static_cast<int>(static_cast<int8_t>((packed >> (8 * i)) & 0xFF)); }
+int sk_zone_extra(int zones, int zone)
+{
+    return !zones ? 0 : zone == 0 ? sk_zof(zones, 0) : zone == 1 || zone == 4 ? sk_zof(zones, 1) : zone == 2 ? sk_zof(zones, 2) : 0;
+}
+int sk_zone_tone(int tone, int shift, int zone, int zones = 0)
+{
+    // One correction for the entire body. Leave the head and hair alone (bodysteal: a skin match's own amount per zone).
+    const int t = zone == 1 || zone == 2 || zone == 4 ? tone + shift : tone;
+    return zones || t != tone ? std::clamp(t + sk_zone_extra(zones, zone), -100, 100) : tone;
 }
 
 struct SkList {
@@ -164,6 +183,15 @@ int sk_who_pct(uint64_t model)
     for (auto& w : g_sk_who)
         if (w.model.load(std::memory_order_acquire) == model)
             return w.pct.load(std::memory_order_acquire);
+    return 0;
+}
+int sk_who_zones(uint64_t model)
+{
+    if (!model)
+        return 0;
+    for (auto& w : g_sk_who)
+        if (w.model.load(std::memory_order_acquire) == model)
+            return w.zones.load(std::memory_order_acquire);
     return 0;
 }
 
@@ -308,15 +336,15 @@ void sk_sort_inner(uint64_t* r)
         g_sk_apps[i].tex.store(r[9], std::memory_order_relaxed);
         g_sk_apps[i].app.store(r[11] - 0x220, std::memory_order_release);
     }
-    int pct = 0;
+    int pct = 0, zones = 0;
     if (again)
-        pct = t_sk_pct;
+        pct = t_sk_pct, zones = t_sk_zones;
     else if (g_sk_on.load(std::memory_order_relaxed))
-        pct = sk_who_pct(model);
+        pct = sk_who_pct(model), zones = sk_who_zones(model);
     const int tone=sk_tone(pct), warmth=sk_warm(pct);
     uint8_t added = 0;
     const int shift = again ? t_sk_body : 0;
-    if ((pct || shift) && g_skb && g_skb->placed && pres && ops && pres->data && ops->data) {
+    if ((pct || shift || zones) && g_skb && g_skb->placed && pres && ops && pres->data && ops->data) {
         if (warmth && (!g_warm || !g_warm->placed)) return;
         const int zm = g_sk_zmask.load(std::memory_order_relaxed);
         const uint32_t n0 = pres->count;
@@ -329,7 +357,7 @@ void sk_sort_inner(uint64_t* r)
         for (int z = 0; z < SK_ZONES; ++z)
             if (zm & (1 << z))
             {
-                if (const int v = sk_zone_tone(tone, shift, z)) { blocks[k]=g_skb; amount[k]=v; zs[k++]=z; }
+                if (const int v = sk_zone_tone(tone, shift, z, zones)) { blocks[k]=g_skb; amount[k]=v; zs[k++]=z; }
                 if (warmth) { blocks[k]=g_warm; amount[k]=warmth; zs[k++]=z; }
             }
         const uint32_t cap = std::min(pres->cap, ops->cap);
@@ -352,7 +380,7 @@ void sk_sort_inner(uint64_t* r)
                 int masks[3] = {};
                 for (int z = 0; z < SK_ZONES; ++z)
                     if (zm & (1 << z))
-                        masks[(sk_zone_tone(tone, shift, z) != 0) + (warmth != 0)] |= 1 << z;
+                        masks[(sk_zone_tone(tone, shift, z, zones) != 0) + (warmth != 0)] |= 1 << z;
                 const auto one = sk_order_tints(pres, ops, n0, masks[1], 1);
                 const auto two = sk_order_tints(pres, ops, n0, masks[2], 2);
                 if (one || two)
@@ -788,7 +816,7 @@ int sk_tints_of(uintptr_t pre)
     }
     return n;
 }
-bool sk_read_app(uintptr_t app, SkAppRead& a, int want, int shift)
+bool sk_read_app(uintptr_t app, SkAppRead& a, int want, int shift, int zones = 0)
 {
     a = SkAppRead{};
     if (!safe_read(app + 0x220, a.stacks, sizeof a.stacks))
@@ -797,7 +825,7 @@ bool sk_read_app(uintptr_t app, SkAppRead& a, int want, int shift)
     for (int z = 0; z < SK_ZONES; ++z) {
         const uintptr_t s = a.stacks[z];
         const bool enabled = (zm & (1 << z)) != 0;
-        const int expected[] = {enabled ? sk_zone_tone(sk_tone(want), shift, z) : 0, enabled ? sk_warm(want) : 0};
+        const int expected[] = {enabled ? sk_zone_tone(sk_tone(want), shift, z, zones) : 0, enabled ? sk_warm(want) : 0};
         bool found[2] = {};
         if (!s) {
             if (expected[0] || expected[1]) a.dirty |= 1 << z;
@@ -912,7 +940,7 @@ enum SkRes { SK_OK, SK_DONE, SK_NOAPP, SK_BUSY, SK_UNREAD, SK_NOTEX, SK_WAIT, SK
 // The person's appearance as they show it now gets the tone 'want' (0: the game's own): built again from what it holds,
 // with ours added, and the new stacks put in - each only if the game did not put another there meanwhile. The old stacks
 // are not freed (the renderer may still hold them this frame): a few KB per change.
-int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0)
+int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0, int zones = 0)
 {
     uintptr_t h = 0, app = 0;
     if (!rd(ent + 0x28, h) || h < 0x10000 || !rd(h + 0x150, app) || app < 0x10000)
@@ -921,7 +949,7 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0)
     if (!rd(app + 0x3A2, st) || !(st & 2))
         return SK_BUSY;  // its overlay stage has not run yet: the stub adds ours when it does
     static SkAppRead a;  // script thread only
-    if (!sk_read_app(app, a, want, shift))
+    if (!sk_read_app(app, a, want, shift, zones))
         return SK_UNREAD;
     const bool left_out = a.left_out && g_sk_first.load(std::memory_order_relaxed);
     if (left_out) a.dirty |= a.left_out;
@@ -934,7 +962,7 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0)
             return SK_NOTEX;
     } else
         tex = reinterpret_cast<uint64_t>(&g_sk_notex);
-    if (const int l = sk_limit(app, want, shift))
+    if (const int l = sk_limit(app, want, shift ^ (zones << 7)))
         return l == 1 ? SK_WAIT : SK_GAVEUP;
     static uint32_t pre[SK_GAME_MAX + 16], op[SK_GAME_MAX + 16], grp[4], gp[4];
     memcpy(pre, a.pre, size_t(a.n) * 4);
@@ -944,9 +972,10 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0)
     t_sk_rebuild = true;
     t_sk_pct = want;
     t_sk_body = shift;
+    t_sk_zones = zones;
     const bool ok = sk_call_sort(&G, &GP, &P, &O, tex, model, out);
     t_sk_rebuild = false;
-    t_sk_pct = t_sk_body = 0;
+    t_sk_pct = t_sk_body = t_sk_zones = 0;
     if (!ok) {
         g_sk_faults.fetch_add(1);
         return SK_FAULT;
@@ -975,6 +1004,7 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0)
 struct SkWant {
     uint64_t model;
     int pct;
+    int zones = 0;  // bodysteal skin match (sk_zpack)
 };
 std::vector<SkWant> g_sk_wants;                   // now
 std::unordered_map<uint64_t, double> g_sk_clear;  // models that had a tone: their people lose ours (until then)
@@ -985,6 +1015,7 @@ struct SkChar {
     uint32_t who = 0;
     uint64_t model = 0;
     int pct = 0;
+    int zones = 0;  // bodysteal skin match: the file's per-zone amounts (g_cc_zone)
 };
 SkChar g_sk_chars[4];
 uint64_t sk_model_of(uintptr_t ent)
@@ -1028,26 +1059,28 @@ void sk_chars_tick()
         if (&c != e && c.model == m)
             c = SkChar{};
     e->model = m;
-    if (g_cc_who == who)
+    if (g_cc_who == who) {
         e->pct = sk_pair(g_cc_skin,g_cc_warmth);
+        e->zones = sk_zpack(g_cc_zone);
+    }
 }
 void sk_wants(std::vector<SkWant>& w)
 {
     w.clear();
-    auto add = [&](uint64_t m, int pct) {
-        if (!m || !pct)
+    auto add = [&](uint64_t m, int pct, int zones = 0) {
+        if (!m || (!pct && !zones))
             return;
         pct = sk_pair(sk_tone(pct),sk_warm(pct));
         for (auto& x : w)
             if (x.model == m) {
-                x.pct = pct;
+                x.pct = pct, x.zones = zones;
                 return;
             }
-        w.push_back({m, pct});
+        w.push_back({m, pct, zones});
     };
     for (const auto& c : g_sk_chars)
         if (sk_story_model(c.model))
-            add(c.model, c.pct);
+            add(c.model, c.pct, c.zones);
     // Unsaved skin edits belong only to the editor copy. Never publish them by model.
     for (const NpcEdit& e : g_npc_edits)
         if (e.skin && !model_child(e.model))
@@ -1069,11 +1102,13 @@ bool sk_sync(const std::vector<SkWant>& w)
                 x = &y;
         if (!x) {
             s.pct.store(0);
+            s.zones.store(0);
             s.model.store(0);
             g_sk_clear[m] = g_now + 60.0;
             changed = true;
-        } else if (s.pct.load() != x->pct) {
+        } else if (s.pct.load() != x->pct || s.zones.load() != x->zones) {
             s.pct.store(x->pct);
+            s.zones.store(x->zones);
             changed = true;
         }
     }
@@ -1087,6 +1122,7 @@ bool sk_sync(const std::vector<SkWant>& w)
         for (auto& s : g_sk_who)
             if (!s.model.load()) {
                 s.pct.store(x.pct);
+                s.zones.store(x.zones);
                 s.model.store(x.model);
                 put = true;
                 break;
@@ -1139,19 +1175,19 @@ bool sk_pass(uintptr_t local = 0, uintptr_t hold = 0)
     SkTally t;
     sk_each_ped([&](uintptr_t p, uint64_t m) {
         if (p == local || p == hold) return;
-        int want = 0;
+        int want = 0, zones = 0;
         bool hit = false;
         for (const auto& x : g_sk_wants)
             if (x.model == m) {
-                want = x.pct, hit = true;
+                want = x.pct, zones = x.zones, hit = true;
                 break;
             }
         if (draft && p == draft && m == g_pe.model && !model_child(m))
-            want = g_pe.skin, hit = true;
+            want = g_pe.skin, zones = 0, hit = true;
         if (!hit && !g_sk_clear.count(m))
             return;
         ++t.seen;
-        switch (sk_apply(p, m, want)) {
+        switch (sk_apply(p, m, want, 0, zones)) {
         case SK_OK: ++t.ok; break;
         case SK_DONE: ++t.done; break;
         case SK_MOVED: ++t.moved; break;
@@ -1259,6 +1295,7 @@ struct SkLocal {
     uintptr_t actor = 0;
     uint64_t model = 0;
     int pct = 0, shift = 0;
+    int zones = 0;  // bodysteal skin match (g_cc_zone, the draft's on the F5 copy)
 };
 SkLocal sk_local()
 {
@@ -1283,6 +1320,9 @@ SkLocal sk_local()
         if (!original || !draft || draft == original) return {};
     }
     SkLocal local{actor, sk_model_of(actor), g_cc.cmp ? 0 : sk_pair(g_cc_skin,g_cc_warmth)};
+    local.zones = g_cc.cmp ? 0 : sk_zpack(g_cc_zone);
+    if (local.zones)
+        return local;  // bodysteal: a skin match brings its own amounts per zone (no neck estimate on top)
     if (UN_SKIN.empty() || g_cc.cmp || full_pending(who) || (g_full_model && g_full_model != lc_model()) ||
         (copy && g_subj.real_who != who) || !g_wd_slots_done) return local;
     // Jason's Off state never consumes the look kick. Only a verified native
@@ -1332,7 +1372,7 @@ void sk_tick()
     SkLocal local;
     if (due || g_sk_busy) local = sk_local();
     if (due) g_sk_pass_at = g_now + 0.5;
-    if ((!w.empty() || local.pct || local.shift || (g_pe.on && g_pe.skin) || (g_skb && g_skb->placed)) && !g_sk_on.load() && g_now >= g_sk_ready_at) {
+    if ((!w.empty() || local.pct || local.shift || local.zones || (g_pe.on && g_pe.skin) || (g_skb && g_skb->placed)) && !g_sk_on.load() && g_now >= g_sk_ready_at) {
         // first: our presets in the game's table and the stub in place
         g_sk_ready_at = g_now + 2.0;
         std::string why = sk_register();
@@ -1362,7 +1402,7 @@ void sk_tick()
         if (!due && !g_sk_busy) local = sk_local();
         g_sk_busy = sk_pass(local.actor, (g_cc.open || g_subj.on) && !g_pe.on ? real_player_ptr() : 0);
         if (local.actor && sk_model_of(local.actor) == local.model &&
-            sk_apply(local.actor, local.model, local.pct, local.shift) == SK_WAIT) g_sk_busy = true;
+            sk_apply(local.actor, local.model, local.pct, local.shift, local.zones) == SK_WAIT) g_sk_busy = true;
     }
 }
 

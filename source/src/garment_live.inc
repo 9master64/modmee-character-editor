@@ -13,18 +13,17 @@ int visibleColour(const Snapshot& s)
 {
     for (const auto& edit : edits)
         if (edit.matches(s)) return static_cast<int>(edit.rgb);
-    const auto it = std::find_if(s.params.begin(), s.params.end(), usable);
-    return it == s.params.end() ? -1 : static_cast<int>(unpack(it->value));
+    return baseColour(s);
 }
 void prime()
 {
     pending = {};
     if (current >= worn.size()) return;
     const auto& s = worn[current];
-    auto it = std::find_if(s.params.begin(), s.params.end(), usable);
-    if (it == s.params.end()) return;
+    const int base = baseColour(s);
+    if (base < 0) return;
     auto& c = material_rgb::garment;
-    c.base = static_cast<int>(unpack(it->value));
+    c.base = base;
     c.reset();
     c.read(visibleColour(s));
     lastValue = c.rgb;
@@ -132,11 +131,21 @@ void checkCard()
         cancelCard();
         const auto present = std::count_if(worn.begin(),worn.end(),[&](const auto& s){return s.g.item == q.item;});
         const bool fitted = contains(g_wd_seen,q.item);
+        // The census (garment_rgb.inc) knows why a worn piece is not on the wheel.
+        const int stage = stageOf(q.item);
         if (present > 1) g_cc_note = "Several layers match. Select a single piece to colour.";
         else if (!fitted) g_cc_note = "Item not confirmed on this outfit. Select it again to retry.";
+        else if (stage == stForced && !anyRoute(1))
+            g_cc_note = "This item has no colour layer of its own. Custom colour for it is a test (garment_any).";
+        else if (stage == stNoPreset && !anyRoute(4))
+            g_cc_note = "This item has no colour preset of its own. Custom colour for it is a test (garment_any).";
+        else if (stage == stKeptBlock)
+            g_cc_note = "This item takes its colour from a texture other people share. Its stock colours still work.";
+        else if (stage == stNotReady)
+            g_cc_note = "The item is still being put on. Try Custom again.";
         else g_cc_note = "No editable RGB layer on this fit. Its stock colours still work.";
-        logf("Custom colour: item %08x on %08x, equipped=%d, matching=%zu, editable=%zu",
-             q.item,q.who,int(fitted),size_t(present),worn.size());
+        logf("Custom colour: item %08x on %08x, equipped=%d, matching=%zu, editable=%zu, census %s",
+             q.item,q.who,int(fitted),size_t(present),worn.size(),stage < 0 ? "not worn" : stageName(stage));
     }
 }
 void cardColour(const CcRow& r, bool expand, int hsv)

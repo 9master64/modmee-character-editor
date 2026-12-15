@@ -222,6 +222,7 @@ struct OrigGuard {
     std::vector<Item> good, last, lastClothes;
     double next = 0;
     bool attempted = false;
+    bool backed = false;  // bodyback: the stored appearance's person's body replaced (one try per actor and load)
     void request(uint32_t id, uint32_t gen) {
         if (who != id || load != gen) *this = {};
         who = id; load = gen; state = Requested; attempted = false;
@@ -606,6 +607,10 @@ std::vector<Item> orig_game_baseline(uint32_t who)
     logf("original check: %08x startup used the stored game appearance and %zu clothes",who,clothes.size());
     return base;
 }
+// bodyback GUESS (T-BB10): the outfit story_repair.inc puts back once when the played one's outfit record reads empty
+struct OrigOutfitBack {
+    OrigOutfitBack() { g_story_outfit_back = orig_game_baseline; }
+} g_orig_outfit_back;
 bool orig_store_repair(uint32_t who, const std::vector<Item>& old, const std::vector<Item>& intended,
                        uintptr_t actor, uint32_t load, uint32_t seq, uint32_t key, const std::vector<Item>& clothes)
 {
@@ -657,6 +662,18 @@ void orig_store_tick()
     if (slot != 0x9d26590d && slot != 0xebb951c3) { guard.last.clear(); return; }
     const auto body = orig_stored(who,ORIG_APPEARANCE);
     const auto clothes = orig_stored(who,slot);
+    // bodyback (12-15): the game's stored appearance still holds a person's body (a body copy that was on) while the body
+    // choice is the character's own - their own body pieces go in its place, nothing else in it changes; one verified
+    // transaction per actor and load (orig_store_repair: backup file, exact rollback). So a save / reload (or Modmee
+    // removed) does not bring the person's body back.
+    if (std::vector<Item> fixed = body; !guard.backed && !body.empty() && body_preset::own_back(who, fixed, nullptr)) {
+        guard.backed = true;
+        const bool done = orig_store_repair(who, body, fixed, actor, guard.load, g_story_dresses.load(), slot, clothes);
+        logf("body back: %s's stored game appearance held a person's body - %s own body stored instead, verified=%d",
+             orig_name(who), who == PERSCHAR_JASON ? "his" : "her", done);
+        guard.last.clear();
+        return;
+    }
     const bool asked = guard.state == OrigGuard::Requested;
     const bool native = asked && cc_look_now() == -1 &&
                         story_body::own(who,story_body::inspect(capture(real_player_ped())));
@@ -689,7 +706,7 @@ const char* orig_evidence(uint32_t who)
     if (!g_gt_on) return "Outfit check unavailable. Keep your backup.";
     if (c.state == OriginalCheck::Reset) return "Close F5 and wait for the original body before changing outfits.";
     if (c.actor != real_player_ptr() || c.load != g_load_over_gen) return "Switch back and check another game outfit before removing Modmee.";
-    if (c.state == OriginalCheck::Matched && c.dresses == g_story_dresses.load() && g_wear.kinds.empty() && cc_look_now() == -1)
+    if (c.state == OriginalCheck::Matched && c.dresses == g_story_dresses.load() && g_wear.kinds.empty() && !g_wear.face.on() && cc_look_now() == -1)
         return "Live outfit checked only. Use Repair body to verify the stored body.";
     if (c.state == OriginalCheck::Checking) return "Checking the game outfit. Close F5 and wait in free roam.";
     if (c.state == OriginalCheck::Bad) return "Outfit unverified. Keep Modmee installed and try another stock outfit.";
@@ -705,7 +722,7 @@ void orig_check_tick()
     if (c.state != OriginalCheck::Reset && !c.same(p, g_load_over_gen, g_wd_gen)) c.begin();
     if (!p || !who_fresh() || gt_who_of(p) != who || *gt_why_not(who) || g_bs_on ||
         orig_due_for(who) || g_cc_who != who || g_story_manual || g_pe.on) return;
-    if (!g_wear.kinds.empty() || cc_look_now() != -1) { c = {}; return; }
+    if (!g_wear.kinds.empty() || g_wear.face.on() || cc_look_now() != -1) { c = {}; return; }
     if (coll_valid(g_pending) || g_wd_keep.st == 1 || g_gt_pend >= 0 || g_own_back_real || wd_exact_live(who)) return;
     if (c.state == OriginalCheck::Waiting || c.state == OriginalCheck::Bad || g_now < c.at) return;
     const auto me = real_player_ped();

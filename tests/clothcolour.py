@@ -64,6 +64,7 @@ unordered_map<uint32_t,uint32_t> g_wd_slot;
 code += part("wear.inc", "constexpr int WD_N =", "double wd_ms()")
 code += part("wear.inc", "uint32_t wd_slot(uint32_t h)")
 code += part("wear.inc", "std::vector<uint32_t> wd_places(uint32_t h)")
+code += '#include "face_copy.inc"\n'  # WearSet::face (Copy face)
 code += part("wear.inc", "bool wd_usable(const wd::Piece& p)", "// What a body wears with the set")
 code += part("wear.inc", "void wd_write(FILE*", "WearSet g_wear;")
 code += part("wear_ui.inc", "std::string wd_lower(std::string s)")

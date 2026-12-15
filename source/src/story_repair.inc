@@ -1,7 +1,7 @@
 // INVISLUCIA. Only the played story ped is a repair target. The gate signals changes even when
 // it cannot read the incoming outfit. Do not call natives, touch scripts, or write files in the gate.
 bool story_saving() { return g_bs_sv == 1 || g_bs_sq == 1; }
-bool story_ok(uint32_t who, const std::vector<Item>& items)
+bool story_ok_plain(uint32_t who, const std::vector<Item>& items)
 {
     auto s = story_body::inspect(items);
     const auto& preset = body_preset::active;
@@ -26,6 +26,8 @@ bool story_ok(uint32_t who, const std::vector<Item>& items)
         return story_body::selected(s, items, g_ol.items, g_cfg.body_meshes, who);
     return false;
 }
+bool fc_story_ok(uint32_t who, const std::vector<Item>& items);  // face_copy_ui.inc: judged as the body under a copied face
+bool story_ok(uint32_t who, const std::vector<Item>& items) { return story_ok_plain(who, items) || fc_story_ok(who, items); }
 bool story_model(uint32_t who, uintptr_t p)
 {
     const uint64_t model = p ? sk_model_of(p) : 0;
@@ -59,6 +61,68 @@ std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, con
         story_body::keep_shape(who,app,restored);
     return restored;
 }
+// Repair used to trigger another outfit change, which reset the retry counter. The game's
+// answer brought the same person's body (bc717a02 / a1137023) back - an endless polled re-apply. Now the same body
+// (head, upper, lower) repaired 3 times on one actor in one load with no verified repair between and less than 60 s apart
+// stops it: one line, no more puts until the outfit, the load or a new Repair press changes it. A repair that verifies
+// (a cutscene that strips her again later) starts the count again, so repeated legitimate repairs are never blocked.
+struct StoryLoop {
+    uint32_t who = 0, load = 0, h = 0, u = 0, l = 0;
+    uintptr_t ptr = 0;
+    int n = 0;
+    double at = 0;
+} g_story_loop;
+constexpr int STORY_SAME_REPAIRS = 3;
+// bodyback GUESS (T-BB10): the played one's outfit record can read EMPTY
+// (equipped outfit 00000000, rig check slots 909 with every place 0, "a fresh copy of Lucia wears 0 pieces", the dress
+// gate cannot read the game's outfit) while she still shows her clothes. After 10 s of empty reads with the outfit id 0
+// and the ped visible in free roam, the game's stored outfit (stored appearance + wardrobe, orig_game_baseline) is put
+// on once per actor and load - logged; never again in that load.
+struct StoryEmpty {
+    uint32_t who = 0, load = 0;
+    uintptr_t ptr = 0;
+    double since = 0, next = 0;
+    bool tried = false;
+    WdPut put;
+} g_story_empty;
+bool story_saving();
+void story_empty_tick(uint32_t who, uintptr_t ptr)
+{
+    auto& e = g_story_empty;
+    if (e.who != who || e.load != g_load_over_gen || e.ptr != ptr) {
+        e.put.drop();
+        e = StoryEmpty{};
+        e.who = who, e.load = g_load_over_gen, e.ptr = ptr, e.since = g_now;
+    }
+    const auto me = real_player_ped();
+    if (!me.valid() || !exists(me))
+        return;
+    if (e.put.st == 1) {
+        if (const int r = e.put.poll(me))
+            logf("body repair: %s's outfit record put back once %s", orig_name(who),
+                 r > 0 ? "- applied" : "- FAILED; nothing more is asked in this load");
+        return;
+    }
+    if (e.tried || g_now < e.next)
+        return;
+    e.next = g_now + 1.0;  // a read once a second (the outfit id first), never a write but the one below
+    if (!who_fresh() || !story_model(who, ptr) || story_saving() || bs_is_body(me) || *bs_unsafe(me, false) ||
+        equipped_outfit(me) != 0 || bs_q(bsn::IS_ENTITY_VISIBLE, me) != 1 || !capture(me).empty()) {
+        e.since = g_now;
+        return;
+    }
+    if (g_now - e.since < 10.0)
+        return;
+    e.tried = true;
+    std::vector<Item> back = g_story_outfit_back ? g_story_outfit_back(who) : std::vector<Item>{};
+    if (g_bp_own_back)
+        g_bp_own_back(who, back, nullptr);
+    std::string why;
+    const bool asked = !back.empty() && e.put.ask(back, &why);
+    logf("body repair: %s's outfit reads EMPTY for %.0f s (equipped outfit 00000000) while visible - %s", orig_name(who), g_now - e.since,
+         asked ? "the game's stored outfit is put on once (GUESS T-BB10)"
+               : back.empty() ? "the stored outfit is not readable either; nothing put on" : ("the game refused the stored outfit (" + why + ")").c_str());
+}
 void story_request(uint32_t who)
 {
     if (!orig_slot(who) || g_pe.on || g_bs_on || g_cc_who != who || g_who_played != who ||
@@ -74,6 +138,7 @@ void story_request(uint32_t who)
     if (cc_look_now() != -1) cc_pick_person(-1);
     g_orig_guard.request(who,g_load_over_gen);
     g_story_manual = who;
+    g_story_loop = StoryLoop{};  // bodyback: a new press may try again
     g_wd_exact = WdExact{};
     g_gt_pend = -1;
     ++g_story_dresses;
@@ -154,6 +219,8 @@ void story_repair_tick()
         return;
     }
     const auto ptr = real_player_ptr();
+    if (ptr && g_bp_back_on && g_bp_back_on())
+        story_empty_tick(who, ptr);  // bodyback GUESS T-BB10: an outfit record that stays empty while she shows clothes
     const auto seq = g_story_dresses.load();
     const uint64_t source = who == PERSCHAR_LUCIA ? g_cfg.src_model : g_ol.model;
     const uint64_t head = who == PERSCHAR_LUCIA ? g_cfg.head_model : 0;
@@ -234,6 +301,8 @@ void story_repair_tick()
              orig_name(who), native && equipped && visible == 1 && alpha > 0 ? "verified" : "NOT verified", visible, alpha, body.h.h, body.u.h, body.l.h, cur.size());
         if (native && equipped && incoming != g_gt_game.end() && !story_ok(who, incoming->second.pieces))
             gt_note_game(who, cur, false);  // forget an invalid baseline only after a successful native readback
+        if (native && equipped)
+            g_story_loop = StoryLoop{};  // bodyback: a verified repair - the count starts again
         f.verify = false;
         f.armed = f.returning = !f.fallback.empty() && hollow;
         f.fallback.clear();
@@ -321,7 +390,26 @@ void story_repair_tick()
             f.head = head;
             if (stripped) f.handled = incoming->second.gen;
         }
-        const auto want = story_restore(who, cur, app);
+        // bodyback: the same body repaired STORY_SAME_REPAIRS times on this actor in this load - stop (no polled re-applies)
+        auto& loop = g_story_loop;
+        if (loop.who != who || loop.load != g_load_over_gen || loop.ptr != ptr || loop.h != body.h.h || loop.u != body.u.h ||
+            loop.l != body.l.h || g_now - loop.at > 60.0) {
+            loop = StoryLoop{};
+            loop.who = who, loop.load = g_load_over_gen, loop.ptr = ptr, loop.h = body.h.h, loop.u = body.u.h, loop.l = body.l.h;
+        }
+        loop.at = g_now;
+        if (++loop.n > STORY_SAME_REPAIRS && g_bp_back_on && g_bp_back_on()) {
+            if (loop.n == STORY_SAME_REPAIRS + 1)
+                logf("body repair: %s - the same body (head=%08x upper=%08x lower=%08x) came back after %d repairs on this actor in this load; "
+                     "stopped (no polled re-applies) until the outfit, the load or a new Repair press changes it", orig_name(who),
+                     body.h.h, body.u.h, body.l.h, STORY_SAME_REPAIRS);
+            f.put.drop();
+            f.armed = false;
+            g_story_manual = 0;
+            return;
+        }
+        auto want = story_restore(who, cur, app);
+        if (g_bp_own_back) g_bp_own_back(who, want, "the body repair");  // bodyback: never a person's body in "own body"
         std::string why;
         logf("body repair: %s %s, head=%08x upper=%08x lower=%08x face=%08x. Restoring own body (%zu -> %zu pieces)",
              manual ? "manual" : "automatic", orig_name(who), body.h.h, body.u.h, body.l.h, body.f.h, cur.size(), want.size());

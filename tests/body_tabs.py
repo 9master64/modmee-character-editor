@@ -20,6 +20,8 @@ code = r'''
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
+#include <unordered_map>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -35,9 +37,7 @@ struct CcView { std::vector<std::string> tabs; };
 ''' + part('std::string trim(', 'uint64_t parse_hex(', (src/'plugin.cpp').read_text()) + part(
     'struct CcCtl {', 'bool g_cc_dirty'
 ) + part('bool cc_other()', '// the size the slider') + part(
-    'std::string cc_lower(', '// the measured names'
-) + part('struct CcName {', 'const std::pair<std::string, bool>& su_more_guess') + part(
-    'void cc_names_apply()', '// ---- the panel:'
+    'std::string cc_lower(', '// ---- the panel:'
 ) + part('enum CcPage {', 'constexpr int A_WHO_CARD') + part(
     'constexpr int P_SETTINGS =', 'bool cc_fs_scale('
 ) + part('inline bool su_is_sub(', '// subs:', ui) + part(

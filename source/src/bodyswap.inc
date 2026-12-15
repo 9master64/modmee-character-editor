@@ -806,7 +806,11 @@ bool bs_tick(int load)
                     if (coll_valid(c)) {
                         int bad = 0;
                         wd_sex_sync();  // the wardrobe set for this body: laid over the person's look (wd_on_main)
-                        insert_items(c, wd_on_main(pr.items, B.who, false), &bad, nullptr);
+                        auto dress = wd_on_main(pr.items, B.who, false);
+#ifdef MODMEE_ANATOMY
+                        bn_dress(dress, nullptr, B.who, wd_sex_of_model(B.model), B.model, "the swapped body");  // anatomy.inc
+#endif
+                        insert_items(c, dress, &bad, nullptr);
                         if (bad < static_cast<int>(pr.items.size()) && internal_request(c))
                             B.coll = c, B.id = coll_request_id(c);
                         else

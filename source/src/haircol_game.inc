@@ -457,12 +457,21 @@ bool hc_walk(uintptr_t ped, std::vector<HcHair>& out, std::vector<HcHair>* bare 
         uint32_t place = 0, item = 0;
         if (!rd(pieces + size_t(i) * 0x110 + 0x1C, place) || !rd(pieces + size_t(i) * 0x110 + 0x10, item))
             return false;
-        const int target = hc_target_of(place);
+        int target = hc_target_of(place);
+        if (target < 0 && std::binary_search(std::begin(zt::PUBIC), std::end(zt::PUBIC), item))
+            target = 2;  // the lower hair (Scenes' and Naked's pubic hair, or the game's own): by the piece, wherever it sits
         struct {
             uintptr_t p;
             uint16_t cnt;
         } L{};
-        if (lists < 0x10000 || !safe_read(lists + size_t(i) * 0x10, &L, 10) || !L.cnt || L.cnt > 64 || L.p < 0x10000) {
+        const bool strands = !(lists < 0x10000 || !safe_read(lists + size_t(i) * 0x10, &L, 10) || !L.cnt || L.cnt > 64 || L.p < 0x10000);
+        if (target == 2) {  // GUESS (12-13): the pubic hair is strand hair like the chest hair - said once per piece, either way
+            static std::unordered_set<uint32_t> said;
+            if (said.insert(item).second)
+                logf("hair colour: lower hair piece %08x at place %08x %s", item, place,
+                     strands ? "is strand hair - any colour reaches it" : "has NO strand hair - its colour is its texture, any colour cannot reach it");
+        }
+        if (!strands) {
             if (bare && target >= 0)
                 bare->push_back({0, 0, place, item, static_cast<int>(i), target});
             continue;
@@ -683,7 +692,7 @@ bool hc_slot_ready(int s, int t)
         ++S.fails[t];
         S.retry_at[t] = g_now + 5.0;
         S.have[t] = false;
-        logf("hair colour: %s for %s - %s (%s)", what, t ? "beard and eyebrows" : "the hair", e, S.fails[t] >= HC_TRIES ? "left alone for this run of the game" : "tried again in 5 s");
+        logf("hair colour: %s for %s - %s (%s)", what, hc_target_name(t), e, S.fails[t] >= HC_TRIES ? "left alone for this run of the game" : "tried again in 5 s");
         return false;
     };
     if (!S.made[t]) {
@@ -705,11 +714,11 @@ bool hc_slot_ready(int s, int t)
         if (c.mapped)
             logf("hair colour: group %d, part %d, hsv %d %d %d - set %08X", c.last.group, c.last.part, c.h, c.s, c.v, g_hc_h[s][t][4]);
         else if (c.tip)
-            logf("hair colour: %s is %s (%d %d %d), tips %s (%d %d %d), streaks %d - set %08X", t ? "beard and eyebrows" : "the hair", hc_words(c.h, c.s, c.v).c_str(),
+            logf("hair colour: %s is %s (%d %d %d), tips %s (%d %d %d), streaks %d - set %08X", hc_target_name(t), hc_words(c.h, c.s, c.v).c_str(),
                  int(rgb[0] * 255 + .5f), int(rgb[1] * 255 + .5f), int(rgb[2] * 255 + .5f), hc_words(c.th, c.ts, c.tv).c_str(), int(tip[0] * 255 + .5f), int(tip[1] * 255 + .5f),
                  int(tip[2] * 255 + .5f), c.streak, g_hc_h[s][t][4]);
         else
-            logf("hair colour: %s is %s (%d %d %d), streaks %d - set %08X", t ? "beard and eyebrows" : "the hair", hc_words(c.h, c.s, c.v).c_str(), int(rgb[0] * 255 + .5f),
+            logf("hair colour: %s is %s (%d %d %d), streaks %d - set %08X", hc_target_name(t), hc_words(c.h, c.s, c.v).c_str(), int(rgb[0] * 255 + .5f),
                  int(rgb[1] * 255 + .5f), int(rgb[2] * 255 + .5f), c.streak, g_hc_h[s][t][4]);
     }
     return true;

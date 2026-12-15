@@ -46,6 +46,8 @@ void wd_finish_fitting(){}
 struct Item;
 bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
 struct Item { uint32_t h, v=0; };
+#include "face_copy.inc"  // WearSet::face (Copy face); none here
+void fc_cancel(const char*,bool=false){}
 ''' + extract('struct WearSet {', 'int wd_hold_set(', wear) + extract('void wd_write(FILE*', '// one line of a file:', wear) + r'''
 ''' + extract('struct CtlFight {','extern uint64_t g_src_active', plugin) + r'''
 struct IdOut {};
@@ -154,6 +156,7 @@ void cc_unfreeze_mark_open(){} void cc_cmp(bool){} void ch_begin(){}
 void cc_cam_close(){g_doll.want=false;}
 int g_game_open_who,g_cc_who,g_game_open_clothes,g_game_open_fit,g_game_open_full,g_full_model,g_game_open_edit,g_full_edit;
 WearSet g_wear;
+decltype(WearSet::face) g_game_open_face;
 uint32_t g_wd_gen=0;
 bool g_wear_cross=false, g_wd_changed_in_subj=false;
 void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
@@ -170,7 +173,7 @@ std::filesystem::path cc_ctl_file(){return lists[g_cc_who];}
     'std::vector<const CcCtl*> cc_page_ctls()', '// ---- undo, redo') + r'''
 constexpr float CC_MIN_CTL=-.5f, CC_MAX_CTL=1.5f;
 double g_cc_slots_at;
-void cc_guard(bool){} void cc_pad_toggle(){} void cc_publish(){}
+void cc_guard(bool){} void cc_pad_toggle(){} void cc_publish(){} void cpy_log(const char*){}
 void cc_slot_new(){assert(false);}
 bool importRunning=false, cancelImport=false;
 void live_cancel() {} // no in-flight story pick in this NPC world fixture
@@ -188,7 +191,7 @@ template<class F> void sk_each_ped(F f){f(10,g_doll.model); f(20,31); f(30,32);}
 std::map<uintptr_t,int> tones;
 struct {unsigned load(){return 0;}} g_sk_crowd;
 ''' + skin_code + r'''
-int sk_apply(uintptr_t p,uint64_t,int tone){tones[p]=tone;return SK_OK;}
+int sk_apply(uintptr_t p,uint64_t,int tone,int=0,int=0){tones[p]=tone;return SK_OK;}
 ''' + extract('struct SkTally {', '// ---- script thread', skin) + r'''
 int bystander(uintptr_t p=20){
     tones.clear();
@@ -689,7 +692,7 @@ with tempfile.TemporaryDirectory() as tmp:
     test = Path(tmp) / 'npc.cpp'
     test.write_text(code)
     exe = Path(tmp) / 'npc'
-    subprocess.run(['clang++', '-std=c++20', '-O1', '-fsanitize=address,undefined',
+    subprocess.run(['clang++', '-std=c++20', '-O1', '-fsanitize=address,undefined', '-I', src,
                     test, '-o', exe], check=True)
     plugins = src.parents[1] / 'plugins'
     subprocess.run([exe, plugins / 'modmee_controls_default.txt', plugins / 'modmee_controls_default_072b3ff4.txt'],

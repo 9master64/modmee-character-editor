@@ -66,6 +66,8 @@ bool ol_hold_make(){return true;}
 uint64_t g_ol_real_model,g_ol_real_cloth_model,g_bc_head_next,g_full_model;
 List g_ol_real_own,g_ol_real_own_cloth,g_ol_base_own;
 bool g_ol_own_asked;
+bool g_ct_off = false;
+bool g_wd_wear_any = true;
 void ol_base_load(){}
 std::string hv_status(){return {};}
 Ped player_ped(){return me;}
@@ -126,6 +128,7 @@ bool apply_request(Ped p,Request){
 struct { void request(uint32_t,uint32_t){} } g_orig_guard;
 void gt_prime_body(uint32_t,const List&) {}
 bool fs_head_visible(uintptr_t,uint32_t){return false;}
+bool fc_story_ok(uint32_t,const std::vector<Item>&){return false;}  // Copy face: none here
 #include "story_repair.inc"
 using namespace story_body;
 constexpr uint32_t L=PERSCHAR_LUCIA,J=PERSCHAR_JASON;

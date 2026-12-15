@@ -5,10 +5,14 @@
 // size, eye, ear, teeth and neck sliders move and scale the character's OWN head bones, written on top of the game's
 // pose each time the game poses the skeleton (the pose hook). Nobody's look is copied.
 //
+// The teeth (head_bones, 12-15): under another person's head they go to that head's mouth (teeth_fit.inc, Auto), and the
+// Teeth group's sliders move them on top of that.
+//
 // ADULTS ONLY, fixed in code: the ranges are small and the head and the eyes can only grow a little
 // (FS_HEAD_MAX, FS_EYE_MAX); the mesh sliders move the skin a few millimetres at most; with the size floor of the
 // creator (CC_MIN_SIZE) no child-like proportions can be made. Do not widen these or add a switch.
 // ------------------------------------------------------------------------------------------------
+#include "teeth_fit.inc"
 enum { FS_SW, FS_SU, FS_SF, FS_SA, FS_MS, FS_MU, FS_MF, FS_MB };  // scale side/up/forward/all, move side (mirrored)/up/forward/back
 constexpr float FS_HEAD_MAX = 0.10f, FS_EYE_MAX = 0.12f;
 // the face skin's shapes (the head mesh): see fs_field
@@ -20,6 +24,7 @@ struct FsCtl {
     float lo, hi;
     bool rnd;       // "Surprise me" moves it
     int mesh = -1;  // >= 0: a shape of the face skin (FM_*), no bones
+    bool toggle = false;  // an on/off row, no bones and no mesh: 0 on (the start), lo off (teeth_fit: Auto)
 };
 const FsCtl FS_CTLS[] = {
     {"head_w", "Head width", "Head", {"bm_head", nullptr}, FS_SW, -0.15f, FS_HEAD_MAX, true},
@@ -54,6 +59,10 @@ const FsCtl FS_CTLS[] = {
     {"ear_lobe", "Earlobe size", "Ears", {"earrig_l_lobe", "earrig_r_lobe"}, FS_SA, -0.40f, 0.60f, true},
     {"ear_top_u", "Ear tips: height", "Ears", {"earrig_l_top", "earrig_r_top"}, FS_MU, -0.006f, 0.008f, true},
     {"ear_top_o", "Ear tips: out", "Ears", {"earrig_l_top", "earrig_r_top"}, FS_MS, -0.006f, 0.008f, true},
+    // head_bones (12-15): Auto puts the teeth into the mouth of the head worn (teeth_fit.inc); the sliders move them on top
+    {"teeth_fit", "Teeth: fit the head worn", "Teeth", {nullptr, nullptr}, FS_SA, -1.f, 0.f, false, -1, true},
+    {"teeth_u", "Teeth up / down", "Teeth", {"fb_teeth_root_top", "fb_teeth_root_bot"}, FS_MU, -0.010f, 0.010f, false},
+    {"teeth_f", "Teeth forward / back", "Teeth", {"fb_teeth_root_top", "fb_teeth_root_bot"}, FS_MF, -0.010f, 0.010f, false},
     {"teeth_s", "Teeth size", "Teeth", {"fb_teeth_root_top", "fb_teeth_root_bot"}, FS_SA, -0.12f, 0.15f, false},
     {"occ", "Back of the head", "Head and neck", {"bm_occipitalis", nullptr}, FS_MB, -0.010f, 0.012f, true},
     {"throat", "Throat (Adam's apple)", "Head and neck", {"bm_throat2", nullptr}, FS_MF, -0.008f, 0.010f, true},
@@ -62,6 +71,25 @@ const FsCtl FS_CTLS[] = {
 constexpr int FS_N = static_cast<int>(std::size(FS_CTLS));
 float g_fs_v[FS_N] = {};
 bool g_fs_dirty = true;
+// the index of a control by its key (-1: none)
+inline int fs_ctl(const char* key)
+{
+    for (int c = 0; c < FS_N; ++c) {
+        const char *a = FS_CTLS[c].key, *b = key;
+        while (*a && *a == *b)
+            ++a, ++b;
+        if (*a == *b)
+            return c;
+    }
+    return -1;
+}
+const int FS_TEETH_FIT = fs_ctl("teeth_fit");
+// Auto of the Teeth group is on in these values (the row at its start)
+inline bool fs_teeth_auto(const float* v) { return FS_TEETH_FIT < 0 || v[FS_TEETH_FIT] == 0; }
+// head_bones (teeth_fit_game.inc, after creator.inc): where Auto puts the teeth of the played body or one of its other
+// bodies (nullptr: nowhere, as the game puts them), and its tick
+const teethfit::Fit* tf_fit_for(uint32_t who);
+void tf_tick();
 
 struct FsEnt {
     int slot = -1, bone = -1;
@@ -118,11 +146,13 @@ struct FsXtra {
     int missing = 0;           // of the list not on this body at the last bind
     double partial_since = 0;  // a partial bind since then (tried again each second for 60 s)
     float v[FS_N] = {};
+    uint32_t tf_gen = 0;  // head_bones: the Auto teeth fit it was bound with
     FsSet sets[2];
     std::atomic<FsSet*> live{nullptr};
     std::atomic<uint32_t> hits{0};
 };
 FsXtra g_fs_x[FS_XN];
+uint32_t g_tf_gen = 0;  // head_bones: changes with every new Auto teeth fit (the other bodies bind again)
 std::atomic<int> g_fs_xn{0};  // the pose hook looks at this many
 bool g_fs_x_test_off = false;  // an A/B switch: the other bodies keep the game's own values
 bool g_fs_failed = false;     // the played body's last bind found no head bones to steer by: tried again each second
@@ -642,11 +672,13 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         logf("face mesh: %s's face reshaped - %u of %u vertices moved, at most %.1f mm", FM_WHO[w], moved, h.n, most * 1000.f);
     }
 }
-bool fs_any()  // a bone slider is off its start
+bool fs_any()  // a bone slider is off its start (or Auto of the Teeth group moves the teeth of the played body)
 {
     for (int c = 0; c < FS_N; ++c)
-        if (FS_CTLS[c].mesh < 0 && g_fs_v[c] != 0)
+        if (FS_CTLS[c].mesh < 0 && !FS_CTLS[c].toggle && g_fs_v[c] != 0)
             return true;
+    if (fs_teeth_auto(g_fs_v) && tf_fit_for(g_who_played))
+        return true;
     return !g_fs_raw_bone.empty() && g_fs_raw_v != 0;
 }
 int fs_parent(const StSkel& s, int i)
@@ -668,7 +700,7 @@ uint32_t g_fs_proof_hits = 0;
 // Works out the offsets of the values v on the skeleton of the body pp into S (not live). live: the set live now for
 // that body (what is known of the game's own values is kept). Returns 0 done, 1 no skeleton, 2 no eye, head or neck
 // bones to steer by, 3 the head's directions not readable. Game thread.
-int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* live, int* missing_out)
+int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* live, int* missing_out, const teethfit::Fit* teeth = nullptr)
 {
     StSkel s;
     if (!pp || !site_ok(S_BONE_ID_TO_IDX) || !site_ok(S_SKEL_WORLD_POS) || !site_ok(S_SKEL_WORLD_ROT) || !st_open(pp, s))
@@ -794,6 +826,37 @@ int fs_bind_set(uintptr_t pp, const float* v, bool raw, FsSet* S, const FsSet* l
                 add(FS_CTLS[c].bone[k], FS_CTLS[c].kind, std::clamp(v[c], FS_CTLS[c].lo, FS_CTLS[c].hi), k == 1);
     if (raw && !g_fs_raw_bone.empty())
         add(g_fs_raw_bone.c_str(), std::clamp(g_fs_raw_kind, 0, 7), std::clamp(g_fs_raw_v, -0.5f, 0.5f), false);
+    // head_bones (teeth_fit.inc): Auto of the Teeth group - the teeth into the mouth of the head worn, by the same moves as
+    // the Teeth sliders (up and forward of the head, in each bone's parent). The lower teeth's move goes to the tongue
+    // too, unless the tongue hangs from them (then it follows them already). GUESS (T-HB4): fb_tongue_root is the tongue's
+    // root bone (the name from the bone lists in the notes); a body without it: the teeth alone.
+    if (teeth && teeth->on() && fs_teeth_auto(v)) {
+        const int top = idx("fb_teeth_root_top"), bot = idx("fb_teeth_root_bot"), tongue = idx("fb_tongue_root");
+        const bool bot_under_top = bot >= 0 && top >= 0 && fs_parent(s, bot) == top;
+        if (top >= 0) {
+            add("fb_teeth_root_top", FS_MU, teeth->top_up, false);
+            add("fb_teeth_root_top", FS_MF, teeth->top_fwd, false);
+        }
+        if (bot >= 0) {
+            add("fb_teeth_root_bot", FS_MU, teeth->bot_up - (bot_under_top ? teeth->top_up : 0.f), false);
+            add("fb_teeth_root_bot", FS_MF, teeth->bot_fwd - (bot_under_top ? teeth->top_fwd : 0.f), false);
+        }
+        if (tongue >= 0 && fs_parent(s, tongue) != bot && fs_parent(s, tongue) != top) {
+            add("fb_tongue_root", FS_MU, teeth->bot_up, false);
+            add("fb_tongue_root", FS_MF, teeth->bot_fwd, false);
+        }
+        // headmesh GUESS (T-HM4, modmee.ini teeth_tuck): teeth that cannot reach the head's mouth are made smaller inside it -
+        // the same scale as the Size slider (FS_SA) on the teeth roots and the tongue; a bone that hangs from another of
+        // them follows its parent's scale (not scaled twice)
+        if (teeth->tuck != 0) {
+            if (top >= 0)
+                add("fb_teeth_root_top", FS_SA, teeth->tuck, false);
+            if (bot >= 0 && !bot_under_top)
+                add("fb_teeth_root_bot", FS_SA, teeth->tuck, false);
+            if (tongue >= 0 && fs_parent(s, tongue) != bot && fs_parent(s, tongue) != top)
+                add("fb_tongue_root", FS_SA, teeth->tuck, false);
+        }
+    }
     if (missing_out)
         *missing_out = missing;
     return S->n ? 0 : 4;  // 4: none of the face bones in this skeleton (a far body's low detail): not bound yet
@@ -804,7 +867,7 @@ void fs_bind(bool edited)
     FsSet* live = g_fs_live.load();
     FsSet* S = live == &g_fs_sets[0] ? &g_fs_sets[1] : &g_fs_sets[0];
     int missing = 0;
-    const int r = fs_bind_set(player_ptr(), g_fs_v, true, S, live, &missing);
+    const int r = fs_bind_set(player_ptr(), g_fs_v, true, S, live, &missing, tf_fit_for(g_who_played));
     if (r) {
         // (game4 12-11) At a load or the start of a cutscene the body can have no posed head yet. Before, that first try
         // was the only one until the skeleton changed (public 0.30.1: "no eye, head or neck bones" at 07:51:45 and no
@@ -859,7 +922,7 @@ void fs_bind(bool edited)
 bool fs_vals_any(const float* v)
 {
     for (int c = 0; c < FS_N; ++c)
-        if (FS_CTLS[c].mesh < 0 && v[c] != 0)
+        if (FS_CTLS[c].mesh < 0 && !FS_CTLS[c].toggle && v[c] != 0)
             return true;
     return false;
 }
@@ -912,7 +975,10 @@ void fs_x_tick()
         }
         n = i + 1;
         FsSet* live = x.live.load();
-        if (!fs_vals_any(x.v) || g_fs_x_test_off) {  // nothing of the bone sliders for this one: the game's own values
+        const teethfit::Fit* xteeth = fs_teeth_auto(x.v) ? tf_fit_for(x.who) : nullptr;  // head_bones: Auto of the Teeth group
+        if (xteeth && x.tf_gen != g_tf_gen)
+            x.tf_gen = g_tf_gen, x.dirty = true;
+        if ((!fs_vals_any(x.v) && !xteeth) || g_fs_x_test_off) {  // nothing of the bone sliders for this one: the game's own values
             if (live)
                 x.live.store(nullptr, std::memory_order_release);
             x.dirty = g_fs_x_test_off, x.said_skel = 0;  // (the A/B test: bound again when switched back)
@@ -929,7 +995,7 @@ void fs_x_tick()
             x.next_bind = g_now + 1.0;
             FsSet* S = live == &x.sets[0] ? &x.sets[1] : &x.sets[0];
             int missing = 0;
-            const int r = fs_bind_set(x.ped, x.v, false, S, live && live->skel == s.obj ? live : nullptr, &missing);
+            const int r = fs_bind_set(x.ped, x.v, false, S, live && live->skel == s.obj ? live : nullptr, &missing, xteeth);
             if (r) {
                 if (!x.said_fail) {
                     x.said_fail = true;
@@ -1002,6 +1068,7 @@ void fs_tick(FsSharedHead shared = nullptr)
         return;
     }
     fs_mesh_tick(shared);
+    tf_tick();  // head_bones: the teeth into the mouth of the head worn (teeth_fit_game.inc; it sets g_fs_dirty when that moves)
     static uintptr_t last_skel = 0;
     static double next_look = 0;
     FsSet* live = g_fs_live.load();

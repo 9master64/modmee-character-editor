@@ -24,9 +24,10 @@ code = r'''
 #include <unordered_set>
 #include <vector>
 #include "zrox_tables.hpp"
+extern bool g_wd_wear_any;  // wear.inc (wear_any)
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
     'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
-) + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
+) + '#include "face_copy.inc"\n' + part('wear.inc', '#include "wardrobe.inc"', 'double wd_ms()') + part(
     'wear.inc', '#include "people_pieces.inc"', '// The game takes a put-on'
 ) + part('wear.inc', 'constexpr int WD_XARG', '// fits the body:') + part(
     'wear.inc', 'struct WdPage {', 'static_assert(std::size(WD_SHORT)') + r'''

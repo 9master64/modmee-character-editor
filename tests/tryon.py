@@ -33,7 +33,7 @@ bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
     'wear.inc', '#include "wardrobe.inc"', 'struct WdKit {'
 ) + part('wear.inc', 'struct WdExtra {', '// The game takes a put-on') + part(
     'wear.inc', 'constexpr int WD_XARG', '// fits the body:'
-) + part('wear.inc', 'struct WearSet {', '// What a body wears with the set') + part(
+) + '#include "face_copy.inc"\n' + part('wear.inc', 'struct WearSet {', '// What a body wears with the set') + part(
     'wear.inc', 'void wd_write(FILE*', 'WearSet g_wear;'
 ) + part('wear.inc', 'struct WdPage {', 'static_assert(std::size(WD_SHORT)') + part(
     'wardrobe_more.inc', 'struct WdLibraryEntry {', 'int wd_library_group('
@@ -48,6 +48,7 @@ struct { bool on=false,dirty=false; uint32_t who=3; WearSet wear; void changed()
 struct { double used=0,kb=0; } g_cpad;
 std::string g_cc_note;
 double g_now=1;
+bool g_wd_wear_any=true;
 bool g_wear_cross=false, g_wd_changed_in_subj=false, g_su_reselect=false;
 uint32_t g_cc_who=1, g_wd_gen=0;
 std::unordered_set<uint32_t> g_wd_mask_ids;

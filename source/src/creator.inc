@@ -8,7 +8,8 @@
 // offered here. Do not add a switch for any of this.
 //
 // The game gives its body controls no names: "Measure" changes one control at a time on the player,
-// looks which bones moved and names the slider after them (modmee_controls.txt).
+// looks which bones moved and names the slider after them (modmee_controls.txt). sliders 12-15: only body bones count
+// and only what comes and goes with the control; the More page lists them by body area, never by a guess.
 //
 // How this file is laid out, top to bottom:
 //   1. What is chosen and its files          cc_save / cc_load, the slider names (CC_NAMES, cc_ctl_load)
@@ -41,19 +42,100 @@ struct CcCtl {
     bool rev = false;  // raising the game's value makes the part smaller: the slider runs the other way (a minus sign in the file)
     std::string group, label;
     std::string region;  // shop-ui: the group the measurement gave it (an unnamed slider's group becomes "Unnamed (guessed)")
+    // sliders (12-15): the More page. area: CC_AREAS index from the names table or the fixed measurement, -1 not known
+    // ("Unknown (id)" under Unsorted, never a guessed body part); sure: the name is the table's or the fixed
+    // measurement's; dead: moves nothing visible (hidden unless "Show all controls").
+    int area = -1;
+    bool sure = false, dead = false;
 };
+const char* const CC_UNNAMED = "Unnamed (guessed)";  // the group of every control without a game's name: the More page
 std::vector<CcCtl> g_cc_ctls;
 std::vector<std::string> g_cc_groups;
 bool g_cc_dirty = false;
 double g_cc_save_at = 0;
 #include "wear.inc"
+bool fc_pending();                                   // face_copy_ui.inc: a copied face is being previewed (Keep / Cancel)
+void fc_cancel(const char* why, bool said = false);  // face_copy_ui.inc: the preview given back
 
 constexpr uint32_t PERSCHAR_JASON = 0x072B3FF4u;  // joaat32("player_jason")
+#ifdef MODMEE_ANATOMY
+// The genitals' own controls: 8 body controls of the male lower
+// piece, each a plus and a minus DOF (Z-ROX rig.rs GEN_DOFS; credit KLVS and Z-ROX, GPL-3.0); the first is the size
+// (-0.25 .. 1.6). Per character (saved with the character); shown while the played body has a penis (anatomy.inc). On
+// another body than Jason's (Lucia with a penis, a man's look) the piece is the same: GUESS that its controls follow.
+constexpr uint32_t GN_DOFS[16] = {0x3CE12C84, 0x2C8C653F, 0x6114497C, 0x2D61D570, 0x8CE8BD3F, 0x127E6F81, 0xB5A7726A, 0x066A10A8,
+                                  0x49C09002, 0xD6DF4831, 0xBF5C9A93, 0xF384A7C2, 0x839AE970, 0xC8FCC966, 0x73510232, 0xA47AC4DA};
+constexpr int GN_N = 8;
+const char* const GN_LABEL[GN_N] = {"Penis: size", "Penis: shape 2", "Penis: shape 3", "Penis: shape 4",
+                                    "Penis: shape 5", "Penis: shape 6", "Penis: shape 7", "Penis: shape 8"};
+constexpr float GN_LO[GN_N] = {-0.25f, -1, -1, -1, -1, -1, -1, -1}, GN_HI[GN_N] = {1.6f, 1, 1, 1, 1, 1, 1, 1};
+float g_gn_v[GN_N] = {};
+void gn_put(int i)
+{
+    if (g_bs_on || (g_subj.on && g_subj.cross))
+        return;  // the body worked on is that of the look's own person (bodyswap.inc, the editor's stand-in)
+    const uintptr_t st = store_of(player_ptr());
+    if (!st || i < 0 || i >= GN_N)
+        return;
+    const float v = g_gn_v[i];
+    set_param(st, GN_DOFS[i * 2], v > 0 ? v : 0.f);
+    set_param(st, GN_DOFS[i * 2 + 1], v < 0 ? -v : 0.f);
+}
+#endif
+#include "face_pick.inc"  // Copy face: which of a donor's pieces are their face (needs the story bodies and PERSCHAR_*)
+// copy modes (copy_modes.inc, 12-15): whose clothes, hair and makeup the edited character wears from the People page's
+// Copy chips - the "On now" line and the person rows' marks. Per character, in its file ("copyfrom <part> <model> <name>",
+// skipped by older versions); a part counts as changed since once a kind it set no longer holds what it put there.
+struct CpyFrom {
+    uint64_t model = 0;
+    std::string name;
+    std::map<int, std::vector<Item>> kinds;  // what the copy put in each kind (empty: taken off)
+    bool known = false;                      // kinds known (this session); from the file: only whose
+    bool on() const { return model != 0 || !name.empty(); }
+    bool operator==(const CpyFrom&) const = default;
+};
+struct CpyOrigins {
+    CpyFrom part[3];  // 0 clothes, 1 hair, 2 makeup and tattoos
+    bool operator==(const CpyOrigins&) const = default;
+};
+CpyOrigins g_cpy_from;  // the edited character's (g_cc_who)
+void cpy_write(FILE* f)
+{
+    static const char* const P[3] = {"clothes", "hair", "makeup"};
+    for (int i = 0; i < 3; ++i)
+        if (g_cpy_from.part[i].on())
+            fprintf(f, "copyfrom %s %016llx %s\n", P[i], static_cast<unsigned long long>(g_cpy_from.part[i].model), g_cpy_from.part[i].name.c_str());
+}
+bool cpy_read_from(const char* line)
+{
+    char part[16] = {};
+    unsigned long long m = 0;
+    int at = 0;
+    if (sscanf(line, "copyfrom %15s %llx %n", part, &m, &at) < 2 || at <= 0)
+        return false;
+    static const char* const P[3] = {"clothes", "hair", "makeup"};
+    for (int i = 0; i < 3; ++i)
+        if (!strcmp(part, P[i])) {
+            CpyFrom f;
+            f.model = m;
+            f.name = trim(line + at);
+            if (f.name.size() > 80)
+                f.name.resize(80);
+            g_cpy_from.part[i] = f;
+        }
+    return true;
+}
+// walkstyle.inc (12-15): the edited character's Walking style pick, as its line of their file ("walkstyle <kind> <style>
+// <motion> <model> <name>"; kind 0 their own walk). Each Undo step carries it as text; walkstyle.inc reads and sets it.
+std::string g_walk_pick = "walkstyle 0";
 uint32_t g_full_edit = 0;  // session only: reselecting a donor also asks for their clothes again
 uint64_t g_full_model = 0;  // donor of the loaded character's full look
 uint32_t g_cc_who = 0;  // whose choices are loaded: every story character has their own file
 int g_cc_warmth = 0;
 int g_cc_skin = 0;      // skin tone: -100 lighter .. 100 darker, 0 as the game made them (skin.inc puts it on)
+// bodysteal skin match (modmee.ini skin_match): per zone on top of g_cc_skin - [0] the head, [1] the upper body, [2] the
+// lower body - set when a body or head is copied, so the body meets the head's tone (or the head the body's); -100..100
+int g_cc_zone[3] = {0, 0, 0};
 int g_cc_wet = 0;       // wet skin: 0 as the game has it .. 100 soaked (cc_wet_tick keeps it on)
 int g_cc_marks = 0;     // #6 freckles and moles of a person's look left off, by zone: 1 face, 2 upper body, 4 legs; 0 as the look has them (want_from_plain, ol_want)
 // #6: a change of Freckles and moles puts a look on Jason once more (ol_marks_again); Lucia's look takes it by itself
@@ -186,9 +268,24 @@ void press(int act, int k);
 void compose(uint32_t who, Items& items);
 Items closing(Items items, bool unchanged = true);
 std::string name(uint64_t model);
+std::string take(uint64_t model, const std::string& who);  // copy modes: the Body chip's copy straight from a person row
+std::string take_own();  // copy modes: the Body chip's own row
+// bodysteal (12-15): body controls of a Copy -> Body for this rig, a body of the other sex, the anatomy's body, skin match
+std::vector<std::pair<uint32_t,float>> shape_for(uint64_t model, const std::vector<std::pair<uint32_t,float>>& dofs);
+bool cross_of(uint64_t model);
+bool body_of(uint32_t who, int& sex, uint64_t& model);
+std::string match_skin(const char* why);
+void own_shape(uint64_t model);
+// bodyback (12-15): a body choice of the character's own means their story body (a person's body pieces in a list give
+// way to theirs; true: replaced); what the ped wears for the copy modes line; the Skin line's note of the worn match
+bool own_back(uint32_t who, std::vector<Item>& items, const char* why);
+std::string worn_line();
+extern std::string wornNote;
+void rematch();  // the ped read again (the skin match from what is worn) as at an outfit event
 }
 void cc_save_to(const std::filesystem::path& file, bool slot)
 {
+    fc_cancel("the character is being saved");  // Copy face: a preview is never written (Keep makes it the character's)
     const auto tmp = g_dir / L"modmee_character.tmp";
     if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
         fprintf(f, "# Modmee character creator: what you chose on F5. Delete this file to go back to the base look.\n");
@@ -199,10 +296,15 @@ void cc_save_to(const std::filesystem::path& file, bool slot)
         }
         body_preset::write(f);
         if (g_full_model) fprintf(f, "full_look %016llx\n", (unsigned long long)g_full_model);
+        cpy_write(f);  // copy modes: whose clothes, hair and makeup
+        if (g_walk_pick.rfind("walkstyle 0", 0) != 0)
+            fprintf(f, "%s\n", g_walk_pick.c_str());  // walkstyle: a pick of another's walk (older builds skip the line)
         fprintf(f, "size %.4f\n", g_cc_size);
         if (g_cc_warmth) fprintf(f, "warmth %d\n", g_cc_warmth);
         if (g_cc_skin)
             fprintf(f, "skin %d\n", g_cc_skin);
+        if (g_cc_zone[0] || g_cc_zone[1] || g_cc_zone[2])  // bodysteal skin match (older builds skip the line)
+            fprintf(f, "skinzone %d %d %d\n", g_cc_zone[0], g_cc_zone[1], g_cc_zone[2]);
         if (g_cc_wet)
             fprintf(f, "wet %d\n", g_cc_wet);
         if (g_cc_marks)
@@ -221,6 +323,11 @@ void cc_save_to(const std::filesystem::path& file, bool slot)
         for (int c = 0; c < CF_N; ++c)
             if (g_cf_v[c] != 0)
                 fprintf(f, "fit %s %.1f\n", CF_CTLS[c].key, g_cf_v[c]);
+#ifdef MODMEE_ANATOMY
+        for (int c = 0; c < GN_N; ++c)
+            if (g_gn_v[c] != 0)
+                fprintf(f, "gen %d %.2f\n", c + 1, g_gn_v[c]);
+#endif
         cm_write(f);  // the shape of worn pieces (clothmesh.inc)
         wd_write_both(f);
         fclose(f);
@@ -241,11 +348,14 @@ void cc_load_from(const std::filesystem::path& file, std::string* look)
     g_wear = {};
     g_wear_alt = {};
     g_full_model = 0;
+    g_cpy_from = {};
+    g_walk_pick = "walkstyle 0";  // walkstyle: their own walk unless the file has a pick
     if (look) body_preset::select({}); else body_preset::forget();
     g_wear_cross = false;  // as in the file: their own body's set first; wd_sex_sync puts the right one in place
     g_cc_over.clear();
     g_cc_size = 0;
     g_cc_skin = 0;
+    g_cc_zone[0] = g_cc_zone[1] = g_cc_zone[2] = 0;
     g_cc_warmth = 0;
     g_cc_wet = 0;
     g_cc_marks = 0;
@@ -258,6 +368,10 @@ void cc_load_from(const std::filesystem::path& file, std::string* look)
         g_jg_v[c] = JG_CTLS[c].def;
     for (float& x : g_cf_v)
         x = 0;
+#ifdef MODMEE_ANATOMY
+    for (float& x : g_gn_v)
+        x = 0;
+#endif
     g_cf_dirty = true;
     g_jg_dirty = true;
     g_cm_v.clear();
@@ -273,9 +387,14 @@ void cc_load_from(const std::filesystem::path& file, std::string* look)
                 if (choice.who == g_cc_who) body_preset::select(choice);
             } else if (sscanf(line, "full_look %llx", &full) == 1) {
                 g_full_model = full;  // only used after an independently validated model matches
+            } else if (cpy_read_from(line)) {  // copy modes: "copyfrom <part> <model> <name>"
+            } else if (!strncmp(line, "walkstyle ", 10)) {  // walkstyle: the pick (walkstyle.inc checks it before use)
+                g_walk_pick = trim(line);
             } else if (wd_read_line(line, g_wear)) {
+            } else if (facecopy::read_line(line, g_wear.face)) {  // Copy face: "copyface ...", checked again before it goes on
             } else if (cm_read_line(line)) {  // "cloth <piece> <row> <metres>"
             } else if (line[0] == 'x' && wd_read_line(line + 1, g_wear_alt)) {  // the set for the other sex's body
+            } else if (line[0] == 'x' && facecopy::read_line(line + 1, g_wear_alt.face)) {
             } else if (hc_read_line(line)) {  // "haircol ...": any colour for hair and beard
             } else if (!strncmp(line, "look ", 5)) {
                 if (look)
@@ -293,6 +412,13 @@ void cc_load_from(const std::filesystem::path& file, std::string* look)
                 for (int c = 0; c < CF_N; ++c)
                     if (std::isfinite(v) && !strcmp(key, CF_CTLS[c].key))
                         g_cf_v[c] = std::clamp(v, CF_CTLS[c].lo, FIT_HI);
+#ifdef MODMEE_ANATOMY
+            } else if (int gi = 0; sscanf(line, "gen %d %f", &gi, &v) == 2) {
+                if (gi >= 1 && gi <= GN_N && std::isfinite(v))
+                    g_gn_v[gi - 1] = std::clamp(v, GN_LO[gi - 1], GN_HI[gi - 1]);
+#endif
+            } else if (int zh = 0, zu = 0, zl = 0; sscanf(line, "skinzone %d %d %d", &zh, &zu, &zl) == 3) {
+                g_cc_zone[0] = std::clamp(zh, -100, 100), g_cc_zone[1] = std::clamp(zu, -100, 100), g_cc_zone[2] = std::clamp(zl, -100, 100);
             } else if (int sv = 0; sscanf(line, "skin %d", &sv) == 1) {
                 g_cc_skin = std::clamp(sv, -100, 100);
             } else if (int temp = 0; sscanf(line, "warmth %d", &temp) == 1) {
@@ -305,8 +431,13 @@ void cc_load_from(const std::filesystem::path& file, std::string* look)
                 g_cc_head = std::binary_search(std::begin(zt::HEADS), std::end(zt::HEADS), id) ? id : 0;  // adult heads only
             else if (sscanf(line, "size %f", &v) == 1)
                 g_cc_size = v > 0 ? std::clamp(v, CC_MIN_SIZE, CC_MAX_SIZE) : 0;
-            else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && g_cc_over.size() < 2000)
-                g_cc_over[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);
+            else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && g_cc_over.size() < 2000) {
+                if (id == 0x0b8484e2u)  // sliders 12-15: the old More slider "Hand and fingers (left)" was a head size (CC_HEAD_SIZE_2):
+                    logf("creator: a saved %.2f on 0b8484e2 (the old 'Hand and fingers (left)' = head size) is not applied - head size is "
+                         "on the Face page, capped (adults only)", v);  // uncapped, it would undo FS_HEAD_MAX
+                else
+                    g_cc_over[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);
+            }
         }
         fclose(f);
         logf("creator: %zu body sliders, size %.3f, skin tone %d %% and %zu wardrobe kinds read from %ls", g_cc_over.size(), g_cc_size, g_cc_skin, g_wear.kinds.size(),
@@ -333,11 +464,25 @@ std::string cc_upper(std::string s)
 }
 // gcheadscale (both inputs): never offered here. Head size has its own capped sliders on "Face shape" (FS_HEAD_MAX).
 constexpr uint32_t CC_HEAD_SCALE[2] = {0x9c978205u, 0x5ebebbe7u};
+// sliders: 0b8484e2 scales the whole head
+// as well. Source: observed in game (Lucia, test16); Jason's shipped measurement names it "Head"; Lucia's
+// reading 9.9417 is her left-hand helper's idle movement (the same 5.94 under three other controls, gcbellyround among
+// them) plus ~4 for a head scale (gcheadscale's + input reads 4.06 on Jason). No public name list knows the id (no hash
+// match in tarekmania/gta6-namehash or NotHGM/gta6-hash-database). An uncapped head size would undo the adults-only cap
+// of the Face page (FS_HEAD_MAX): never offered, as gcheadscale is - not even by "Show all controls".
+constexpr uint32_t CC_HEAD_SIZE_2 = 0x0b8484e2u;
+bool cc_never(uint32_t id)  // never offered: the head scales and the game's age control
+{
+    return id == CC_HEAD_SCALE[0] || id == CC_HEAD_SCALE[1] || id == CC_HEAD_SIZE_2 || id == 0x976BDCABu;
+}
+bool g_cc_more_all = false;  // sliders: "Show all controls" on More - the ones that move nothing visible listed too (this session)
 // sliders that only move teeth or the tongue, or move next to nothing, are not shown (they stay in the file)
 bool cc_hidden(const CcCtl& c)
 {
-    if (c.id == CC_HEAD_SCALE[0] || c.id == CC_HEAD_SCALE[1] || c.id == 0x976BDCABu)  // and the game's age control: never offered
+    if (cc_never(c.id))
         return true;
+    if (c.group == CC_UNNAMED)  // the More page: what the names table or the measurement found (cc_names_apply)
+        return c.dead && !g_cc_more_all;
     if (c.effect < 0.02f)
         return true;
     const std::string l = cc_lower(c.label);
@@ -411,152 +556,148 @@ std::string cc_nice(const std::string& label)
     out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
     return out;
 }
-// shop-ui (12-10 "make it nice"): the More page's guessed names in plain words. The measurement names a slider after the
-// two bones it moved most ("Scapula + Gm u01 c spine4 rb (right) 6"); rig helpers that are no body part (look targets,
-// directions, the secondary surface) are left out, the others said as parts of the body ("Shoulder blade and upper back
-// (right)"). Nothing left: the part of the body the measurement put it in ("Head"), and *clear is false.
-std::string su_more_name(const CcCtl& c, bool* clear = nullptr)
+// ---- sliders (12-15): the More page's names, by body area. No guessing: a control is named from the game's own name
+// (CC_NAMES, CC_MORE_NAMES: verified hashes, each with its source) or from the fixed measurement's dominant real body
+// part ("# modmee-measure 2" lists); else it is "Unknown (id)" under Unsorted at the bottom. One that moves nothing visible
+// (teeth, ear rig, eyes, look-at and IK helpers, tiny) is hidden unless "Show all controls" is on (its value is kept).
+constexpr int CC_NAREAS = 8;
+const char* const CC_AREAS[CC_NAREAS] = {"Head & neck", "Shoulders & arms", "Hands", "Chest", "Belly & waist", "Hips & butt", "Legs", "Feet"};
+const char* const CC_UNSORTED = "Unsorted";
+const char* const CC_DEAD = "Hidden";  // a measured control that moves nothing visible (the group written in the list)
+int cc_area_of(const std::string& name)
 {
-    std::string l = cc_lower(c.label), side;
-    while (!l.empty() && (isdigit(static_cast<unsigned char>(l.back())) || l.back() == ' '))  // " 6": the measurement's count
-        l.pop_back();
-    for (const char* sd : {" (left)", " (right)"})
-        if (l.size() > strlen(sd) && l.compare(l.size() - strlen(sd), strlen(sd), sd) == 0)
-            side = sd, l.resize(l.size() - strlen(sd));
-    std::vector<std::string> parts;
-    int lefts = 0, rights = 0;
-    size_t a = 0;
-    while (a <= l.size()) {
-        size_t b = l.find(" + ", a);
+    for (int i = 0; i < CC_NAREAS; ++i)
+        if (name == CC_AREAS[i])
+            return i;
+    return -1;
+}
+// A body part in a bone's name: the key is looked for in the bone's lower-case name without its prefix and side (first
+// match wins: the longer, more particular keys come first), with its area and what the slider is called.
+struct CcPart {
+    const char* key;
+    int area;
+    const char* name;
+};
+const CcPart CC_PARTS[] = {
+    {"brachioradialis", 1, "Forearm"}, {"forearm", 1, "Forearm"}, {"upperarm", 1, "Upper arm"}, {"armpit", 1, "Armpit"},
+    {"bicep", 1, "Biceps"}, {"tricep", 1, "Triceps"}, {"elbow", 1, "Elbow"}, {"wrist", 1, "Wrist"}, {"deltoid", 1, "Shoulder"},
+    {"shoulder", 1, "Shoulder"}, {"clavicle", 1, "Collarbone"}, {"trapezius", 1, "Top of the shoulder"}, {"trap", 1, "Top of the shoulder"},
+    {"scapula", 1, "Shoulder blade"}, {"teres", 1, "Shoulder blade"}, {"latissimus", 1, "Side of the back"}, {"arm", 1, "Arm"},
+    {"finger", 2, "Fingers"}, {"thumb", 2, "Thumb"}, {"hand", 2, "Hand"}, {"palm", 2, "Hand"},
+    {"cleavage", 3, "Cleavage"}, {"breast", 3, "Breast"}, {"nipple", 3, "Breast"}, {"pectoralis", 3, "Chest muscle"},
+    {"chest", 3, "Chest"}, {"sternum", 3, "Chest"}, {"rib", 3, "Ribs"},
+    {"diaphragm", 4, "Belly"}, {"stomach", 4, "Belly"}, {"belly", 4, "Belly"}, {"abdom", 4, "Belly"}, {"navel", 4, "Belly"},
+    {"waist", 4, "Waist"}, {"spine0", 4, "Lower back"}, {"spine1", 4, "Lower back"}, {"spine2", 4, "Lower back"}, {"spine", 1, "Upper back"},
+    {"pelvis", 5, "Pelvis"}, {"glute", 5, "Butt"}, {"butt", 5, "Butt"}, {"hip", 5, "Hip"}, {"groin", 5, "Groin"},
+    {"hamstring", 6, "Back of the thigh"}, {"quadricep", 6, "Front of the thigh"}, {"thigh", 6, "Thigh"}, {"knee", 6, "Knee"},
+    {"calf", 6, "Calf"}, {"shin", 6, "Shin"}, {"leg", 6, "Leg"},
+    {"metatarsal", 7, "Foot"}, {"ankle", 7, "Ankle"}, {"heel", 7, "Heel"}, {"toe", 7, "Toes"}, {"foot", 7, "Foot"},
+    {"mastoid", 0, "Side of the neck"}, {"neck", 0, "Neck"}, {"head", 0, "Head"}, {"skull", 0, "Head"}, {"jaw", 0, "Jaw"},
+};
+// What a bone is for the naming: -2 a helper or a part no body slider is about (IK targets, prop and constraint helpers,
+// look-at and facing rigs, the face's retargeting, eyes, teeth, tongue, ear rig, cull and surface volumes, root/mover):
+// left out; -1 a body bone of no known part; else its area (CC_AREAS), *part its CC_PARTS entry and *side 'L' / 'R' / 0.
+// garment (GM_ helpers that follow the body under clothes): counted, at half weight (cc_meas_*).
+int cc_bone_area(const std::string& bone, const CcPart** part = nullptr, char* side = nullptr, bool* garment = nullptr)
+{
+    std::string l = cc_lower(bone);
+    if (part)
+        *part = nullptr;
+    if (side)
+        *side = 0;
+    if (garment)
+        *garment = false;
+    static const char* const HELPER_PRE[] = {"xh_", "oh_", "ch_", "ik_", "ph_", "fb_", "facial_", "face_", "sm_", "ear_", "mover", "root"};
+    for (const char* p : HELPER_PRE)
+        if (l.rfind(p, 0) == 0)
+            return -2;
+    static const char* const HELPER_IN[] = {"look", "facing", "torsodir", "torso_dir", "direction", "retarget", "eyeball", "eye_", "_eye", "eyelid",
+                                            "teeth", "tooth", "tongue", "ear_rig", "earrig", "secondarysurface", "secondary_surface", "cull", "srfl",
+                                            "_null", "_root", "camera", "attach", "weapon", "prop"};
+    for (const char* p : HELPER_IN)
+        if (l.find(p) != std::string::npos)
+            return -2;
+    // the prefix (bm_ body morph, mh_ muscle helper, rb_ roll bone, sec_ secondary, skel_, gm_ garment helper) and the side
+    std::vector<std::string> w;
+    for (size_t a = 0; a <= l.size();) {
+        size_t b = l.find('_', a);
         if (b == std::string::npos)
             b = l.size();
-        std::string raw = l.substr(a, b - a), words;
-        a = b + 3;
-        for (size_t i = 0, j; i < raw.size(); i = j + 1) {  // rig words out, sides counted
-            j = raw.find(' ', i);
-            if (j == std::string::npos)
-                j = raw.size();
-            const std::string w = raw.substr(i, j - i);
-            if (w == "l" || w == "lf" || w == "lb")
-                ++lefts;
-            else if (w == "r" || w == "rf" || w == "rb")
-                ++rights;
-            if (w.empty() || w == "gm" || w == "u01" || w == "l01" || w == "oh" || w == "ch" || w == "c" || w == "l" || w == "r" ||
-                w == "lf" || w == "rf" || w == "lb" || w == "rb" || w == "cf" || w == "o" || w == "i" || w == "srfl" || w == "cull" ||
-                w == "xh" || w == "sec" || w == "face" || w == "rig" || w == "retargeting")
-                continue;
-            words += (words.empty() ? "" : " ") + w;
+        if (b > a)
+            w.push_back(l.substr(a, b - a));
+        a = b + 1;
+    }
+    if (!w.empty() && w[0] == "gm" && garment)
+        *garment = true;
+    std::string body;
+    for (size_t i = 0; i < w.size(); ++i) {
+        const std::string& x = w[i];
+        if (i == 0 && (x == "bm" || x == "mh" || x == "rb" || x == "sec" || x == "skel" || x == "gm"))
+            continue;
+        if (x == "l" || x == "lf" || x == "lb" || x == "left") {
+            if (side)
+                *side = *side == 'R' ? 'B' : 'L';
+            continue;
         }
-        auto has = [&](const char* k) {  // at the start of a word ("pelvis rear" is no ear)
-            for (size_t at = words.find(k); at != std::string::npos; at = words.find(k, at + 1))
-                if (at == 0 || words[at - 1] == ' ')
-                    return true;
-            return false;
-        };
-        const char* put = nullptr;
-        const bool helper = words.empty() || has("look") || has("facing") || has("torso dir") || has("direction") || has("secondary surface") ||
-                            has("eyeball") || has("teeth") || has("tongue") || words == "root";
-        if (helper)
-            put = nullptr;  // a rig helper, no part of the body
-        else if (has("eyebrow") || has("brow"))
-            put = "eyebrows";
-        else if (has("eye lid") || has("eyelid"))
-            put = "eyelids";
-        else if (has("lip"))
-            put = "lips";
-        else if (has("mastoid"))
-            put = "behind the ear";
-        else if (has("ear"))
-            put = "ear";
-        else if (has("trap"))
-            put = "top of the shoulder";
-        else if (has("neck back"))
-            put = "back of the neck";
-        else if (has("neck"))
-            put = "neck";
-        else if (has("head"))
-            put = "head";
-        else if (has("scapula") || has("teres"))
-            put = "shoulder blade";
-        else if (has("spine0") || has("spine1"))
-            put = "lower back";
-        else if (has("spine2") || has("spine3"))
-            put = "middle back";
-        else if (has("spine"))
-            put = "upper back";
-        else if (has("deltoid") || has("shoulder"))
-            put = "shoulder";
-        else if (has("arm pit") || has("armpit"))
-            put = "armpit";
-        else if (has("pectoralis") || has("chest"))
-            put = "chest";
-        else if (has("breast"))
-            put = "breast";
-        else if (has("elbow crease"))
-            put = "inner elbow";
-        else if (has("elbow upper"))
-            put = "above the elbow";
-        else if (has("elbow"))
-            put = "elbow";
-        else if (has("tricep"))
-            put = "triceps";
-        else if (has("bicep"))
-            put = "biceps";
-        else if (has("brachioradialis") || has("forearm"))
-            put = "forearm";
-        else if (has("upper arm"))
-            put = "upper arm";
-        else if (has("hand") || has("wrist"))
-            put = "hand";
-        else if (has("finger") || has("thumb"))
-            put = "fingers";
-        else if (has("hamstring"))
-            put = "back of the thigh";
-        else if (has("thigh") || has("quad"))
-            put = "thigh";
-        else if (has("calf"))
-            put = "calf";
-        else if (has("knee"))
-            put = "knee";
-        else if (has("toe"))
-            put = "toes";
-        else if (has("foot") || has("ankle") || has("metatarsal"))
-            put = "foot";
-        else if (has("cleavage"))
-            put = "cleavage";
-        else if (has("butt") || has("glute"))
-            put = "butt";
-        else if (has("hip") || has("pelvis"))
-            put = "hips";
-        else if (has("belly") || has("stomach") || has("abdom"))
-            put = "belly";
-        std::string name = put ? put : "";
-        if (!put && !helper)
-            name = words;  // a part this list does not know: its own words, without the rig ones
-        if (!name.empty() && std::find(parts.begin(), parts.end(), name) == parts.end())
-            parts.push_back(name);
+        if (x == "r" || x == "rf" || x == "rb" || x == "right") {
+            if (side)
+                *side = *side == 'L' ? 'B' : 'R';
+            continue;
+        }
+        if (x == "c" || x == "u01" || x == "l01" || x == "cf" || x == "cb" || x == "o" || x == "i")  // centre, garment layers, faces
+            continue;
+        body += x;
     }
-    std::string out;
-    for (size_t i = 0; i < parts.size() && i < 2; ++i)
-        out += (i ? " and " : "") + parts[i];
-    if (clear)
-        *clear = !out.empty();
-    if (out.empty()) {
-        const std::string& g = c.region;
-        const char* r = g == "Neck and head" ? "Head" : g == "Chest" ? "Chest" : g == "Belly and waist" ? "Belly" : g == "Hips and butt" ? "Hips"
-                      : g == "Legs" ? "Legs" : g == "Arms and shoulders" ? "Arms" : g == "Back" ? "Back" : "Body";
-        out = r;  // (the page lists these last, under "Not clear what these move")
-    }
-    if (side.empty() && (lefts > 0) != (rights > 0))
-        side = lefts ? " (left)" : " (right)";
-    out += side;
-    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
-    return out;
+    if (side && *side == 'B')
+        *side = 0;
+    for (const CcPart& p : CC_PARTS)
+        if (body.find(p.key) != std::string::npos) {
+            if (part)
+                *part = &p;
+            return p.area;
+        }
+    return -1;
 }
-std::string cc_slider_name(const CcCtl& c);  // (below: a named slider's own name, an unnamed one's guess in plain words)
-bool su_more_clear(const CcCtl& c);          // (below: an unnamed slider's guess names a part of the body)
+// A list of the OLD measurement (no "# modmee-measure 2" line, as both shipped lists): its names are not trusted - it
+// credited idle, IK and look-at movement to whatever control was measured at that moment and named the IK_L_Hand /
+// PH_L_Hand helpers "Hand" (it cut their prefixes). Such a control is never named from it; it counts as moving nothing
+// visible when what moved most (its name's first part) is a helper, teeth, tongue, ear rig or an eye, or its effect is tiny
+// (< CC_V1_VISIBLE): the old lists name a control after its two biggest movers, biggest first.
+constexpr float CC_V1_VISIBLE = 0.1f;
+bool cc_v1_dead(const CcCtl& c)
+{
+    if (c.effect < CC_V1_VISIBLE || !std::isfinite(c.effect) || c.effect > 1e3f)  // 1e3+: a garbage reading (1.39e32 on Jason)
+        return true;
+    const std::string l = cc_lower(c.label);
+    const std::string top = l.substr(0, l.find(" + "));      // what moved most
+    const std::string first = top.substr(0, top.find(' '));  // its first word ("xh", "teeth", "face" ...)
+    static const char* const HELPER_WORD[] = {"xh", "oh", "ch", "ik", "ph", "face", "facial", "retargeting", "sm", "ear", "eyeball", "eye",
+                                              "teeth", "tongue", "root", "mover"};
+    if (top.empty() || std::any_of(std::begin(HELPER_WORD), std::end(HELPER_WORD), [&](const char* h) { return first == h; }))
+        return true;
+    for (const char* h : {"look", "facing", "secondary surface", "torso dir", "cull", "srfl", "eye lid"})
+        if (top.find(h) != std::string::npos)
+            return true;
+    return false;  // a body part moved most: not dead, but not trusted either (Unknown)
+}
+// Controls the More page names from the game or manual checks, not from a measurement (source on each line). Rig input ids,
+// so not joaat of a name: no public list resolves any of the 175 ids of the shipped lists (checked 12-15).
+struct CcMoreName {
+    uint32_t id;
+    int area;
+    const char* label;
+};
+const CcMoreName CC_MORE_NAMES[] = {
+    {0x9c978205u, 0, "Head size: bigger"},   // gcheadscale + input (SixNG bodyshape.rs CONTROLS; joaat("gcheadscale") = e7b0939b) - never offered
+    {0x5ebebbe7u, 0, "Head size: smaller"},  // gcheadscale - input (same source) - never offered
+    {0x0b8484e2u, 0, "Head size"},           // verified in game + Jason's list "Head" (see CC_HEAD_SIZE_2) - never offered
+};
+std::string cc_slider_name(const CcCtl& c);  // (below: a named slider's own name; on More the table's or measured one, else "Unknown (id)")
 // The game's own names of its body controls: each control has a rig input for values above zero and, for some, one
-// for values below zero (driven by the amount). From the body-shape table of SixNG (holdmysocks/SixNG,
+// for values below zero (driven by the amount). sliders 12-15: the joaat of each name is on its line (tests/sliders.py
+// hashes them again; joaat("gcplasticbreasts") = b0eae798 and joaat("gcweighbelly") = 5443facc are the community's
+// confirmed entries, tarekmania/gta6-namehash). The ids here are the RIG INPUTS a control drives, paired with it by
+// SixNG's reading of the game's body-shape preset PSO - not hashes of a name: no public list resolves them. From the body-shape table of SixNG (holdmysocks/SixNG,
 // crates/sixng-core/src/bodyshape.rs CONTROLS, GPL-3.0), the library behind OpenVI (TheoBIET/OpenVI). These names
 // replace the guessed ones of the measurement; a slider without a name here goes to the group "Unnamed (guessed)".
 struct CcName {
@@ -565,96 +706,120 @@ struct CcName {
     const char* label;
 };
 const CcName CC_NAMES[] = {
-    {0x722b3991u, "Back", "Back fat: more"},  // gcweightback
-    {0xe79422cfu, "Back", "Back fat: less"},  // gcweightback, below zero
-    {0xefc858c0u, "Belly and waist", "Belly fat: more"},  // gcweightbelly
-    {0x74a5940eu, "Belly and waist", "Belly fat: less"},  // gcweightbelly, below zero
-    {0xb65f7951u, "Hips and butt", "Butt fat: more"},  // gcweightbutt
-    {0x1d70bfc2u, "Hips and butt", "Butt fat: less"},  // gcweightbutt, below zero
-    {0x4c92b04au, "Legs", "Calves fat: more"},  // gcweightcalf
-    {0xb3925c52u, "Legs", "Calves fat: less"},  // gcweightcalf, below zero
-    {0xfbc18785u, "Chest", "Chest fat: more"},  // gcweightchest
-    {0x47164eb7u, "Chest", "Chest fat: less"},  // gcweightchest, below zero
-    {0x7e5f130bu, "Arms and shoulders", "Forearms fat: more"},  // gcweightforearm
-    {0x49c5ac98u, "Arms and shoulders", "Forearms fat: less"},  // gcweightforearm, below zero
-    {0x0978bf99u, "Hips and butt", "Hips fat: more"},  // gcweighthip
-    {0x596b89f1u, "Hips and butt", "Hips fat: less"},  // gcweighthip, below zero
-    {0xb0c81e7fu, "Belly and waist", "Love handles fat: more"},  // gcweightmuffin
-    {0x9ffec641u, "Belly and waist", "Love handles fat: less"},  // gcweightmuffin, below zero
-    {0x334633c1u, "Neck and head", "Neck fat: more"},  // gcweightneck
-    {0xefc4dbffu, "Neck and head", "Neck fat: less"},  // gcweightneck, below zero
-    {0x6d8264cau, "Arms and shoulders", "Shoulders fat: more"},  // gcweightshoulder
-    {0xfb039566u, "Arms and shoulders", "Shoulders fat: less"},  // gcweightshoulder, below zero
-    {0x525a6395u, "Legs", "Thighs fat: more"},  // gcweightthigh
-    {0x7636ca63u, "Legs", "Thighs fat: less"},  // gcweightthigh, below zero
-    {0xc8a41369u, "Arms and shoulders", "Upper arms fat: more"},  // gcweightupperarm
-    {0x5a7029e5u, "Arms and shoulders", "Upper arms fat: less"},  // gcweightupperarm, below zero
-    {0x083e8443u, "Back", "Back muscle"},  // gcmuscleback
-    {0x860a629au, "Belly and waist", "Belly muscle"},  // gcmusclebelly
-    {0x2267feebu, "Hips and butt", "Butt muscle"},  // gcmusclebutt
-    {0x798aa11fu, "Legs", "Calves muscle"},  // gcmusclecalf
-    {0xf8ca1901u, "Chest", "Chest muscle"},  // gcmusclechest
-    {0x33c4e1eau, "Arms and shoulders", "Forearms muscle"},  // gcmuscleforearm
-    {0xfc1aaed3u, "Hips and butt", "Hips muscle"},  // gcmusclehip
-    {0x3f088cd7u, "Belly and waist", "Love handles muscle"},  // gcmusclemuffin
-    {0x97d111cfu, "Neck and head", "Neck muscle"},  // gcmuscleneck
-    {0xab82da7bu, "Arms and shoulders", "Shoulders muscle"},  // gcmuscleshoulder
-    {0x9e37dc2eu, "Legs", "Thighs muscle"},  // gcmusclethigh
-    {0x37657a6bu, "Arms and shoulders", "Upper arms muscle"},  // gcmuscleupperarm
-    {0x5a502ae2u, "Hips and butt", "Butt size"},  // gcbutt
-    {0x377b0101u, "Chest", "Breasts: bigger"},  // gcbreasts
-    {0x48f90678u, "Chest", "Breasts: smaller"},  // gcbreasts, below zero
-    {0xf9bc636eu, "Chest", "Breasts: higher"},  // gcbreastheight
-    {0x12b6dd5fu, "Chest", "Breasts: lower"},  // gcbreastheight, below zero
-    {0xb3e7142fu, "Chest", "Breasts: further apart"},  // gcbreastspacing
-    {0x36c800c8u, "Chest", "Breasts: closer together"},  // gcbreastspacing, below zero
-    {0xa064c82bu, "Chest", "Chest: higher"},  // gcchestheight
-    {0x9b89a2b0u, "Chest", "Chest: lower"},  // gcchestheight, below zero
-    {0x8a7d0c78u, "Chest", "Breasts: round and high-set"},  // gcplasticbreasts
-    {0xb2efcb7fu, "Chest", "Breasts: less round"},  // gcplasticbreasts, below zero
-    {0xf9dc7b4cu, "Chest", "Cleavage: more"},  // gccleavage
-    {0xc7717edfu, "Chest", "Cleavage: less"},  // gccleavage, below zero
-    {0xa1aede2au, "Belly and waist", "Belly roundness"},  // gcbellyround
-    {0x6c83d62bu, "Hips and butt", "Hip width"},  // gchipwidth
-    {0xa64a2b22u, "Hips and butt", "Hips: higher"},  // gchipheight
-    {0xee16a69cu, "Hips and butt", "Hips: lower"},  // gchipheight, below zero
-    {0xc0fd5915u, "Arms and shoulders", "Biceps muscle"},  // gcmusclebiceps
-    {0xa981e727u, "Arms and shoulders", "Triceps muscle"},  // gcmuscletriceps
+    {0x722b3991u, "Back", "Back fat: more"},  // gcweightback (joaat 8d9f6acf)
+    {0xe79422cfu, "Back", "Back fat: less"},  // gcweightback (joaat 8d9f6acf), below zero
+    {0xefc858c0u, "Belly and waist", "Belly fat: more"},  // gcweightbelly (joaat 3ce443f0)
+    {0x74a5940eu, "Belly and waist", "Belly fat: less"},  // gcweightbelly (joaat 3ce443f0), below zero
+    {0xb65f7951u, "Hips and butt", "Butt fat: more"},  // gcweightbutt (joaat 7d605fdc)
+    {0x1d70bfc2u, "Hips and butt", "Butt fat: less"},  // gcweightbutt (joaat 7d605fdc), below zero
+    {0x4c92b04au, "Legs", "Calves fat: more"},  // gcweightcalf (joaat 04c1466f)
+    {0xb3925c52u, "Legs", "Calves fat: less"},  // gcweightcalf (joaat 04c1466f), below zero
+    {0xfbc18785u, "Chest", "Chest fat: more"},  // gcweightchest (joaat 4c36e931)
+    {0x47164eb7u, "Chest", "Chest fat: less"},  // gcweightchest (joaat 4c36e931), below zero
+    {0x7e5f130bu, "Arms and shoulders", "Forearms fat: more"},  // gcweightforearm (joaat d58ef471)
+    {0x49c5ac98u, "Arms and shoulders", "Forearms fat: less"},  // gcweightforearm (joaat d58ef471), below zero
+    {0x0978bf99u, "Hips and butt", "Hips fat: more"},  // gcweighthip (joaat 15d0a4a8)
+    {0x596b89f1u, "Hips and butt", "Hips fat: less"},  // gcweighthip (joaat 15d0a4a8), below zero
+    {0xb0c81e7fu, "Belly and waist", "Love handles fat: more"},  // gcweightmuffin (joaat de96eab6)
+    {0x9ffec641u, "Belly and waist", "Love handles fat: less"},  // gcweightmuffin (joaat de96eab6), below zero
+    {0x334633c1u, "Neck and head", "Neck fat: more"},  // gcweightneck (joaat 9cedfc34)
+    {0xefc4dbffu, "Neck and head", "Neck fat: less"},  // gcweightneck (joaat 9cedfc34), below zero
+    {0x6d8264cau, "Arms and shoulders", "Shoulders fat: more"},  // gcweightshoulder (joaat 4fa37eea)
+    {0xfb039566u, "Arms and shoulders", "Shoulders fat: less"},  // gcweightshoulder (joaat 4fa37eea), below zero
+    {0x525a6395u, "Legs", "Thighs fat: more"},  // gcweightthigh (joaat 8ab16cde)
+    {0x7636ca63u, "Legs", "Thighs fat: less"},  // gcweightthigh (joaat 8ab16cde), below zero
+    {0xc8a41369u, "Arms and shoulders", "Upper arms fat: more"},  // gcweightupperarm (joaat 488aafc9)
+    {0x5a7029e5u, "Arms and shoulders", "Upper arms fat: less"},  // gcweightupperarm (joaat 488aafc9), below zero
+    {0x083e8443u, "Back", "Back muscle"},  // gcmuscleback (joaat 9ce13ca4)
+    {0x860a629au, "Belly and waist", "Belly muscle"},  // gcmusclebelly (joaat 9e38a73e)
+    {0x2267feebu, "Hips and butt", "Butt muscle"},  // gcmusclebutt (joaat 1342f586)
+    {0x798aa11fu, "Legs", "Calves muscle"},  // gcmusclecalf (joaat 38e83680)
+    {0xf8ca1901u, "Chest", "Chest muscle"},  // gcmusclechest (joaat acc9e540)
+    {0x33c4e1eau, "Arms and shoulders", "Forearms muscle"},  // gcmuscleforearm (joaat 10e5dba7)
+    {0xfc1aaed3u, "Hips and butt", "Hips muscle"},  // gcmusclehip (joaat 2bae83f2)
+    {0x3f088cd7u, "Belly and waist", "Love handles muscle"},  // gcmusclemuffin (joaat 020fbae0)
+    {0x97d111cfu, "Neck and head", "Neck muscle"},  // gcmuscleneck (joaat af123d68)
+    {0xab82da7bu, "Arms and shoulders", "Shoulders muscle"},  // gcmuscleshoulder (joaat f4992b1f)
+    {0x9e37dc2eu, "Legs", "Thighs muscle"},  // gcmusclethigh (joaat 5e046bf7)
+    {0x37657a6bu, "Arms and shoulders", "Upper arms muscle"},  // gcmuscleupperarm (joaat 7f76781d)
+    {0x5a502ae2u, "Hips and butt", "Butt size"},  // gcbutt (joaat 6771d74b)
+    {0x377b0101u, "Chest", "Breasts: bigger"},  // gcbreasts (joaat 70b0d600)
+    {0x48f90678u, "Chest", "Breasts: smaller"},  // gcbreasts (joaat 70b0d600), below zero
+    {0xf9bc636eu, "Chest", "Breasts: higher"},  // gcbreastheight (joaat b51b08c2)
+    {0x12b6dd5fu, "Chest", "Breasts: lower"},  // gcbreastheight (joaat b51b08c2), below zero
+    {0xb3e7142fu, "Chest", "Breasts: further apart"},  // gcbreastspacing (joaat 2651eb30)
+    {0x36c800c8u, "Chest", "Breasts: closer together"},  // gcbreastspacing (joaat 2651eb30), below zero
+    {0xa064c82bu, "Chest", "Chest: higher"},  // gcchestheight (joaat bd1a803c)
+    {0x9b89a2b0u, "Chest", "Chest: lower"},  // gcchestheight (joaat bd1a803c), below zero
+    {0x8a7d0c78u, "Chest", "Breasts: round and high-set"},  // gcplasticbreasts (joaat b0eae798)
+    {0xb2efcb7fu, "Chest", "Breasts: less round"},  // gcplasticbreasts (joaat b0eae798), below zero
+    {0xf9dc7b4cu, "Chest", "Cleavage: more"},  // gccleavage (joaat 046fc973)
+    {0xc7717edfu, "Chest", "Cleavage: less"},  // gccleavage (joaat 046fc973), below zero
+    {0xa1aede2au, "Belly and waist", "Belly roundness"},  // gcbellyround (joaat 7de8f05d)
+    {0x6c83d62bu, "Hips and butt", "Hip width"},  // gchipwidth (joaat 70810061)
+    {0xa64a2b22u, "Hips and butt", "Hips: higher"},  // gchipheight (joaat 6d8ac802)
+    {0xee16a69cu, "Hips and butt", "Hips: lower"},  // gchipheight (joaat 6d8ac802), below zero
+    {0xc0fd5915u, "Arms and shoulders", "Biceps muscle"},  // gcmusclebiceps (joaat c88f0058)
+    {0xa981e727u, "Arms and shoulders", "Triceps muscle"},  // gcmuscletriceps (joaat 0c638d39)
 };
-const char* const CC_UNNAMED = "Unnamed (guessed)";
-const std::pair<std::string, bool>& su_more_guess(const CcCtl& c)  // game thread (the page is built every tick: remembered)
+bool g_cc_ctl_v2 = false;  // sliders: the list loaded is one of the fixed measurement ("# modmee-measure 2"): its areas are trusted
+std::string cc_slider_name(const CcCtl& c)
 {
-    static std::unordered_map<std::string, std::pair<std::string, bool>> memo;
-    const std::string key = c.label + "|" + c.region;
-    if (const auto it = memo.find(key); it != memo.end())
-        return it->second;
-    if (memo.size() > 2000)
-        memo.clear();
-    auto& m = memo[key];
-    m.first = su_more_name(c, &m.second);
-    return m;
+    if (c.group != CC_UNNAMED)
+        return cc_nice(c.label);
+    if (c.sure)
+        return c.label;
+    char b[32];
+    snprintf(b, sizeof b, "Unknown (%08x)", c.id);  // never a guessed body part
+    return b;
 }
-std::string cc_slider_name(const CcCtl& c) { return c.group == CC_UNNAMED ? su_more_guess(c).first : cc_nice(c.label); }
-bool su_more_clear(const CcCtl& c) { return c.group != CC_UNNAMED || su_more_guess(c).second; }
+// sliders: what the More page counts after a load or a measurement - named (the table or the fixed measurement), hidden
+// (moves nothing visible), unknown (moves something, part not known) - and the game's named ones on their own pages
+struct CcNameCount {
+    int game = 0, named = 0, hidden = 0, unknown = 0, never = 0;
+};
+CcNameCount g_cc_names_n;
 void cc_names_apply()
 {
-    int named = 0;
+    CcNameCount n;
     for (CcCtl& c : g_cc_ctls) {
-        const auto it = std::find_if(std::begin(CC_NAMES), std::end(CC_NAMES), [&](const CcName& n) { return n.id == c.id; });
+        const auto it = std::find_if(std::begin(CC_NAMES), std::end(CC_NAMES), [&](const CcName& x) { return x.id == c.id; });
         if (it != std::end(CC_NAMES)) {
             c.group = it->group;
             c.label = it->label;
             c.rev = false;  // the name says which way it goes
             c.effect = std::max(c.effect, 1.f);
-            ++named;
-        } else {
-            if (c.group != CC_UNNAMED)
-                c.region = c.group;
-            c.group = CC_UNNAMED;
+            c.area = -1, c.sure = true, c.dead = false;
+            ++n.game;
+            continue;
         }
+        if (c.group != CC_UNNAMED)
+            c.region = c.group;  // the group the list gave it: an area of the fixed measurement, else the old one's guess
+        c.group = CC_UNNAMED;
+        c.area = -1, c.sure = false, c.dead = false;
+        if (const auto m = std::find_if(std::begin(CC_MORE_NAMES), std::end(CC_MORE_NAMES), [&](const CcMoreName& x) { return x.id == c.id; });
+            m != std::end(CC_MORE_NAMES)) {
+            c.area = m->area, c.label = m->label, c.sure = true;
+        } else if (g_cc_ctl_v2) {
+            c.dead = c.region == CC_DEAD;
+            c.area = cc_area_of(c.region);
+            c.sure = c.area >= 0 && !c.dead;
+        } else
+            c.dead = cc_v1_dead(c);
+        if (cc_never(c.id))
+            ++n.never;
+        else if (c.dead)
+            ++n.hidden;
+        else if (c.sure)
+            ++n.named;
+        else
+            ++n.unknown;
     }
+    g_cc_names_n = n;
     if (!g_cc_ctls.empty())
-        logf("creator: %d of %zu body sliders carry the game's own names", named, g_cc_ctls.size());
+        logf("creator: %d of %zu body sliders carry the game's own names; More: %d named, %d unknown, %d hidden (move nothing visible), %d never "
+             "offered (%s list)",
+             n.game, g_cc_ctls.size(), n.named, n.unknown, n.hidden, n.never, g_cc_ctl_v2 ? "measured (fixed)" : "old measurement: its names not trusted");
 }
 void cc_groups()
 {
@@ -666,16 +831,24 @@ void cc_groups()
     for (const auto& c : g_cc_ctls)
         if (!cc_hidden(c) && std::find(g_cc_groups.begin(), g_cc_groups.end(), c.group) == g_cc_groups.end())
             g_cc_groups.push_back(c.group);
+    // sliders: More stays while it has any control that may be offered, even all hidden - it holds "Show all controls"
+    // and "Measure the body sliders"
+    if (std::find(g_cc_groups.begin(), g_cc_groups.end(), CC_UNNAMED) == g_cc_groups.end() &&
+        std::any_of(g_cc_ctls.begin(), g_cc_ctls.end(), [](const CcCtl& c) { return c.group == CC_UNNAMED && !cc_never(c.id); }))
+        g_cc_groups.emplace_back(CC_UNNAMED);
 }
 void cc_ctl_load()
 {
     g_cc_ctls.clear();
+    g_cc_ctl_v2 = false;
     if (FILE* f = _wfopen(cc_ctl_file().c_str(), L"rb")) {
         char line[320];
         while (fgets(line, sizeof line, f) && g_cc_ctls.size() < 2000) {
             unsigned id = 0;
             float e = 0;
             int at = 0;
+            if (!strncmp(line, "# modmee-measure 2", 18))
+                g_cc_ctl_v2 = true;  // sliders: written by the fixed measurement (cc_meas_*)
             if (line[0] == '#' || sscanf(line, "%x %f %n", &id, &e, &at) < 2 || !at)
                 continue;
             std::string rest = trim(line + at);
@@ -697,6 +870,53 @@ void cc_ctl_load()
     cc_groups();
 }
 
+// sliders (12-15): the More page, top to bottom - the body areas head to feet (CC_AREAS), then Unsorted ("Unknown (id)"),
+// then, with "Show all controls", the ones that move nothing visible. In an area a left / right pair stands together
+// (what moves most first, left before right).
+int cc_more_section(const CcCtl& c) { return c.dead ? CC_NAREAS + 1 : c.sure && c.area >= 0 && c.area < CC_NAREAS ? c.area : CC_NAREAS; }
+const char* cc_more_heading(int section)
+{
+    return section < CC_NAREAS ? CC_AREAS[section] : section == CC_NAREAS ? "Unsorted: not known what these move" : "Hidden: these move nothing visible";
+}
+int cc_side_split(const std::string& label, std::string* base = nullptr)  // 0 left, 1 right, 2 neither
+{
+    for (int s = 0; s < 2; ++s) {
+        const char* sd = s ? " (right)" : " (left)";
+        if (label.size() > strlen(sd) && label.compare(label.size() - strlen(sd), strlen(sd), sd) == 0) {
+            if (base)
+                *base = label.substr(0, label.size() - strlen(sd));
+            return s;
+        }
+    }
+    if (base)
+        *base = label;
+    return 2;
+}
+void cc_more_order(std::vector<const CcCtl*>& v)
+{
+    std::unordered_map<std::string, float> most;  // a pair's (or a lone slider's) biggest effect: the pair keeps together
+    auto key = [](const CcCtl* c) {
+        std::string base;
+        cc_side_split(cc_slider_name(*c), &base);
+        return std::to_string(cc_more_section(*c)) + "|" + base;
+    };
+    for (const CcCtl* c : v) {
+        float& m = most[key(c)];
+        m = std::max(m, c->effect);
+    }
+    std::stable_sort(v.begin(), v.end(), [&](const CcCtl* a, const CcCtl* b) {
+        const int sa = cc_more_section(*a), sb = cc_more_section(*b);
+        if (sa != sb)
+            return sa < sb;
+        const std::string ka = key(a), kb = key(b);
+        if (ka != kb) {
+            const float ma = most[ka], mb = most[kb];
+            return ma != mb ? ma > mb : ka < kb;
+        }
+        const int da = cc_side_split(cc_slider_name(*a)), db = cc_side_split(cc_slider_name(*b));
+        return da != db ? da < db : a->effect > b->effect;
+    });
+}
 // ---- the panel: an own window on its own thread. While it is open it is the active window, so the
 // game gets neither keys nor mouse (whatever route the runner reads them by), and the mouse works the
 // sliders. The game's own window is never changed. The window is destroyed before this DLL is swapped.
@@ -716,6 +936,7 @@ struct CcRow {
     std::string sub, var;  // ui1 snap 2: a piece card's second line ("replaces Rose"); its style or colour ("Light Pink")
     int ps = 0;   // ui2: a piece card's picture: 0 there (or on its way from the disk), 1 being taken (a bake has it), 2 none could be taken (the stand-in, logged)
     bool shareable = false, naming = false, copyClothes = false;
+    bool copyFace = false;  // Copy face (12-13): the row's "Copy face" button (chip 104; face_copy_ui.inc)
     int tag = 0;  // ui2: 1 the None card of a category, 2 its Default card (kind 6, pic 50/52)
     uint32_t outfitFp = 0;
     bool garment_pick = false;  // a fitted, selectable clothing card on a story character
@@ -1685,6 +1906,10 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                     cc_ev(4, row, static_cast<float>((cur + (x < vx0 + cc_px(60) ? nc - 1 : 1)) % std::max(1, nc)));
             } else if (r.copyClothes && x >= L.list_x1 - cc_px(165)) {
                 cc_ev(4, row, 103.f);
+            } else if (r.copyFace && r.copyClothes && x >= L.list_x1 - cc_px(287)) {
+                cc_ev(4, row, 104.f);  // Copy face: the button left of Copy clothes
+            } else if (r.copyFace && r.shareable && !r.naming && x >= L.list_x1 - cc_px(324) && x < L.list_x1 - cc_px(218)) {
+                cc_ev(4, row, 104.f);  // Copy face: the button left of Rename / Share
             } else if (r.shareable && x >= L.list_x1 - cc_px(218)) {
                 cc_ev(4, row, x >= L.list_x1 - cc_px(112) ? 102.f : 101.f);
             } else if (r.kind == 6 && row != w.v.sel)
@@ -1938,23 +2163,433 @@ void cc_ui_stop()
     g_ccui.th = nullptr;
 }
 
-// ---- measuring what each control moves (needs the skeleton reader) -----------------
+// ---- measuring what each control moves (sliders 12-15: rebuilt; needs the skeleton reader of posehook.inc) ----------
+// The old measurement (the private scene builds up to 0.14.0, `#ifndef LOOK_ONLY`) wrote both shipped lists and named
+// about half of them wrong. Proven from its code and the lists:
+//  - it ranked every bone in parent space by how much it moved and named the control after the two biggest movers,
+//    helpers included (XH_/OH_/CH_ hands, look-at and facing rigs, the face's retargeting, a 1.39e32 garbage reading),
+//    and it cut the IK_ and PH_ prefixes, so the IK target and the prop helper of a hand (IK_L_Hand, PH_L_Hand) read "Hand";
+//  - its noise band came from the first 20 frames only and it read once: an idle, IK or look-at movement later in the
+//    run went to the control measured at that moment (the same reading under unrelated controls: Lucia's left-hand
+//    helper 5.94 under four, gcbellyround and 0b8484e2 among them; Jason's "Scapula" ~8.1 under six);
+//  - its waits were fixed (read 3 ticks after the write, base 3 ticks after the previous put-back) and never checked: when
+//    the game takes longer, the previous control's return lands in the next reading (control i named after i-1's bones).
+// Now: the game's delay is measured first (a control that is sure to move the body, ticks counted until it does);
+// before each reading the body must be back at its start and still; after a write it waits that delay and until the
+// body is still, and checks that the game kept the value; what a control moves must show when it is set AND go away when
+// it is put back, in two rounds (the smallest of the readings counts); helper bones are left out (cc_bone_area) and
+// readings that cannot be are refused. The list says "# modmee-measure 2" (cc_ctl_load trusts its areas).
+bool cc_locals(uintptr_t ped, std::vector<float>& out, std::vector<std::string>* names)
+{
+    StSkel s;
+    if (!st_open(ped, s))
+        return false;
+    out.assign(size_t(s.n) * 12, 0.f);
+    if (!safe_read(s.local(0), out.data(), out.size() * 4))
+        return false;
+    if (names) {  // GUESS (layout of the old measurement, 12-07): part k's skeleton data at obj+0x18+k*8, its bone count at
+                  // +0x6C, its bones (0x50 each) at +0x28 with the name pointer at +0x30; a bone's posed slot in slot_tab
+        names->assign(s.n, std::string());
+        uint32_t total = 0;
+        for (uint32_t k = 0; k < s.parts; ++k) {
+            uintptr_t sd = 0, bd = 0;
+            uint16_t nb = 0;
+            if (!rd(s.obj + 0x18 + size_t(k) * 8, sd) || sd < 0x10000 || !rd(sd + 0x6C, nb) || nb > 4096)
+                break;
+            rd(sd + 0x28, bd);
+            for (uint16_t pi = 0; pi < nb && total + pi < s.count; ++pi) {
+                int16_t slot = -1;
+                if (!rd(s.slot_tab() + size_t(total + pi) * 2, slot) || slot < 0 || slot >= s.n)
+                    continue;
+                char name[64] = {};
+                uintptr_t np = 0;
+                if (bd > 0x10000 && rd(bd + size_t(pi) * 0x50 + 0x30, np) && np > 0x10000 && readable(np, 63) && safe_read(np, name, 63)) {
+                    bool ok = name[0] != 0;
+                    for (char* c = name; *c; ++c)
+                        if (*c < 0x20 || *c > 0x7E)
+                            ok = false;
+                    if (ok)
+                        (*names)[slot] = name;
+                }
+            }
+            total += nb;
+        }
+    }
+    return true;
+}
+constexpr int CC_MEAS_NOISE = 30;      // ticks of the body left alone first: how much each value moves by itself
+constexpr int CC_MEAS_ROUNDS = 2;      // each control set and put back twice; the smallest reading counts
+constexpr int CC_MEAS_STILL = 2;       // ticks in a row with nothing real moving: the body is still
+constexpr int CC_MEAS_MAX_WAIT = 40;   // a wait gives up after this many ticks (then it goes on; logged)
+constexpr int CC_MEAS_LAG_GUESS = 12;  // GUESS: the delay when no calibration control moved the body
+constexpr float CC_MEAS_PROBE = 0.8f;  // how far a control is moved for the test (the old one: 0.6)
+constexpr float CC_MEAS_VISIBLE = 0.3f;  // cm: a control that moves the real body less than this in all moves nothing visible
+constexpr float CC_MEAS_QUIET = 0.05f;   // cm: a bone moved less than this has not moved
+// the calibration: controls sure to move the body (SixNG's names, measured on both shipped lists): breasts, belly, thighs, butt, back
+constexpr uint32_t CC_MEAS_CALIB[] = {0x377b0101u, 0xefc858c0u, 0x525a6395u, 0x5a502ae2u, 0x722b3991u};
 struct CcMeas {
-    int st = 0;  // 0 off, 1 baseline, 2 set, 3 read, 4 settle
+    int st = 0;  // 0 off, 1 noise, 2 calibrate (set, ticks until it moves), 3 calibration back, 4 ready, 5 set, 6 put back
     size_t k = 0;
-    int wait = 0, frames = 0, slots = 0;
+    int wait = 0, frames = 0, slots = 0, still = 0, round = 0, lag = 0, tries = 0, calib = 0, calib_n = 0, rebased = 0, kept_off = 0;
     uintptr_t ped = 0, store = 0;
     std::vector<Dof> dofs;
-    std::vector<float> base, lo, hi;
+    std::vector<float> start, base, prev, on, lo, hi, nz;
+    std::vector<float> got;     // per slot: the smallest movement (cm) seen for the control under test
+    std::vector<char> real;     // per slot: a bone the naming may use (named, not a helper: cc_bone_area != -2)
     std::vector<std::string> names;
     std::vector<CcCtl> out;
-    float old = 0;
-    bool had = false;
+    float old = 0, probe = 0, grow = 0;
+    uint32_t calib_id = 0;
     double t0 = 0;
 } g_ccm;
-void cc_meas_start() { g_cc_note = "This build cannot measure; it uses the list that came with it."; }
-void cc_meas_tick() {}
-void cc_meas_end(const char*) {}
+// How far a bone moved between two readings (12 values: turn x y z w, place x y z -, size x y z -), in cm at a 10 cm
+// lever for turning and growing, each value after its noise band nz; -1 when the reading cannot be (not finite, huge).
+float cc_meas_move(const float* a, const float* b, const float* nz)
+{
+    float d[12], e[4];
+    for (int i = 0; i < 12; ++i) {
+        if (!std::isfinite(a[i]) || !std::isfinite(b[i]) || std::fabs(a[i]) > 1e4f || std::fabs(b[i]) > 1e4f)
+            return -1.f;
+        const float x = std::fabs(a[i] - b[i]) - (nz ? nz[i] : 0.f);
+        d[i] = x > 0 ? x : 0;
+    }
+    for (int i = 0; i < 4; ++i) {  // q and -q are the same turn
+        const float x = std::fabs(a[i] + b[i]) - (nz ? nz[i] : 0.f);
+        e[i] = x > 0 ? x : 0;
+    }
+    const float q1 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] + d[3] * d[3], q2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2] + e[3] * e[3];
+    const float t = std::sqrt(d[4] * d[4] + d[5] * d[5] + d[6] * d[6]);
+    const float r = 2.f * std::sqrt(std::min(q1, q2));  // radians, for small turns
+    const float s = std::max({d[8], d[9], d[10]});
+    const float m = 100.f * std::max({t, 0.1f * r, 0.1f * s});
+    return m < 1000.f ? m : -1.f;
+}
+// what one control moves, from the per-slot smallest readings: how far it moves the real body (cm; garment helpers at
+// half weight), its area and name from the bone that moved most (a body bone before a garment helper), the side; "Hidden"
+// when it moves nothing visible; *bones: the bones that count, for the log
+CcCtl cc_meas_result(uint32_t id, const std::vector<float>& got, const std::vector<std::string>& names, float grow, std::string* bones)
+{
+    struct Hit {
+        float m;
+        int slot, area;
+        const CcPart* part;
+        char side;
+        bool garment;
+    };
+    std::vector<Hit> hits;
+    float total = 0;
+    for (size_t s = 0; s < got.size() && s < names.size(); ++s) {
+        if (!(got[s] > CC_MEAS_QUIET) || names[s].empty())
+            continue;
+        Hit h{got[s], static_cast<int>(s), -1, nullptr, 0, false};
+        h.area = cc_bone_area(names[s], &h.part, &h.side, &h.garment);
+        if (h.area == -2)
+            continue;  // a helper: never what a body slider is about
+        if (h.garment)
+            h.m *= 0.5f;
+        total += h.m;
+        hits.push_back(h);
+    }
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.m > b.m; });
+    CcCtl c;
+    c.id = id;
+    c.effect = total;
+    if (bones) {
+        bones->clear();
+        for (size_t i = 0; i < hits.size() && i < 6; ++i) {
+            char b[96];
+            snprintf(b, sizeof b, "%s%s %.2f", i ? ", " : "", names[hits[i].slot].c_str(), hits[i].m);
+            *bones += b;
+        }
+    }
+    if (total < CC_MEAS_VISIBLE) {
+        c.group = CC_DEAD;
+        c.label = "Moves nothing visible";
+        return c;
+    }
+    const Hit* top = &hits[0];
+    for (const Hit& h : hits)  // a body bone before a garment helper, when it moved at least a quarter as much
+        if (!h.garment && h.m >= hits[0].m * 0.25f) {
+            top = &h;
+            break;
+        }
+    c.rev = std::isfinite(grow) && grow < -0.01f;
+    if (top->area < 0 || !top->part) {
+        c.group = CC_UNSORTED;
+        c.label = "Unknown";
+        return c;
+    }
+    char side = top->side;
+    for (const Hit& h : hits)
+        if (side && h.side && h.side != side && h.m >= top->m * 0.25f)
+            side = 0;  // both sides move about as much: no side
+    c.group = CC_AREAS[top->area];
+    c.label = std::string(top->part->name) + (side == 'L' ? " (left)" : side == 'R' ? " (right)" : "");
+    return c;
+}
+// every real bone within its noise of the other reading (cm): still from tick to tick, or back at the start
+bool cc_meas_same(const std::vector<float>& a, const std::vector<float>& b, float cm)
+{
+    for (int s = 0; s < g_ccm.slots; ++s)
+        if (g_ccm.real[s] && cc_meas_move(&a[size_t(s) * 12], &b[size_t(s) * 12], &g_ccm.nz[size_t(s) * 12]) > cm)
+            return false;
+    return true;
+}
+// the test value: CC_MEAS_PROBE away from the value it has, towards the middle, inside the game's 0..1 of a rig input
+// (the old one went to 1.1 or below 0); at least 0.5 away
+float cc_meas_probe(float old) { return old > 0.5f ? std::max(old - CC_MEAS_PROBE, 0.f) : std::min(old + CC_MEAS_PROBE, 1.f); }
+float cc_meas_value(uint32_t id, bool* has = nullptr)  // the value the game holds for a control now
+{
+    for (const Dof& x : dofs_of(g_ccm.store))
+        if (x.id == id && x.has) {
+            if (has)
+                *has = true;
+            return x.value;
+        }
+    if (has)
+        *has = false;
+    return 0.f;
+}
+void cc_meas_end(const char* why)
+{
+    if (g_ccm.st >= 2 && g_ccm.store) {  // put back what is set now: the calibration's control or the one under test
+        const uint32_t id = g_ccm.st <= 3 ? g_ccm.calib_id : g_ccm.k < g_ccm.dofs.size() ? g_ccm.dofs[g_ccm.k].id : 0;
+        if (id && g_ccm.st != 4)
+            set_param(g_ccm.store, id, g_ccm.old);
+    }
+    g_ccm.st = 0;
+    g_cc_busy = false;
+    if (why) {
+        logf("creator: measuring stopped - %s", why);
+        g_cc_note = std::string("Measuring stopped: ") + why + ". The list is as it was.";
+        return;
+    }
+    if (FILE* f = _wfopen(cc_ctl_file(true).c_str(), L"wb")) {
+        fprintf(f, "# Modmee: which body control moves what, measured on this character. id, how far it moves the body in cm (minus: the "
+                   "slider runs the other way), body area | name.\n");
+        fprintf(f, "# modmee-measure 2: helper, IK and look-at bones left out; each control set and put back %d times, only what comes and goes "
+                   "with it counts. \"Hidden\": moves nothing visible. Delete the file to use the list that came with the mod.\n",
+                CC_MEAS_ROUNDS);
+        for (const auto& c : g_ccm.out)
+            fprintf(f, "%08x %.4f %s | %s\n", c.id, c.rev ? -c.effect : c.effect, c.group.c_str(), c.label.c_str());
+        fclose(f);
+    } else {
+        g_cc_note = "Measured, but the list could not be written next to the mod.";
+        logf("creator: measure: %s", g_cc_note.c_str());
+        return;
+    }
+    const double secs = g_now - g_ccm.t0;
+    cc_ctl_load();  // the new list, named by cc_names_apply
+    const CcNameCount& n = g_cc_names_n;
+    char b[240];
+    snprintf(b, sizeof b, "Measured %zu body controls in %.0f s: %d carry the game's names, %d more named by the body part they move, %d hidden "
+                          "(they move nothing visible), %d unknown (under Unsorted).",
+             g_ccm.dofs.size(), secs, n.game, n.named, n.hidden, n.unknown);
+    g_cc_note = b;
+    logf("creator: measure: %s Game delay %d ticks, %d controls not kept by the game, start re-taken %d times.", b, g_ccm.lag, g_ccm.kept_off, g_ccm.rebased);
+}
+void cc_meas_start()
+{
+    if (g_ccm.st)
+        return;
+    if (g_subj.on && g_subj.cross) {  // the body shown is that of the look's own person: never measured as the character's
+        g_cc_note = "Cannot measure now: put the character's own look on first.";
+        return;
+    }
+    g_ccm = CcMeas{};
+    g_ccm.ped = player_ptr();  // the editor's stand-in while the panel is open: the body the sliders move
+    g_ccm.store = store_of(g_ccm.ped);
+    if (!g_ccm.ped || !g_ccm.store || !cc_locals(g_ccm.ped, g_ccm.start, &g_ccm.names) || g_ccm.start.size() < 12) {
+        g_cc_note = "Cannot measure now: the body's skeleton did not open.";
+        logf("creator: %s", g_cc_note.c_str());
+        return;
+    }
+    g_ccm.dofs = dofs_of(g_ccm.store);
+    g_ccm.slots = static_cast<int>(g_ccm.start.size() / 12);
+    size_t named = 0, real = 0;
+    g_ccm.real.assign(g_ccm.slots, 0);
+    for (int s = 0; s < g_ccm.slots && s < static_cast<int>(g_ccm.names.size()); ++s) {
+        named += !g_ccm.names[s].empty();
+        g_ccm.real[s] = !g_ccm.names[s].empty() && cc_bone_area(g_ccm.names[s]) != -2;
+        real += g_ccm.real[s] != 0;
+    }
+    if (g_ccm.dofs.empty() || named * 2 < static_cast<size_t>(g_ccm.slots)) {
+        g_cc_note = g_ccm.dofs.empty() ? "Cannot measure now: the body has no controls." : "Cannot measure now: the bones' names did not read.";
+        logf("creator: %s (%zu controls, %zu of %d bones named)", g_cc_note.c_str(), g_ccm.dofs.size(), named, g_ccm.slots);
+        return;
+    }
+    g_ccm.lo = g_ccm.hi = g_ccm.prev = g_ccm.start;
+    g_ccm.st = 1;
+    g_ccm.t0 = g_now;
+    g_cc_busy = true;  // do_shape keeps its hands off
+    g_cc_note = "Measuring the body sliders - stand still.";
+    logf("creator: measuring %zu body controls on %s (%d bones, %zu named, %zu body bones the names may use) - stand still", g_ccm.dofs.size(),
+         g_subj.on ? "the editor's stand-in" : "the player", g_ccm.slots, named, real);
+}
+void cc_meas_tick()
+{
+    if (!g_ccm.st)
+        return;
+    CcMeas& m = g_ccm;
+    if (player_ptr() != m.ped || store_of(m.ped) != m.store) {
+        m.st = 0;  // the body is gone (the editor closed, a load): nothing to put back
+        g_cc_busy = false;
+        g_cc_note = "Measuring stopped: the body measured went away. The list is as it was.";
+        logf("creator: %s", g_cc_note.c_str());
+        return;
+    }
+    std::vector<float> cur;
+    if (!cc_locals(m.ped, cur, nullptr) || cur.size() != m.start.size()) {
+        cc_meas_end("the skeleton changed");
+        return;
+    }
+    const bool still_now = m.st < 2 || cc_meas_same(m.prev, cur, CC_MEAS_QUIET);
+    m.still = still_now ? m.still + 1 : 0;
+    m.prev = cur;
+    ++m.wait;
+    switch (m.st) {
+    case 1:  // the body left alone: how much each value moves by itself
+        for (size_t i = 0; i < cur.size(); ++i)
+            m.lo[i] = std::min(m.lo[i], cur[i]), m.hi[i] = std::max(m.hi[i], cur[i]);
+        if (++m.frames >= CC_MEAS_NOISE) {
+            m.nz.assign(cur.size(), 0.f);
+            for (size_t i = 0; i < cur.size(); ++i)
+                m.nz[i] = (m.hi[i] - m.lo[i]) * 1.5f + 2e-4f;
+            m.start = cur;
+            m.st = 2, m.wait = 0, m.calib = 0, m.calib_id = 0;
+        }
+        return;
+    case 2:  // calibrate: how many ticks the game takes to move the body after a write
+        if (!m.calib_id) {
+            while (m.calib < static_cast<int>(std::size(CC_MEAS_CALIB)) && !m.calib_id) {
+                const uint32_t id = CC_MEAS_CALIB[m.calib++];
+                bool has = false;
+                const float v = cc_meas_value(id, &has);
+                if (std::any_of(m.dofs.begin(), m.dofs.end(), [&](const Dof& d) { return d.id == id; }))
+                    m.calib_id = id, m.old = has ? v : 0.f;
+            }
+            if (!m.calib_id && m.calib_n) {  // only one calibration came through: that one
+                logf("creator: measure: the game's delay is taken as %d ticks", m.lag);
+                m.st = 4, m.wait = 0, m.k = 0, m.round = 0;
+                return;
+            }
+            if (!m.calib_id) {  // none of them on this body
+                m.lag = CC_MEAS_LAG_GUESS;
+                logf("creator: measure: no calibration control moved the body - the delay is taken as %d ticks (GUESS)", m.lag);
+                m.st = 4, m.wait = 0, m.k = 0, m.round = 0;
+                return;
+            }
+            m.probe = cc_meas_probe(m.old);
+            set_param(m.store, m.calib_id, m.probe);
+            m.wait = 0;
+            return;
+        }
+        if (!cc_meas_same(m.start, cur, CC_MEAS_VISIBLE)) {  // twice (an idle movement may come first once): the larger
+            m.lag = std::max(m.lag, m.wait);
+            set_param(m.store, m.calib_id, m.old);
+            logf("creator: measure: the game moved the body %d ticks after a write (control %08x)", m.wait, m.calib_id);
+            ++m.calib_n;
+            m.st = 3, m.wait = 0;
+        } else if (m.wait > 3 * CC_MEAS_MAX_WAIT) {
+            set_param(m.store, m.calib_id, m.old);
+            m.calib_id = 0;  // the next one
+        }
+        return;
+    case 3:  // the calibration control put back: wait until the body is back at its start
+        if ((cc_meas_same(m.start, cur, CC_MEAS_QUIET * 2) && m.still >= CC_MEAS_STILL) || m.wait > 3 * CC_MEAS_MAX_WAIT) {
+            if (m.calib_n < 2) {  // once more, with the same control
+                --m.calib;
+                m.calib_id = 0;
+                m.st = 2, m.wait = 0;
+                return;
+            }
+            m.calib_id = 0;
+            logf("creator: measure: the game's delay is taken as %d ticks", m.lag);
+            m.st = 4, m.wait = 0, m.k = 0, m.round = 0;
+        }
+        return;
+    case 4: {  // ready for control k: the body back at its start (or re-taken after a long wait) and still
+        if (m.k >= m.dofs.size()) {
+            cc_meas_end(nullptr);
+            return;
+        }
+        const bool back = cc_meas_same(m.start, cur, CC_MEAS_QUIET * 2);
+        if (m.still < CC_MEAS_STILL || (!back && m.wait <= CC_MEAS_MAX_WAIT))
+            return;
+        if (!back)  // the body settled somewhere else (a new idle): that is the start now
+            m.start = cur, ++m.rebased;
+        const Dof& d = m.dofs[m.k];
+        bool has = false;
+        m.old = cc_meas_value(d.id, &has);
+        if (!has)
+            m.old = 0.f;
+        m.probe = cc_meas_probe(m.old);
+        m.base = cur;
+        if (m.round == 0)
+            m.got.assign(m.slots, 0.f), m.grow = 0, m.tries = 0;
+        set_param(m.store, d.id, m.probe);
+        m.st = 5, m.wait = 0;
+        return;
+    }
+    case 5:    // set: the game's delay, then still; the game must still hold the value
+    case 6: {  // put back: the same
+        const uint32_t id = m.dofs[m.k].id;
+        if (m.wait < m.lag + 2 || (m.still < CC_MEAS_STILL && m.wait <= m.lag + CC_MEAS_MAX_WAIT))  // the delay and a tick to spare
+            return;
+        const float want = m.st == 5 ? m.probe : m.old;
+        bool has = false;
+        const float now = cc_meas_value(id, &has);
+        if (has && std::fabs(now - want) > 1e-3f) {  // something else wrote it meanwhile: write again (3 times at most)
+            if (++m.tries <= 3) {
+                set_param(m.store, id, want);
+                m.wait = 0;
+                return;
+            }
+            ++m.kept_off;
+            logf("creator: measure: control %08x - the game keeps %.3f instead of %.3f; read as it is", id, now, want);
+        }
+        if (m.st == 5) {
+            m.on = cur;
+            set_param(m.store, id, m.old);
+            m.st = 6, m.wait = 0;
+            return;
+        }
+        // what came with the control and went with it: the smaller of base -> set and set -> put back, smallest over rounds
+        for (int s = 0; s < m.slots; ++s) {
+            const float* b = &m.base[size_t(s) * 12];
+            const float* o = &m.on[size_t(s) * 12];
+            const float* z = &m.nz[size_t(s) * 12];
+            const float a1 = cc_meas_move(b, o, z), a2 = cc_meas_move(&cur[size_t(s) * 12], o, z);
+            float v = a1 < 0 || a2 < 0 ? 0.f : std::min(a1, a2);  // a reading that cannot be counts as nothing
+            if (m.round > 0)
+                v = std::min(v, m.got[s]);
+            m.got[s] = v;
+            if (v > CC_MEAS_QUIET && m.real[s]) {  // did it grow? its size, and how far it stands from its parent
+                const float g = (o[8] - b[8]) + (o[9] - b[9]) + (o[10] - b[10]) +
+                                10.f * (std::sqrt(o[4] * o[4] + o[5] * o[5] + o[6] * o[6]) - std::sqrt(b[4] * b[4] + b[5] * b[5] + b[6] * b[6]));
+                m.grow += std::isfinite(g) ? (m.probe < m.old ? -g : g) : 0.f;
+            }
+        }
+        if (++m.round < CC_MEAS_ROUNDS) {
+            m.st = 4, m.wait = 0;
+            return;
+        }
+        std::string bones;
+        CcCtl c = cc_meas_result(id, m.got, m.names, m.grow, &bones);
+        logf("creator: measure: control %08x (%.2f) moves %.2f cm%s -> %s | %s%s%s", id, m.old, c.effect, c.rev ? " (runs the other way)" : "",
+             c.group.c_str(), c.label.c_str(), bones.empty() ? "" : "; bones ", bones.c_str());
+        m.out.push_back(c);
+        ++m.k, m.round = 0;
+        m.st = 4, m.wait = 0;
+        char b[80];
+        snprintf(b, sizeof b, "Measuring %zu / %zu - stand still", m.k, m.dofs.size());
+        g_cc_note = b;
+        return;
+    }
+    default:
+        return;
+    }
+}
 
 // ---- the pages and the keys (game thread) --------------------------------------------------------
 // The pages come in the order a character is made: pick a person to start from, shape the face, shape the body
@@ -1989,7 +2624,13 @@ enum CcAct {
     A_CM, A_CM_PIECE, A_CM_RESET,  // clothmesh.inc: the shape of a worn piece (a row per region), which piece, that piece back as made
     A_PP_OUTFIT,  // the Outfits page: a person of the list's own clothes as one pick (issue #16)
     A_WD_HAIR_FIT,
-    A_BP_OPEN, A_BP_PICK, A_BP_APPLY, A_BP_CANCEL, A_BP_WHOLE, A_BP_BASE
+    A_BP_OPEN, A_BP_PICK, A_BP_APPLY, A_BP_CANCEL, A_BP_WHOLE, A_BP_BASE,
+    A_ANATOMY,  // anatomy.inc: the lower anatomy (arg 0: chip 0 as the body, 1 penis, 2 vulva) and people's looks wearing theirs (arg 1)
+    A_COPY_MODE,  // copy modes (copy_modes.inc): the People page's Copy chips (chip: the mode)
+    A_FC_KEEP, A_FC_CANCEL, A_FC_RESTORE,  // Copy face (face_copy_ui.inc): keep the face previewed, cancel it, the character's own face back
+    A_SKIN_MATCH,  // bodysteal: the People page's Skin match row (chip 0 body to head, 1 head to body, 2 off; skin_match)
+    A_MORE_ALL  // sliders: More's "Show all controls" (the ones that move nothing visible listed too; this session)
+    , A_SKIN_GAIN  // bodyback: the People page's Match strength row under Skin match (chip 0..3: 70, 100, 140, 180 %; skin_match_gain)
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -2077,6 +2718,7 @@ struct CcPad {
 } g_cpad;
 struct CcPadHit {
     bool up = false, dn = false, lf = false, rt = false, a = false, a_down = false, b = false, lb = false, rb = false, r3 = false, toggle = false;
+    bool x = false;  // Copy face (the pad's X)
     bool lr_fresh = false;  // Left / Right is a new press this tick (not a repeat)
     float turn = 0, zoom = 0;  // the right stick, already times the tick's length
 };
@@ -2452,6 +3094,7 @@ CcPadHit cc_pad_tick(bool front)
     h.lb = hit(cpad::LB, false);
     h.rb = hit(cpad::RB, false);
     h.r3 = hit(cpad::R3, false);
+    h.x = hit(cpad::X, false);
     auto dzf = [](float f, float d) {
         f = std::clamp(f, -1.f, 1.f);
         return std::fabs(f) < d ? 0.f : (f - std::copysign(d, f)) / (1.f - d);
@@ -2621,8 +3264,8 @@ std::vector<const CcCtl*> cc_page_ctls()
             v.push_back(&c);
         }
     std::stable_sort(v.begin(), v.end(), [](const CcCtl* a, const CcCtl* b) { return a->effect > b->effect; });  // what changes most comes first
-    if (g_cc.page >= 0 && g_cc.page < static_cast<int>(g_cc_groups.size()) && g_cc_groups[g_cc.page] == CC_UNNAMED)  // shop-ui: the More
-        std::stable_partition(v.begin(), v.end(), [](const CcCtl* c) { return su_more_clear(*c); });          // page's clear guesses first
+    if (g_cc.page >= 0 && g_cc.page < static_cast<int>(g_cc_groups.size()) && g_cc_groups[g_cc.page] == CC_UNNAMED)  // sliders: More by
+        cc_more_order(v);                                                                                          // body area, pairs together
     if (g_cc.page >= 0 && g_cc.page < static_cast<int>(g_cc_groups.size()) && g_cc_groups[g_cc.page] != CC_UNNAMED) {
         // shop-ui (12-10 "make it nice"): the game's named sliders in body order, top to bottom, muscle before fat
         // (the Arms page came mixed: Forearms fat, Upper arms muscle, Shoulders muscle, Upper arms fat ...)
@@ -2675,6 +3318,7 @@ struct CcSnap {
     body_preset::Choice preset;
     float size = 0;
     int skin = 0, wet = 0, marks = 0, warmth = 0;
+    int zone[3] = {0, 0, 0};  // bodysteal skin match (g_cc_zone)
     std::unordered_map<uint32_t, float> over;
     std::vector<float> fs, jg, cf, gn;
     std::map<uint64_t, CmVals> cm;  // clothmesh.inc: the shape of worn pieces
@@ -2686,6 +3330,18 @@ struct CcSnap {
     std::vector<Item> tattoo_off;
     uint32_t wowner = 0;
     bool wcross = false;
+    // Copy face (12-13): the copied face of that set (Lucia and Jason only), put back by Undo/Redo on the same
+    // character and the same of their sets
+    bool fc_ok = false;
+    facecopy::Face fc;
+    // copy modes (12-15): whose clothes, hair and makeup (with the wardrobe picks: same character and set); Lucia's
+    // other-person head (head_model) for a Head copy onto a whole look; what the step was, for the Undo / Redo note
+    bool cmf_ok = false;
+    CpyOrigins cmf;
+    bool hm_ok = false, hm_step = false;  // hm_step: the step was such a head copy (only then Undo / Redo put hm back)
+    uint64_t hm = 0;
+    std::string what;
+    std::string walk;  // walkstyle: the Walking style pick ("" in the base: a reset leaves the walk as it is)
     // shop-ui (12-10): whose look was worn (cc_look_now). Put back by Undo/Redo only for a step that changed it
     // ("Surprise me: everything" picks a new person; before, its Undo kept that person on)
     int look = -2;
@@ -2710,6 +3366,7 @@ int cc_look_now();            // (below)
 void orig_cancel(uint32_t who);                                   // orig.inc
 WearSet& wd_cur();                                                // wear_ui.inc
 extern uint32_t g_wd_gen;                                         // wear_ui.inc
+extern bool g_wd_changed_in_subj;                                 // (below): the played one gets the set when the editor closes
 void cc_head_off();                                               // (below)
 bool orig_pe_on();                                                // orig.inc: a person of the world is in the editor
 void reset_layers(uint32_t who);
@@ -2725,6 +3382,7 @@ CcSnap cc_snap_take()
     CcSnap s;
     s.size = g_cc_size;
     s.skin = g_cc_skin;
+    std::copy(std::begin(g_cc_zone), std::end(g_cc_zone), s.zone);
     s.warmth = g_cc_warmth;
     s.wet = g_cc_wet;
     s.marks = g_cc_marks;
@@ -2733,12 +3391,24 @@ CcSnap cc_snap_take()
     s.fs.assign(g_fs_v, g_fs_v + FS_N);
     s.jg.assign(g_jg_v, g_jg_v + JG_N);
     s.cf.assign(g_cf_v, g_cf_v + CF_N);
+#ifdef MODMEE_ANATOMY
+    s.gn.assign(g_gn_v, g_gn_v + GN_N);
+#endif
     s.cm = g_cm_v;
     s.wd = su_undo_wd_take(s.wkinds, s.wowner, s.wcross, &s.tattoo_off);
     s.preset = body_preset::saved;
+    if (s.wd) {
+        s.fc_ok = true;
+        s.fc = g_wear.face;
+        s.cmf_ok = true;
+        s.cmf = g_cpy_from;
+    }
+    s.hm_ok = g_cc_who == PERSCHAR_LUCIA;
+    s.hm = s.hm_ok ? g_cfg.head_model : 0;
     s.look = cc_look_now();
     s.full = g_full_model;
     s.full_edit = g_full_edit;
+    s.walk = g_walk_pick;  // walkstyle
     return s;
 }
 CcSnap cc_snap_base()  // nothing changed: the base look
@@ -2748,6 +3418,9 @@ CcSnap cc_snap_base()  // nothing changed: the base look
     for (int c = 0; c < JG_N; ++c)
         s.jg.push_back(JG_CTLS[c].def);
     s.cf.assign(CF_N, 0.f);
+#ifdef MODMEE_ANATOMY
+    s.gn.assign(GN_N, 0.f);
+#endif
     return s;
 }
 void cc_snap_put(const CcSnap& s, bool save)
@@ -2761,6 +3434,7 @@ void cc_snap_put(const CcSnap& s, bool save)
     g_cc_over = s.over;
     g_cc_size = s.size;
     g_cc_skin = s.skin;
+    std::copy(std::begin(s.zone), std::end(s.zone), g_cc_zone);
     g_cc_warmth = s.warmth;
     g_cc_wet = s.wet;
     const int marks_was = g_cc_marks;  // #6: put on below, once the look of the step is known
@@ -2775,6 +3449,12 @@ void cc_snap_put(const CcSnap& s, bool save)
     for (int c = 0; c < CF_N && c < static_cast<int>(s.cf.size()); ++c)
         g_cf_v[c] = s.cf[c];
     g_cf_dirty = true;
+#ifdef MODMEE_ANATOMY
+    for (int c = 0; c < GN_N; ++c) {
+        g_gn_v[c] = c < static_cast<int>(s.gn.size()) ? s.gn[c] : 0.f;
+        gn_put(c);
+    }
+#endif
     g_cm_v = s.cm;
     if (s.look_ok) {
         g_full_model = s.full;
@@ -2789,6 +3469,22 @@ void cc_snap_put(const CcSnap& s, bool save)
             g_bc_head_next = s.head_keep;
     } else if (s.wd)
         su_undo_wd_put(s.wkinds, s.wowner, s.wcross, s.tattoo_off);
+    if (!s.entire && s.fc_ok && s.wowner == g_cc_who && s.wcross == g_wear_cross && !orig_pe_on() && g_wear.face != s.fc) {
+        logf("creator: undo/redo - the face goes back to %s", s.fc.on() ? s.fc.name.c_str() : "the character's own");
+        g_wear.face = s.fc;
+        ++g_wd_gen;
+        g_wd_changed_in_subj = true;
+    }
+    if (s.cmf_ok && s.wowner == g_cc_who && !orig_pe_on())
+        g_cpy_from = s.cmf;  // copy modes: whose clothes, hair and makeup, as at that step
+    if (save && !orig_pe_on() && !s.walk.empty())
+        g_walk_pick = s.walk;  // walkstyle: the walk of that step (not for Compare; the base look's "" leaves it)
+    if (save && s.hm_step && s.hm_ok && g_cc_who == PERSCHAR_LUCIA && !orig_pe_on() && s.look_ok == false && s.hm != g_cfg.head_model) {
+        char hb[24];  // copy modes: a Head copy onto Lucia's whole look (the look's "head from"), undone / redone
+        snprintf(hb, sizeof hb, "%016llx", static_cast<unsigned long long>(s.hm));
+        ini_set("head_model", s.hm ? hb : "0");
+        logf("creator: undo/redo - the head of the whole look goes back to %s", s.hm ? hb : "the look's own");
+    }
     if (s.look_ok && s.look >= -1 && s.look != cc_look_now()) {  // the person of that step on again (-1: the character's own look)
         logf("creator: undo/redo - the look goes back to %s", s.look >= 0 && s.look < static_cast<int>(g_people.size()) ? g_people[s.look].second.c_str() : "the character's own");
         cc_pick_person(s.look);
@@ -2833,6 +3529,10 @@ void cc_undo(bool redo)
     tb_stop("undo");  // ui2 B2: an Undo pauses the pictures (the list from before the bake first)
     su_surprise_cancel();  // a whole random character's clothes still to come are not picked after an Undo
     lc_cancel();
+    if (fc_pending()) {  // Copy face: Undo / Redo while a face is previewed takes the preview back, nothing more
+        fc_cancel(redo ? "redo" : "undo", true);
+        return;
+    }
     auto& from = redo ? g_cc_redo : g_cc_undo;
     auto& to = redo ? g_cc_undo : g_cc_redo;
     if (from.empty()) {
@@ -2841,6 +3541,8 @@ void cc_undo(bool redo)
     }
     to.push_back(cc_snap_take());
     to.back().look_ok = from.back().look_ok;  // (a step that changed the person: Redo/Undo of it changes it again)
+    to.back().what = from.back().what;        // copy modes: the step's name, for the note both ways
+    to.back().hm_step = from.back().hm_step;
     const CcSnap& f = from.back();
     if (f.entire) full_snapshot(to.back());
     if (f.orig) {
@@ -2888,7 +3590,9 @@ void cc_undo(bool redo)
     from.pop_back();
     g_cc_undo_key = 0;
     logf("creator: %s - %zu sliders before, %zu now, size %.3f, skin tone %d %%", redo ? "redo" : "undo", had, g_cc_over.size(), g_cc_size, g_cc_skin);
-    g_cc_note = redo ? "Redone." : "Undone (Redo brings it back).";
+    const std::string what = (redo ? g_cc_undo : g_cc_redo).back().what;  // the step just undone / redone (copy modes: named)
+    g_cc_note = !what.empty() ? (redo ? "Redone: " + what + " back on." : "Undone: " + what + " (Redo brings it back).")
+                              : redo ? "Redone." : "Undone (Redo brings it back).";
 }
 CcSnap g_cc_cmp_keep;
 // "Hold: before": while held the character shows without any of the sliders; let go and they are back
@@ -3184,6 +3888,10 @@ void cc_pick_head(int k)
         g_cc_note = "That is the person whose body is on already.";
         return;
     }
+    if (!bsex || wd_sex_of_model(m) != bsex) {
+        g_cc_note = "Choose a head that matches the current body's sex.";
+        return;
+    }
     char b[24];
     snprintf(b, sizeof b, "%016llx", (unsigned long long)m);
     if (body_preset::saved.body) { body_preset::select({}); cc_touch(); }
@@ -3274,6 +3982,7 @@ struct CcSlot {
     std::string look, head, label, custom;
     int changes = 0;  // sliders moved (body, face, fit, jiggle, size, skin tone)
     int picks = 0;    // wardrobe kinds picked (12-10: the label counted every line of the file, wardrobe lines and all)
+    bool face = false;  // Copy face: it has a face to give (a copied face, another person's look or head, or face sliders moved)
 };
 struct SlotEdit {
     int n = 0;
@@ -3301,15 +4010,26 @@ void cc_slots_scan()
             continue;
         CcSlot s;
         s.n = n;
+        std::string facename;
         char line[2400];
         while (fgets(line, sizeof line, f)) {
             if (line[0] == '#' && s.custom.empty())
                 s.custom = ix::saved_name(ix::trim(line));
+            {
+                char fk[40] = {};
+                float fv = 0;
+                if (sscanf(line, "face %39s %f", fk, &fv) == 2 && facecopy::face_key(fk) && fv != 0)
+                    s.face = true;  // Copy face: a face shape of its own
+            }
             if (!strncmp(line,"bodypreset ",11)) s.body = body_preset::parse(line).body;
             else if (!strncmp(line, "look ", 5))
                 s.look = trim(line + 5);
             else if (!strncmp(line, "headfrom ", 9))
                 s.head = trim(line + 9);
+            else if (!strncmp(line, "copyface ", 9) || !strncmp(line, "xcopyface ", 10))
+                s.face = true;
+            else if (!strncmp(line, "copyfacename ", 13))
+                facename = trim(line + 13);
             else if (!strncmp(line, "wear ", 5))
                 ++s.picks;  // (xwear: the other body's set, wearwas / wearbase: what was there before - not picks of this one)
             else if (!strncmp(line, "c ", 2) || !strncmp(line, "face ", 5) || !strncmp(line, "jiggle ", 7) || !strncmp(line, "fit ", 4) ||
@@ -3320,6 +4040,7 @@ void cc_slots_scan()
         fclose(f);
         if (s.look == "*mandy")  // a character saved by a version before 0.22.5
             s.look = "cs_mandy";
+        s.face = s.face || (!s.look.empty() && s.look != "?") || !s.head.empty();
         s.label = s.look.empty() ? "own look" : s.look;
         for (const auto& p : g_people)
             if (p.first == s.look)
@@ -3328,6 +4049,8 @@ void cc_slots_scan()
             if (!s.head.empty() && p.first == s.head)
                 s.label += " with the head of " + p.second;
         if (s.body) s.label += " / Body: " + body_preset::name(s.body);
+        if (!facename.empty())
+            s.label += " with the face of " + facename;
         g_cc_slots.push_back(s);
     }
 }
@@ -3381,6 +4104,10 @@ void cc_slot_load(int n)
     if (auto* controls = f5_controls(sk_model_of(player_ptr())))
         controls->manual.clear();  // choosing a different slot ends the old manual overrides
     g_cc_retry_all = true;
+#ifdef MODMEE_ANATOMY
+    for (int c = 0; c < GN_N; ++c)
+        gn_put(c);
+#endif
     cc_touch();
     g_cc_note = "Character " + std::to_string(n) + " is on.";
     // the person the character sits on: asked for when it is not the one worn now
@@ -4704,8 +5431,8 @@ void pe_put_saved(int idx)
             size = std::isfinite(v) ? v : 0.f;
         else if (sscanf(line, "skin %d", &sv) == 1)
             skin = std::clamp(sv, -100, 100);
-        else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && ctl.size() < 2000)
-            ctl.emplace_back(id, std::clamp(v, CC_MIN_CTL, CC_MAX_CTL));
+        else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && ctl.size() < 2000 && id != 0x0b8484e2u)  // sliders: no
+            ctl.emplace_back(id, std::clamp(v, CC_MIN_CTL, CC_MAX_CTL));  // uncapped head size (CC_HEAD_SIZE_2) on a person either
     }
     fclose(f);
     if (look == "*mandy")
@@ -5998,6 +6725,7 @@ uintptr_t g_doll_leaving = 0;  // the stand-in between the end of its edit and i
 void commit_outfit(uint32_t who);
 std::map<int,std::vector<Item>> g_game_open_clothes, g_game_open_set;
 bool g_game_open_fit = false;
+facecopy::Face g_game_open_face;  // 12-15: a copied face (Copy -> Head) counts as a changed set at the close (it never reached the world)
 bool wd_hair_fitted();
 uint32_t g_game_open_who = 0;
 uint64_t g_game_open_full = 0;
@@ -7076,7 +7804,7 @@ void cc_doll_tick()
                 }
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
                     g_game_open_who == real && (g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
-                                                g_game_open_fit != wd_hair_fitted() || full_look_edited())) {
+                                                g_game_open_fit != wd_hair_fitted() || g_game_open_face != g_wear.face || full_look_edited())) {
                     // a changed set goes on the played one at once (12-09: it took ~30 s, until something else changed him)
                     commit_outfit(real);
                     g_wd_keep_kick = g_now;
@@ -9015,7 +9743,7 @@ int su_pp_pick(const SuPpOutfit& o, int sex, std::map<int, std::vector<Item>>* p
     int n = 0;
     for (uint32_t xi : o.xs) {
         const WdExtra& x = g_wd_extra[xi];
-        if (!wd_fits_sex(x.sex, sex))
+        if (!g_wd_wear_any && !wd_fits_sex(x.sex, sex))  // wear_any: their whole outfit, any body
             continue;
         if (picks) {
             auto& v = (*picks)[x.kind];
@@ -9042,7 +9770,7 @@ void su_pp_put(int i)
     const int sex = wd_body_sex();
     std::map<int, std::vector<Item>> picks;
     std::string words, put;
-    const int n = su_pp_pick(o, sex, &picks, &words);
+    const int n = su_pp_pick(o, dv2_on() ? 0 : sex, &picks, &words);  // dress2 (dress_v2=1): anyone wears anything
     if (!n) {
         g_cc_note = o.who + "'s clothes are made for a " + (sex == 1 ? "man's" : "woman's") + " body, so they do not go on this one.";
         return;
@@ -9107,6 +9835,7 @@ void lc_arm(int want)
     g_lc.prior = std::make_unique<CcSnap>(cc_snap_take());
     full_snapshot(*g_lc.prior);
 }
+int dv2_extra_add(uint32_t h, uint32_t v, uint64_t model, int kind, const std::string& who);  // dress_v2_game.inc
 void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* outfit=nullptr)
 {
     if (!outfit && (cc_other() ? ol_cross() : (src_default() || src_clothes()))) {
@@ -9128,21 +9857,47 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
     bool blind = false;  // such a piece of no known kind: no kind is emptied
     std::string put, skipped;
     int n = 0, nskip = 0;
+    // dress2 (modmee.ini dress_v2=1): no sex filter - a piece made
+    // for the other body goes on as the game's piece on this one (GUESS: clipping until seen; the later route is a fitted
+    // copy from the PC autofit converter); a piece of theirs no wardrobe list has gets its kind from its place (live, else
+    // the baked table) and an entry of its own, so the set holds its owner's model like any person's piece
+    const bool v2 = dv2_on();
+    int cross = 0;
     for (const auto& i : all) {
-        if (!ol_clothing(i.h) || std::binary_search(std::begin(zt::CHILD_ITEMS), std::end(zt::CHILD_ITEMS), i.h))
+        if (std::binary_search(std::begin(zt::CHILD_ITEMS), std::end(zt::CHILD_ITEMS), i.h))
+            continue;
+        // dress_v2=1 copies the entire outfit
+        // but their body (head, body parts, bare layers) - jewellery, piercings, body chains, pieces no table knows; a
+        // piece whose kind is hair, makeup, nails or tattoos stays the wearer's own (that is the look, not the clothes)
+        if (v2 ? (in(zt::HEADS, i.h) || is_body_mesh(i.h) || in(zt::BARE_LAYERS, i.h) || in(zt::PUBIC, i.h)) : !ol_clothing(i.h))
             continue;
         int k = -1;
         Item pick{};
         bool ok = false;
+        uint8_t made_for = 0;  // 1 men, 2 women, 0 anyone
         if (const wd::Piece* p = wd_piece_of_item(i.h)) {
             k = p->cat;
             pick = Item{p->h, p->h == i.h && i.v ? i.v : WD_BASE};
-            ok = wd_fits(*p, sex) && wd_usable(*p);
+            ok = (v2 || wd_fits(*p, sex)) && wd_usable(*p);
+            made_for = p->sex;
         } else if (const WdExtra* x = wd_extra(i.h)) {
             k = x->kind;
             pick = Item{x->h, x->v};
-            ok = wd_fits_sex(x->sex, sex);
+            ok = v2 || wd_fits_sex(x->sex, sex);
+            made_for = x->sex;
+        } else if (v2 && model) {
+            const int dk = dv2_kind_any(i.h);
+            if (dk >= 0 && su_outfit_kind(dk)) {
+                const int e = dv2_extra_add(i.h, i.v, model, dk, name);
+                if (e >= 0) {
+                    k = dk;
+                    pick = Item{i.h, i.v};
+                    ok = true;
+                }
+            }
         }
+        if (ok && v2 && made_for && !wd_fits_sex(made_for, sex))
+            ++cross;
         char b[48];
         if (ok && k >= 0 && su_outfit_kind(k)) {
             auto& v = picks[k];
@@ -9176,20 +9931,26 @@ void lc_put(uint64_t model, const std::string& name, const std::vector<Item>* ou
             const auto it = picks.find(k);
             if (it != picks.end())
                 su_put(w, k, it->second);
-            else if (!outfit && pg == 3 && !blind && !held.count(k) && wd_can_none(k) &&
+            else if ((v2 ? !held.count(k) : (!outfit && pg == 3 && !blind && !held.count(k))) && wd_can_none(k) &&
                      (w.has(k) ? !w.kinds.at(k).empty() : !wd_worn_in(g_wd_seen, k).empty())) {
-                su_put(w, k, {});  // a kind of clothes they do not wear: off (the wardrobe's "None")
+                // a kind of clothes they do not wear: off (the wardrobe's "None"). dress_v2=1: also for Copy clothes and on
+                // the jewellery page - the copy is what they wear, not their pieces laid over yours.
+                su_put(w, k, {});
                 ++none;
             }
         }
     std::string note = name + "'s clothes too: " + std::to_string(n) + (n == 1 ? " piece" : " pieces");
     if (nskip)
         note += ", " + std::to_string(nskip) + " not in the wardrobe (left as it was)";
-    if (outfit) wd_changed("Copied " + std::to_string(n) + " compatible pieces from " + name + ". Undo restores your outfit.");
+    if (outfit) wd_changed(v2 ? "Copied " + name + "'s outfit: " + std::to_string(n) + (n == 1 ? " piece" : " pieces") + (none ? ", " + std::to_string(none) + " of yours taken off" : std::string()) + ". Undo restores your outfit."
+                              : "Copied " + std::to_string(n) + " compatible pieces from " + name + ". Undo restores your outfit.");
     else wd_changed(note + ". Undo goes back; 'Their clothes too' Off keeps the clothes.");
     logf("creator: their clothes too - %s: %d pieces picked once as wardrobe picks (%s), %d kinds of clothes emptied%s%s%s", name.c_str(), n,
          put.c_str(), none, blind ? " (none: a piece of theirs is of no known kind)" : "",
          skipped.empty() ? "" : "; in no wardrobe table, their kinds are left as they are: ", skipped.c_str());
+    if (v2)
+        logf("dress v2: Copy clothes from %s - %d pieces for a %s body, %d of them made for the other body (GUESS: they go on as the game's pieces, clipping possible)",
+             name.c_str(), n, sex == 2 ? "man's" : sex == 1 ? "woman's" : "not known", cross);
 }
 // Explicit clothing-only copy. Never ask for a model change, and never clear a
 // category when the donor had no compatible piece for that category.
@@ -9230,6 +9991,10 @@ void lc_copy(const CcRow& r)
     lc_cancel();
     lc_put(donor.model,r.text,&donor.items);
 }
+#include "face_copy_ui.inc"  // Copy face (12-13): the buttons, the preview, Restore original face
+#include "copy_modes.inc"    // copy modes (12-15): the People page's Copy choice - Everything, Clothes, Body, Head, Hair, Makeup & tattoos
+#include "walkstyle.inc"     // walkstyle (12-15): Walking style - move like another person, keep our own fighting
+#include "teeth_fit_game.inc"  // head_bones (12-15): the teeth into the mouth of the head worn (Auto of the Teeth group)
 bool gt_preview_piece(const Item& i);
 bool full_reselect(uint32_t who)
 {
@@ -9283,6 +10048,8 @@ void lc_tick()
     // Commit once, after the selected body comes back from the actual actor.
     // Clear the new body's overrides, not the other character or other sex.
     wd_sex_sync();
+    if (const int pk = cc_look_now(); pk >= 0 && s.prior->what.empty())
+        s.prior->what = g_people[pk].second + "'s whole look and clothes";  // copy modes: the Undo / Redo note names it
     g_cc_undo.push_back(std::move(*s.prior));
     if (g_cc_undo.size() > 60) g_cc_undo.erase(g_cc_undo.begin());
     g_cc_redo.clear();
@@ -9291,6 +10058,7 @@ void lc_tick()
     lc_cancel();
     wd_copy_reset();
     g_wear = {};
+    g_cpy_from = {};  // copy modes: the whole look's clothes, hair and makeup are theirs now
     g_cc_head = 0;
     g_full_edit = ++g_wd_gen;
     g_wd_changed_in_subj = true;
@@ -9402,6 +10170,22 @@ std::string cd_value()
         return "the game's own fit and motion";
     return "every slider on this page";
 }
+// sliders (12-15): the top of More - what the page is, "Measure the body sliders" and "Show all controls"
+void cc_more_top(CcView& v, bool cross)
+{
+    cc_row(v, 4, "More: the body controls without a page of their own, by body area from head to feet. Ones nobody could name are "
+                 "listed by id under Unsorted; ones that move nothing visible are hidden.");
+    if (!cross && !g_pe.on)
+        cc_row(v, 0, g_ccm.st ? "Measuring the body sliders" : "Measure the body sliders", A_MEASURE, 0,
+               g_ccm.st ? "press again to stop" : jg_any() ? "Bounce off first (it keeps the body moving); about 8 min, stand still"
+                                                     : "names them anew: about 8 min, stand still",
+               g_ccm.st != 0);
+    int hidden = 0;
+    for (const auto& c : g_cc_ctls)
+        hidden += c.group == CC_UNNAMED && c.dead && !cc_never(c.id);
+    if (hidden || g_cc_more_all)
+        cc_row(v, 0, "Show all controls", A_MORE_ALL, 0, std::to_string(hidden) + (g_cc_more_all ? " hidden ones shown" : " hidden"), g_cc_more_all);
+}
 void cc_defaults_row(CcView& v)
 {
     if (!cd_what().empty())
@@ -9487,6 +10271,13 @@ void cc_defaults(int arg)
                 cc_retry_slider(c.id), ++n;
         n += (g_cc_size > 0 ? 1 : 0) + (g_cc_skin != 0 ? 1 : 0) + (g_cc_warmth != 0) + (g_cc_wet != 0 ? 1 : 0) + (g_cc_marks & 1) + ((g_cc_marks >> 1) & 1) + ((g_cc_marks >> 2) & 1);
         g_cc_size = 0, g_cc_skin = 0, g_cc_warmth = 0, g_cc_wet = 0;
+        n += (g_cc_zone[0] || g_cc_zone[1] || g_cc_zone[2]) ? 1 : 0;
+        g_cc_zone[0] = g_cc_zone[1] = g_cc_zone[2] = 0;  // bodysteal skin match
+#ifdef MODMEE_ANATOMY
+        for (int c = 0; c < GN_N; ++c)
+            if (g_gn_v[c] != 0)
+                g_gn_v[c] = 0, gn_put(c), ++n;
+#endif
         cc_marks_set(0, "the Body page reset");
     } else if (pg == P_EXTRA) {
         bool cf = false, jg = false;
@@ -9574,6 +10365,10 @@ void cc_build(CcView& v)
         } else if (pg == P_BODY) {
             name = std::to_string(++step) + "  Body";
             ch = body_preset::saved.body || g_cc_size > 0 || g_cc_skin != 0 || g_cc_warmth != 0 || g_cc_wet != 0 || g_cc_marks != 0;
+#ifdef MODMEE_ANATOMY
+            for (float x : g_gn_v)
+                ch = ch || x != 0;
+#endif
         } else if (cc_is_wd(pg)) {
             const WdPage& P = WD_PAGES[cc_wd_index(pg)];
             name = std::to_string(++step) + "  " + P.tab;
@@ -9582,7 +10377,7 @@ void cc_build(CcView& v)
             ch = ch || (!g_pe.on && cc_wd_index(pg) == 0 && g_cc_hair.any());  // any colour for hair and beard
         } else if (pg == P_EXTRA) {
             name = std::to_string(++step) + "  Fit, naked and motion";
-            ch = jg_any() || cf_any() || un_manual_on();
+            ch = jg_any() || cf_any() || un_manual_on() || (!g_pe.on && walk::pick().kind != 0);  // walkstyle: another's walk picked
         } else if (pg == P_OUTFITS)
             name = std::to_string(++step) + "  Outfits";
         else if (pg == P_SAVED)
@@ -9645,6 +10440,11 @@ void cc_build(CcView& v)
         cc_row(v, 0, held ? "Resume movement" : "Freeze pose", A_FREEZE_POSE, 0,
                held ? "Held until you close F5 or switch characters" : "Hold the preview still while editing", held);
         cc_defaults_row(v);
+        if (g_wear.face.on() && !g_pe.on) {  // Copy face: the way back, and what the sliders do on a copied face
+            fc_rows(v, false);
+            cc_row(v, 4, "On " + g_wear.face.name + "'s face the jaw, chin, cheek, nose and lip sliders shape that face on " + fc_who() +
+                             ". They rest while a person nearby wears the same head, so nobody else's face changes.");
+        }
         cc_row(v, 0, "Surprise me: a random face shape", A_RANDOM_FACE);
         const char* sect = "";
         for (int c = 0; c < FS_N; ++c) {
@@ -9652,6 +10452,13 @@ void cc_build(CcView& v)
             if (strcmp(sect, k.sect)) {
                 sect = k.sect;
                 cc_row(v, 2, sect);
+            }
+            if (k.toggle) {  // head_bones: Teeth - Auto (fit the head worn) or Off; Enter / Left / Right switch it, Default puts Auto back
+                const bool on = g_fs_v[c] == 0;
+                cc_row_slider(v, k.label, on ? "Auto" : "Off", on ? 1.f : 0.f, 0.f, 1.f, 1.f, !on, A_FS, c);
+                if (!g_tf.note.empty())
+                    cc_row(v, 4, g_tf.note + " Up / down, Forward / back and Size move them on top of Auto.");
+                continue;
             }
             if (cc_fs_scale(c))
                 snprintf(b, sizeof b, "%+.0f %%", g_fs_v[c] * 100.f);
@@ -9682,46 +10489,62 @@ void cc_build(CcView& v)
     } else if (g_cc.page == P_PEOPLE && body_preset::browsing) {
         body_preset::rows(v);
     } else if (g_cc.page == P_PEOPLE) {
-        // The game has no face, skin or age sliders: all three are built into the head and body parts. So a face
-        // comes with its person: their head, skin and body go on (Jason keeps his clothes), the sliders stay on top.
-        v.keys = "Type to search   Up/Down choose   Enter: put the look on   Left/Right on a row of choices   PgUp/PgDn page   Esc or F5 close";
-        cc_row(v, 2, "PUT SOMEONE'S LOOK ON " + cc_upper(who));
-        if (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)  // issue #14: one way back, always at the top
-            cc_row(v, 0, "Back to the original " + who, A_ORIGINAL, 0, orig_what(g_cc_who));
-        cc_row(v, 4, "This list changes how " + who + " looks: the head, skin and body of the person you pick go on.");
-        cc_row(v, 4, "To edit a person of the world instead, press 'Any person' at the top.");
-        cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search whose look, e.g. bartender");
+        // copy_modes.inc displays the Copy
+        // choice at the top, and clicking a person (or The nearest person) copies just that part of them. The game has
+        // no face, skin or age sliders: they are built into the head and body parts, so a head or a body brings its skin.
+        // The old switch for a look's clothes, the rows' clothes and face buttons and the experimental head row are folded
+        // into the modes (Everything, Clothes, Head); their code paths are what the modes use.
+        const bool cm_here = !g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON);
+        const int mode = cm_here ? cpy_mode() : CPY_ALL;
+        const CpyNow now = cpy_now();
+        v.keys = "Type to search   Up/Down choose   Enter: copy from that person   Left/Right on the Copy row: what to copy   PgUp/PgDn page   Esc or F5 close";
+        cc_row(v, 2, (cm_here ? "COPY FROM SOMEONE ONTO " : "PUT SOMEONE'S LOOK ON ") + cc_upper(who));
+        if (cm_here) {
+            cc_row(v, 0, "Back to the original " + who, A_ORIGINAL, 0, orig_what(g_cc_who));  // issue #14: one way back, always at the top
+            cc_row(v, 2, "COPY");
+            cc_row(v, 5, CPY_CHIPS, A_COPY_MODE, 0, cc_flags(CPY_N, mode));  // the mode: its pill lit
+            cc_row(v, 4, cpy_help());
+            cc_row(v, 4, cpy_now_line());
+            if (cpy_skin_row_shown(mode)) {  // bodysteal: how the skin of a copied body or head meets the rest
+                cc_row(v, 7, "Skin match\x1f" "Body to head|Head to body|Off", A_SKIN_MATCH, 0, cc_flags(3, cpy_skin_chip()));
+                if (g_cfg.skin_match)  // bodyback: the match's strength by hand (skin_match_gain); a press matches what is worn again
+                    cc_row(v, 7, "Match strength\x1f" "Less|As measured|More|Much more", A_SKIN_GAIN, 0, cc_flags(4, cpy_gain_chip()));
+                cc_row(v, 4, cpy_skin_line());
+            }
+        } else {
+            cc_row(v, 4, "A person's look goes onto Lucia and Jason only.");
+            cc_row(v, 4, "To edit a person of the world instead, press 'Any person' at the top.");
+        }
+        cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search people, e.g. bartender");
         cc_row(v, 7, "Show\x1f" "Everyone|Women|Men", A_FSEX, 0, cc_flags(3, g_cc.f_sex));
         cc_row(v, 7, "Age\x1f" "Any age|Young adult|Middle-aged|Older", A_FAGE, 0, cc_flags(4, g_cc.f_age));
         cc_row(v, 7, "Skin\x1f" "Any skin|White|Latin|Black|East Asian|Middle Eastern|South Asian", A_FSKIN, 0, cc_flags(7, g_cc.f_skin));
         const auto ppl = cc_face_people();
-        cc_row(v, 6, who + "'s own look", A_OWN, 0, look == -1 ? "on now" : "", look == -1);
-        if (!g_pe.on && !(cc_other() && g_cc_who != PERSCHAR_JASON))  // (12-11) a person's look brings their clothes, once
-            cc_row(v, 7, "Their clothes too\x1f" "Off|On", A_LOOK_CLOTHES, 0, g_cfg.look_clothes ? "01" : "10", g_cfg.look_clothes);
-        if (!cc_other() && !head_on() && g_cfg.enabled && (src_default() || contains(g_src_items, SRC_GLASSES)))
-            cc_row(v, 7, "This look's sunglasses\x1f" "Off|On", A_GLASSES, 0, g_cfg.glasses ? "01" : "10", g_cfg.glasses);  // shop-ui: an option row
-        if (!cc_other() && look >= 0) {  // experimental: another person's head on this body
-            const int hk = cc_head_now();
-            if (g_cc_head_pick)
-                cc_row(v, 0, "Experimental - head from: now click a person below (click here to cancel)", A_HEADFROM, 0, "", true);
-            else if (hk != -1)
-                cc_row(v, 0, "Experimental - head from: " + (hk >= 0 ? g_people[hk].second : std::string("someone")) + " (click to take it off)", A_HEADFROM, 0, "", true);
-            else
-                cc_row(v, 0, "Experimental - head from another person", A_HEADFROM, 0, "click, then pick a person");
+        // the character's own part: in Everything their own look (as "Back to the original"); else just that part back
+        {
+            static const char* const OWN[CPY_N] = {"look", "clothes", "body", "head", "hair", "makeup and tattoos", "walk"};
+            const std::string& t = mode == CPY_ALL ? std::string() : mode == CPY_CLOTHES ? now.clothes_t : mode == CPY_BODY ? now.body_t
+                                 : mode == CPY_HEAD ? now.head_t : mode == CPY_HAIR ? now.hair_t : mode == CPY_WALK ? walk_now_text() : now.makeup_t;
+            const bool own_on = mode == CPY_ALL ? look == -1 : t.rfind(cpy_his() + " own", 0) == 0;
+            cc_row(v, 6, who + "'s own " + OWN[mode], A_OWN, 0, own_on ? "on now" : mode == CPY_ALL ? "everything back" : std::string("back to ") + cpy_his() + " own", own_on);
         }
-        cc_row(v, 6, "The nearest person", A_NEAREST, 0, "stand within 4 m of them");
-        const bool copyOK = !g_cc_head_pick && !g_pe.on && (g_cc_who==PERSCHAR_LUCIA || g_cc_who==PERSCHAR_JASON);
-        v.rows.back().copyClothes=copyOK;
-        if (!(cc_other() && g_cc_who != PERSCHAR_JASON))  // shop-ui (12-10): a whole random character
+        if (mode == CPY_ALL && !cc_other() && !head_on() && g_cfg.enabled && (src_default() || contains(g_src_items, SRC_GLASSES)))
+            cc_row(v, 7, "This look's sunglasses\x1f" "Off|On", A_GLASSES, 0, g_cfg.glasses ? "01" : "10", g_cfg.glasses);  // shop-ui: an option row
+        if (cm_here || cc_other())
+            cc_row(v, 6, "The nearest person", A_NEAREST, 0, std::string(cm_here ? "their " : "") + (cm_here ? CPY_WHAT[mode] : "") + (cm_here ? " - " : "") + "stand within 4 m of them");
+        if (mode == CPY_ALL && !(cc_other() && g_cc_who != PERSCHAR_JASON))  // shop-ui (12-10): a whole random character
             cc_row(v, 6, "Surprise me: everything", A_SURPRISE_ALL, 0, "look, face, body, clothes");
         if (ppl.size() > 1)
-            cc_row(v, 6, "Surprise me: just the look", A_RANDOM_PERSON, 0, "any of the " + std::to_string(ppl.size()) + " below");  // shop-ui: short enough not to be cut
+            cc_row(v, 6, std::string("Surprise me: a random person's ") + (cm_here ? CPY_WHAT[mode] : "look"), A_RANDOM_PERSON, 0,
+                   "any of the " + std::to_string(ppl.size()) + " below");  // shop-ui: short enough not to be cut
         snprintf(b, sizeof b, "%zu %s%s", ppl.size(), ppl.size() == 1 ? "person" : "people", hv_on() ? ("   -   " + hv_status()).c_str() : "");
         cc_row(v, 2, b);
-        const int head_index = cc_head_now();
+        const auto& hashes = cc_people_hashes();
+        int budget = 12;  // person records read per view for the subtitles (kept for the session)
         for (int i : ppl) {
-            cc_row(v, 6, g_people[i].second, A_PERSON, i, look == i ? "on now" : head_index == i ? "head on now" : cc_person_tags(i), look == i || head_index == i);
-            v.rows.back().copyClothes=copyOK;
+            const uint64_t m = static_cast<size_t>(i) < hashes.size() ? hashes[i] : 0;
+            const std::string on = cm_here ? cpy_row_on(m, now) : look == i ? "on now" : "";
+            cc_row(v, 6, g_people[i].second, A_PERSON, i, !on.empty() ? on : cm_here ? cpy_take_text(mode, i, budget) : cc_person_tags(i), !on.empty());
         }
         if (ppl.empty())
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin'.");
@@ -9796,6 +10619,30 @@ void cc_build(CcView& v)
         cc_row_slider(v,"Skin warmth",g_cc_warmth ? b : "as made",float(g_cc_warmth),-100.f,100.f,0.f,g_cc_warmth!=0,A_WARMTH,0);
         snprintf(b, sizeof b, "%d %%", g_cc_wet);
         cc_row_slider(v, "Wet skin", g_cc_wet ? b : "as the game has it", static_cast<float>(g_cc_wet), 0.f, 100.f, 0.f, g_cc_wet != 0, A_WET, 0);
+#ifdef MODMEE_ANATOMY
+        if (!g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)) {  // anatomy customization (anatomy.inc)
+            cc_row(v, 2, "Anatomy");
+            const int a = bn_choice(g_cc_who);
+            cc_row(v, 7, "Lower body\x1f" "As the body|Penis|Vulva", A_ANATOMY, 0, a == 1 ? "010" : a == 2 ? "001" : "100", a != 0);
+            cc_row(v, 7, "People's looks wear their anatomy\x1f" "Off|On", A_ANATOMY, 1, g_cfg.bare_copies ? "01" : "10", !g_cfg.bare_copies);
+            if (bn_penis(g_cc_who))
+                for (int c = 0; c < GN_N; ++c) {
+                    snprintf(b, sizeof b, "%+.2f", g_gn_v[c]);
+                    cc_row_slider(v, GN_LABEL[c], g_gn_v[c] == 0 ? "as made" : b, g_gn_v[c], GN_LO[c], GN_HI[c], 0, g_gn_v[c] != 0, A_GN, c);
+                }
+            // any colour for the lower (pubic) hair: the hair colour wheel, track 2
+            const HcCol& lc = g_cc_hair.t[2];
+            if (const char* note = hc_note(2))
+                cc_row(v, 4, note);
+            cc_row(v, 4, "Lower hair colour - drag on the ring and the square", A_NONE, 2, su_hc_recent_text(2));
+            CcRow& r = v.rows.back();
+            r.pic = 30;
+            snprintf(b, sizeof b, "%d,%d,%d,%d", lc.h, lc.s, lc.v, lc.on ? 1 : 0);
+            r.var = b;  // the colour now and whether it is on (Home on the wheel: the game's own colour)
+            if (!lc.on)
+                cc_row(v, 4, "Lower hair: the game's own colour. It shows with Naked or in a scene.");
+        }
+#endif
         // #6: the freckles, moles and age spots of a person's look, per zone (8 places of the game's skin layers: wear_ui.inc skin_mark)
         {
             static const char* const ZONE[] = {"Freckles and moles: face\x1f" "On|Off", "Freckles and moles: upper body\x1f" "On|Off", "Freckles and moles: legs\x1f" "On|Off"};
@@ -9842,7 +10689,7 @@ void cc_build(CcView& v)
         int pp = 0;
         for (size_t i = 0; i < g_su_pp.size(); ++i) {
             const SuPpOutfit& o = g_su_pp[i];
-            if (!wd_fits_sex(o.sex, body) || (!q.empty() && o.low.find(q) == std::string::npos))
+            if ((!g_wd_wear_any && !wd_fits_sex(o.sex, body)) || (!q.empty() && o.low.find(q) == std::string::npos))
                 continue;
             std::string words;
             if (su_pp_pick(o, body, nullptr, &words) < 2)
@@ -9873,6 +10720,7 @@ void cc_build(CcView& v)
             else snprintf(b, sizeof b, "%.0f %%", g_jg_v[c] * 100.f);
             cc_row_slider(v, k.label, c < 2 && g_jg_v[c] <= 0 ? "off" : b, g_jg_v[c], k.lo, k.hi, k.def, g_jg_v[c] != k.def, A_JG, c);
         }
+        walk_rows(v);  // walkstyle: Walking style - Own, the nearest person, the game's styles, the people (search)
     } else if (g_cc.page == P_SETTINGS) {  // shop-ui: the trainer menu's pages, one row per choice
         su_settings_rows(v);
     } else if (g_cc.page == P_SAVED && g_pe.on) {  // a person of the world: saved characters put on them
@@ -9899,10 +10747,11 @@ void cc_build(CcView& v)
         cc_row(v, 0, "Export " + g_pe.label + " to share", A_IX_EXPORT, 0, g_pe.saved && !g_pe.dirty ? "one file, everything saved" : "apply to all first");
         ix_rows(v);
     } else if (g_cc.page == P_SAVED) {
-        v.keys = "Enter: wear   F2: rename   Ctrl+C: share file   Ctrl+V: import file   Delete: remove";
+        v.keys = "Enter: wear   Ctrl+F: copy face   F2: rename   Ctrl+C: share file   Ctrl+V: import file   Delete: remove";
         if (g_now - g_cc_slots_at > 3.0)
             cc_slots_scan();
         cc_row(v, 2, who + "'s saved characters");
+        fc_rows(v, false);  // Copy face: Keep / Cancel of a preview, Restore original face
         cc_row(v, 0, "Save current character", A_SLOT_NEW, 0, "Give it a name");
         cc_row(v, 0, "Import copied file", A_IX_PASTE, 0, "Ctrl+V");
         cc_row(v, 0, g_ix_last.empty() ? "Open shared folder" : "Show last export", A_IX_REVEAL, 0, g_ix_last.empty() ? "Browse files" : ix_u8(g_ix_last.filename().wstring()));
@@ -9917,6 +10766,7 @@ void cc_build(CcView& v)
             cc_row(v, 6, title, A_SLOT, s.n, naming ? "Editing" : "");
             v.rows.back().shareable = true;
             v.rows.back().naming = naming;
+            v.rows.back().copyFace = s.face && !naming && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON);  // Copy face
             if (g_cc.sel == static_cast<int>(v.rows.size()) - 1) v.enter = naming ? "Save name" : "Wear";
         }
         cc_row(v, 0, "Surprise me: a whole random character", A_SURPRISE_ALL, 0, "save it if you like it");
@@ -9938,12 +10788,13 @@ void cc_build(CcView& v)
             for (const CcCtl* c : cc_page_ctls())
                 if (!cc_hidden(*c) && pe_offered(c->id))
                     names.seen(cc_slider_name(*c));
-            bool unclear = false;
+            const bool more = g_cc.page >= 0 && g_cc.page < static_cast<int>(g_cc_groups.size()) && g_cc_groups[g_cc.page] == CC_UNNAMED;
+            int section = -1;  // sliders: More under its body-area headings, as for the played character
             for (const CcCtl* c : cc_page_ctls()) {
                 if (cc_hidden(*c) || !pe_offered(c->id))
                     continue;
-                if (!unclear && !su_more_clear(*c))  // shop-ui: the More page's guesses that name no part come last, under their own heading
-                    cc_row(v, 2, "Not clear what these move"), unclear = true;
+                if (more && cc_more_section(*c) != section)
+                    section = cc_more_section(*c), cc_row(v, 2, cc_more_heading(section));
                 const float base = pe_base_val(c->id), val = pe_val(c->id);
                 const float dv = (val - base) * (c->rev ? -1.f : 1.f);  // shop-ui: the change from their own, as the other sliders say it
                 snprintf(b, sizeof b, "%+.2f", dv);
@@ -9957,12 +10808,14 @@ void cc_build(CcView& v)
     } else {
         if (!cc_page_ctls().empty())
             cc_defaults_row(v);
-        if (g_cc.page >= 0 && g_cc.page < static_cast<int>(g_cc_groups.size()) && g_cc_groups[g_cc.page] == CC_UNNAMED)  // shop-ui: say what this page is
-            cc_row(v, 4, "Sliders the game gives no name. Each name is a guess from the parts of the body it was seen to move; what moves most comes first.");
+        const bool more = g_cc.page >= 0 && g_cc.page < static_cast<int>(g_cc_groups.size()) && g_cc_groups[g_cc.page] == CC_UNNAMED;
+        if (more)  // sliders (12-15): say what this page is, and the two tools of it
+            cc_more_top(v, cross);
         if (!cross && !cc_page_ctls().empty())  // shop-ui (12-10): every page gets its "Surprise me"
             cc_row(v, 0, "Surprise me", A_SURPRISE_PART, 0, "random sliders on this page");
-        SuNames names;  // shop-ui: one name per slider on the page (pairs keep theirs; a repeated guessed name gets a number)
-        bool unclear = false;
+        SuNames names;  // shop-ui: one name per slider on the page (pairs keep theirs; a repeated name gets a number)
+        int section = -1;
+        const size_t first = v.rows.size();
         for (const CcCtl* c : cc_page_ctls())
             if (const CcPair* p = cc_pair_of(c->id); p && p->m == c->id)
                 names.reserve(p->label);
@@ -9977,8 +10830,8 @@ void cc_build(CcView& v)
                 cc_row_slider(v, p->label, std::fabs(s) < 0.005f ? "as is" : b, s, lo, hi, 0, std::fabs(s) >= 0.005f, A_PAIR, static_cast<int>(p - CC_PAIRS));
                 continue;
             }
-            if (!unclear && !su_more_clear(*c))  // shop-ui: the More page's guesses that name no part come last, under their own heading
-                cc_row(v, 2, "Not clear what these move"), unclear = true;
+            if (more && cc_more_section(*c) != section)  // sliders: a heading for each body area (then Unsorted, Hidden)
+                section = cc_more_section(*c), cc_row(v, 2, cc_more_heading(section));
             const auto it = g_cc_over.find(c->id);
             const float base = cc_base_of(c->id);
             const float val = it != g_cc_over.end() ? it->second : base;
@@ -9990,6 +10843,8 @@ void cc_build(CcView& v)
         }
         if (v.rows.size() <= (cross ? 1u : 0u))
             cc_row(v, 4, "No sliders here for this character.");
+        else if (more && v.rows.size() == first)
+            cc_row(v, 4, "Nothing here moves a visible part of this body. Show all controls lists the rest; Measure names them anew.");
     }
     if (cross)  // shop-ui: the sliders that rest on the look's own body are drawn dimmed (wet skin still works there)
         for (auto& r : v.rows)
@@ -10582,6 +11437,10 @@ void cc_publish()
     if (v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && v.rows[v.sel].act == A_WD_PIECE && v.rows[v.sel].value != "trying on" &&
         wd_arg_ok(v.rows[v.sel].arg) && wd_stack(wd_arg_kind(v.rows[v.sel].arg)))
         v.enter = v.rows[v.sel].on ? "Take off" : "Add";  // tattoos, makeup, jewellery: Enter adds or takes off, it does not replace
+    if (g_cc.page == P_PEOPLE && !cc_people_edit() && !body_preset::browsing && !g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
+        v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) &&
+        (v.rows[v.sel].act == A_PERSON || v.rows[v.sel].act == A_NEAREST || v.rows[v.sel].act == A_RANDOM_PERSON))
+        v.enter = cpy_mode() == CPY_ALL ? std::string("Copy everything") : std::string("Copy ") + CPY_WHAT[cpy_mode()];  // copy modes: the footer says what a press copies
     if (g_cc.page == P_SETTINGS && v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && v.rows[v.sel].act == A_SETTING) {
         const auto all = su_settings();
         if (v.rows[v.sel].arg >= 0 && v.rows[v.sel].arg < static_cast<int>(all.size()))
@@ -10940,6 +11799,7 @@ void cc_toggle()
     if (g_cc.open) {
         clothing_rgb::processLive(true);
         editor_pose::stop();
+        fc_cancel("the editor closed");  // Copy face: closing is not keeping (Keep is)
         su_prev_back("the editor closed");
         wd_finish_fitting();
         g_pe.leave();
@@ -10955,6 +11815,7 @@ void cc_toggle()
         g_game_open_set=g_wear.kinds;
         g_game_open_tattoo_off=g_wear.tattoo_off;
         g_game_open_fit=wd_hair_fitted();
+        g_game_open_face=g_wear.face;
         g_game_open_full=g_full_model;
         g_game_open_edit=g_full_edit;
         g_cc_opening_outfit.begin();
@@ -10974,6 +11835,7 @@ void cc_toggle()
         g_cc_slots_at = -1e9;
     }
     logf("creator: %s", g_cc.open ? "opened (the panel takes keyboard and mouse from the game)" : "closed");
+    cpy_log(g_cc.open ? "at the open" : "at the close");  // copy modes: whose parts are on (beside orig.inc's "match:" lines)
     cc_guard(g_cc.open);
     cc_pad_toggle();
     cc_publish();
@@ -11010,6 +11872,13 @@ void cc_original()
         cc_head_off();
     su_undo_wd_put({}, who, g_wear_cross);
     wd_cur().was.clear();
+    if (g_wear.face.on() || g_wear_alt.face.on()) {  // Copy face: off with the rest (Undo puts it back)
+        g_wear.face = {};
+        if (g_wear_cross)
+            g_wear_alt.face = {};
+        ++g_wd_gen;
+        g_wd_changed_in_subj = true;
+    }
     if (g_wear_cross) {
         g_wear_alt.kinds.clear();
         g_wear_alt.tattoo_off.clear();
@@ -11017,6 +11886,7 @@ void cc_original()
         ++g_wd_gen;
     }
     g_full_model = 0;
+    g_cpy_from = {};  // copy modes: nobody's parts (Undo puts them back with the step)
     cc_snap_put(cc_snap_base(), true);
     if (look != -1)
         cc_pick_person(-1);
@@ -11114,6 +11984,14 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
         if (c < 0 || c >= FS_N)
             return;
         const FsCtl& k = FS_CTLS[c];
+        if (k.toggle) {  // head_bones: the Teeth group's Auto row - any press switches it, a reset puts Auto back (0)
+            g_fs_v[c] = reset || g_fs_v[c] != 0 ? 0.f : k.lo;
+            if (have_frac && !reset)
+                g_fs_v[c] = frac >= 0.5f ? 0.f : k.lo;  // (a click on its bar: the right half Auto, the left Off)
+            logf("face slider: %s %s (character %08x)", k.key, g_fs_v[c] == 0 ? "Auto" : "Off", g_cc_who);
+            g_fs_dirty = true;
+            break;
+        }
         const float unit = cc_fs_scale(c) ? 0.01f : 0.0005f;  // 1 % or half a millimetre a step
         float nv = reset ? 0 : have_frac ? k.lo + frac * (k.hi - k.lo) : g_fs_v[c] + step * unit;
         nv = std::round(nv / unit) * unit;
@@ -11141,6 +12019,17 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
         cm_set_value(*P, c, nv);
         break;
     }
+#ifdef MODMEE_ANATOMY
+    case A_GN: {
+        if (c < 0 || c >= GN_N)
+            return;
+        float nv = reset ? 0.f : have_frac ? GN_LO[c] + frac * (GN_HI[c] - GN_LO[c]) : g_gn_v[c] + step * 0.05f;
+        nv = std::round(nv * 20.f) / 20.f;
+        g_gn_v[c] = std::clamp(std::fabs(nv) < 0.025f ? 0.f : nv, GN_LO[c], GN_HI[c]);
+        gn_put(c);
+        break;
+    }
+#endif
     case A_JG: {
         if (c < 0 || c >= JG_N)
             return;
@@ -11325,7 +12214,13 @@ bool ix_press(const CcRow& r, int chip);  // impex.inc: an import / export press
 void cc_press(const CcRow& r, int chip)
 {
     clothing_rgb::cancelCard();
-    const bool wd = !g_pe.on && !g_cc.cmp && (r.act == A_WD_PIECE || r.act == A_WD_NONE || r.act == A_WD_OWN || r.act == A_WD_DEFAULT || r.act == A_WD_RESET || r.act == A_SURPRISE_WD || r.act == A_OUTFIT || r.act == A_PP_OUTFIT || (r.copyClothes && chip==103));
+    // copy modes: Clothes, Hair, Makeup & tattoos from a person (or their own part back) are wardrobe changes too
+    const bool cmw = !g_pe.on && !g_cc.cmp && g_cc.page == P_PEOPLE && !cc_people_edit() && !body_preset::browsing && !g_cc_head_pick &&
+                     (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) && cpy_wd_mode(cpy_mode()) &&
+                     (r.act == A_PERSON || r.act == A_NEAREST || r.act == A_RANDOM_PERSON || r.act == A_OWN);
+    if (cmw)
+        cpy_undo_what.clear();
+    const bool wd = cmw || (!g_pe.on && !g_cc.cmp && (r.act == A_WD_PIECE || r.act == A_WD_NONE || r.act == A_WD_OWN || r.act == A_WD_DEFAULT || r.act == A_WD_RESET || r.act == A_SURPRISE_WD || r.act == A_OUTFIT || r.act == A_PP_OUTFIT || (r.copyClothes && chip==103)));
     if (!wd) {
         cc_press_do(r, chip);
         return;
@@ -11363,6 +12258,8 @@ void cc_press(const CcRow& r, int chip)
             g_cc_undo.erase(g_cc_undo.begin());
         g_cc_redo.clear();
         g_cc_undo_key = 0;
+        if (cmw)
+            g_cc_undo.back().what = cpy_undo_what;  // copy modes: "Alicia's clothes" (the Undo / Redo note names it)
     }
 }
 void cc_press_do(const CcRow& r, int chip)
@@ -11376,6 +12273,9 @@ void cc_press_do(const CcRow& r, int chip)
     if (su_prev_press(r))
         return;
     if (!su_confirm(r))
+        return;
+    fc_before_press(r, chip);  // Copy face: any other press gives a previewed face back first
+    if (fc_press(r, chip))
         return;
     if (chip==103 && r.copyClothes) { lc_copy(r); return; }
     if (ix_press(r, chip))
@@ -11402,6 +12302,9 @@ void cc_press_do(const CcRow& r, int chip)
     case material_rgb::next: case material_rgb::previous: case material_rgb::save:
         material_rgb::press(r.act);
         return;
+    case walk::A_OWN: case walk::A_NEAREST: case walk::A_PERSON: case walk::A_DATA:  // walkstyle: a Walking style row (one Undo step)
+        walk_press(r, chip);
+        return;
     case A_HC_ON:
     case A_HC_TIP: {  // any colour for hair and beard: on or off, tips of their own or not
         if (r.arg < 0 || r.arg >= HC_N || g_pe.on)
@@ -11420,12 +12323,12 @@ void cc_press_do(const CcRow& r, int chip)
         bool& b = r.act == A_HC_ON ? x.on : x.tip;
         b = chip >= 0 && chip < 2 ? chip == 1 : !b;
         cc_touch();
-        const char* what = r.arg ? "Beard and eyebrows" : "The hair";
+        const char* what = r.arg == 2 ? "Lower hair" : r.arg ? "Beard and eyebrows" : "The hair";
         if (r.act == A_HC_ON)
             g_cc_note = std::string(what) + (b ? ": any colour is on - the sliders choose it." : ": the colour of the list again.");
         else
             g_cc_note = b ? "Tips use their own colour." : "Tips follow the base palette.";
-        logf("creator: any colour - %s %s %s", r.arg ? "beard and eyebrows" : "hair", r.act == A_HC_ON ? "colour" : "tips", b ? "on" : "off");
+        logf("creator: any colour - %s %s %s", r.arg ? hc_target_name(r.arg) : "hair", r.act == A_HC_ON ? "colour" : "tips", b ? "on" : "off");
         break;
     }
     case A_MARKS: {  // #6 freckles and moles of a person's look, one zone (arg 0 face, 1 upper body, 2 legs): On (as the look has them) or Off
@@ -11530,22 +12433,36 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     case A_OWN:  // note 7h B (owner 12-11): "Lucia's own look" / "Jason's own look" is the way back to their original defaults
         lc_cancel();
-        if (!g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON))
-            cc_original();
-        else
+        if (!g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)) {
+            if (cpy_mode() == CPY_ALL)
+                cc_original();
+            else
+                cpy_own();  // copy modes: just that part back (their own clothes, body, head, hair or makeup)
+        } else
             cc_pick_person(-1);
         break;
+    case A_COPY_MODE:  // copy modes: the People page's Copy pills
+        cpy_set_mode(chip);
+        break;
+    case A_SKIN_MATCH:  // bodysteal: the Skin match row (one Undo step)
+        cpy_skin_press(chip);
+        break;
+    case A_SKIN_GAIN:  // bodyback: the Match strength row (one Undo step)
+        cpy_gain_press(chip);
+        break;
     case A_NEAREST:
-        live_begin(cc_other(), true);
+        if (g_cc_head_pick)
+            cc_head_pick_end();
+        if (!g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON))
+            cpy_press_person(r);  // copy modes: the chosen part of the nearest person
+        else
+            live_begin(cc_other(), true);
         break;
     case A_PERSON:
         if (g_cc_head_pick)
-            cc_pick_head(r.arg);
-        else {
-            lc_arm(r.arg);  // their clothes too, once the look is on
-            if (body_preset::saved.body) { body_preset::select({}); cc_touch(); }
-            cc_pick_person(r.arg);
-        }
+            cc_pick_head(r.arg);  // (no row starts a head pick any more: the Head mode does it; a pick left from before ends here)
+        else
+            cpy_press_person(r);  // copy modes: Everything puts their look and clothes on (lc_arm + cc_pick_person), the rest a part
         break;
     case A_LOOK_CLOTHES:
         if (chip >= 0 && (chip == 1) == g_cfg.look_clothes)
@@ -11554,13 +12471,17 @@ void cc_press_do(const CcRow& r, int chip)
         g_cc_note = g_cfg.look_clothes ? "A person's look comes without their clothes now." : "A person's look brings their clothes along now.";
         break;
     case A_RANDOM_PERSON: {
-        lc_cancel();  // "Surprise me: just the look" is the look alone
+        lc_cancel();
         const auto ppl = cc_face_people();
         if (!ppl.empty()) {
             const int k = ppl[static_cast<size_t>(cc_rand(0, 0.9999f) * ppl.size()) % ppl.size()];
             if (g_cc_head_pick)
                 cc_pick_head(k);
-            else {
+            else if (!g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)) {
+                CcRow pick = r;  // copy modes: "Surprise me: a random person's <part>" - the chosen part of someone at random
+                pick.act = A_PERSON, pick.arg = k, pick.text = g_people[k].second;
+                cpy_press_person(pick);
+            } else {
                 if (body_preset::saved.body) { body_preset::select({}); cc_touch(); }
                 g_full_model = 0;
                 cc_pick_person(k);
@@ -11643,6 +12564,12 @@ void cc_press_do(const CcRow& r, int chip)
     case A_DEFAULTS:  // "Return to Defaults": only the category in view
         cc_defaults(r.arg);
         break;
+#ifdef MODMEE_ANATOMY
+    case A_ANATOMY:
+        if (const std::string note = bn_anatomy_set(r.arg, chip); !note.empty())
+            g_cc_note = note;
+        break;
+#endif
     case A_NAKED:
         if (chip < 0 || (chip == 1) != un_manual_on())  // an option row: a click on the one set already changes nothing
             g_cc_note = un_manual_set(!un_manual_on());
@@ -11677,7 +12604,17 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     case A_MEASURE:
         g_cc_note.clear();
-        cc_meas_start();
+        if (g_ccm.st)
+            cc_meas_end("stopped on the panel");  // sliders: the button stops a measurement under way
+        else if (g_pe.on)
+            g_cc_note = "Measure works on Lucia or Jason, not on a person of the world.";
+        else
+            cc_meas_start();
+        break;
+    case A_MORE_ALL:  // sliders: the hidden ones of More listed too, or not (values untouched either way)
+        g_cc_more_all = !g_cc_more_all;
+        cc_groups();
+        g_cc_note = g_cc_more_all ? "More lists every control now, the ones that move nothing visible at the bottom." : "More hides the controls that move nothing visible again.";
         break;
     default:
         break;
@@ -12058,6 +12995,7 @@ int fs_mesh_who() { return g_cc_who == PERSCHAR_JASON ? 1 : (!g_cc_who || g_cc_w
 void cc_who_sync()
 {
     if (g_cc.loaded && g_who_played && g_who_played != g_cc_who) {  // another story character: their own choices, never the other one's
+        fc_cancel("another character");  // Copy face: a preview is given back before that character's file is written
         su_prev_back("another character");  // shop-ui: a try-on is given back to the set it was made on, before that set goes
         if (g_cc_dirty)
             cc_save();  // still to the file of the one played before
@@ -12227,6 +13165,7 @@ bool bs_native_switching();  // bodyswap.inc
 void cc_tick()
 {
     cc_who_sync();
+    fc_tick();  // Copy face: a preview left behind (another page, character or body) is given back, before the sets move
     wd_sex_sync();  // the wardrobe set for the body the edited character shows now
     su_surprise_tick();  // shop-ui: a whole random character's clothes, once its look is on
     lc_tick();           // "Their clothes too": a picked person's clothes, once their look is on
@@ -12241,6 +13180,7 @@ void cc_tick()
             logf("creator: %zu named body sliders in %zu groups", g_cc_ctls.size(), g_cc_groups.size());
     }
     cc_who_tick();
+    walk_tick();  // walkstyle: the pick onto the played one, at the game's events only
     cc_doll_tick();
     clothing_rgb::refresh();
     if (const auto sk = editor_pose::active.load()) {
@@ -12287,11 +13227,14 @@ void cc_tick()
     fs_tick([](uintptr_t head) {
         const int from = cc_head_now();
         const int look = from == -1 ? cc_look_now() : from;
-        // Stock heads can also share a stream with another instance.
-        uint64_t model = g_full_model;
-        if (look == -1 && !model)
+        // Stock heads can also share a stream with another instance. Copy face: the head worn is the face donor's,
+        // their model's own head - shared with the people of that model as a look's head is
+        const facecopy::Face& face = g_wear.face;
+        const bool face_on = from == -1 && !g_pe.on && face.on() && wd_face_ready(face);
+        uint64_t model = face_on ? face.model : g_full_model;
+        if (!face_on && look == -1 && !model)
             model = sk_model_of(player_ptr());
-        else if (look >= 0) {
+        else if (!face_on && look >= 0) {
             const auto& models = cc_people_hashes();
             if (static_cast<size_t>(look) < models.size()) model = models[look];
         }
@@ -12322,7 +13265,21 @@ void cc_tick()
     tk_lap("wet, jiggle");
     cf_tick();
     tk_lap("fit");
-    if (g_cc_dirty && g_now >= g_cc_save_at && !g_cc.cmp)
+#ifdef MODMEE_ANATOMY
+    if (static double gn_next = 0; !g_bs_on && g_now >= gn_next && std::any_of(std::begin(g_gn_v), std::end(g_gn_v), [](float x) { return x != 0; })) {
+        gn_next = g_now + 1.0;  // the game puts its own back with other clothes: only where the body differs from the choice
+        const uintptr_t gst = (g_subj.on && g_subj.cross) ? 0 : store_of(player_ptr());
+        const auto gcur = gst ? dofs_of(gst) : std::vector<Dof>{};
+        auto gn_has = [&](uint32_t id, float v) {
+            const auto it = std::find_if(gcur.begin(), gcur.end(), [&](const Dof& d) { return d.id == id; });
+            return it != gcur.end() && std::fabs((it->has ? it->value : 0.f) - v) <= 1e-4f;
+        };
+        for (int c = 0; c < GN_N; ++c)
+            if (gst && g_gn_v[c] != 0 && !(gn_has(GN_DOFS[c * 2], g_gn_v[c] > 0 ? g_gn_v[c] : 0.f) && gn_has(GN_DOFS[c * 2 + 1], g_gn_v[c] < 0 ? -g_gn_v[c] : 0.f)))
+                gn_put(c);
+    }
+#endif
+    if (g_cc_dirty && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
         cc_save();
     static CcKey kf5, kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
     // (owner 12-11) the editor reads its own key in every build: nothing else reacts to F5
@@ -12494,9 +13451,9 @@ void cc_tick()
             clothing_rgb::cardColour(now.rows[e.a],false,static_cast<int>(e.f));
         } else if (e.type == 29) {  // ui1 snap 2: the any-colour wheel (a: track, hue, strength, brightness; f 1: let go)
             const int track = (e.a >> 24) & 255;
-            if (material_rgb::owns(track))
+            if (material_rgb::owns(track)) {
                 material_rgb::wheel(track, e.a >> 14 & 1023, e.a >> 7 & 127, e.a & 127);
-            else
+            } else
                 su_hc_wheel(e.a, e.f > 0.5f);
         } else if (e.type == 30) {  // B2: the wheel's Default (a: track) - the game's own colour
             if (material_rgb::owns(e.a))
@@ -12538,7 +13495,7 @@ void cc_tick()
             su_kind_pick(e.a);
         else if (e.type == 4) {
             g_cc.sel = e.a;
-            if (row_ok(e.a) && (e.f!=103.f || now.rows[e.a].copyClothes) &&
+            if (row_ok(e.a) && (e.f!=103.f || now.rows[e.a].copyClothes) && (e.f!=104.f || now.rows[e.a].copyFace) &&
                 ((e.f!=101.f && e.f!=102.f) || now.rows[e.a].shareable))
                 cc_press(now.rows[e.a], static_cast<int>(e.f));
         }
@@ -12550,8 +13507,9 @@ void cc_tick()
     // Tab / Shift+Tab (owner 12-11 15:05): the next / the last row, and past the page's last (first) row out to the next
     // (last) page. Not while Alt is down (Alt+Tab is Windows').
     const bool tab = cc_key(VK_TAB, ktab, true) && GetAsyncKeyState(VK_MENU) >= 0;
-    static CcKey renameKey, copyKey, pasteKey;
+    static CcKey renameKey, copyKey, pasteKey, faceKey;
     const bool f2 = cc_key(VK_F2,renameKey,false);
+    const bool copyFace = (cc_key('F',faceKey,false) && GetAsyncKeyState(VK_CONTROL)<0) || ph.x;  // Copy face: Ctrl+F, the pad's X
     const bool copy = cc_key('C',copyKey,false) && GetAsyncKeyState(VK_CONTROL)<0;
     const bool paste = cc_key('V',pasteKey,false) && GetAsyncKeyState(VK_CONTROL)<0;
     if (up || dn || lf || rt || en || bk || del || pu || pd || home || tab)
@@ -12566,6 +13524,16 @@ void cc_tick()
     }
     if (front && !g_ccm.st && !g_cc.cmp && copy && row_ok(g_cc.sel) && now.rows[g_cc.sel].copyClothes) {
         cc_press(now.rows[g_cc.sel],103);
+        cc_publish();
+        return;
+    }
+    if (front && !g_ccm.st && !g_cc.cmp && copyFace && row_ok(g_cc.sel) && now.rows[g_cc.sel].copyFace && !g_slot_edit.n) {
+        cc_press(now.rows[g_cc.sel],104);
+        cc_publish();
+        return;
+    }
+    if (front && !g_ccm.st && !g_cc.cmp && fc_pending() && bk) {  // Copy face: Esc / B cancels the preview (the editor stays open)
+        fc_cancel("Esc", true);
         cc_publish();
         return;
     }
@@ -12810,6 +13778,7 @@ void cc_shutdown()
     if (g_ccm.st)
         cc_meas_end("the mod is being reloaded");
     cc_cmp(false);
+    fc_cancel("the mod is being reloaded");
     su_prev_back("the mod is being reloaded");
     if (g_cc_dirty)
         cc_save();

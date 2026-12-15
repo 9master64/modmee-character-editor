@@ -789,6 +789,7 @@ void reset_layers(uint32_t who)
         g_game_open_set = g_wear.kinds;
         g_game_open_tattoo_off = g_wear.tattoo_off;
         g_game_open_fit = wd_hair_fitted();
+        g_game_open_face = g_wear.face;
         g_game_open_full = g_full_model;
         g_game_open_edit = g_full_edit;
         g_wd_changed_in_subj = false;
@@ -1059,6 +1060,11 @@ bool ol_recovery_wait()
 }
 std::vector<Item> want_from(const std::vector<Item>& lucia);
 std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, const std::vector<Item>& app);
+// dress2 (dress_v2_game.inc sets these when the core loads; each one does nothing while modmee.ini dress_v2=0, and the
+// composer below runs as before): the own-body path through the one layer stack, and per-piece admission of every list
+// the gate gives (a piece the game would not take now drops out alone, the rest goes on).
+bool (*g_dv2_own)(uint32_t who, const std::vector<Item>& game, std::vector<Item>& out) = nullptr;
+std::vector<Item> (*g_dv2_admit)(uint32_t who, std::vector<Item> want, const std::vector<Item>& game) = nullptr;
 // Grouping garments at the end turns an unchanged native outfit into a
 // replacement. While it streams, the shop can change one item (even on a
 // previously bare wrist) without sending another full outfit to the gate.
@@ -1071,13 +1077,35 @@ bool gt_keep_native_jason(uint32_t who, const std::vector<Item>& game, const std
 // What they wear with the game's outfit: their look machine's own rule, the set laid over it.
 std::vector<Item> gt_compose(uint32_t who, const std::vector<Item>& game)
 {
+    auto admitted = [&](std::vector<Item> w) {  // dress2: per-piece admission (dress_v2=1)
+        if (g_dv2_admit)
+            w = g_dv2_admit(who, std::move(w), game);
+        return w;
+    };
     if (who == PERSCHAR_JASON && ol_on() && g_ol.who == who && !g_ol.items.empty())
-        return ol_want(game);
+        return admitted(ol_want(game));
     if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty())
-        return want_from(game);
+        return admitted(want_from(game));
+    if (std::vector<Item> v; g_dv2_own && g_dv2_own(who, game, v))
+        return v;  // dress2: the own body through the one layer stack (dress_v2=1)
     auto selected = wd_on_main(game, who, false);
+#ifndef MODMEE_ANATOMY
     if (gt_keep_native_jason(who, game, selected)) return selected;
     return retain_layers(who, std::move(selected), game);
+#else
+    // anatomy.inc: their own body with another lower anatomy chosen (nothing happens with "as the body")
+    int own_sex = who == PERSCHAR_JASON ? 2 : who == PERSCHAR_LUCIA ? 1 : 0;
+    uint64_t own_body = 0;
+    body_preset::body_of(who, own_sex, own_body);  // bodysteal (body_align): a stolen body of the other sex - its anatomy
+    const char* own_name = who == PERSCHAR_JASON ? "Jason" : "Lucia";
+    if (gt_keep_native_jason(who, game, selected)) {
+        if (!g_bs_on) bn_dress(selected, &game, who, own_sex, own_body, own_name);
+        return selected;
+    }
+    auto out = retain_layers(who, std::move(selected), game);
+    if (!g_bs_on && !out.empty()) bn_dress(out, &game, who, own_sex, own_body, own_name);
+    return out;
+#endif
 }
 // The deferred repair needs two stable reads, so letting a hollow outfit through first
 // exposes it for at least 0.65 + 0.55 seconds. Rebuild only a positively identified
@@ -1156,6 +1184,9 @@ void gt_out_drop(size_t i)  // given back (on one of the game's threads only)
     for (auto& c : g_gt_people)
         fix(c.cur), fix(c.pend);
 }
+int dv2_make(std::vector<Item>& want, GtOut& o, std::string* why);                  // dress_v2_game.inc
+void dv2_note_played(uint32_t who, uintptr_t actor, const std::vector<Item>& list);  // dress_v2_game.inc
+std::vector<Item> dv2_copy_want(uint32_t who, const std::vector<Item>& game);        // dress_v2_game.inc
 // Put together and asked for: its index, or -1 (why in *why). At most 6 are kept: the least used goes first, never the
 // one on now or the one waiting.
 int gt_out_make(const std::vector<Item>& want, std::string* why, uint32_t* refused = nullptr)
@@ -1170,7 +1201,17 @@ int gt_out_make(const std::vector<Item>& want, std::string* why, uint32_t* refus
         gt_out_drop(static_cast<size_t>(lru));
     }
     GtOut o;
+    if (!refused && dv2_on()) {  // dress2: the game refuses piece i - it is left out alone and the rest asked for again
+        std::vector<Item> w = want;
+        if (dv2_make(w, o, why) < 0)
+            return -1;
+        o.want = std::move(w);
+        o.used = g_now;
+        g_gt_outs.push_back(std::move(o));
+        return static_cast<int>(g_gt_outs.size()) - 1;
+    }
     uint32_t bad = 0;
+    ct_allow_all(want);  // plugin.cpp: every piece's content tag on first
     const int made = gt_make_raw(want.data(), static_cast<uint32_t>(want.size()), o.look, &o.state, &bad);
     if (made != 1) {
         if (made < 0 && bad < want.size() && refused)
@@ -1794,6 +1835,8 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
         g_wd_exact = WdExact{};
     const bool exact = !stripped && !game_layers(who) && wd_exact_live(who);
     auto want = exact ? g_wd_exact.items : gt_want(who, game);
+    if (dv2_on())  // dress2: the list the played one is given (left as it is: the game's) - the F5 copy starts from it
+        dv2_note_played(who, r->rcx, want.empty() || want.size() > GT_MAX || !story_ok(who, want) ? game : want);
     if (want.empty() || want.size() > GT_MAX || want==game || !story_ok(who, want)) {
         ++g_gt_left;
         gt_say("the game dresses %s (%u pieces, asked from game+%llx) - as the mod would: left as it is", who == PERSCHAR_JASON ? "Jason" : "Lucia", n,
@@ -1988,7 +2031,7 @@ void gt_copy_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t tok
         }
         return;
     }
-    auto want = gt_copy_want(who,game);
+    auto want = dv2_on() ? dv2_copy_want(who, game) : gt_copy_want(who,game);  // dress2: the played one's body layers
     const bool recovering=want.empty();
     if (recovering) want=gt_recover_display(who,game);
     if (!want.empty()) {

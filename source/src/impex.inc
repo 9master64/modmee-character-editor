@@ -269,8 +269,28 @@ bool ix_export_slot(int n, std::filesystem::path* out_path = nullptr, const std:
         sex = jason ? 2 : 1;
     h.sex = sex == 2 ? "male" : "female";
     h.name = ix::export_title(custom,jason,n,label);
+    // Copy face: the record of each copied face's person (their pieces and size, no body controls) goes with the file,
+    // so a PC that never read them can run the same adults-only check on import (ix_face_recs) - else the face stays out
+    std::vector<std::string> rec;
+    for (int x = 0; x < 2; ++x)
+        if (const uint64_t fm = ix::copyface_model(body, x == 1)) {
+            PersonRead r;
+            std::string why;
+            if (std::any_of(rec.begin(), rec.end(), [&](const std::string& l) { return l.rfind("person " + ix::hex64(fm), 0) == 0; }))
+                continue;
+            if (!person_load(fm, r, &why) || rec.size() + r.items.size() + 1 > 590) {
+                logf("impex: character %d - the record of its copied face's person %016llx is not sent (%s): a PC that never read them gets the character without that face",
+                     n, static_cast<unsigned long long>(fm), why.empty() ? "missing or too long" : why.c_str());
+                continue;
+            }
+            char b[96];
+            snprintf(b, sizeof b, "person %016llx %.6f %.6f", static_cast<unsigned long long>(r.model), r.stature, r.frame);
+            rec.push_back(b);
+            for (const auto& i : r.items)
+                snprintf(b, sizeof b, "item %08x %08x", i.h, i.v), rec.push_back(b);
+        }
     std::filesystem::path out;
-    if (!ix_write_new(h, body, {}, prefix, out)) {
+    if (!ix_write_new(h, body, rec, prefix, out)) {
         g_cc_note = "Character " + std::to_string(n) + " could not be written to " + ix_dir_text() + ".";
         logf("impex: export of character %d failed (folder %ls)", n, ix_dir().c_str());
         return false;
@@ -580,12 +600,18 @@ bool ix_rec_ensure(const ix::File& f, uint64_t look, std::string& why)
     PersonRead r;
     if (person_known(look))
         return person_load(look, r, &why);
+    bool mine = true;  // (a file can hold more than one person's record - a saved character with copied faces: each
+                       // person line starts that person's lines)
     for (const std::string& l : f.rec) {
         unsigned a = 0, b = 0;
         unsigned long long m = 0;
         float x = 0, y = 0;
-        if (sscanf(l.c_str(), "person %llx %f %f", &m, &x, &y) == 3)
-            r.model = m, r.stature = x, r.frame = y;
+        if (sscanf(l.c_str(), "person %llx %f %f", &m, &x, &y) == 3) {
+            mine = m == look;
+            if (mine)
+                r.model = m, r.stature = x, r.frame = y;
+        } else if (!mine)
+            continue;
         else if (sscanf(l.c_str(), "item %x %x", &a, &b) == 2 && r.items.size() < 400)
             r.items.push_back({a, b});
         else if (sscanf(l.c_str(), "dof %x %f", &a, &x) == 2 && std::isfinite(x) && r.dofs.size() < 2000)
@@ -603,6 +629,30 @@ bool ix_rec_ensure(const ix::File& f, uint64_t look, std::string& why)
     }
     logf("impex: the record of model %016llx came with the file (adult check passed)", static_cast<unsigned long long>(look));
     return true;
+}
+// Copy face: a shared saved character's copied faces, checked as every face is - the person's record on this PC, or the
+// one the file brings, through the adults-only check (ix_rec_ensure). A face that does not pass is taken off the
+// character (its face shape from before the copy back) and said so; the rest of the character still comes in.
+std::string ix_face_recs(ix::File& f)
+{
+    int bad = 0;
+    std::string why_all;
+    for (int x = 0; x < 2; ++x) {
+        const uint64_t m = ix::copyface_model(f.body, x == 1);
+        if (!m)
+            continue;
+        std::string why;
+        if (ix_rec_ensure(f, m, why)) {
+            fc_checked_forget(m);  // (checked again, with the record now here, when it goes on)
+            continue;
+        }
+        bad |= 1 << x;
+        why_all = why.empty() ? "no record of that person" : why;
+        logf("impex: the copied face (model %016llx%s) is left out - %s", static_cast<unsigned long long>(m), x ? ", other body's set" : "", why_all.c_str());
+    }
+    if (!bad || !ix::strip_copyface(f.body, bad, [](const std::string& k) { return facecopy::face_key(k.c_str()); }))
+        return {};
+    return " Its copied face was left out (" + why_all + "): it keeps its own face.";
 }
 // either kind onto the person in the editor, through the saved characters' own way (pe_put_saved)
 void ix_put_on_person(const ix::File& f, const std::wstring& name)
@@ -690,9 +740,10 @@ void ix_import(int idx, const std::string& text)
         g_cc_note = "Open Any person and choose the NPC first. Import previews the file on their copy.";
         return;
     }
+    const std::string face_note = ix_face_recs(f);
     if (const int n = ix_add_slot(f)) {
         const std::string whose = g_cc_who == PERSCHAR_JASON ? "Jason" : "Lucia";
-        g_cc_note = f.h.name + " is " + whose + "'s character " + std::to_string(n) + " now: Enter on it puts it on." + ix_read_note(f);
+        g_cc_note = f.h.name + " is " + whose + "'s character " + std::to_string(n) + " now: Enter on it puts it on." + ix_read_note(f) + face_note;
         logf("impex: %ls imported as %s's character %d (%zu lines, made for %s)", name.c_str(), whose.c_str(), n, f.body.size(), f.h.who.c_str());
     }
 }
@@ -728,7 +779,8 @@ void ix_paste()
         return;
     }
     ix_log_read(file.filename().wstring(),f);
-    if (ix_add_slot(f)) g_cc_note="Imported " + f.h.name + ". Press Enter to wear it." + ix_read_note(f);
+    const std::string face_note=ix_face_recs(f);
+    if (ix_add_slot(f)) g_cc_note="Imported " + f.h.name + ". Press Enter to wear it." + ix_read_note(f) + face_note;
 }
 void ix_open_folder(bool reveal=false)
 {
