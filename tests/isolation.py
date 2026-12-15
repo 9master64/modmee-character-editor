@@ -29,6 +29,7 @@ code = r'''
 #include <algorithm>
 #include <cassert>
 namespace clothing_rgb {void processLive(bool){}}
+namespace iris_live::surface { int closed=0; void close_copy(){ ++closed; } }
 void wd_finish_fitting(){}
 #include <cmath>
 #include <cstdint>
@@ -228,10 +229,13 @@ void switches(){
         assert(g_pe.session==old && g_pe.apply_until>g_now);
         if(choice) cc_who_ask(choice);
         else {
+            const auto released=iris_live::surface::closed;
             cc_toggle();
+            assert(iris_live::surface::closed == released+1);
             save(old);
             assert(!g_cc.open && bystander()==prior && contents()==before);
             cc_toggle();  // stress a reopen before the copy tick
+            assert(iris_live::surface::closed == released+1);
         }
         // A second click in the same input batch precedes the next copy tick.
         save(old);

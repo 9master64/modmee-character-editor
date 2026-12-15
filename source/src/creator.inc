@@ -1705,7 +1705,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                     float a = std::atan2(static_cast<float>(y) - g_suwh.cy, static_cast<float>(x) - g_suwh.cx) * 57.29578f;
                     g_suwh.h = static_cast<int>(std::lround(a < 0 ? a + 360.f : a)) % 360;
                     // Grey has no hue. Give the ring a visible starting colour.
-                    if ((g_suwh.t == SU_CUSTOM || g_suwh.t == 17) && (!g_suwh.sv || !g_suwh.vv)) {
+                    if ((g_suwh.t == SU_CUSTOM || g_suwh.t == 17 || g_suwh.t == SU_IRIS) && (!g_suwh.sv || !g_suwh.vv)) {
                         g_suwh.sv = 100;
                         g_suwh.vv = std::max(g_suwh.vv, 80);
                     }
@@ -8980,6 +8980,9 @@ std::string cc_flags(int n, int on)
 #include "wear_ui.inc"
 #include "garment_rgb.inc"
 #include "garment_live.inc"
+#include "iris_live.inc"
+static_assert(material_rgb::irisTrack == SU_IRIS && SU_IRIS != SU_CUSTOM && material_rgb::irisTrack != material_rgb::garmentTrack,
+              "The iris wheel needs its own track");
 bool importRunning=false, cancelImport=false, importPending=false;
 #ifndef MODMEE_CHARACTER
 namespace imported { void rows(CcView&); void press(int,int); }
@@ -9066,6 +9069,7 @@ void wd_close_player(const CcDoll& d)
     if (g_wd_exact.who) g_wd_exact.before = live;
 }
 #include "ui1.inc"  // ui1 (12-11): the Character page, the loading curtain's steps
+bool iris_live::surface::editor_ready() { return !g_sul.on && su_load_step()==4; }
 // ---- The played Lucia or Jason, with the editor closed: the pieces kept for the one standing in the world follow what
 // the played body itself wears (issue 9). The close of the editor takes only the body and the size of the played one
 // off its copy (cc_doll_tick: a copy read as him loses pieces; what was picked reaches him a moment later, through his
@@ -10435,6 +10439,7 @@ void cc_build(CcView& v)
         su_who_build(v);  // ui1: the Character page
     } else if (g_cc.page == P_FACE) {
         if (!g_pe.on && !g_npc_browse) material_rgb::rows(v);
+        iris_live::rows(v);
         // Her own head bones, moved and scaled: nobody's look is copied.
         const bool held = editor_pose::active.load() != 0;
         cc_row(v, 0, held ? "Resume movement" : "Freeze pose", A_FREEZE_POSE, 0,
@@ -11797,6 +11802,7 @@ void cc_toggle()
     if (!g_cc.open)
         cc_unfreeze_mark_open();
     if (g_cc.open) {
+        iris_live::surface::close_copy();
         clothing_rgb::processLive(true);
         editor_pose::stop();
         fc_cancel("the editor closed");  // Copy face: closing is not keeping (Keep is)
@@ -12301,6 +12307,10 @@ void cc_press_do(const CcRow& r, int chip)
         return;
     case material_rgb::next: case material_rgb::previous: case material_rgb::save:
         material_rgb::press(r.act);
+        return;
+    case iris_live::A_PREVIEW_RGB: case iris_live::A_RESET_PREVIEW:
+    case iris_live::A_APPLY: case iris_live::A_RESET:
+        iris_live::press(r.act);
         return;
     case walk::A_OWN: case walk::A_NEAREST: case walk::A_PERSON: case walk::A_DATA:  // walkstyle: a Walking style row (one Undo step)
         walk_press(r, chip);
@@ -13453,6 +13463,8 @@ void cc_tick()
             const int track = (e.a >> 24) & 255;
             if (material_rgb::owns(track)) {
                 material_rgb::wheel(track, e.a >> 14 & 1023, e.a >> 7 & 127, e.a & 127);
+                if (track == material_rgb::irisTrack && e.f > 0.5f)
+                    iris_live::let_go();
             } else
                 su_hc_wheel(e.a, e.f > 0.5f);
         } else if (e.type == 30) {  // B2: the wheel's Default (a: track) - the game's own colour

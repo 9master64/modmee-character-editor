@@ -33,6 +33,20 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.36.1
+
+### Iris colour for Lucia and Jason
+
+Open **F5 → Face → Iris Colour** while playing either character. Each character keeps a separate colour, including when wearing a supported copied head.
+
+1. Release the colour wheel to preview a shade, or set **Red**, **Green** and **Blue** and choose **Preview RGB**.
+2. Choose **Apply to the irises**. Wait for the saved message, then close F5 to see the colour on your character.
+3. **Reset preview** shows the original eyes in the editor and keeps your saved choice. **Reset irises** clears that character’s saved choice. Close F5 to restore the original eyes in gameplay.
+
+The editor checks the eye texture on the current character before saving. A copied head can use a different eye texture. If the texture is unrecognised, shared or unavailable, the editor leaves it alone. This feature was tested in game on build 1.0.2.1.
+
+Each game session can load up to six new preview textures and up to sixteen new iris textures in total. Once previews run out, **Apply to the irises** can still check and save a colour while space remains. Reusing a loaded texture uses no additional slot. Modmee stores colours in `plugins/modmee_iris.tsv` and generates local texture files in `plugins/modmee_iris/`. It leaves game archives unchanged.
+
 ## New in 0.36.0
 
 ### Copy one part of a look
@@ -58,8 +72,6 @@ Press **Ctrl+Z** to undo the last copy. Use the character's own row to restore o
 - **Body → More** corrects the head-size label and lets you measure additional controls. Stand still with Bounce off during measurement.
 - **Fit, naked and motion** adds adult anatomy options and lower hair colour. Clothing from a different build may clip. Set `wear_any=0` to limit the wardrobe to matching cuts.
 - **Walking style** uses speed settings by default. Full walk animations are experimental and off by default. Combat transitions still need in-game verification.
-
-Live iris recolouring is disabled. Existing imported material and offline texture export tools are unchanged.
 
 ## Fixed in 0.35.2
 

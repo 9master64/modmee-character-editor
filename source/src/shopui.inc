@@ -1252,6 +1252,7 @@ struct SuWheel {
 // Window-thread state. The game validates both the garment and the edit
 // session again before accepting input from either wheel.
 constexpr int SU_CUSTOM = 18;
+constexpr int SU_IRIS = 19;
 uint32_t g_custom_hover = 0, g_custom_drag = 0, g_wheel_session = 0;
 void su_send_wheel(const CcView& v, bool finish)
 {

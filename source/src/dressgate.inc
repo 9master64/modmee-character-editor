@@ -1817,6 +1817,7 @@ void gt_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token)
         return;
     }
     gt_note_game(who, game, !g_gt_test && !(g_gt_test_last.size() == game.size() && wd_same(g_gt_test_last, game)));
+    iris_live::seen(who, game);
     g_gt_seen_seq.fetch_add(1);  // a re-dress missed before this one (gt_miss_note) is the older outfit from here on
     const bool stripped = g_gt_game[who].stripped_on != 0;
     if (stripped)

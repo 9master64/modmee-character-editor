@@ -1,7 +1,8 @@
 // Shared wheel events have an eight-bit track number. Only 0..HC_N-1 are hair.
 // File exchange is opt-in. The editor reads colour values, never a model or command.
 namespace material_rgb {
-constexpr int stockTrack = 16, garmentTrack = 17, first = 24, limit = 96;
+// Track 18 belongs to the compact clothing wheel.
+constexpr int stockTrack = 16, garmentTrack = 17, irisTrack = 19, first = 24, limit = 96;
 static_assert(HC_N <= stockTrack && first + limit <= 128);
 constexpr int slider = 956, next = 957, previous = 958, save = 959;
 
@@ -53,12 +54,14 @@ struct Session {
 };
 Session session;
 Colour stock, garment;
+Colour irisColour;      // iris_live.inc: F5 Face iris colour
+bool irisOpen = false;  // iris_live.inc drew its wheel on this page
 bool garmentPage = false;
 int garmentHost = P_WHO;
 bool clothes() { return cc_is_wd(g_cc.page) && (cc_wd_index(g_cc.page) == 3 || cc_wd_index(g_cc.page) == 4); }
 bool garmentActive() { return garmentPage && garmentHost == g_cc.page && (g_cc.page == P_WHO || clothes()); }
 bool matching = false;
-bool owns(int track) { return track == stockTrack || track == garmentTrack || (track >= first && track < first + limit); }
+bool owns(int track) { return track == stockTrack || track == garmentTrack || track == irisTrack || (track >= first && track < first + limit); }
 
 // Only a dedicated iris material or a user-defined Iris mask is editable on Face.
 // Never infer iris coverage from an eye or head texture.
@@ -82,6 +85,7 @@ Colour* target(int track)
 {
     if (g_cc.cmp) return nullptr;
     if (track == garmentTrack) return garmentActive() ? &garment : nullptr;
+    if (track == irisTrack) return irisOpen && g_cc.page == P_FACE && !g_pe.on ? &irisColour : nullptr;
     if (g_pe.on || garmentActive()) return nullptr;
     if (track == stockTrack) {
         if (!cc_is_wd(g_cc.page) || !clothcolour_available(g_clothcolour.kind) ||
