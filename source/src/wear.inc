@@ -27,6 +27,24 @@ inline bool wd_stack(int k) { return k == 36 || k == 37 || k == 38 || k == 22 ||
 inline bool wd_can_none(int k) { return k != 31 && k != 32 && k != 34 && k != 35; }
 inline bool wd_full_body(int k) { return k == 7 || k == 8 || k == 9 || k == 29; }
 inline bool wd_top_bottom(int k) { return (k >= 0 && k <= 6) || (k >= 10 && k <= 14); }
+// Clothing categories can compete even with distinct physical slots. Resolve
+// these alternatives before the game sees the list, independent of item order.
+constexpr uint64_t wd_bit(int k) { return k >= 0 && k < 64 ? 1ull << k : 0; }
+constexpr uint64_t wd_alternatives(int k)
+{
+    constexpr auto one = wd_bit(7) | wd_bit(8) | wd_bit(9) | wd_bit(29);
+    constexpr auto tops = wd_bit(0) | wd_bit(1);
+    constexpr auto mid = wd_bit(2) | wd_bit(3);
+    constexpr auto upper = tops | mid | wd_bit(4) | wd_bit(5) | wd_bit(6);
+    constexpr auto lower = wd_bit(10) | wd_bit(11) | wd_bit(12) | wd_bit(13) | wd_bit(14);
+    const auto self = wd_bit(k);
+    if (self & one) return (one | upper | lower) & ~self;
+    if (self & lower) return (one | lower) & ~self;
+    if (self & tops) return (one | tops | wd_bit(6)) & ~self;
+    if (self & mid) return (one | mid | wd_bit(6)) & ~self;
+    if (k == 6) return one | tops | mid;
+    return (self & upper) ? one : 0;
+}
 // clothing that comes off with Naked (jewellery, hair, makeup and tattoos stay on)
 inline bool wd_cloth(int k) { return k >= 0 && k < WD_N && wd::CATS[k].group == 0 && !(k >= 22 && k <= 25); }
 const wd::Piece* wd_find(uint32_t h)
@@ -630,6 +648,19 @@ uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& o
 //  - a kind of one piece (hair, a shirt): the other pieces of that kind come off
 //  - a one-piece and a top or bottom, a hat and a helmet: one or the other
 //  - a kind given back ("<who>'s own"): what they wore in it before goes on again, the catalog's pieces come off
+// Existing profiles have no click order. Prefer outer garments to competing
+// underlayers. A new pick clears its competitors in wd_replace_conflicts,
+// so either direction works. Never rewrite a profile merely by reading it.
+uint64_t wd_blocked_layers(const WearSet& w)
+{
+    uint64_t blocked = 0;
+    for (int k : {0,1,2,3,4,5,10,11,12,14,7,8,9,29,6,13}) {
+        const auto it = w.kinds.find(k);
+        if (it != w.kinds.end() && !it->second.empty() && !(blocked & wd_bit(k)))
+            blocked |= wd_alternatives(k);
+    }
+    return blocked;
+}
 std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool bare, bool player_hair = false, bool stock = true)
 {
     if (w0.empty())
@@ -684,10 +715,11 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         }
     }
     const WearSet& w = *wp;
+    const uint64_t blocked = stock && !bare ? wd_blocked_layers(w) : 0;
     std::vector<Item> picked;
     std::vector<uint32_t> filled;  // the places the set's pieces take
     for (const auto& [k, v] : w.kinds) {
-        if (bare && wd_cloth(k))
+        if ((bare && wd_cloth(k)) || (blocked & wd_bit(k)))
             continue;
         for (const auto& x : v) {
             picked.push_back(wd_catalog_item(x.h,x.v));
@@ -743,7 +775,8 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
                 off = true;  // that kind taken off
         if (!off && k >= 0 && !wd_stack(k) && w.has(k) && !w.kinds.at(k).empty() && !(bare && wd_cloth(k)))
             off = true;  // one piece of that kind: the set's
-        if (!off && k >= 0 && ((full_on && wd_top_bottom(k)) || (tb_on && wd_full_body(k)) || (hat_on && k == 18) || (helmet_on && k == 17)))
+        if (!off && k >= 0 && ((blocked & wd_bit(k)) || (!stock && ((full_on && wd_top_bottom(k)) || (tb_on && wd_full_body(k)))) ||
+                               (hat_on && k == 18) || (helmet_on && k == 17)))
             off = true;
         // given back: of the catalog's pieces and people's own, only what was worn before. Never a piece of the look
         // that is on (people's own pieces are also what a look is made of; `was` can be from an earlier look).
@@ -772,7 +805,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     // (or vice versa). Keep the history for Undo.
     for (const auto& [k, v] : w.was)
         if (!w.has(k) && !(bare && wd_cloth(k)) && !(helmet_on && k == 17) && !(hat_on && k == 18) &&
-            !(full_on && (wd_top_bottom(k) || wd_full_body(k))) && !(tb_on && wd_full_body(k)))
+            !(blocked & wd_bit(k)) && (stock || (!(full_on && (wd_top_bottom(k) || wd_full_body(k))) && !(tb_on && wd_full_body(k)))))
             for (const auto& x : v)
                 if ((!stale || x.h != stale) && !contains(out, x.h) && !child(x.h))
                     out.push_back(x);
@@ -847,9 +880,10 @@ bool wd_fill_garments(std::vector<Item>& out, const std::vector<Item>& source, c
 {
     if (!body) return false;
     const auto n = out.size();
+    const auto blocked = wd_blocked_layers(edits);
     for (const auto& x : source) {
         const int k = wd_kind_of(x.h);
-        if (!wd_garment(k) || edits.has(k) || contains(out, x.h)) continue;
+        if (!wd_garment(k) || edits.has(k) || (blocked & wd_bit(k)) || contains(out, x.h)) continue;
         if (const auto* p = wd_find(x.h)) {
             if (!wd_fits(*p, body) || !wd_usable(*p)) continue;
         } else {
@@ -859,8 +893,7 @@ bool wd_fill_garments(std::vector<Item>& out, const std::vector<Item>& source, c
         const auto places = wd_places(x.h);
         if (places.empty() || std::any_of(out.begin(), out.end(), [&](Item i) {
             const int other = wd_kind_of(i.h);
-            return k == other || (wd_full_body(k) && wd_top_bottom(other)) ||
-                   (wd_top_bottom(k) && wd_full_body(other)) || wd_share_place(places, wd_places(i.h));
+            return k == other || (wd_alternatives(k) & wd_bit(other)) || wd_share_place(places, wd_places(i.h));
         })) continue;
         out.push_back(x);
     }

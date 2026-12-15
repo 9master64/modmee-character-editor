@@ -915,12 +915,7 @@ bool wd_replace_conflicts(WearSet& w, int k, Item pick)
     bool changed = false;
     for (auto& [other, row] : w.kinds) {
         if (other == k || row.empty() || !wd_garment(other)) continue;
-        const bool incompatible =
-            (wd_full_body(k) && (wd_top_bottom(other) || wd_full_body(other))) ||
-            (wd_top_bottom(k) && wd_full_body(other)) ||
-            ((k == 0 || k == 1) && (other == 0 || other == 1)) ||
-            ((k == 2 || k == 3) && (other == 2 || other == 3)) ||
-            (k >= 10 && k <= 12 && other >= 10 && other <= 12);
+        const bool incompatible = (wd_alternatives(k) & wd_bit(other)) != 0;
         if (!incompatible && !std::any_of(row.begin(), row.end(), [&](const Item& x) {
                 return wd_share_place(places, wd_places(x.h));
             })) continue;
@@ -1870,7 +1865,7 @@ bool wd_played_copy(const CcDoll& d)
 // Both leave the settled close list stale under an identical set.
 bool wd_retry_accessory(int k, uint32_t h, bool yielded)
 {
-    if ((k != 21 && k != 35 && k != 40) || !g_cc.open || g_cc.cmp || g_pe.on || !g_subj.on ||
+    if ((!wd_garment(k) && k != 21 && k != 35 && k != 40) || !g_cc.open || g_cc.cmp || g_pe.on || !g_subj.on ||
         g_subj.cross || g_wear_cross || g_subj.real_who != g_cc_who || !g_subj.ptr || g_subj.ptr != g_wd_request_actor ||
         su_tryon_on() || g_wd_bake_saved || wd_bare_for(g_cc_who) || full_pending(g_cc_who) || full_look_edited() ||
         g_wd_copy.st || g_wd_copy_gen != g_wd_gen || g_wd_copy_skip_who != g_cc_who ||

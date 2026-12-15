@@ -37,6 +37,8 @@ bool wd_extra_usable(uint32_t){return true;}
 bool wd_look_piece(uint32_t){return false;}
 uint32_t wd_slot(uint32_t);
 int wd_kind_of(uint32_t h){
+    if(h==0x8be4b594)return 6;
+    if(h==0x34fc6d17)return 13;
     if(h==0xafd953d3)return 22;
     if(h==0xfe65abc4)return 24;
     if(h==0xc69879c5 || h==0x5a1c0e77)return 19; // the synthetic masks share one slot
@@ -4072,7 +4074,50 @@ void dress_to_top(){
     wd_copy_reset();g_wear={};g_sup={};g_subj={};g_cc={};
     g_wd_seen.clear();worn.clear();queue.clear();applies=requests=0;
 }
+void clothing_layers(){
+    const Item bra{0x8be4b594,WD_BASE}, bikini{0x34fc6d17,WD_BASE}, shoe{0xc58c715f,WD_BASE};
+    const Item tshirt{0x67ea713f,WD_BASE}, crop{0xa6edf990,WD_BASE}, trouser{0x5d8591e7,WD_BASE};
+    int pairs=0;
+    for(int k=0;k<WD_N;++k) for(int j=0;j<WD_N;++j){
+        const bool clash=(wd_alternatives(k)&wd_bit(j))!=0;
+        assert(clash==bool(wd_alternatives(j)&wd_bit(k)));
+        assert(!clash || k!=j);
+        ++pairs;
+    }
+    assert(!wd_bit(-1) && !wd_bit(64));
+    assert(!(wd_alternatives(0)&wd_bit(4)));
+    unsigned cases=0;
+    g_who_played=g_cc_who=PERSCHAR_LUCIA;sex=1;
+    for(bool saved:{false,true})for(bool past:{false,true})for(bool legacy:{false,true})
+    for(auto top:{tshirt,crop})for(bool reverse:{false,true}){
+        Outfit base={bra,bikini,shoe};
+        if(reverse)std::reverse(base.begin(),base.end());
+        g_wear={};g_wd_seen=base;
+        if(saved)g_wear.kinds[6]={bra},g_wear.kinds[13]={bikini};
+        if(past)g_wear.was[6]={bra},g_wear.was[13]={bikini};
+        if(legacy){
+            g_wear.kinds[0]={top};
+            assert(wd_exact_same(wd_merge(base,g_wear,false),{top,bikini,shoe}));
+        }
+        auto live=base;
+        for(auto next:{top,crop,tshirt,crop,top}){
+            wd_press(A_WD_PIECE,int(wd_find(next.h)-wd::PIECES),-1);
+            live=wd_merge(live,g_wear,false);
+            assert(wd_exact_same(live,{next,bikini,shoe}));
+            assert(wd_exact_same(wd_merge(base,g_wear,false),live));
+            assert(!wd_fill_garments(live,base,g_wear,1));
+            g_wd_seen=live;
+            ++cases;
+        }
+        wd_press(A_WD_PIECE,int(wd_find(trouser.h)-wd::PIECES),-1);
+        assert(wd_exact_same(wd_merge(live,g_wear,false),{top,trouser,shoe}));
+        assert(wd_exact_same(wd_merge(base,g_wear,false),{top,trouser,shoe}));
+    }
+    printf("PASS %d category pairs, %u alternating top changes and lower-body isolation\n",pairs,cases);
+    g_wear={};g_wd_seen.clear();dirty=g_wd_changed_in_subj=false;
+}
 int main(){
+    clothing_layers();
     panel::garment_clicks();
     dress_to_top();
     dyed_layers();
