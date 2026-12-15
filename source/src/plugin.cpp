@@ -26,6 +26,7 @@
 #include <vise_game.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <array>
 #include <atomic>
 #include <map>
@@ -57,7 +58,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.36.2"
+#define CORE_VERSION "0.36.3"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4520,6 +4521,9 @@ void VISE_CALL bc_on_action(void* user) { g_bc_want.store(static_cast<int>(reint
 void VISE_CALL bc_on_clothes(void*, int32_t on) { g_bc_clothes.store(on ? 1 : 0); }
 void people_load()
 {
+    // Several UI paths can request the list in the same frame.
+    static auto retry = std::chrono::steady_clock::time_point{};
+    if (g_people.empty() && std::chrono::steady_clock::now() < retry) return;
     g_people.clear();
     if (FILE* f = _wfopen((g_dir / MM_BASE L"_people.txt").c_str(), L"rb")) {
         char line[512];
@@ -4547,6 +4551,8 @@ void people_load()
         }
         fclose(f);
     }
+    retry = g_people.empty() ? std::chrono::steady_clock::now() + std::chrono::seconds(2)
+                             : std::chrono::steady_clock::time_point{};
     std::sort(g_people.begin(), g_people.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
 }
 void become_menu_shutdown();
@@ -4912,7 +4918,10 @@ bool sync_story_actor()
         g_next = g_now;
     }
     waiting = !ready;
-    if (!ready) return false;
+    if (!ready) {
+        g_story_open.wait(who);
+        return false;
+    }
     last_actor = actor;
     last_load = g_load_over_gen;
     g_subj.real_who = g_who_played = who;
@@ -5088,6 +5097,7 @@ void VISE_CALL on_tick(void*, double dt)
     // While the game loads (black screen, loading screen) it takes the world and Lucia apart: touch nothing then.
     // 12-07/08: two of three loads that never ended had a body-shape write as the mod's last act.
     if (in_load()) {
+        g_story_open.until = 0;
         rig::stop();
         hh_clear_targets();  // A recycled ped must not inherit the outgoing character's collision size.
         static double next_req = 0;
@@ -5890,7 +5900,13 @@ void VISE_CALL on_tick(void*, double dt)
     const bool reselect = full_reselect(PERSCHAR_LUCIA);
     const bool redress = reselect && g_lc.submitted != pptr && !gt_same_clothes(now, want);
     if (!converged(now, want, &missing, &extra, true) || redress) {
-        const std::string d = dump(want);
+        // The same pieces can arrive in a different order at each game swap.
+        // Group retry history by content. Preserve live order for dressing.
+        auto key = want;
+        std::sort(key.begin(), key.end(), [](Item a, Item b) {
+            return a.h != b.h ? a.h < b.h : a.v < b.v;
+        });
+        const std::string d = dump(key);
         if (d != g_last_want_dump) {
             bool again = false;
             for (auto it = g_want_recent.begin(); it != g_want_recent.end();)
@@ -5900,7 +5916,7 @@ void VISE_CALL on_tick(void*, double dt)
                     again |= it->first == d, ++it;
             if (!again) {
                 logf("Lucia now: %s", dump(now).c_str());
-                logf("want     : %s", d.c_str());
+                logf("want     : %s", dump(want).c_str());
                 g_fail_streak = 0;
             } else {
                 static double said = -100;
@@ -5919,19 +5935,17 @@ void VISE_CALL on_tick(void*, double dt)
             // re-dressing her forever, and say which items they were.
             // Never on the head: a head that did not go on is tried again, at growing gaps (5, 10, 20, then every 30 s)
             // for as long as it takes (12-09: headless after the game changed her for the bed).
-            bool head = false;
-            for (const auto& m : missing) {
-                if (in(zt::HEADS, m.h) || m.h == g_src_head)
-                    head = true;
-                else
-                    g_nostick.insert(m.h);
+            const bool head = std::any_of(missing.begin(), missing.end(), [](const Item& m) {
+                return in(zt::HEADS, m.h) || m.h == g_src_head;
+            });
+            // A partial body cannot establish which other pieces failed.
+            if (!head) {
+                for (const auto& m : missing) g_nostick.insert(m.h);
+                for (const auto& e : extra) g_stuck.insert(e.h);
+                noshow_note(look_model, look_body, missing);
             }
-            for (const auto& e : extra)
-                g_stuck.insert(e.h);
-            if (!head)  // (with the head missing the look is not on her at all: nothing is learnt from that)
-                noshow_note(look_model, look_body, missing);  // the ones of no known kind: not tried again for this look, in any start
             const double gap = std::min(30.0, 5.0 * static_cast<double>(1 << std::min(head_rounds, 3)));
-            logf("3 tries did not stick; giving up on: missing %s| stays on %s%s", dump(missing).c_str(), dump(extra).c_str(),
+            logf("3 tries did not stick. Missing %s| stays on %s%s", dump(missing).c_str(), dump(extra).c_str(),
                  head ? (" - the head is not given up on: again in " + std::to_string(static_cast<int>(gap)) + " s").c_str() : "");
             g_fail_streak = head ? 2 : 0;  // the head again: one try a round (three re-dressed her three times)
             if (head)

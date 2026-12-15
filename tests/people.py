@@ -23,6 +23,7 @@ def part(text, start, end):
 
 code = r'''
 #include <algorithm>
+#include <chrono>
 #include <cassert>
 #include <cstdio>
 #include <cstdint>

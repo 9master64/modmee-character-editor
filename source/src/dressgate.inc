@@ -946,6 +946,13 @@ void gt_note_game(uint32_t who, std::vector<Item> pieces, bool from_game)
     g.from_game = from_game;
     g.at = g_now;
     g.gen = ++g_gt_game_gen;
+    // A late native mirror during this F5 selection belongs to its baseline,
+    // just like a mirror present at click time. Leave subsequent game changes alone.
+    if (from_game && g_cc.open && !g_game_cut && !g_pe.on && !g_cc.cmp &&
+        !g.stripped_on && g_outfit_pick.current(who)) {
+        for (const auto& [k, items] : g_wear.kinds)
+            if (g_outfit_pick.includes(k)) gt_note_pick(g_wear, k, who);
+    }
     if (from_game && !game_layers(who))
         gt_base_fill(who, g.pieces);
 }
@@ -2172,7 +2179,7 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
     const vise::NativeHandle g = entity_guid(ped);  // a person in a used slot of the pool: safe to ask
     const auto it = g_pg_seen.find(ped);
     PgSeen* sn = it != g_pg_seen.end() ? &it->second : nullptr;
-    if (!g.valid() || !sn || sn->lo != g.lo || sn->ok == 0 || sn->look != e->look || sn->gen != e->gen) {
+    if (!g.valid() || !sn || sn->lo != g.lo || sn->hi != g.hi || sn->ok == 0 || sn->look != e->look || sn->gen != e->gen) {
         g_pg_missed.store(ped);  // not checked yet (someone new, a cutscene's new one): the tick checks them and dresses them
         ++g_gt_left;
         gt_say("the game dresses a changed person (model %016llx, ped %p, asked from game+%llx) - not checked yet: left to the mod's tick", static_cast<unsigned long long>(m),

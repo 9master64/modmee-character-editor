@@ -157,8 +157,10 @@ constexpr uintptr_t RVA_LOAD = 0x3bdd340, RVA_FIND = 0x4f66ac0, RVA_CHANGE_LOCK 
                     RVA_DSTORAGE = 0x78f5e80, RVA_COUNT = 0x929cf18, RVA_RECORDS = 0x929cf20;
 int g_mounts = 0;                // pools mounted by this core (each stays for the game session)
 bool g_fault = false;  // the engine faulted once: no more engine calls from this file this session
+uintptr_t probe_site=0;
 bool sig(uintptr_t off, std::initializer_list<uint8_t> want)
 {
+    probe_site=off;
     unsigned char b[32]{};
     return want.size() <= sizeof b && safe_read(IRIS_AT(off), b, want.size()) && !memcmp(b, want.begin(), want.size());
 }
@@ -289,6 +291,7 @@ struct State {
 // Recognize the original TLS read and the supported launcher helper.
 bool find_locked_ok()
 {
+    pool::probe_site=RVA_FIND_LOCKED;
     unsigned char b[17]{};
     if (!safe_read(IRIS_AT(RVA_FIND_LOCKED), b, sizeof b))
         return false;
@@ -312,10 +315,9 @@ bool abi()
 State read(uint64_t key)  // memory reads only (+ the lookup the file already uses)
 {
     State s;
-    static int code = -1;  // tex::abi() once per core
-    if (code < 0)
-        code = abi() ? 1 : 0;
-    if (!code) {
+    // A first read during startup is not a permanent compatibility verdict.
+    // Revalidate before lookup, including after renderer changes.
+    if (pool::g_fault || !pool::abi() || !abi()) {
         s.known = false;
         return s;
     }
@@ -405,7 +407,7 @@ int warm(uint64_t key, uintptr_t& entry)
 }
 void unwarm(uintptr_t entry)
 {
-    if (entry && !seh_ref(entry, false)) {
+    if (entry && !pool::g_fault && abi() && !seh_ref(entry, false)) {
         pool::g_fault = true;
         logf("IRIS: FAULT giving our texture reference back (entry %llx) - no more iris engine calls this session", (unsigned long long)entry);
     }
@@ -464,7 +466,7 @@ int bind(uint64_t key, uintptr_t& binding)
 }
 void unbind(uintptr_t binding)
 {
-    if (binding && !seh_unbind(binding)) {
+    if (binding && !pool::g_fault && bind_abi() && !seh_unbind(binding)) {
         pool::g_fault = true;
         logf("IRIS: FAULT giving our texture binding back (%llx) - no more iris engine calls this session", (unsigned long long)binding);
     }
@@ -500,8 +502,8 @@ std::string json_string(const std::string& text, const char* key)  // the first 
     at = text.find(':', at + k.size());
     if (at == std::string::npos)
         return {};
-    at = text.find('"', at);
-    if (at == std::string::npos)
+    at = text.find_first_not_of(" \t\r\n", at + 1);
+    if (at == std::string::npos || text[at] != '"')
         return {};
     std::string out;
     for (size_t i = at + 1; i < text.size(); ++i) {
@@ -517,70 +519,105 @@ std::string json_string(const std::string& text, const char* key)  // the first 
     }
     return {};
 }
-std::filesystem::path game_root()
+// The launcher passes paths.gameDir to the runner as LARP_GAME_DIR.
+// Never use a launcher's save or cache directory as a game root.
+std::vector<std::filesystem::path> game_roots()
 {
-    wchar_t p[MAX_PATH * 2]{};
+    using Path = std::filesystem::path;
+    std::vector<Path> roots;
+    auto add = [&](Path p) {
+        p = p.lexically_normal();
+        if (!p.empty() && p.is_absolute() && p != p.root_path() &&
+            std::find(roots.begin(), roots.end(), p) == roots.end())
+            roots.push_back(std::move(p));
+    };
+    if (auto* game = _wgetenv(L"LARP_GAME_DIR"); game && *game) add(Path(game));
+    wchar_t p[32768]{};
     const DWORD n = GetModuleFileNameW(nullptr, p, DWORD(std::size(p)));
-    if (!n || n >= std::size(p))
-        return {};
-    const std::filesystem::path exe_dir = std::filesystem::path(p).parent_path();
-    std::vector<std::filesystem::path> cand{exe_dir, exe_dir.parent_path()};
-    if (const auto j = json_string(small_file(exe_dir / L"launcher-config.json"), "gameDir"); !j.empty())
-        cand.push_back(path_utf8(j));
-    for (const auto& f : {exe_dir / L"game-dir.txt", std::filesystem::path(_wgetenv(L"LOCALAPPDATA") ? _wgetenv(L"LOCALAPPDATA") : L"") / L"CNF-Larp" / L"game-dir.txt"}) {
-        std::string t = small_file(f);
-        while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' '))
-            t.pop_back();
-        if (!t.empty())
-            cand.push_back(path_utf8(t));
+    if (!n || n >= std::size(p)) return roots;
+    const Path exe = Path(p).parent_path();
+    auto config = [&](const Path& dir) {
+        const auto j = json_string(small_file(dir / L"launcher-config.json"), "gameDir");
+        if (!j.empty()) add(path_utf8(j));
+    };
+    auto text = [&](const Path& file) {
+        std::string t = small_file(file);
+        if (t.starts_with("\xef\xbb\xbf")) t.erase(0, 3);
+        while (!t.empty() && (t.back() == '\n' || t.back() == '\r' || t.back() == ' ')) t.pop_back();
+        if (!t.empty()) add(path_utf8(t));
+    };
+    config(exe);
+    text(exe / L"game-dir.txt");
+    if (exe != exe.root_path() && exe.parent_path() != exe.root_path()) {
+        config(exe.parent_path());
+        text(exe.parent_path() / L"game-dir.txt");
     }
-    std::error_code ec;
-    for (const auto& c : cand)
-        if (!c.empty() && std::filesystem::is_directory(c / L"data" / L"ttdb" / L"peds", ec))
-            return c;
-    return exe_dir;
+    add(exe);
+    add(exe.parent_path());
+    if (auto* local = _wgetenv(L"LOCALAPPDATA"); local && *local)
+        text(Path(local) / L"CNF-Larp" / L"game-dir.txt");
+    return roots;
 }
-std::vector<std::filesystem::path> g_pools;  // the game's ped pool files (found once)
-bool g_pools_done = false;
-// Search only the known ped pool directories in the base game and its packs.
+std::vector<std::filesystem::path> g_pools;
+std::map<uint64_t, std::filesystem::path> g_pool_of;
+bool g_pools_done = false, pool_denied = false, pool_folder = false;
+double pool_retry = 0;
+uint64_t pool_failed_key = 0;
+std::string pool_error;
+void refresh_pools()
+{
+    g_pools_done = false;
+    g_pool_of.clear();
+    g_pools.clear();
+    pool_error.clear();
+    pool_retry = 0;
+}
 void find_pools()
 {
-    if (g_pools_done)
-        return;
+    if (g_pools_done) return;
     g_pools_done = true;
+    pool_denied = pool_folder = false;
     const auto t0 = GetTickCount64();
-    std::vector<std::filesystem::path> peds, other, dirs;
-    std::error_code ec;
-    auto root = game_root();
-    for (int up = 0; up < 2 && !root.empty(); ++up, root = root.parent_path()) {
-        dirs.push_back(root / L"data" / L"ttdb" / L"peds");
-        for (std::filesystem::directory_iterator it(root / L"pack", ec), end; !ec && it != end; it.increment(ec))
-            dirs.push_back(it->path() / L"data" / L"ttdb" / L"peds");
-        ec.clear();
-        if (std::filesystem::is_directory(dirs.front(), ec))
-            break;
-        dirs.clear();
-    }
-    for (const auto& d : dirs) {
-        for (std::filesystem::directory_iterator it(d, ec), end; !ec && it != end; it.increment(ec)) {
-            std::error_code e2;
-            if (!it->is_regular_file(e2))
-                continue;
-            std::wstring ext = it->path().extension().wstring(), name = it->path().filename().wstring();
-            for (auto* w : {&ext, &name})
-                for (auto& ch : *w)
-                    if (ch >= L'A' && ch <= L'Z')
-                        ch = wchar_t(ch + 32);
-            if (ext == L".ttpf")
-                (name.rfind(L"ttdb_peds", 0) == 0 ? peds : other).push_back(it->path());
+    using Path = std::filesystem::path;
+    using Iter = std::filesystem::directory_iterator;
+    auto check = [](const std::error_code& ec) {
+        if (ec && ec != std::errc::no_such_file_or_directory && ec != std::errc::not_a_directory)
+            pool_denied = true;
+    };
+    try {
+        for (const auto& root : game_roots()) {
+            std::vector<Path> dirs{root / L"data" / L"ttdb" / L"peds"}, other;
+            std::error_code ec;
+            for (Iter it(root / L"pack", ec), end; !ec && it != end; it.increment(ec)) {
+                if (dirs.size() >= 512) break;
+                dirs.push_back(it->path() / L"data" / L"ttdb" / L"peds");
+            }
+            check(ec);
+            for (const auto& dir : dirs) {
+                ec.clear();
+                Iter it(dir, ec), end;
+                if (!ec) pool_folder = true;
+                for (; !ec && it != end; it.increment(ec)) {
+                    std::error_code file_ec;
+                    if (!it->is_regular_file(file_ec)) { check(file_ec); continue; }
+                    auto name = it->path().filename().u8string();
+                    for (auto& ch : name)
+                        if (ch >= u8'A' && ch <= u8'Z') ch += 32;
+                    if (name.ends_with(u8".ttpf"))
+                        (name.starts_with(u8"ttdb_peds") ? g_pools : other).push_back(it->path());
+                }
+                check(ec);
+            }
+            g_pools.insert(g_pools.end(),other.begin(),other.end());
+            if (!g_pools.empty()) break;
         }
-        ec.clear();
+    } catch (const std::filesystem::filesystem_error&) {
+        pool_denied = true;
     }
-    g_pools = std::move(peds);
-    g_pools.insert(g_pools.end(), other.begin(), other.end());
-    logf("IRIS: %zu ped texture pool files in %zu folder(s) under %ls (%llu ms)", g_pools.size(), dirs.size(), game_root().c_str(),
-         (unsigned long long)(GetTickCount64() - t0));
+    logf("IRIS: %zu ped texture pools, folder=%d access_error=%d (%llu ms)",
+         g_pools.size(), int(pool_folder), int(pool_denied), (unsigned long long)(GetTickCount64()-t0));
 }
+
 std::string utf8(const std::filesystem::path& p)  // for log lines and notes only (never throws)
 {
     const std::wstring w = p.wstring();
@@ -626,32 +663,45 @@ struct File {
         };
     }
 };
-std::map<uint64_t, std::filesystem::path> g_pool_of;  // a stock key -> the game's pool file that holds it
 bool stock_map(uint64_t key, iris_any::Bytes& data, std::string& why)
 {
+    if (!pool_error.empty()) {
+        if (key == pool_failed_key && g_now < pool_retry) { why = pool_error; return false; }
+        refresh_pools();
+    }
+    auto failed = [&]() {
+        pool_failed_key = key;
+        pool_error = why;
+        pool_retry = g_now + 5.0;
+        return false;
+    };
     find_pools();
     auto it = g_pool_of.find(key);
     if (it == g_pool_of.end()) {
         for (const auto& p : g_pools) {
             File f(p);
-            if (f.ok() && iris_any::pool_has(f.reader(), key)) {
+            if (!f.ok()) { pool_denied = true; continue; }
+            if (iris_any::pool_has(f.reader(), key)) {
                 it = g_pool_of.emplace(key, p).first;
                 break;
             }
         }
         if (it == g_pool_of.end()) {
-            why = g_pools.empty() ? "no texture pool files found next to the game" : "the eye map's key is in none of the game's pool files";
-            return false;
+            why = pool_denied ? "Cannot read game texture pools. Check folder access and retry Preview."
+                : !pool_folder ? "Game texture folder not found. Check the launcher game directory and retry Preview."
+                : g_pools.empty() ? "No ped texture pools in the base game or packs. Retry Preview after loading."
+                : "Eye map missing from the available pools. Check the game packs and retry Preview.";
+            return failed();
         }
     }
     File f(it->second);
     if (!f.ok()) {
         why = "cannot open " + utf8(it->second.filename()) + " for reading (error " + std::to_string(GetLastError()) + ")";
-        return false;
+        return failed();
     }
     if (!iris_any::load_eye(f.reader(), key, data, why)) {
         why += " (" + utf8(it->second.filename()) + ")";
-        return false;
+        return failed();
     }
     return true;
 }
@@ -841,6 +891,7 @@ void let_go()
 {
     if (!editing()) return;
     const int rgb = material_rgb::irisColour.rgb & 0xffffff;
+    surface::retry={};
     g_preview = {g_cc_who, rgb, true, true};
     say("Previewing " + hex6(uint32_t(rgb)) + "...");
 }
@@ -848,14 +899,17 @@ void press(int act)
 {
     if (!editing()) return;
     const uint32_t who = g_cc_who;
+    if ((act == A_PREVIEW_RGB || act == A_APPLY) && !pool_error.empty()) refresh_pools();
     if (act == A_PREVIEW_RGB) {
         let_go();
     } else if (act == A_RESET_PREVIEW) {
+        surface::retry={};
         g_preview = {who, -1, true, true};
         say("Restoring original eyes in the preview. Saved colour unchanged.");
     } else if (act == A_APPLY) {
         // The editor commits this selection only after material readback.
         const int rgb = material_rgb::irisColour.rgb & 0xffffff;
+        surface::retry={};
         g_preview = {who, rgb, true, false};
         say("Checking " + hex6(uint32_t(rgb)) + " on this look before saving...");
     } else if (act == A_RESET) {
@@ -865,6 +919,7 @@ void press(int act)
             say("Could not save modmee_iris.tsv.");
             return;
         }
+        surface::retry={};
         g_ask = g_preview = {who, -1, true};
         material_rgb::irisColour.reset();
         say("Original eyes saved.");

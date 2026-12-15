@@ -28,13 +28,19 @@ template<class T> T at(uintptr_t a) {
     return out;
 }
 uintptr_t ptr(uintptr_t p) { return at<uintptr_t>(p); }
-bool abi_ok() {
-    return pool::abi() && tex::abi() && tex::bind_abi() &&
-           pool::sig(SETTER,{0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x28,0x45,0x84,0xc0,0x0f,0x85,0x86,0x00,0x00,0x00,0x48,0x89,0xce}) &&
+const char* incompatible() {
+    if (!pool::abi()) return "pool loader";
+    if (!tex::abi()) return "texture lookup";
+    if (!tex::bind_abi()) return "texture binding";
+    if (!pool::sig(SETTER,{0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x28,0x45,0x84,0xc0,0x0f,0x85,0x86,0x00,0x00,0x00,0x48,0x89,0xce})) return "material setter";
            // Accept only stock 1.0.2.1 or the exact installed renderer entry
            // observed in the same game. Never patch or bypass the renderer.
-           (pool::sig(0x4f669b0,{0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x48}) ||
-            pool::sig(0x4f669b0,{0xe9,0xdb,0xa2,0x06,0xfb,0xcc,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8b,0x41,0x30,0x48,0x85,0xc0,0x74,0x6a,0x48,0x89}));
+    if (!(pool::sig(0x4f669b0,{0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x48}) ||
+            pool::sig(0x4f669b0,{0xe9,0xdb,0xa2,0x06,0xfb,0xcc,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8b,0x41,0x30,0x48,0x85,0xc0,0x74,0x6a,0x48,0x89}))) return "renderer";
+    return nullptr;
+}
+bool abi_ok() {
+    return !pool::g_fault && !incompatible();
 }
 struct Material {
     uintptr_t sh=0, par=0, desc=0, words=0, entry=0;
@@ -214,7 +220,14 @@ void reset(Lease& s) {
     }
     release(s);
 }
+// Only wait for an initial draw. No pool mount, bind or setter is retried.
+struct DrawWait {
+    Eye owner{};
+    Source source{};
+    double until=0, next=0;
+} retry;
 void close_copy() {
+    retry={};
     reset(copy);
     visit={};
     wardrobe_ready_at=0;
@@ -297,51 +310,86 @@ Source source_for(uint32_t who,bool preview,bool explain=false) {
         actor,item,variant,story_body::place(item),dv2::baked_slot(item),albedo_of(item,variant),match);
     return {who,item,variant,match};
 }
-bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false) {
+bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,bool deliberate=false) {
+    const bool preview=&s==&copy;
+    auto fail=[&](const char* code,const std::string& message) {
+        logf("IRIS: %s actor %08x #%06x refused: %s (%s)",preview?"F5":"player",who,rgb,code,message.c_str());
+        say(message);retry={};return false;
+    };
+    auto fault=[&](){return fail("pool fault","Eye streaming stopped after an engine fault. Restart the game.");};
     if (!supported(who) || who!=g_who_played || !p ||
-        (&s==&copy && (who!=g_cc_who || who!=g_doll.who || p!=cc_doll_ptr() || p==real_player_ptr()))) return false;
+        (&s==&copy && (who!=g_cc_who || who!=g_doll.who || p!=cc_doll_ptr() || p==real_player_ptr())) ||
+        (!preview && p!=real_player_ptr())) return fail("actor","Preview actor changed. Reopen F5.");
     if (rgb<0) { reset(s); say("Original eyes."); return true; }
-    if (pool::g_fault || !abi_ok()) return false;
-    const auto src=source_for(who,&s==&copy,true);
-    if (!src.map) {
-        say("This look has no supported eye texture.");
-        return false;
+    if (pool::g_fault) return fault();
+    if (const auto reason=incompatible()) {
+        logf("IRIS: incompatible %s at +%llx, requires supported 1.0.2.1 layout",reason,(unsigned long long)pool::probe_site);
+        if (std::string_view(reason) == "renderer")
+            return fail(reason,"Unsupported renderer layout for 1.0.2.1. Eye changes disabled. No textures edited.");
+        return fail(reason,std::string("Unsupported ")+reason+". Check game 1.0.2.1 and renderer compatibility.");
     }
+    const auto src=source_for(who,&s==&copy,true);
+    if (pool::g_fault) return fault();
+    if (!src.map) return fail("eye source","This look has no supported eye texture.");
+    if (retry.until && (src!=retry.source || g_now>retry.until))
+        return fail("draw timeout or source changed","Eye texture changed or still loading. Preview again.");
     if (s.entry && s.src==src && s.rgb==rgb && p==s.eye.ped && s.gen==g_load_over_gen) {
         Eye e{};
-        if (scan(p,src.item,e) && same(s.eye,e) && all(e,s.set?s.entry:s.stock)) {
+        if (scan(p,src.item,e) && same(s.eye,e) && all(e,s.set?s.entry:s.stock) && independent(e) &&
+            tex::read(s.key).entry==s.entry && tex::read(src.map).entry==s.stock) {
             if (s.set) say(hex6(uint32_t(rgb))+(&s==&copy?" on the preview.":" on the player."));
             return true;
         }
     }
     const auto key=key_for(src,uint32_t(rgb));
     const bool mounted=pool::resolves(key);
-    if (pool::g_fault) return false;
+    if (pool::g_fault) return fault();
     if (preview_only && !mounted && (g_drag_made>=DRAG_MAX || pool::g_mounts>=12)) {
-        say("Live previews used up. Apply can still test and save a colour.");
-        return false;
+        return fail("budget","Live previews used up. Apply can still test and save a colour.");
     }
     reset(s);
-    if (pool::g_fault) return false;
+    if (pool::g_fault) return fault();
     Eye eye{};
     auto stock=tex::read(src.map);
-    if (!stock.ready() || !scan(p,src.item,eye) || !all(eye,stock.entry) || !independent(eye)) {
-        logf("IRIS: material not ready or shared, stock %llx eye %llx/%llx/%llx tag %x",stock.entry,eye.m[0].entry,eye.m[1].entry,eye.m[2].entry,eye.tag);
-        return false;
+    if (pool::g_fault) return fault();
+    const bool drawn=scan(p,src.item,eye);
+    if (retry.until && !same_owner(retry.owner,eye))
+        return fail("owner changed","Actor changed while loading. Select the colour again.");
+    if (!stock.known) return fail("lookup","Unsupported texture lookup. Check game 1.0.2.1.");
+    if (drawn && !independent(eye))
+        return fail("shared","Eye material shared or ownership unknown. Try another look.");
+    if (!stock.ready() || !drawn || !all(eye,stock.entry)) {
+        const char* reason=!stock.ready()?"stock not streamed":!drawn?"eye drawing incomplete":"detail texture mismatch";
+        if (deliberate && preview && eye.ped && eye.dh) {
+            if (!retry.until) {
+                retry={eye,src,g_now+1.0,0};
+                logf("IRIS: F5 waiting for %s",reason);
+            }
+            retry.next=g_now+0.08;
+            say("Waiting for the eye texture...");
+            return false;
+        }
+        return fail(reason,"Eye textures not ready or inconsistent. Preview again.");
     }
+    retry={};
     logf("IRIS: %s actor %08x item %08x state %08x stock %016llx",
          &s==&copy?"F5":"player",who,src.item,src.variant,src.map);
     std::filesystem::path file;
     std::string why;
     if (pool::g_fault || !own_pool(src.map,uint32_t(rgb),key,file,why,mounted) ||
         (!mounted && (narrow(file).empty() || pool::mount(narrow(file),key,why)!=1)) || !pool::resolves(key) || pool::g_fault) {
+        if (why.empty()) why = file.empty() || !narrow(file).empty()
+            ? "The renderer could not load the iris pool."
+            : "The renderer cannot use this iris cache path.";
         logf("IRIS: material pool issue %s",why.c_str());say("Could not load the iris texture. "+why);return false;
     }
     if (preview_only && !mounted) ++g_drag_made;
     s.src=src; s.eye=eye; s.stock=stock.entry; s.key=key; s.gen=g_load_over_gen; s.rgb=rgb; s.start=g_now;
-    if (tex::warm(key,s.entry)!=1 || tex::bind(key,s.binding)!=1) {
-        logf("IRIS: material bind failed %016llx",key);
-        release(s);return false;
+    const bool warm=tex::warm(key,s.entry)==1;
+    if (!warm || tex::bind(key,s.binding)!=1) {
+        release(s);
+        if (pool::g_fault) return fault();
+        return fail(warm?"bind":"reference",warm?"Eye texture binding failed.":"Eye texture reference unavailable.");
     }
     logf("IRIS: material %s #%06x key %016llx descriptor %x, stock %llx new %llx",
          &s==&copy?"F5":"player",rgb,key,eye.m[0].id,s.stock,s.entry);
@@ -353,6 +401,8 @@ void step_lease(Lease& s,uintptr_t p) {
     s.check=g_now+(s.set?0.5:0.10);
     Eye live{};
     if (s.src.who!=g_who_played || p!=s.eye.ped || s.gen!=g_load_over_gen || pool::g_fault) {
+        logf("IRIS: lease cancelled on actor, load or pool change");
+        say("Actor or texture pool changed. Recheck the look.");
         reset(s);return;
     }
     const bool preview=&s==&copy;
@@ -363,6 +413,7 @@ void step_lease(Lease& s,uintptr_t p) {
             if (!s.missing_until) s.missing_until=g_now+1.0;
             if (g_now<s.missing_until) { s.check=g_now+0.05; return; }
         }
+        say("Eye drawing unavailable. Preview again.");
         logf("IRIS: %s eye drawing unavailable",preview?"F5":"player");
         reset(s);return;
     }
@@ -410,7 +461,8 @@ void step_lease(Lease& s,uintptr_t p) {
     auto t=tex::read(s.key);
     if (t.entry==s.entry && t.ready() && t.mip_c==4 && t.mip_e==4 && !t.moves_a && !t.moves_b) {
         const auto src=source_for(s.src.who,&s==&copy);
-        bool ok=src==s.src && all(live,s.stock) &&
+        bool ok=(preview?cc_pose_target()==p && g_cc_who==s.src.who:real_player_ptr()==p) &&
+                src==s.src && all(live,s.stock) &&
                 tex::read(src.map).entry==s.stock && independent(live) && !pool::g_fault && abi_ok();
         if (ok) {
             s.set=true;
@@ -443,6 +495,16 @@ void editor(uint32_t who) {
     }
     const bool created=visit.ped!=cc_doll_ptr() || !same_h(visit.handle,g_doll.h);
     const bool changed=visit.wardrobe!=g_wd_gen || visit.mirror!=g_doll.mir_at;
+    if (retry.until) {
+        if (created || changed || g_now>retry.until) {
+            retry={};g_preview.on=false;
+            visit.rgb=saved_rgb(who);
+            logf("IRIS: pending preview cancelled, context changed %d timeout %d",int(created||changed),int(!created&&!changed));
+            say(created||changed?"Look changed. Select the colour again.":"Eye textures still inconsistent. Preview again.");
+            return;
+        }
+        if (g_now<retry.next) return;
+    }
     if (created || changed) {
         if (!wardrobe_ready_at) wardrobe_ready_at=g_now+0.4;
         if (g_now<wardrobe_ready_at) return;
@@ -462,17 +524,20 @@ void editor(uint32_t who) {
         const bool requested=g_preview.on && g_preview.who==who;
         const bool drag=requested && g_preview.drag;
         if (requested) rgb=g_preview.rgb;
+        const auto request=g_preview;
         g_preview.on=false;
         copy.save_when_ready=false;
         const auto preview_source=(created || changed)?source_for(who,true):visit.source;
         visit={p,g_doll.h,g_wd_gen,g_doll.mir_at,rgb,preview_source};
         if (rgb>=0 || copy.entry) {
             say("");
-            if (prepare(copy,p,who,rgb,drag)) {
+            if (prepare(copy,p,who,rgb,drag,requested)) {
                 copy.save_when_ready=requested && !drag && rgb>=0;
+            } else if (retry.until) {
+                g_preview=request;
+                return;
             } else {
                 visit.rgb=copy.entry?copy.rgb:saved_rgb(who);
-                if (g_note.empty()) say("This eye material is unavailable.");
             }
         } else say("Original eyes on the preview.");
     }

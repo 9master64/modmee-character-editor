@@ -1455,10 +1455,11 @@ int wd_sex_of_model(uint64_t m)
     if (!m)
         return 0;
     const auto& hs = cc_people_hashes();
-    for (size_t i = 0; i < hs.size() && i < g_people.size(); ++i)
-        if (hs[i] == m)
-            return cc_sex(g_people[i].first, cc_tag(g_people[i].first));
-    return 0;
+    const auto end = hs.begin() + std::min(hs.size(), g_people.size());
+    const auto it = std::find(hs.begin(), end, m);
+    if (it == end) return 0;
+    const auto& name = g_people[static_cast<size_t>(it - hs.begin())].first;
+    return cc_sex(name, cc_tag(name));
 }
 // The body main character `who` shows now: 1 a woman's, 2 a man's - their own, or that of the person whose look is on
 // them (Jason: from the moment the look is put together).
@@ -1525,7 +1526,8 @@ bool wd_prepare_close(uint32_t who, std::vector<Item>& items, std::vector<Item>&
     if (body_preset::active.id.body || !g_wear.tattoo_off.empty()) return true;
     if (visit.tracked && !g_wear_cross && visit.look == (g_cfg.enabled ? g_cfg.src_model : 0) &&
         visit.kit == g_cfg.source_kit && visit.clothes == g_cfg.source_clothes &&
-        visit.full == g_full_model && (!visit.full || visit.edit == g_full_edit) && visit.picks == g_wear.kinds)
+        visit.full == g_full_model && (!visit.full || visit.edit == g_full_edit) && visit.picks == g_wear.kinds &&
+        !(g_outfit_pick.current(who) && visit.same_appearance()))
         return false;
     // The look machine owns an unresolved switch. An old or half-built
     // rack must not become its first confirmed outfit.
@@ -3835,7 +3837,7 @@ void wd_keep_tick()
     static double kick_seen = 0;
     static const char* held_said = nullptr;
     static vise::NativeHandle asked_on{};           // the body the last put-on was asked for
-    static bool asked_exact = false, asked_mixed = false;
+    static bool asked_exact = false, asked_mixed = false, asked_initial = false;
     static bool left_due = false;                   // the set changed: clothing it left on him comes off with the next put-on (wd_cross_left)
     static std::vector<uint32_t> kept;              // such pieces that stayed on through a put-on: the game's own on this body
     // nopoll N5 (12-11): what the body wore at the first look after each put-on that went through (the game's answer to
@@ -3983,6 +3985,13 @@ void wd_keep_tick()
                 cancel_close();
                 return;
             }
+        }
+        // A later native change wins even when the first preset request
+        // is still loading. Never carry it into a cut or over another set.
+        if (!asked_exact && asked_initial && (g_game_cut || !wd_exact_same(tried_on, capture(me)))) {
+            g_wd_keep.drop();
+            if (fails > 0) --fails;
+            return;
         }
         // The barber may have finished the change while the correction
         // was loading. Never replay a mixed sample over a newer outfit.
@@ -4132,6 +4141,13 @@ void wd_keep_tick()
     }
     // a shop or a barber's: a catalog piece of a picked kind that is new (not the set's, not worn before it was
     // picked) and stays on for 4 s with the player in control is the player's choice: it goes into the set
+    // Only the first matching pre-close read is exempt, and only for picked
+    // kinds. A new body, load or actual wardrobe change ends that exemption.
+    const auto& pick = g_outfit_pick;
+    const bool initial = !pick.before.empty() && rush && !g_game_cut && !bare &&
+        pick.actor == real_player_ptr() && pick.who == g_who_played && pick.load == g_load_over_gen &&
+        pick.revision == g_wd_gen && wd_exact_same(cur, pick.before);
+    g_outfit_pick.before.clear();
     bool took = false, waiting = false;
     for (const auto& i : cur) {
         // Missing baseline at startup is not evidence of a deliberate shop choice.
@@ -4143,6 +4159,7 @@ void wd_keep_tick()
         if (p && p->cat == 38 && wd_item_in(g_wear.tattoo_off, i.h)) continue;
         if (!p || !g_wear.has(p->cat) || wd_item_in(g_wear.kinds.at(p->cat), i.h) || (g_wear.was.count(p->cat) && wd_item_in(g_wear.was.at(p->cat), i.h)))
             continue;
+        if (initial && pick.includes(p->cat)) continue;
         if (p->cat == 31 && hairwear::mixed_cut(g_who_played, g_wear, cur, i)) {
             fresh_since.erase(i.h);  // a later replacement must have its own four seconds
             continue;
@@ -4243,6 +4260,7 @@ void wd_keep_tick()
     else {
         asked = want;
         asked_on = me;
+        asked_initial = initial;
         asked_mixed = eff.has(31) && std::any_of(cur.begin(), cur.end(), [&](Item i) {
             return !contains(want, i.h) && hairwear::mixed_cut(g_who_played, g_wear, cur, i);
         });

@@ -33,6 +33,15 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.36.3
+
+- Select a saved outfit to put it back on, even when the character file already lists it. Outfit fit rules still apply. A later shop change can replace it.
+- Clicking a haircut selects it. A preview alone does not save a haircut.
+- During a character switch, a brief press of the editor key can open the panel once the new character is confirmed. If the handoff takes longer than two seconds, press the key again.
+- Eye colour checks the launcher’s game directory and game packs. Retry Preview after the game data becomes available. Unknown renderer layouts still disable eye changes.
+- If the people list is missing, restore `modmee_people.txt` beside `modmee.asi`. The editor retries automatically.
+- World appearance updates avoid repeating full crowd searches for an absent person. Reordering the same outfit pieces no longer restarts character appearance retries.
+
 ## New in 0.36.2
 
 ### Clothing filter

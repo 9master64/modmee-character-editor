@@ -496,6 +496,7 @@ bool wd_at_work();                              // wear_ui.inc: the wardrobe is 
 // A look of the other sex is on him (or is being put on): a woman's on Jason.
 bool ol_cross() { return g_ol.who == OL_JASON && g_ol.model && wd_sex_of_model(g_ol.model) == 1; }
 bool ol_recovery_wait();  // dressgate.inc
+extern bool g_game_cut;
 std::vector<Item> ol_want(const std::vector<Item>& cur)
 {
     // The person's pieces first, his clothes after: where both have a piece for the same place the game keeps
@@ -1302,6 +1303,7 @@ void ol_tick()
             if (g_subj.on)
                 o.settled = {Item{1u, 1u}}, o.tries = 0, o.next = 0;
         }
+        const bool check_close = g_ol_kick_real && !g_subj.on && !g_ol_kick_force;
         if (g_ol_kick_real && !g_subj.on) {
             g_ol_kick_real = false;
             o.settled = {Item{1u, 1u}}, o.tries = 0, o.next = 0;
@@ -1551,6 +1553,21 @@ void ol_tick()
             }
         }
         if (!gone) {
+            // A wardrobe close invalidates the preview's settled list. A
+            // native accessory on the player can differ from that list even
+            // while the selected head, face and both body meshes still match.
+            // Leave this clothing change to the keeper. Never learn a partial
+            // body, a different face, a fresh pick or an editor stand-in here.
+            if (check_close && !g_bs_on && !g_game_cut && !ol_cross() && !g_ol_bare &&
+                o.who == OL_JASON && o.who == g_who_played && o.who == g_cc_who &&
+                o.model && !full_pending(o.who) && !want0.empty()) {
+                const auto seen = story_body::inspect(cur);
+                if (seen.h.h && seen.f == story_body::inspect(o.items).f &&
+                    story_body::selected(seen, cur, o.items, g_cfg.body_meshes, o.who)) {
+                    o.settled = cur;
+                    return;
+                }
+            }
             if (o.settled.empty()) {
                 o.settled = cur;
                 return;

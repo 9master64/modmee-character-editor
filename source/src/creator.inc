@@ -1036,7 +1036,7 @@ struct CcEv {
                    a >= 0 && a < static_cast<int>(v.rows.size()) && act == v.rows[a].act && arg == v.rows[a].arg;
         if ((type==4 || type==23 || type==6) && !npc_session && !v.npc_session &&
             (outfitFp || (a>=0 && a<static_cast<int>(v.rows.size()) && v.rows[a].outfitFp)))
-            return outfitFp && a>=0 && a<static_cast<int>(v.rows.size()) && tab==v.tab &&
+            return outfitFp && garment_who==v.who && a>=0 && a<static_cast<int>(v.rows.size()) && tab==v.tab &&
                    act==v.rows[a].act && arg==v.rows[a].arg && outfitFp==v.rows[a].outfitFp;
         if (tab < 0 || (!npc_session && !v.npc_session))
             return true;  // not a row event, or neither view is an NPC edit
@@ -1913,7 +1913,8 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             } else if (r.shareable && x >= L.list_x1 - cc_px(218)) {
                 cc_ev(4, row, x >= L.list_x1 - cc_px(112) ? 102.f : 101.f);
             } else if (r.kind == 6 && row != w.v.sel)
-                cc_ev(6, row);  // only fitted clothing cards become a press in cc_ev
+                // Clicking a haircut keeps it. Keyboard navigation remains a try-on.
+                cc_ev(r.wk == 31 && r.key && !w.v.npc_session && (w.v.who==1 || w.v.who==2) ? 4 : 6, row, -1.f);
             else if (r.kind != 1)
                 cc_ev(4, row, -1.f);
             else {
@@ -2678,6 +2679,33 @@ bool cc_key(int vk, CcKey& k, bool repeat)
     k.was = down;
     return hit;
 }
+// During an unresolved story switch, remember a foreground open request only.
+// Never switch profiles, replay edits, or infer a character from the model alone.
+CcKey g_story_key;
+struct StoryOpen {
+    double until = 0;
+    uint32_t load = 0, who = 0;
+    int vk = 0;
+    void wait(uint32_t id) {
+        const bool pressed = cc_key(g_cfg.editor_vk, g_story_key, false);
+        DWORD pid = 0;
+        if (HWND window = GetForegroundWindow()) GetWindowThreadProcessId(window, &pid);
+        if (pid != GetCurrentProcessId() || g_cc.open) { until = 0; return; }
+        if (who && id && who != id) until = 0;
+        if (pressed) {
+            *this = {g_now + 2.0, g_load_over_gen, id, g_cfg.editor_vk};
+            logf("story handoff: editor key received, waiting for a matching character");
+        }
+    }
+    bool take() {
+        const bool ok = until > g_now && !g_cc.open && !g_subj.on && !g_bs_on &&
+            vk == g_cfg.editor_vk && load == g_load_over_gen && (!who || who == g_cc_who) &&
+            g_cc_who && g_cc_who == g_who_played && who_fresh();
+        until = 0;
+        return ok;
+    }
+} g_story_open;
+
 // ---- the pad (owner 12-09: "Add controller support to the menu please") --------------------------
 // The buttons come from the trainer page when the game's input layer provides one (a page at 0x5A524F580000: Zettrox's
 // controller hold for the Z-ROX trainer, GPL-3.0): every pad the game reads (XInput pads, DualShock 4, DualSense). While
@@ -3717,10 +3745,17 @@ const char* const CC_AGE[] = {"any age", "young adult", "middle-aged", "older"};
 const char* const CC_SKIN[] = {"any skin", "white", "latin", "black", "east asian", "middle eastern", "south asian"};  // the game's cau, lat, afr, asi, mea, sas
 const PTag* cc_tag(const std::string& model)
 {
-    for (const auto& t : PEOPLE_TAGS)
-        if (model == t.name)
-            return &t;
-    return nullptr;
+    // Only the generated tags are immutable. Look up the current model
+    // name every time, including after a roster or appearance change.
+    static_assert([]{
+        for (size_t i=1; i<std::size(PEOPLE_TAGS); ++i)
+            if (std::string_view(PEOPLE_TAGS[i-1].name) >= PEOPLE_TAGS[i].name) return false;
+        return true;
+    }(), "Keep people tags sorted and unique");
+    const auto end = std::end(PEOPLE_TAGS);
+    const auto it = std::lower_bound(std::begin(PEOPLE_TAGS), end, model,
+        [](const PTag& t, const std::string& key){ return key.compare(t.name)>0; });
+    return it!=end && model==it->name ? it : nullptr;
 }
 // 1 woman, 2 man, 0 not known: from the head part name, else from the list made by first name (people_tags.inc),
 // Ambient, gang and service models put sex before the age code. Event models end in _f_NN or _m_NN.
@@ -4802,7 +4837,7 @@ std::vector<Item> pg_want(const NpcEdit& e, const std::vector<Item>& game, int* 
 // The people of the world with a change of a saved record, as the world tick knows them (also read by the dress gate,
 // under its lock: the tick holds it while it runs).
 struct PgSeen {
-    uint64_t lo = 0;
+    uint64_t lo = 0, hi = 0;
     int ok = 0;  // 1 adult, -1 refused
     float own = 0;
     bool said = false;
@@ -4815,7 +4850,9 @@ struct PgSeen {
     bool put = false;       // the look went on them (said once)
     uint32_t gen = 0;       // the Save they were last dressed for
     double gate_at = -100;  // the dress gate gave them ours then: the tick looks again a moment later
-    bool defer = false;     // the gate left an outfit of the game's to the tick (pieces not known yet, not checked yet)
+    bool defer = false;     // a new gate event requests an immediate pass
+    bool dress_pending = false;  // still owed if the person was absent on that pass
+    bool wait_slot = false;      // wake once when the vacant slot is occupied again
     std::vector<double> redo;  // when the tick dressed them anew (at most 4 a minute)
     double quiet_until = 0;
     CtlHold hold;  // nopoll N2c: their body controls - written where they differ, let go when the game keeps them
@@ -6412,7 +6449,7 @@ void npc_world_tick()
     const uintptr_t missed = g_pg_missed.exchange(0);
     bool poke = missed != 0;
     for (auto& [sp, x] : g_pg_seen)
-        poke = poke || x.defer;
+        poke = poke || x.defer || (g_now < next && x.wait_slot && gt_ped_live(sp));
     if ((g_npc_edits.empty() && g_npc_restore.empty() && g_holds.empty()) || (g_now < next && !poke))
         return;
     next = g_now + 0.25;
@@ -6457,6 +6494,12 @@ void npc_world_tick()
                      static_cast<unsigned long long>(x.model), static_cast<unsigned long long>(x.look), x.look_id.size(), x.look_items.size());
         }
     const NpcPoolIndex index;
+    // A fresh event gets one immediate search. For an absent person, watch
+    // only slot occupancy. A return still has to pass every normal check.
+    for (auto& [sp, x] : g_pg_seen) {
+        if (x.defer) x.dress_pending = true, x.defer = false;
+        x.wait_slot = x.dress_pending && x.ok > 0 && !gt_ped_live(sp);
+    }
     for (const NpcEdit& e : g_npc_edits) {
         if (model_child(e.model))
             continue;
@@ -6472,7 +6515,7 @@ void npc_world_tick()
             if (!p || p == doll || p == mine || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || cc_doll_is(h))
                 continue;
             PgSeen& sn = g_pg_seen[p];
-            if (sn.lo != h.lo) {
+            if (sn.lo != h.lo || sn.hi != h.hi) {
                 // a person not readable yet (still being made, a cutscene's new one): tried again 3 times, a second apart
                 static std::unordered_map<uint64_t, std::pair<int, double>> unread;
                 if (unread.size() > 2048)
@@ -6483,7 +6526,7 @@ void npc_world_tick()
                 if (coll_valid(sn.pending))
                     coll_release(sn.pending);
                 sn = PgSeen{};
-                sn.lo = h.lo;
+                sn.lo = h.lo, sn.hi = h.hi;
                 std::string why;
                 const auto worn = capture(h);
                 if (worn.empty() && u.first < 3) {
@@ -6519,8 +6562,8 @@ void npc_world_tick()
                     coll_release(sn.pending);
                 sn.pending = 0xFFFFFFFF;
             }
-            if (sn.defer) {  // the gate left an outfit of the game's to the tick: looked at now (anything of ours asked before is old)
-                sn.defer = false, sn.next = 0, sn.gate_at = -100;
+            if (sn.dress_pending) {  // the gate left an outfit of the game's to the tick: looked at now (anything of ours asked before is old)
+                sn.dress_pending = sn.wait_slot = false, sn.next = 0, sn.gate_at = -100;
                 if (coll_valid(sn.pending))
                     coll_release(sn.pending);
                 sn.pending = 0xFFFFFFFF;
@@ -6731,6 +6774,7 @@ bool wd_hair_fitted();
 uint32_t g_game_open_who = 0;
 uint64_t g_game_open_full = 0;
 uint32_t g_game_open_edit = 0;
+void clear_outfit_pick();
 struct CcOpeningOutfit {
     uintptr_t actor = 0;
     uint32_t load = 0, head = 0, edit = 0, kit = 0;
@@ -6741,6 +6785,7 @@ struct CcOpeningOutfit {
     decltype(g_wear.kinds) picks, was;
 
     void begin() {
+        clear_outfit_pick();
         *this = {};
         if (g_cc_who != PERSCHAR_LUCIA || g_who_played != g_cc_who || g_wear_cross)
             return;
@@ -6777,10 +6822,25 @@ std::map<int,std::vector<Item>> wardrobe_clothes()
     pieces.erase(pieces.upper_bound(30),pieces.end());
     return pieces;
 }
+// A saved outfit can match the file while a different native outfit is visible.
+// The click can precede the stand-in. Only the matching visit can use it.
+struct OutfitPick {
+    uintptr_t actor = 0;
+    uint32_t who = 0, load = 0, revision = 0;
+    uint64_t kinds = 0;
+    std::vector<Item> before;
+    bool includes(int k) const { return k >= 0 && k < 64 && (kinds & (1ull << k)); }
+    bool current(uint32_t w) const {
+        return actor && kinds && (g_cc.open || g_subj.on) && who == w && w == g_game_open_who && w == g_cc_who && w == g_who_played &&
+               load == g_load_over_gen && revision == g_wd_gen && actor == real_player_ptr() &&
+               !g_wear_cross && (!g_subj.on || (!g_subj.cross && w == g_subj.real_who));
+    }
+} g_outfit_pick, g_hair_pick;
+void clear_outfit_pick() { g_outfit_pick = {}; g_hair_pick = {}; }
 bool wardrobe_edited(uint32_t who)
 {
     return g_game_open_who==who && g_cc_who==who &&
-           (full_look_edited() || g_game_open_clothes!=wardrobe_clothes());
+           (full_look_edited() || g_outfit_pick.current(who) || g_game_open_clothes!=wardrobe_clothes());
 }
 bool g_wd_changed_in_subj = false;  // the wardrobe changed while the editor worked on the played character's copy
 double g_wd_keep_kick = 0;          // when the editor closed with a changed set: the played character gets it at once
@@ -7804,9 +7864,16 @@ void cc_doll_tick()
                     g_ol_own_asked = false;
                 }
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
-                    g_game_open_who == real && (g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
+                    g_game_open_who == real && (g_outfit_pick.current(real) || g_hair_pick.current(real) || g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
                                                 g_game_open_fit != wd_hair_fitted() || g_game_open_face != g_wear.face || full_look_edited())) {
                     // a changed set goes on the played one at once (12-09: it took ~30 s, until something else changed him)
+                    // Without the gate the keeper can mistake the player's pre-close
+                    // outfit for a new shop purchase. Record just this visit's baseline.
+                    if (!g_gt_on && !g_game_cut && g_outfit_pick.current(real) &&
+                        !shower_active(real) && !full_pending(real)) {
+                        const auto me = real_player_ped();
+                        if (me.valid() && exists(me)) g_outfit_pick.before = capture(me);
+                    }
                     commit_outfit(real);
                     g_wd_keep_kick = g_now;
                     if (real == PERSCHAR_JASON && g_ol.who == real && g_ol.st == OlState::On)
@@ -9006,8 +9073,11 @@ void wd_close_player(const CcDoll& d)
     if (!d.crossed && !wd_bare_for(d.who))
         items = body_preset::closing(std::move(items),opening.same_appearance() &&
                     opening.kit == g_cfg.source_kit && opening.clothes == g_cfg.source_clothes);
+    // Refit only the preset's confirmed pieces against the current player,
+    // even when the opening file already contained them.
+    const bool preset = g_outfit_pick.current(d.who);
     if (!opening.same_appearance() || opening.kit != g_cfg.source_kit || opening.clothes != g_cfg.source_clothes ||
-        opening.picks == g_wear.kinds || d.crossed ||
+        (!preset && opening.picks == g_wear.kinds) || d.crossed ||
         g_game_open_tattoo_off != g_wear.tattoo_off || wd_bare_for(d.who) || orig_due_for(d.who)) {
         wd_exact_note(d.who, std::move(items));
         return;
@@ -9031,7 +9101,8 @@ void wd_close_player(const CcDoll& d)
         const auto now = g_wear.kinds.find(k);
         const bool own = now == g_wear.kinds.end();
         if (own && old == opening.picks.end()) continue;
-        if (!own && old != opening.picks.end() && old->second == now->second) continue;
+        const bool refit = preset && !own && g_outfit_pick.includes(k);
+        if (!refit && !own && old != opening.picks.end() && old->second == now->second) continue;
 
         // Own restores was. None clears all places of this kind. A toggle
         // removes only the withdrawn ID, even in a shared tattoo slot.
@@ -9046,7 +9117,7 @@ void wd_close_player(const CcDoll& d)
         };
         bool added = false;
         for (const auto& x : after) {
-            if (std::find(before.begin(),before.end(),x) != before.end()) continue;
+            if (!refit && std::find(before.begin(),before.end(),x) != before.end()) continue;
             added = true;
             for (const auto& shown : items) {
                 const bool fitted = k == 31 && !own && hairwear::active(d.who, g_wear);
@@ -9636,8 +9707,20 @@ void su_surprise_tick()
 #include "outfitlib.inc"
 void su_outfit_new()
 {
-    // what the outfit pages show now: a kind picked as it is picked, the others as worn (their catalog pieces)
-    const WearSet& w = wd_cur();
+    // Saving a preset while a fitting is unresolved could persist a rejected pick.
+    if (!g_pe.on && (g_wd_fitting.current() || su_tryon_on() || g_wd_bake_saved)) {
+        g_cc_note="Wait for the outfit to finish fitting, then save the preset.";
+        return;
+    }
+    // A native outfit can temporarily hide earlier picks. When the played
+    // copy is stable, save the effective choices and fill gaps from that copy.
+    const bool settled=wd_played_copy(g_doll) && !g_wear_cross && !g_doll.mir && !g_doll.veiled &&
+        g_wd_copy_gen==g_wd_gen && !wd_copy_asking() && !g_wd_copy_check &&
+        g_wd_copy_settled.who==g_cc_who && !g_wd_copy_settled.items.empty() &&
+        wd_set_same(g_wd_copy_settled.set,g_wear) && exists(g_doll.h) &&
+        wd_exact_same(capture(g_doll.h),g_wd_copy_settled.items);
+    const WearSet& w = settled ? gt_main_set(g_cc_who) : wd_cur();
+    const auto& shown = settled ? g_wd_copy_settled.items : g_wd_seen;
     WearSet o;
     for (int pg : SU_OUTFIT_PAGES)
         for (int k : WD_PAGES[pg].kinds) {
@@ -9646,7 +9729,7 @@ void su_outfit_new()
                 continue;
             }
             std::vector<Item> v;
-            for (const auto& i : wd_worn_in(g_wd_seen, k))
+            for (const auto& i : wd_worn_in(shown, k))
                 if (const wd::Piece* p = wd_piece_of_item(i.h); p && p->cat == k && !wd_item_in(v, p->h))
                     v.push_back(Item{p->h, p->h == i.h && i.v ? i.v : WD_BASE});  // worn in another variant (e.g. shoes 1e2f0834): kept as worn
             if (!v.empty())
@@ -9676,6 +9759,40 @@ void su_outfit_new()
     g_cc_note = "Saved as outfit " + std::to_string(n) + ": " + label + ".";
     logf("creator: outfit %d saved (%d pieces, body %d): %s", n, pieces, wd_clothing_body(), label.c_str());
 }
+// On entry the game can be wearing different clothes from the older picks
+// in the character file. Undo of a preset should restore what the player
+// saw. Use only a stable mirror of the same player, with known, fitting
+// clothing. Keep all non-outfit rows and leave the preset file untouched.
+void su_outfit_before(std::map<int, std::vector<Item>>& picks)
+{
+    if (!wd_played_copy(g_doll) || g_wear_cross || g_game_cut || !game_layers(g_cc_who) ||
+        g_doll.mir || g_doll.veiled || g_wd_copy_gen != g_wd_gen || wd_copy_asking() ||
+        g_wd_copy_check || g_wd_fitting.current() || su_tryon_on() || full_pending(g_cc_who) ||
+        g_game_open_who != g_cc_who || !exists(g_doll.h)) return;
+    const int body = wd_clothing_body();
+    const auto me = real_player_ped();
+    if (!body || !me.valid() || !exists(me)) return;
+    const auto shown = capture(g_doll.h);
+    if (shown.size() < 8 || shown.size() >= 255 || !wd_exact_same(shown, capture(me))) return;
+    auto next = picks;
+    for (int pg : SU_OUTFIT_PAGES)
+        for (int k : WD_PAGES[pg].kinds)
+            if (next.count(k) || g_wear.was.count(k)) next[k].clear();
+    bool found = false;
+    for (const auto& item : shown) {
+        const auto* p = wd_piece_of_item(item.h);
+        const auto* extra = p ? nullptr : wd_extra(item.h);
+        const int k = p ? p->cat : extra ? extra->kind : wd_kind_of(item.h);
+        if (!su_outfit_kind(k)) continue;
+        if (p ? !wd_fits(*p, body) || !wd_usable(*p)
+              : !extra || !wd_fits_sex(extra->sex, body) || !wd_extra_usable(item.h)) return;
+        auto& row = next[k];
+        const Item pick = p && p->h != item.h ? Item{p->h, WD_BASE} : item;
+        if (!wd_item_in(row, pick.h)) row.push_back(pick);
+        found = true;
+    }
+    if (found) picks = std::move(next);
+}
 void su_outfit_load(int n)
 {
     WearSet o;
@@ -9704,6 +9821,14 @@ void su_outfit_load(int n)
                 w.kinds.erase(k);  // not in the outfit: the character's own again
         }
     wd_changed("Outfit " + std::to_string(n) + " is on: " + label + ".");
+    if (!g_pe.on && g_cc.open && !g_cc.cmp && !g_wear_cross && g_cc_who == g_game_open_who &&
+        g_cc_who == g_who_played && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
+        (!g_subj.on || wd_played_copy(g_doll))) {
+        g_outfit_pick = {real_player_ptr(), g_cc_who, g_load_over_gen, g_wd_gen};
+        for (const auto& [k, row] : o.kinds)
+            if (k >= 0 && k < 64 && su_outfit_kind(k)) g_outfit_pick.kinds |= 1ull << k;
+        g_wd_copy_settled = {};  // the same saved picks may have settled in a native outfit
+    }
     logf("creator: outfit %d put on (%s)", n, label.c_str());
 }
 // ---- People's outfits (issue #16, 12-11: "Hitman's clothes for Jason ... if already added can't find them anywhere"):
@@ -10502,7 +10627,9 @@ void cc_build(CcView& v)
             const bool on = g_pe.on && vise::game::model_hash64(g_people[i].first.c_str()) == g_pe.model;
             cc_row(v, 6, g_people[i].second, A_NPC, i, on ? "in the editor now" : cc_person_tags(i), on);
         }
-        if (ppl.empty())
+        if (g_people.empty())
+            cc_row(v, 4, "People list missing, unreadable or empty. Restore modmee_people.txt beside modmee.asi. Retrying automatically.");
+        else if (ppl.empty())
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin'.");
     } else if (g_cc.page == P_PEOPLE && body_preset::browsing) {
         body_preset::rows(v);
@@ -10538,6 +10665,8 @@ void cc_build(CcView& v)
         cc_row(v, 7, "Age\x1f" "Any age|Young adult|Middle-aged|Older", A_FAGE, 0, cc_flags(4, g_cc.f_age));
         cc_row(v, 7, "Skin\x1f" "Any skin|White|Latin|Black|East Asian|Middle Eastern|South Asian", A_FSKIN, 0, cc_flags(7, g_cc.f_skin));
         const auto ppl = cc_face_people();
+        if (!g_people.empty() && look == -1 && mode == CPY_ALL)
+            cc_row(v, 4, "Using the original look. Select a person below to copy a look.");
         // the character's own part: in Everything their own look (as "Back to the original"); else just that part back
         {
             static const char* const OWN[CPY_N] = {"look", "clothes", "body", "head", "hair", "makeup and tattoos", "walk"};
@@ -10564,7 +10693,9 @@ void cc_build(CcView& v)
             const std::string on = cm_here ? cpy_row_on(m, now) : look == i ? "on now" : "";
             cc_row(v, 6, g_people[i].second, A_PERSON, i, !on.empty() ? on : cm_here ? cpy_take_text(mode, i, budget) : cc_person_tags(i), !on.empty());
         }
-        if (ppl.empty())
+        if (g_people.empty())
+            cc_row(v, 4, "People list missing, unreadable or empty. Restore modmee_people.txt beside modmee.asi. Retrying automatically.");
+        else if (ppl.empty())
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin'.");
     } else if (g_cc.page == P_PELOOK && g_pe.on) {
         // whose look this person of the world gets: a list of its own, apart from the list of who to edit
@@ -10596,7 +10727,9 @@ void cc_build(CcView& v)
             const bool on = g_pe.look && i < static_cast<int>(hs.size()) && hs[i] == g_pe.look;
             cc_row(v, 6, g_people[i].second, A_PE_LOOK, i, on ? (g_pe.look_apply ? "going on ..." : "on now") : cc_person_tags(i), on);
         }
-        if (ppl.empty())
+        if (g_people.empty())
+            cc_row(v, 4, "People list missing, unreadable or empty. Restore modmee_people.txt beside modmee.asi. Retrying automatically.");
+        else if (ppl.empty())
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Any age' and 'Any skin'.");
     } else if (g_cc.page == P_BODY && g_pe.on) {
         // a person of the world: only what is kept for them (their size and body), and an explicit Save
@@ -12246,6 +12379,8 @@ void cc_press(const CcRow& r, int chip)
         return;
     }
     CcSnap pre = cc_snap_take();
+    const auto beforePreset = g_wd_gen;
+    if (r.act == A_OUTFIT && pre.wd) su_outfit_before(pre.wkinds);
     if (r.act == A_WD_OWN && r.arg == 31) {
         const auto* saved = su_before_preview();
         pre.cut.take(saved ? *saved : g_wear);
@@ -12256,7 +12391,21 @@ void cc_press(const CcRow& r, int chip)
     const auto* prior = fitting ? su_before_preview() : nullptr;
     WearSet before;
     if (fitting) before = prior ? *prior : g_wear;
+    // Clicking a saved haircut that yielded to a barber choice updates only
+    // its baseline. Treat regaining priority as a change even with the same ID.
+    const bool retryCut = r.act==A_WD_PIECE && wd_arg_ok(r.arg) && wd_arg_kind(r.arg)==31 &&
+        wd_played_copy(g_doll) && !g_wear_cross && g_wear.has(31) && g_wear.kinds.at(31).size()==1 &&
+        g_wear.kinds.at(31).front()==wd_arg_item(r.arg) && !gt_main_set(g_cc_who).has(31);
+    const bool keepPreset = r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_arg_kind(r.arg) == 31 &&
+                            g_outfit_pick.current(g_cc_who);
     cc_press_do(r, chip);
+    if (retryCut && !su_tryon_on() && gt_main_set(g_cc_who).has(31)) {
+        g_wd_copy_settled = {};
+        wd_changed("Haircut selected again.");
+        g_hair_pick = {real_player_ptr(), g_cc_who, g_load_over_gen, g_wd_gen, 1ull << 31};
+    }
+    if (keepPreset) g_outfit_pick.revision = g_wd_gen;
+    if (r.act == A_OUTFIT && beforePreset == g_wd_gen) return;
     if (fitting) wd_track_pick(outfit ? -1 : wd_arg_kind(r.arg), before);
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
@@ -13308,9 +13457,10 @@ void cc_tick()
 #endif
     if (g_cc_dirty && g_now >= g_cc_save_at && !g_cc.cmp && !fc_pending())  // (a face previewed: saved once kept or cancelled)
         cc_save();
-    static CcKey kf5, kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
+    static CcKey kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
     // (owner 12-11) the editor reads its own key in every build: nothing else reacts to F5
-    const bool f5 = cc_key(g_cfg.editor_vk, kf5, false);  // F5, or the key set with editor_key= in the .ini
+    const bool queued = g_story_open.take();
+    const bool f5 = cc_key(g_cfg.editor_vk, g_story_key, false) || queued;  // F5, or the key set with editor_key= in the .ini
     DWORD pid = 0;
     if (HWND w = GetForegroundWindow())
         GetWindowThreadProcessId(w, &pid);
