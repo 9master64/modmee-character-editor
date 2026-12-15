@@ -7,6 +7,8 @@ std::vector<Snapshot> worn;
 std::vector<Preview> edits;
 size_t current = 0;
 int revision = 1;
+uint32_t session = 1;
+void prime();
 bool valid(uintptr_t a)
 {
     return a >= 0x10000 && a < 0x7ffffffff000ULL && !(a & 7);
@@ -109,6 +111,7 @@ void refresh()
             current = 0;
             last = 0;
             ++revision;
+            ++session;
         }
         return;
     }
@@ -137,6 +140,8 @@ void refresh()
         if (current >= now.size())
             current = 0;
         worn = std::move(now);
+        ++session;
+        if (open) prime();
         ++revision;
     }
 }
@@ -285,7 +290,7 @@ void sync()
     }
 }
 
-void press(int action, int rev)
+void press(int action, int rev, bool live = false)
 {
     if ((g_cc.page != P_WHO && !material_rgb::clothes()) || !actor() || g_cc.cmp)
         return;
@@ -294,6 +299,7 @@ void press(int action, int rev)
         if (!open && (fault || worn.empty() || worn.front().g.actor != actor()))
             return;
         open = !material_rgb::garmentActive();
+        ++session;
         material_rgb::garmentHost = g_cc.page;
         if (material_rgb::clothes())
         {
@@ -307,14 +313,18 @@ void press(int action, int rev)
             g_cc.search.clear();
             g_clothcolour.kind = -1;
         }
+        if (open) prime();
         ++revision;
         return;
     }
-    if (!material_rgb::garmentActive() || worn.empty() || current >= worn.size() || rev != revision)
+    if ((!material_rgb::garmentActive() && !(live && material_rgb::clothes())) ||
+        worn.empty() || current >= worn.size() || rev != revision)
         return;
     if (action == next || action == prev)
     {
         current = (current + (action == next ? 1 : worn.size() - 1)) % worn.size();
+        ++session;
+        prime();
         ++revision;
         return;
     }
@@ -325,7 +335,7 @@ void press(int action, int rev)
         g_cc_note = "Garment RGB unavailable on this build.";
         return;
     }
-    if (busy() || g_now < due)
+    if (busy() || (!live && action != reset && g_now < due))
     {
         g_cc_note = "Unavailable during a transition or save.";
         return;
@@ -362,7 +372,7 @@ void press(int action, int rev)
         g_cc_note = "Outfit changed. Wait for it to settle.";
         return;
     }
-    due = g_now + .35;
+    due = g_now + .10;
     if (!invoke(s.g, undo ? s.g.preset : uintptr_t(copy.preset.data())))
     {
         fault = true;
@@ -412,6 +422,10 @@ void press(int action, int rev)
         remember(after, rgb, undo);
     }
     s.offset = after.offset;
+    if (undo) {
+        ++session;
+        prime();
+    }
     ++revision;
 }
 void rows(CcView &v)
@@ -451,7 +465,10 @@ void rows(CcView &v)
     cc_row(v, 0, "Next garment", next, revision, clothes ? position : name);
     cc_row(v, 0, "Previous garment", prev, revision);
     material_rgb::garment.draw(v, clothes ? "Colour" : "Garment dye", material_rgb::garmentTrack);
-    cc_row(v, 0, g_pe.on ? "Preview colour" : "Apply and wear", apply, revision, g_pe.on ? "Copy only" : "This session");
+    if (g_pe.on)
+        cc_row(v, 0, "Preview colour", apply, revision, "Copy only");
+    else
+        cc_row(v, 0, "Done", toggle, revision, "Live colour");
     for (auto &e : edits)
         if (e.matches(s))
         {
@@ -473,7 +490,7 @@ bool clothesPanel(CcView &v)
     if (expanded)
     {
         g_wd_strip_kinds.clear();
-        v.keys = "Choose a worn piece, adjust the wheel or RGB sliders, then apply";
+        v.keys = g_pe.on ? "Adjust colour and choose Preview colour" : "Live colour   Drag the wheel or RGB sliders   Done returns to the wardrobe";
     }
     return expanded;
 }

@@ -160,8 +160,8 @@ std::string cc_person_tags(int){return "";}
 int sex;
 int wd_sex_of_model(uint64_t m){return m==ids[5]?3-sex:sex;}
 bool cc_people_edit(){return g_pe.on;}
-struct CcRow{int kind=0,act=0,arg=0;std::string text,value;bool on=false;int wk=-1;uint32_t key=0,outfitFp=0;bool garment_pick=false;};
-struct CcView{std::vector<CcRow> rows;std::string keys; int tab=0,npc_session=0;uint32_t npc_controls_who=0,preset_who=0;int who=0;};
+struct CcRow{int kind=0,act=0,arg=0;std::string text,value;bool on=false;int wk=-1;uint32_t key=0,outfitFp=0;bool garment_pick=false;int dye_rgb=-1;};
+struct CcView{std::vector<CcRow> rows;std::string keys; int tab=0,npc_session=0;uint32_t npc_controls_who=0,preset_who=0;int who=0;uint32_t dye_session=0;};
 """ + part(editor,'struct CcEv {','\n};') + r"""
 };
 constexpr int P_PEOPLE=-2;

@@ -1248,6 +1248,21 @@ struct SuWheel {
     bool mine = false;                     // the colour above is newer than what the view says
     ULONGLONG sent = 0, let_go = 0;
 } g_suwh;
+// Window-thread state. The game validates both the garment and the edit
+// session again before accepting input from either wheel.
+constexpr int SU_CUSTOM = 18;
+uint32_t g_custom_hover = 0, g_custom_drag = 0, g_wheel_session = 0;
+void su_send_wheel(const CcView& v, bool finish)
+{
+    const auto& w = g_suwh;
+    const int hsv = w.h << 14 | w.sv << 7 | w.vv;
+    if (w.t == SU_CUSTOM) {
+        if (w.row >= 0 && w.row < static_cast<int>(v.rows.size()) && v.rows[w.row].key == g_custom_drag &&
+            v.dye_session == g_wheel_session && v.rows[w.row].dye_rgb >= 0)
+            cc_ev(32,w.row,static_cast<float>(hsv));
+    } else if (w.t != 17 || v.dye_session == g_wheel_session)
+        cc_ev(29, w.t << 24 | hsv, finish ? 1.f : 0.f);
+}
 // ---- ui1 snap 2: the any-colour wheel - a hue ring, a strength/brightness square in it, the colour now, the last ones used ----
 // The mouse drags on it (creator.inc's wndproc: at most one write every 100 ms, a last one on letting go); the pad and the
 // keys keep the sliders under it. Drawn from the mouse's own colour while it holds it, else from the page's sliders.
@@ -1273,10 +1288,21 @@ std::vector<std::array<int, 3>> su_wheel_recent(const std::string& t)  // "h,s,v
     }
     return out;
 }
-void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRow& r, int row, float x, float y, float wdt, float rh, float s, float lt, float lb)
+void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRow& r, int row, float x, float y, float wdt, float rh, float s, float lt, float lb, bool compact = false)
 {
     float h, sv, vv;
-    su_hc_now(v, 0, h, sv, vv);
+    if (compact) {
+        h = float(r.dye_h); sv = r.dye_s / 100.f; vv = r.dye_v / 100.f;
+    } else su_hc_now(v, 0, h, sv, vv);
+    const int track = compact ? SU_CUSTOM : r.arg;
+    if ((g_suwh.mine || g_suwh.drag) && (g_suwh.t != track || g_suwh.row != row ||
+        ((compact || track == 17) && v.dye_session != g_wheel_session) || (compact && r.key != g_custom_drag))) {
+        g_suwh.mine = false;
+        if (g_suwh.drag) {
+            g_suwh.drag = 0;
+            ReleaseCapture();
+        }
+    }
     if (g_suwh.mine && g_suwh.row == row) {
         const bool caught = std::fabs(h - g_suwh.h) < 1.5f && std::fabs(sv * 100 - g_suwh.sv) < 1.5f && std::fabs(vv * 100 - g_suwh.vv) < 1.5f;
         if (!g_suwh.drag && (caught || GetTickCount64() - g_suwh.let_go > 1500))
@@ -1284,9 +1310,10 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
         else
             h = static_cast<float>(g_suwh.h), sv = g_suwh.sv / 100.f, vv = g_suwh.vv / 100.f;
     }
-    const float R1 = (rh - 28 * s) / 2, R0 = R1 - 20 * s, cx = x + 18 * s + R1, cy = y + rh / 2;
+    const float R1 = (rh - (compact ? 12 : 28) * s) / 2, R0 = R1 - (compact ? 13 : 20) * s;
+    const float cx = compact ? x + wdt/2 : x + 18*s + R1, cy = y + rh/2;
     const float qs = (R0 - 8 * s) * 1.41f, qx = cx - qs / 2, qy = cy - qs / 2;
-    g_suwh.row = row, g_suwh.t = r.arg, g_suwh.cx = cx, g_suwh.cy = cy, g_suwh.r0 = R0, g_suwh.r1 = R1, g_suwh.qx = qx, g_suwh.qy = qy, g_suwh.qs = qs;
+    g_suwh.row = row, g_suwh.t = compact ? SU_CUSTOM : r.arg, g_suwh.cx = cx, g_suwh.cy = cy, g_suwh.r0 = R0, g_suwh.r1 = R1, g_suwh.qx = qx, g_suwh.qy = qy, g_suwh.qs = qs;
     d.round(x, y + 6 * s, wdt, rh - 12 * s, 14 * s, su_a(SU_WHITE, 0.035f));
     // the hue ring: thin arcs, each a little longer than its share so no seam shows
     const int N = 180;
@@ -1325,6 +1352,7 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
     };
     box(qx, qy, qx + qs, qy + qs, 12, row);  // (before the ring's box: the square is inside it)
     box(cx - R1 - 4 * s, cy - R1 - 4 * s, cx + R1 + 4 * s, cy + R1 + 4 * s, 11, row);
+    if (compact) return;
     // the colour now, big, and the last ones used
     const float rx = cx + R1 + 26 * s, rw = x + wdt - 16 * s - rx;
     // B2 (owner 12-11): whether any colour is on (the wheel row's 4th number; no number: the old pages, on)
@@ -1636,6 +1664,25 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
         if (m > nshow) {
             d.text(SF_VALUE, "+" + std::to_string(m - nshow), sx + 2 * s, ly, 40 * s, lh, SU_DIM);
         }
+    }
+    if (sr.dye_rgb >= 0 && sr.key && sr.garment_pick && ps >= 92*s) {
+        const bool active = g_custom_hover == sr.key || (g_suwh.drag && g_custom_drag == sr.key);
+        const float w0 = std::min(ps - 8*s, 108*s), h0 = 27*s;
+        const float x0 = px + (ps - w0)/2, y0 = py + ps - h0 - 4*s;
+        if (active) {
+            d.round(px,py,ps,ps,8*s,su_a(SU_INK,.98f));
+            if (ps >= 110*s)
+                su_draw_wheel(d,rt,v,sr,shown,px,py,ps,ps-h0-5*s,s,lt,lb,true);
+        }
+        const auto rgb = sr.dye_rgb;
+        const SuCol tint{float(rgb >> 16 & 255)/255, float(rgb >> 8 & 255)/255, float(rgb & 255)/255, 1};
+        d.round(x0,y0,w0,h0,h0/2,active ? SU_GOLD : su_a(SU_INK,.96f));
+        d.frame(x0,y0,w0,h0,h0/2,active ? SU_GOLD : su_a(SU_WHITE,.52f),s);
+        d.dot(x0+15*s,y0+h0/2,7*s,tint);
+        d.ring(x0+15*s,y0+h0/2,7*s,SU_WHITE,1.2f*s);
+        d.text(SF_SUBTAB,"CUSTOM",x0+23*s,y0,w0-27*s,h0,active ? SU_INK : SU_WHITE,1);
+        if (std::min(y0+h0,lb) > std::max(y0,lt))
+            g_suh.boxes.push_back({x0,std::max(y0,lt),x0+w0,std::min(y0+h0,lb),18,shown});
     }
     box(x, y, x + cw, y + ch, shown);  // (after the swatches: the first box under the mouse wins)
 }

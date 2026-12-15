@@ -37,6 +37,7 @@ bool wd_extra_usable(uint32_t){return true;}
 bool wd_look_piece(uint32_t){return false;}
 uint32_t wd_slot(uint32_t);
 int wd_kind_of(uint32_t h){
+    if(h==0xb7a8b93d || h==0xdd6dd556 || h==0xb84d5351)return 7;
     if(h==0x8be4b594)return 6;
     if(h==0x34fc6d17)return 13;
     if(h==0xafd953d3)return 22;
@@ -44,6 +45,8 @@ int wd_kind_of(uint32_t h){
     if(h==0xc69879c5 || h==0x5a1c0e77)return 19; // the synthetic masks share one slot
     const auto*p=wd_find(h);return p?p->cat:-1;
 }
+struct WdKit {std::vector<uint32_t> items;};
+std::vector<WdKit> g_wd_kits;
 std::vector<std::vector<uint32_t>> g_wd_kind_slots(1);
 constexpr uint32_t cutSlot=101,colourSlot=102,tieSlot=103;
 constexpr Item unknownCut{0x1234abce,WD_BASE},unknownTie{0x1234abcf,WD_BASE};
@@ -125,6 +128,7 @@ uintptr_t real_player_ptr(){return actor;}
 struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
+const WearSet* wd_confirmed_for_save(const WearSet*);
 struct {bool enabled=true;uint64_t src_model=0;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
@@ -3731,6 +3735,14 @@ void garment_clicks(){
         now=v;now.rows.pop_back();assert(!q[0].matches_row(now));
         r.garment_pick=false;cc_ev(6,1);assert(q.back().type==6);
         cc_ev(4,1);r.garment_pick=true;assert(!q.back().matches_row(v));
+        v.dye_session=123;r.dye_rgb=0x123456;
+        for (int event : {31,32}) {
+            cc_ev(event,1,float((359<<14)|(100<<7)|100));
+            assert(q.back().type==event && q.back().matches_row(v));
+            now=v;now.rows[1].key++;assert(!q.back().matches_row(now));
+            now=v;now.dye_session++;assert(!q.back().matches_row(now));
+            now=v;now.rows[1].dye_rgb=-1;assert(!q.back().matches_row(now));
+        }
     }
     v={};q.clear();
     puts("PASS garment mouse dispatch and character, page, item and fit guards");
@@ -4116,6 +4128,56 @@ void clothing_layers(){
     printf("PASS %d category pairs, %u alternating top changes and lower-body isolation\n",pairs,cases);
     g_wear={};g_wd_seen.clear();dirty=g_wd_changed_in_subj=false;
 }
+void checked_fittings(){
+    const Item top{0x67ea713f,WD_BASE},bottom{0x5d8591e7,WD_BASE},good{0xb84d5351,WD_BASE};
+    int cases=0;
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool rapid:{false,true})
+    for(auto id:{0xb7a8b93du,0xdd6dd556u})for(int mode=0;mode<6;++mode){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        const Outfit base={{who,7},top,bottom};
+        g_wear.kinds[0]={top};g_wear.kinds[10]={bottom};
+        worn=base;g_wd_copy_settled={who,base,g_wear,g_now};
+        const WearSet old=g_wear;
+        auto pick=[&](Item i){
+            const auto before=g_wear;wd_replace_conflicts(g_wear,7,i);
+            g_wear.kinds[7]={i};++g_wd_gen;wd_track_pick(7,before);
+            assert(g_wd_fitting.current());
+        };
+        if(rapid)pick(good);
+        pick({id,WD_BASE});
+        assert(su_wear_for_file(true) && wd_set_same(old,g_wear));su_wear_for_file(false);
+        assert(g_wd_fitting.current());
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        tick(.02);tick(.04);
+        assert(contains(worn,id));
+        if(mode!=0) std::erase_if(worn,[&](Item i){return i.h==id;});
+        if(mode==1)wd_finish_fitting();
+        else if(mode==4 || mode==5){
+            if(mode==4)++g_load_over_gen;else ++g_wd_gen;
+            wd_finish_fitting();assert(g_wear.has(7));++cases;continue;
+        }else{
+            tick(.65);
+            if(mode==2)worn.push_back({id,WD_BASE});
+            tick(.2);
+        }
+        assert(!g_wd_fitting.current());
+        if(mode==0 || mode==2){
+            assert(contains(worn,id) && g_wear.has(7) && !su_wear_for_file(true));
+        }else{
+            assert(wd_set_same(old,g_wear) && old.base==g_wear.base);
+            assert(wd_exact_same(wd_close_outfit(d,worn),base));
+            tick(.02);tick(.04);tick(.7);
+            assert(wd_exact_same(worn,base));
+        }
+        ++cases;
+    }
+    wd_copy_reset();
+    printf("PASS %d fitting checks including missing suits, rapid picks, save, close and late delivery\n",cases);
+}
 int main(){
     clothing_layers();
     panel::garment_clicks();
@@ -4251,6 +4313,7 @@ int main(){
     tattoo_toggle();
     tattoo_removal();
     activity_fit();
+    checked_fittings();
 }
 """
 with TemporaryDirectory() as d:

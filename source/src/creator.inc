@@ -719,8 +719,10 @@ struct CcRow {
     int tag = 0;  // ui2: 1 the None card of a category, 2 its Default card (kind 6, pic 50/52)
     uint32_t outfitFp = 0;
     bool garment_pick = false;  // a fitted, selectable clothing card on a story character
+    int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };
 struct CcView {
+    uint32_t dye_session = 0;
     bool open = false;
     uint32_t ver = 0;
     int sel = 0, tab = 0;
@@ -781,8 +783,13 @@ struct CcEv {
     int hair_who = 0;
     uint32_t garment_key = 0;
     int garment_who = 0;
+    uint32_t dye_session = 0;
     bool matches_row(const CcView& v) const
     {
+        if ((type == 31 || type == 32) && (!garment_key || !dye_session || a < 0 ||
+            a >= static_cast<int>(v.rows.size()) || v.rows[a].dye_rgb < 0)) return false;
+        if ((type == 31 || type == 32 || type == 29 || type == 30 || type == 2 || type == 3 ||
+             (type == 4 && !garment_key)) && dye_session != v.dye_session) return false;
         if (garment_key || (type == 4 && tab >= 0 && a >= 0 && a < static_cast<int>(v.rows.size()) && v.rows[a].garment_pick))
             return garment_key && garment_who == v.who && tab == v.tab && !npc_session && !v.npc_session &&
                    !preset_who && !v.preset_who && a >= 0 && a < static_cast<int>(v.rows.size()) &&
@@ -1034,14 +1041,15 @@ void cc_ev(int type, int a = 0, float f = 0)
     // Use the panel's displayed rows. The game may already have published a different list.
     const CcView& v = g_ccw.v;
     CcEv e{type, a, f};
-    if (type == 2 || type == 3 || type == 4 || type == 6 || type == 23) {
+    e.dye_session = v.dye_session;
+    if (type == 2 || type == 3 || type == 4 || type == 6 || type == 23 || type == 31 || type == 32) {
         if (a < 0 || a >= static_cast<int>(v.rows.size()))
             return;
         e.npc_session = v.npc_session, e.tab = v.tab, e.act = v.rows[a].act, e.arg = v.rows[a].arg;
         e.npc_controls_who = v.npc_controls_who;
         e.preset_who = v.preset_who;
         e.outfitFp = v.rows[a].outfitFp;
-        if ((type == 4 || type == 6) && v.rows[a].garment_pick) {
+        if ((type == 4 || type == 6 || type == 31 || type == 32) && v.rows[a].garment_pick) {
             if (!v.rows[a].key || v.npc_session || (v.who != 1 && v.who != 2))
                 return;
             e.garment_key = v.rows[a].key;
@@ -1436,7 +1444,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
     case WM_CAPTURECHANGED:
         if (g_suwh.drag) {  // ui1 snap 2: the wheel lost the mouse mid-drag: the colour it had is the last word
             g_suwh.drag = 0, g_suwh.let_go = GetTickCount64();
-            cc_ev(29, su_wheel_pack(g_suwh.t, static_cast<float>(g_suwh.h), g_suwh.sv / 100.f, g_suwh.vv / 100.f), 1.f);
+            su_send_wheel(w.v, true);
         }
         w.drag = -1;
         w.sdrag = -1;
@@ -1463,6 +1471,11 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 if (mode == 1) {
                     float a = std::atan2(static_cast<float>(y) - g_suwh.cy, static_cast<float>(x) - g_suwh.cx) * 57.29578f;
                     g_suwh.h = static_cast<int>(std::lround(a < 0 ? a + 360.f : a)) % 360;
+                    // Grey has no hue. Give the ring a visible starting colour.
+                    if ((g_suwh.t == SU_CUSTOM || g_suwh.t == 17) && (!g_suwh.sv || !g_suwh.vv)) {
+                        g_suwh.sv = 100;
+                        g_suwh.vv = std::max(g_suwh.vv, 80);
+                    }
                 } else if (g_suwh.qs > 1) {
                     g_suwh.sv = std::clamp(static_cast<int>(std::lround((x - g_suwh.qx) / g_suwh.qs * 100)), 0, 100);
                     g_suwh.vv = std::clamp(static_cast<int>(std::lround((1.f - (y - g_suwh.qy) / g_suwh.qs) * 100)), 0, 100);
@@ -1472,7 +1485,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             };
             auto send = [&](bool fin) {
                 g_suwh.sent = GetTickCount64();
-                cc_ev(29, su_wheel_pack(g_suwh.t, static_cast<float>(g_suwh.h), g_suwh.sv / 100.f, g_suwh.vv / 100.f), fin ? 1.f : 0.f);
+                su_send_wheel(w.v, fin);
             };
             if (g_suwh.drag) {
                 if (m == WM_MOUSEMOVE) {
@@ -1494,7 +1507,12 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                     const bool in_ring = std::hypot(x - g_suwh.cx, y - g_suwh.cy) >= g_suwh.r0 - 4 * w.s;
                     if (wk == 12 || in_ring) {
                         float h0, s0, v0;
-                        su_hc_now(w.v, 0, h0, s0, v0);
+                        g_wheel_session = w.v.dye_session;
+                        const auto& card = w.v.rows[widx];
+                        g_custom_drag = g_suwh.t == SU_CUSTOM ? card.key : 0;
+                        if (g_custom_drag) {
+                            h0 = float(card.dye_h); s0 = card.dye_s/100.f; v0 = card.dye_v/100.f;
+                        } else su_hc_now(w.v, 0, h0, s0, v0);
                         if (!g_suwh.mine)
                             g_suwh.h = static_cast<int>(std::lround(h0)), g_suwh.sv = static_cast<int>(std::lround(s0 * 100)), g_suwh.vv = static_cast<int>(std::lround(v0 * 100));
                         g_suwh.drag = wk == 12 ? 2 : 1;
@@ -1563,6 +1581,19 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return 0;
         int idx = -1;
         const int kind = su_hit_box(x, y, &idx);
+        const uint32_t hoverKey = (kind == 18 || kind == 10 || kind == 11 || kind == 12) &&
+            idx >= 0 && idx < static_cast<int>(w.v.rows.size()) && w.v.rows[idx].dye_rgb >= 0 ? w.v.rows[idx].key : 0;
+        if (kind == 18 || (g_custom_hover && g_custom_hover != hoverKey)) {
+            if (g_custom_hover != hoverKey) {
+                g_custom_hover = kind == 18 ? hoverKey : 0;
+                g_suwh.mine = false;
+                w.dirty = true;
+            }
+            if (kind == 18) {
+                if (m == WM_LBUTTONDOWN && hoverKey) cc_ev(31, idx);
+                return 0;
+            }
+        }
         const int hb = kind == 3 ? idx : -1, hw = kind == 2 ? idx : -1, hv = kind == 4 ? idx : -1, tab = kind == 1 ? idx : -1, hp = kind == 6 ? idx : -1;
         const int hk = kind == 7 ? idx : -1;
         const bool close = kind == 5;
@@ -8197,6 +8228,7 @@ std::string cc_flags(int n, int on)
 }
 #include "wear_ui.inc"
 #include "garment_rgb.inc"
+#include "garment_live.inc"
 bool importRunning=false, cancelImport=false, importPending=false;
 #ifndef MODMEE_CHARACTER
 namespace imported { void rows(CcView&); void press(int,int); }
@@ -9489,6 +9521,7 @@ void cc_build(CcView& v)
     }
     char b[96];
     v.rows.clear();
+    v.dye_session = 0;
     v.preset_who = 0;
     v.kinds.clear(), v.kind_changed.clear(), v.kind = -1;
     v.tabs.clear();
@@ -9757,6 +9790,7 @@ void cc_build(CcView& v)
     } else if (cc_is_wd(g_cc.page)) {
         if (!clothing_rgb::clothesPanel(v)) {
             wd_build(v, cc_wd_index(g_cc.page));
+            clothing_rgb::decorate(v);
         }
     } else if (g_cc.page == P_OUTFITS) {  // shop-ui (12-10): saved outfits
         v.keys = "Up/Down choose   Enter: put that outfit on   Type a name: find a person's outfit   Delete: remove a saved one   Ctrl+Z undo   Esc or F5 close";
@@ -9946,6 +9980,7 @@ void cc_build(CcView& v)
     for (int k = 0; k < n && words_at(g_cc.sel); ++k)
         g_cc.sel = (g_cc.sel + 1) % n;
     v.sel = g_cc.sel;
+    if (material_rgb::garmentActive()) v.dye_session = clothing_rgb::session;
     v.note = g_cc_note;
     v.open = g_cc.open;
     v.grab = CC_GRAB && !g_pe.on && !(g_subj.on && g_subj.cross) ? (g_cg_on ? 1 : 0) : -1;  // the dots move the played character's sliders: never on a person
@@ -10129,7 +10164,7 @@ bool su_wear_for_file(bool begin)
     static WearSet held;
     static bool swapped = false;
     if (begin) {
-        const WearSet* saved = su_before_preview();
+        const WearSet* saved = wd_confirmed_for_save(su_before_preview());
         swapped = saved != nullptr;
         if (swapped)
             held = g_wear, g_wear = *saved;
@@ -10869,8 +10904,10 @@ void cc_toggle()
     if (!g_cc.open)
         cc_unfreeze_mark_open();
     if (g_cc.open) {
+        clothing_rgb::processLive(true);
         editor_pose::stop();
         su_prev_back("the editor closed");
+        wd_finish_fitting();
         g_pe.leave();
         g_cc.search.clear();  // shop-ui: a shop starts each visit unfiltered
         cc_cmp(false);
@@ -11263,7 +11300,13 @@ void cc_press(const CcRow& r, int chip)
         const auto* saved = su_before_preview();
         pre.cut.take(saved ? *saved : g_wear);
     }
+    // Both direct clicks and accepted try-ons pass through here.
+    const bool fitting = r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_garment(wd_arg_kind(r.arg));
+    const auto* prior = fitting ? su_before_preview() : nullptr;
+    WearSet before;
+    if (fitting) before = prior ? *prior : g_wear;
     cc_press_do(r, chip);
+    if (fitting) wd_track_pick(wd_arg_kind(r.arg), before);
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
     bool c = false;
@@ -11314,7 +11357,11 @@ void cc_press_do(const CcRow& r, int chip)
 #endif
     case clothing_rgb::toggle: case clothing_rgb::next: case clothing_rgb::prev:
     case clothing_rgb::apply: case clothing_rgb::reset:
-        clothing_rgb::press(r.act, r.arg);
+        if (r.act == clothing_rgb::toggle || r.act == clothing_rgb::next || r.act == clothing_rgb::prev) {
+            if (r.act != clothing_rgb::toggle && r.arg != clothing_rgb::revision) break;
+            clothing_rgb::processLive(true);
+            clothing_rgb::press(r.act, clothing_rgb::revision);
+        } else clothing_rgb::press(r.act, r.arg);
         return;
     case material_rgb::next: case material_rgb::previous: case material_rgb::save:
         material_rgb::press(r.act);
@@ -12396,6 +12443,8 @@ void cc_tick()
             else if (!g_npc_browse)
                 cc_reset_all();
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
+        } else if (e.type == 31 || e.type == 32) {
+            clothing_rgb::cardColour(now.rows[e.a], e.type == 31, static_cast<int>(e.f));
         } else if (e.type == 29) {  // ui1 snap 2: the any-colour wheel (a: track, hue, strength, brightness; f 1: let go)
             const int track = (e.a >> 24) & 255;
             if (material_rgb::owns(track))

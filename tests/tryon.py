@@ -15,6 +15,8 @@ def part(file, start, end):
 code = r'''
 #include <algorithm>
 #include <cassert>
+struct WearSet;
+const WearSet* wd_confirmed_for_save(const WearSet* w){return w;}
 #include <cctype>
 #include <cstdint>
 #include <cstdio>

@@ -33,6 +33,12 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.35.0
+
+- Hover over **Custom** on an equipped garment to reveal its live colour wheel. Click **Custom** for RGB sliders and the original colour.
+- The wardrobe resolves competing layers before equipping a piece. A saved bra can no longer displace a newly chosen T-shirt when the outfit order changes.
+- When fitting a garment on the current story character, Modmee checks the worn pieces. If the game drops the new garment, the editor requests the previous outfit again. A pending fitting keeps the earlier outfit for character autosave.
+
 ## Fixed in 0.34.2
 
 Click a fitted clothing card or swatch once to wear it on Lucia or Jason. Keyboard and controller navigation still previews items. Press **Enter** or **A** to keep the preview. Undo restores the previous selection.
@@ -65,7 +71,9 @@ The playable importer now accepts explicit skeleton joint names and checks repla
 
 ### Dye an equipped piece
 
-Open **F5 → Clothes → Garment RGB** or **Jewellery and accessories → Accessory RGB**. Both show worn pieces with editable colour layers. The picker starts on a worn piece in the current category when there is a match. **Back to clothes** returns to the catalogue. The same controls are available under **Character → Garment RGB**. Wait for the outfit to settle. Use **Next garment** or **Previous garment** to select an equipped piece, then drag the wheel and square or set Red, Green and Blue between 0 and 255. **Apply and wear** changes the preview. Close F5 and give the player a few seconds to finish dressing. Reopen this panel and use **Restore original colour** on that piece to undo the dye. **Default** on the wheel only resets the colour picker.
+In **F5 → Clothes**, equip the item and let the outfit finish loading. Hover over **Custom** on a supported card. Drag the outer ring for hue and the centre square for saturation and brightness. The preview updates as you drag. Click **Custom** for a larger wheel, exact red, green and blue values from 0 to 255, and **Restore original colour**. Choose **Done** to return to the list. Close F5 and give the player a few seconds to finish dressing.
+
+You can also open **Clothes → Garment RGB**, **Jewellery and accessories → Accessory RGB** or **Character → Garment RGB**. Use **Next garment** and **Previous garment** to move between editable pieces.
 
 - The dye lasts for this session. It is separate from the outfit file. The preview under **Any person** stays on the editor copy and is discarded on close.
 - Only pieces with editable colour layers appear. The wheel sets the layer colour. Lighting, fabric detail and patterns can change how it looks. Some layers have little visible effect. The editor skips ambiguous matches, and pauses changes during saves and character transitions.

@@ -7,11 +7,16 @@ src = Path(__file__).resolve().parents[1] / "source" / "src"
 body = (src / "garment_rgb.inc").read_text()
 session = body[body.index("std::vector<Choice> choices;"):body.rindex("} // namespace clothing_rgb")]
 plugin = (src / "plugin.cpp").read_text()
+shop = (src / "shopui.inc").read_text()
+hsv = shop[shop.index("SuCol su_hsv("):shop.index("\n}", shop.index("SuCol su_hsv("))+2]
+colours = (src / "material_colours.inc").read_text()
+colour = colours[colours.index("struct Colour {"):colours.index("    void draw(", colours.index("struct Colour {"))]
 guard = plugin[plugin.index("bool clothing_rgb::eligibleWorld()"):plugin.index("void VISE_CALL on_tick(")]
 guard = guard.split("#ifdef MODMEE_CHARACTER")[0].replace("clothing_rgb::eligibleWorld", "eligibleWorld")
 code = r"""
 #include "garment_rgb.hpp"
 #include <cassert>
+#include <cmath>
 #include <cstdio>
 #include <string>
 constexpr int P_WHO=1;
@@ -19,7 +24,10 @@ struct {bool open=true; int page=1; bool cmp=false; int top=0,sel=0;std::string 
 int cc_wd_index(int page){return page;}
 int g_wd_sel[5]{};
 int wd_kind_of(uint32_t){return 0;}
-struct CcView {std::string keys;std::vector<std::string> labels;};
+struct CcRow {bool garment_pick=true,on=true; uint32_t key=10; int dye_rgb=-1,dye_h=0,dye_s=0,dye_v=0;};
+struct CcView {std::string keys;std::vector<std::string> labels;uint32_t dye_session=0;std::vector<CcRow> rows;};
+struct SuCol {float r,g,b,a;};
+""" + hsv + r"""
 struct Piece {std::string label;};
 Piece hoodie{"Basic zipped hoodie"};
 Piece* wd_find(uint32_t){return &hoodie;}
@@ -31,7 +39,8 @@ void cc_row(CcView& v,int,const std::string& label,int=0,int=0,const std::string
 namespace material_rgb {
 int garmentTrack=17, garmentHost=P_WHO;
 bool garmentPage=true;
-struct {int rgb=0xff0018;void draw(CcView& v,const std::string& name,int){v.labels.push_back(name);}} garment;
+""" + colour + r"""
+void draw(CcView& v,const std::string& name,int){v.labels.push_back(name);}} garment;
 bool clothes(){return g_cc.page==3 || g_cc.page==4;}
 bool garmentActive(){return garmentPage && garmentHost==g_cc.page && (g_cc.page==P_WHO||clothes());}
 }
@@ -44,6 +53,8 @@ double g_now=1;
 bool g_load_screen=false, g_load_now=false, saving=false;
 bool& open=material_rgb::garmentPage;
 int revision=1, calls=0;
+uint32_t session=1;
+void prime();
 std::string g_cc_note;
 std::vector<Snapshot> worn;
 std::vector<Preview> edits;
@@ -84,6 +95,9 @@ bool invoke(const Garment& g,uintptr_t arg){
     return true;
 }
 """ + session + r"""
+}
+#include "garment_live.inc"
+namespace clothing_rgb {
 void advance(int n=3){while(n--){g_now+=1;sync();}}
 void edit(int action){
     worn={doll};
@@ -121,10 +135,11 @@ void check(){
     press(toggle,revision);menu={};
     assert(clothesPanel(menu) && menu.labels.size()==6);
     assert(menu.labels[0]=="Back to clothes" && menu.labels[1]==hoodie.label);
-    assert(menu.labels[4]=="Colour" && menu.labels[5]=="Apply and wear");
+    assert(menu.labels[4]=="Colour" && menu.labels[5]=="Done");
     press(toggle,revision);menu={};
     assert(!clothesPanel(menu) && !open && calls==0);
     press(toggle,revision);
+    material_rgb::garment.rgb=0xff0018;
     saving=true;edit(apply);assert(!calls);
     saving=false;edit(apply);assert(calls==1 && choices.size()==1);
     menu={};assert(clothesPanel(menu) && menu.labels.back()=="Restore original colour");
@@ -152,15 +167,36 @@ void check(){
     edit(apply);assert(doll.offset==0x10995f5&&player.offset==0x1ff0018);
     edit(reset);assert(doll.offset==3840);
     g_cc.open=false;advance();assert(player.offset==3840&&choices.empty());
-    g_pe.on=true;g_cc.open=true;edit(apply);
+    g_pe.on=true;g_cc.open=true;material_rgb::garment.rgb=0x0995f5;edit(apply);
     assert(choices.empty()&&doll.offset==0x10995f5);
     edit(reset);assert(doll.offset==3840);
-    g_pe.on=false;edit(apply);g_cc.open=false;advance();
+    g_pe.on=false;material_rgb::garment.rgb=0x0995f5;edit(apply);g_cc.open=false;advance();
     assert(player.offset==0x10995f5);
     g_cc.open=true;edit(reset);
     player.offset=7680;
     auto before=calls;g_cc.open=false;advance();
     assert(choices.empty()&&player.offset==7680&&calls==before);
+    g_cc.open=true;g_cc.page=3;open=false;g_pe.on=false;
+    edits.clear();choices.clear();doll.offset=3840;worn={doll};current=0;g_now+=5;
+    CcView card;card.rows.resize(4);card.rows[1].key=11;card.rows[2].on=false;card.rows[3].garment_pick=false;
+    decorate(card);auto& row=card.rows.front();
+    assert(card.dye_session==session && row.dye_rgb>=0);
+    for(int i=1;i<4;++i) assert(card.rows[i].dye_rgb<0);
+    auto drag=[&](int hue){cardColour(row,false,(hue<<14)|(100<<7)|100);processLive();};
+    drag(240);assert(calls==before+1 && doll.offset==0x10000ff);
+    drag(0);drag(60);drag(120);assert(calls==before+1);
+    g_now+=.11;processLive();assert(calls==before+2 && doll.offset==0x100ff00);
+    drag(240);++session;g_now+=.2;processLive();assert(calls==before+2);
+    drag(120);assert(calls==before+2);
+    cardColour(row,true,0);processLive();
+    assert(open && material_rgb::garment.rgb==0x00ff00 && calls==before+2);
+    material_rgb::garment.rgb=0x123456;processLive();assert(doll.offset==0x1123456);
+    material_rgb::garment.rgb=0x806040;processLive();assert(calls==before+3);
+    processLive(true);assert(doll.offset==0x1806040 && calls==before+4);
+    material_rgb::garment.rgb=0xffffff;processLive();++g_cc_who;g_now+=.3;processLive();--g_cc_who;
+    assert(calls==before+4);
+    edit(reset);processLive();assert(doll.offset==3840 && calls==before+5);
+    puts("PASS inline and expanded live colour, coalescing, reset, stale owner and garment");
     puts("PASS Clothes panel, F5 colour handoff, 12 reopens, repeated edits, NPC isolation, save and stale restore guards");
 }
 }

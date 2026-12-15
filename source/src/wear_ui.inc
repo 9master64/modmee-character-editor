@@ -1861,6 +1861,100 @@ bool wd_played_copy(const CcDoll& d)
     return g_subj.on && d.ptr && d.ptr == g_subj.ptr && d.who == g_cc_who && d.who == g_subj.real_who &&
            !g_subj.cross && !g_pe.on && !g_cc.cmp && !g_wd_bake_saved;
 }
+// A shop entry can fit the scratch collection and still be discarded when
+// the game fits it to an actual body. Only the latter read confirms a pick.
+struct WdFitting {
+    uintptr_t actor = 0;
+    uint32_t who = 0, load = 0, gen = 0;
+    WdSettled before;
+    WearSet selected;
+    bool delayed = false;
+
+    bool owner() const {
+        return actor && g_cc.open && !g_pe.on && g_subj.on && !g_subj.cross && !g_wear_cross &&
+               g_subj.ptr == actor && who == g_cc_who && who == g_subj.real_who && load == g_load_over_gen;
+    }
+    bool current() const {
+        return owner() && gen == g_wd_gen && !su_tryon_on() && !g_wd_bake_saved && wd_set_same(selected,g_wear);
+    }
+    uint32_t missing(const std::vector<Item>& live) const {
+        for (const auto& [kind, picks] : selected.kinds) {
+            if (!wd_garment(kind) || (before.set.has(kind) && before.set.kinds.at(kind) == picks)) continue;
+            for (const auto& x : picks) {
+                const auto it = std::find_if(live.begin(),live.end(),[&](Item i){return i.h == x.h;});
+                if (it != live.end() && !wd_state_change(*it,x)) continue;
+                // A catalogue kit may expand to its component IDs.
+                if (const auto* p = wd_find(x.h)) {
+                    const auto n = size_t(p - wd::PIECES);
+                    if (n < g_wd_kits.size()) {
+                        const auto& parts = g_wd_kits[n].items;
+                        if (!parts.empty() && std::all_of(parts.begin(),parts.end(),[&](uint32_t h){
+                            return h != x.h && contains(live,h);
+                        })) continue;
+                    }
+                }
+                return x.h;
+            }
+        }
+        return 0;
+    }
+} g_wd_fitting;
+
+void wd_track_pick(int kind, const WearSet& before)
+{
+    if (!g_cc.open || g_pe.on || !g_subj.on || !g_subj.ptr || g_subj.cross || g_wear_cross ||
+        g_cc_who != g_subj.real_who || su_tryon_on() || g_wd_bake_saved || !exists(g_subj.h) ||
+        !g_wear.has(kind) || g_wear.kinds.at(kind).empty() || wd_set_same(before,g_wear)) return;
+    auto& fit = g_wd_fitting;
+    auto live = capture(g_subj.h);
+    WdSettled prior;
+    if (fit.owner() && wd_set_same(fit.selected,before) && fit.missing(live))
+        prior = std::move(fit.before); // another click overtook the first request
+    else if (g_wd_copy_settled.who == g_cc_who && wd_set_same(g_wd_copy_settled.set,before) &&
+             !g_wd_copy_settled.items.empty())
+        prior = g_wd_copy_settled;
+    else
+        prior = {g_cc_who, std::move(live), before, g_now};
+    fit = {g_subj.ptr,g_cc_who,g_load_over_gen,g_wd_gen,std::move(prior),g_wear};
+}
+const WearSet* wd_confirmed_for_save(const WearSet* preview)
+{
+    const auto& f = g_wd_fitting;
+    if (preview ? (f.owner() && wd_set_same(f.selected,*preview)) : f.current())
+        return &f.before.set;
+    return preview;
+}
+// Share the existing cancel/restore path with try-ons. Never send a second
+// wardrobe request directly from an input handler or a save callback.
+bool wd_check_fitting(const std::vector<Item>& live, bool final)
+{
+    auto& f = g_wd_fitting;
+    if (!f.current()) return false;
+    const auto absent = f.missing(live);
+    if (absent && !final && !f.delayed) {
+        f.delayed = true;
+        g_wd_copy_next = g_now + 0.18;
+        return true;
+    }
+    if (absent) {
+        g_wd_copy_settled = std::move(f.before);
+        g_wear = g_wd_copy_settled.set;
+        g_wd_cancel_gen = ++g_wd_gen;
+        g_wd_copy_check = false;
+        g_wd_copy_next = 0;
+        g_cc_note = "That piece did not fit. Returning to the previous outfit.";
+        logf("wardrobe: missing garment %08x on %08x, returning to the previous outfit",absent,f.who);
+    }
+    f = {};
+    cc_touch();
+    return absent != 0;
+}
+void wd_finish_fitting()
+{
+    if (g_wd_fitting.current())
+        wd_check_fitting(exists(g_subj.h) ? capture(g_subj.h) : std::vector<Item>{},true);
+    g_wd_fitting = {};
+}
 // Retry a hidden pick or a saved pick that just regained priority.
 // Both leave the settled close list stale under an identical set.
 bool wd_retry_accessory(int k, uint32_t h, bool yielded)
@@ -2543,6 +2637,7 @@ WdShirtUndo wd_shirt_change(const CcDoll& d, const std::vector<Item>& cur, const
 }
 void wd_copy_reset()
 {
+    g_wd_fitting = {};
     g_wd_shirt = {};
     g_wd_covers = {};
     g_wd_accessory_history = {};
@@ -2792,6 +2887,9 @@ void wd_copy_tick(CcDoll& d)
         g_wd_copy_real.on && g_wd_request_actor == d.ptr && wd_exact_same(cur, g_wd_copy_last))
         g_wd_covers = {};
     const bool just_put = !changed && g_wd_copy_check;  // the last put-on went through, and this is the first look at the copy since
+    if (wd_played_copy(d) && g_wd_fitting.current()) {
+        if ((just_put || !g_wd_fitting.missing(cur)) && wd_check_fitting(cur,false)) return;
+    }
     // After the next ordinary sample the game can choose that exact piece again.
     if (history && !changed) {
         auto& h = g_wd_accessory_history;
@@ -3027,6 +3125,7 @@ void wd_copy_tick(CcDoll& d)
             logf("wardrobe: %s left on the copy of %s by the change of the set - taken off with this put-on", wd_names(left).c_str(), wd_who().c_str());
     }
     if (++g_wd_copy_tries > 3 && !(retry_wrist && wd_exact_same(want, g_wd_copy_last))) {
+        if (wd_played_copy(d) && wd_check_fitting(cur,true)) return;
         if (g_wd_copy_tries == 4)
             logf("wardrobe: the copy of %s does not take all of the set after three tries - left as it is until the next change", wd_who().c_str());
         return;

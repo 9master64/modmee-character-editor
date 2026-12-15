@@ -57,7 +57,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.34.3"
+#define CORE_VERSION "0.35.0"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4857,6 +4857,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("become");
     cc_tick();
     body_preset::tick();
+    clothing_rgb::processLive();
     clothing_rgb::sync();
     live_tick();
     tk_lap("editor: the rest");

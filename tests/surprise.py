@@ -26,6 +26,8 @@ code = r'''
 #include <algorithm>
 #include <atomic>
 #include <cassert>
+struct WearSet;
+const WearSet* wd_confirmed_for_save(const WearSet* w){return w;}
 #include <cctype>
 #include <cmath>
 #include <cstdint>

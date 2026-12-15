@@ -28,6 +28,8 @@ skin_code = ''.join(extract(start, end, skin) for start, end in [
 code = r'''
 #include <algorithm>
 #include <cassert>
+namespace clothing_rgb {void processLive(bool){}}
+void wd_finish_fitting(){}
 #include <cmath>
 #include <cstdint>
 #include <cstring>
