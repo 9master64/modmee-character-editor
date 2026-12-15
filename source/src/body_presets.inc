@@ -352,7 +352,7 @@ bool ready()
     if (w != g_who_played || (w != PERSCHAR_LUCIA && w != PERSCHAR_JASON) ||
         cc_people_edit() || g_bs_on || g_cc.cmp || in_load() || g_game_cut || g_story_manual || orig_due_for(w) ||
         story_saving() || bs_native_switching() || shower_active(w) ||
-        un_manual_on() || activity_holds_target(w) || full_pending(w) || g_lc.on || g_sup.on ||
+        un_manual_on() || activity_holds_target(w) || full_pending(w) || g_lc.on || su_tryon_on() ||
         coll_valid(g_pending) || g_gt_pend >= 0 || g_wd_copy.st || g_wd_keep.st || g_story_fix.put.st ||
         g_bc_want.load() != -1 || !g_wd_slots_done || !who_fresh()) return false;
     if (g_subj.on) {

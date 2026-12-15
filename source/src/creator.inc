@@ -194,7 +194,7 @@ std::string cc_look_name();
 std::string cc_head_name();
 void su_prev_back(const char* why);  // shop-ui try-on (below)
 void lc_cancel();                    // "Their clothes too" (below): a person's clothes still to come are not picked
-bool su_wear_for_file(bool begin);
+const WearSet& su_wear_for_file();
 extern bool g_su_reselect;
 struct CcView;  // ui2 build B: the card pictures (thumbs.inc, thumbcap.cpp)
 void tb_init();
@@ -329,7 +329,7 @@ void cc_save_to(const std::filesystem::path& file, bool slot)
                 fprintf(f, "gen %d %.2f\n", c + 1, g_gn_v[c]);
 #endif
         cm_write(f);  // the shape of worn pieces (clothmesh.inc)
-        wd_write_both(f);
+        wd_write_both(f, su_wear_for_file());
         fclose(f);
         MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING);
     }
@@ -337,10 +337,8 @@ void cc_save_to(const std::filesystem::path& file, bool slot)
 uint32_t g_character_revision[2]{};
 void cc_save()
 {
-    su_wear_for_file(true);  // shop-ui (review): a piece only being tried on never goes into the file (autosave, reload, crash)
     cc_save_to(cc_char_file(), false);
     ++g_character_revision[g_cc_who == PERSCHAR_JASON ? 1 : 0];
-    su_wear_for_file(false);
     g_cc_dirty = false;
 }
 void cc_load_from(const std::filesystem::path& file, std::string* look)
@@ -9715,7 +9713,7 @@ void su_outfit_new()
     // A native outfit can temporarily hide earlier picks. When the played
     // copy is stable, save the effective choices and fill gaps from that copy.
     const bool settled=wd_played_copy(g_doll) && !g_wear_cross && !g_doll.mir && !g_doll.veiled &&
-        g_wd_copy_gen==g_wd_gen && !wd_copy_asking() && !g_wd_copy_check &&
+        g_wd_copy_gen==g_wd_gen && !wd_copy_asking() && !wd_awaiting_read() &&
         g_wd_copy_settled.who==g_cc_who && !g_wd_copy_settled.items.empty() &&
         wd_set_same(g_wd_copy_settled.set,g_wear) && exists(g_doll.h) &&
         wd_exact_same(capture(g_doll.h),g_wd_copy_settled.items);
@@ -9767,7 +9765,7 @@ void su_outfit_before(std::map<int, std::vector<Item>>& picks)
 {
     if (!wd_played_copy(g_doll) || g_wear_cross || g_game_cut || !game_layers(g_cc_who) ||
         g_doll.mir || g_doll.veiled || g_wd_copy_gen != g_wd_gen || wd_copy_asking() ||
-        g_wd_copy_check || g_wd_fitting.current() || su_tryon_on() || full_pending(g_cc_who) ||
+        wd_awaiting_read() || g_wd_fitting.current() || su_tryon_on() || full_pending(g_cc_who) ||
         g_game_open_who != g_cc_who || !exists(g_doll.h)) return;
     const int body = wd_clothing_body();
     const auto me = real_player_ped();
@@ -11161,68 +11159,46 @@ bool su_uncover_dyed(int arg, const std::vector<Item>& original)
 // gives back everything as it was. Watches have their own stack snapshot. Other jewellery, tattoos and makeup keep their
 // own press-to-add, press-to-remove.
 bool g_su_preview = true;
-struct SuPrev {
-    bool on = false, pe = false;
-    WearSet saved;           // the whole set before the first try-on
-    std::vector<Item> cover_base;  // original layers, before hovering hides them
-    std::vector<Item> watch_base;  // never build a watch stack from another preview
-    uint32_t originalHair=0,originalHat=0;
-    int piece = -1;          // the piece on now as a try-on
-    int sel = -1, page = 0, arg = -1;
-    double rest = 0;
-    std::vector<int> uncovered;  // kinds taken off while the try-on is looked at (a jacket over a tried-on top)
-    uint64_t cover_worn = 0;     // covering kinds seen worn on the copy at any try-on of this visit (bit per kind)
-    bool pe_dirty = false;       // a person's "not saved yet" before the first try-on (looking is not a change)
-    bool subj_changed = false;   // g_wd_changed_in_subj before the first try-on (given back = no change of the visit)
-    uint32_t owner = 0;          // whose set it is: the story character (g_cc_who) or the person (g_pe.who)
-    bool cross = false;          // and which of their sets (g_wear_cross: the set for the other sex's body)
-} g_sup;
-bool su_tryon_on() { return g_sup.on; }  // wear_ui.inc: a piece is only tried on now
+#include "wardrobe_preview.hpp"
+SuPrev g_sup;
+bool su_tryon_on() { return g_sup.active(); }  // wear_ui.inc: a piece is only tried on now
 uint32_t su_set_owner() { return g_pe.on ? g_pe.who : g_cc_who; }
+SuPrev::Owner su_owner() { return {su_set_owner(), g_pe.on, g_wear_cross}; }
 // Both the wardrobe and autosave need the story character's own set before
 // a temporary preview, and only while the same character and body are active.
 const WearSet* su_before_preview()
 {
     if (const WearSet* bake = tb_file_set())
         return bake;
-    return g_sup.on && !g_sup.pe && !g_pe.on && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross ? &g_sup.saved : nullptr;
+    return g_pe.on ? nullptr : g_sup.committed(su_owner());
 }
 // Keep suggestion rows stable while hovering, even after the copy redresses.
 uint32_t su_fit_worn(int k)
 {
-    if(g_sup.on && g_sup.pe==g_pe.on && g_sup.owner==su_set_owner() && (g_pe.on || g_sup.cross==g_wear_cross))
+    if (g_sup.committed(su_owner()))
         return k==31 ? g_sup.originalHair : g_sup.originalHat;
     return wd_worn_choice(wd_cur(),k);
 }
-// the story character's file gets what is worn, not a piece only being tried on: begin swaps the try-on's saved set in for
-// the write, end puts the try-on back (12-10 review: the 1 s autosave wrote try-ons to the file)
-bool su_wear_for_file(bool begin)
+// Autosave and named slots read the same committed view. Never swap out
+// the live draft, even temporarily, while the rest of the file is written.
+const WearSet& su_wear_for_file()
 {
-    static WearSet held;
-    static bool swapped = false;
-    if (begin) {
-        const WearSet* saved = wd_confirmed_for_save(su_before_preview());
-        swapped = saved != nullptr;
-        if (swapped)
-            held = g_wear, g_wear = *saved;
-        return swapped;
-    }
-    if (swapped)
-        g_wear = held, held = {}, swapped = false;
-    return false;
+    const auto* confirmed = wd_confirmed_for_save(su_before_preview());
+    return confirmed ? *confirmed : g_wear;
 }
 // the kinds worn over a kind: taken off for a try-on, as a shop shows a top without the jacket over it
 std::vector<int> su_covers(int k)
 {
-    switch (k) {
-    case 0: case 1: return {2, 3, 4, 5};        // tops, shirts: sweatshirts, hoodies, jackets, vests
-    case 2: case 3: return {4, 5};              // sweatshirts, hoodies: jackets, vests
-    case 5: return {4};                         // vests: jackets
-    case 6: return {0, 1, 2, 3, 4, 5};          // bras: everything on top of them
-    case 10: case 11: case 12: case 14: return {8, 9};  // pants, shorts, skirts, leggings: dresses, coveralls
-    case 16: return {15};                       // socks: shoes
-    default: return {};
-    }
+    // Covering layers are directional. Keep the same order for display and undo.
+    static const std::map<int, std::vector<int>> layers = {
+        {0,{2,3,4,5}}, {1,{2,3,4,5}}, // tops and shirts
+        {2,{4,5}}, {3,{4,5}}, {5,{4}}, // sweatshirts, hoodies and vests
+        {6,{0,1,2,3,4,5}},
+        {10,{8,9}}, {11,{8,9}}, {12,{8,9}}, {14,{8,9}}, // dresses and coveralls
+        {16,{15}} // shoes over socks
+    };
+    const auto it = layers.find(k);
+    return it == layers.end() ? std::vector<int>{} : it->second;
 }
 void su_wd_touched()  // the set changed under the try-on: the copy follows
 {
@@ -11246,17 +11222,10 @@ void su_wardrobe_press(int act, int arg, int chip, const std::vector<Item>& orig
 void su_prev_back(const char* why)
 {
     tb_stop(why);  // ui2: whatever gives a try-on back ends a bake too (its list back first)
-    if (!g_sup.on)
-        return;
-    // (another character or another of their sets is in place now: that set is not the one tried on, nothing to give back
-    // there - 12-10: a try-on begun on Jason just before a switch to Lucia would have put his set onto her)
-    const bool same = g_sup.pe == g_pe.on && g_sup.owner == su_set_owner() && (g_pe.on || g_sup.cross == g_wear_cross);
-    if (same)
-        wd_cur() = g_sup.saved;
-    g_sup.on = false;
-    g_sup.piece = -1;
-    g_sup.sel = -1;  // (review: the next piece needs its rest again, also under a new owner)
-    g_sup.uncovered.clear();
+    const auto effect = g_sup.transition({SuPrev::Command::Cancel, su_owner()});
+    if (effect == SuPrev::Effect::None) return;
+    const bool same = effect == SuPrev::Effect::Restore;
+    if (same) wd_cur() = g_sup.saved;
     if (same) {
         ++g_wd_gen;
         if (!g_pe.on) wd_cancel_preview();
@@ -11270,13 +11239,24 @@ void su_prev_back(const char* why)
         g_cc_note.clear();
     logf("creator: try-on ended (%s): %s", why, same ? "back to what was on" : "another character, nothing given back");
 }
+// A load may replace the live set before the old request becomes ready.
+// Only restore when the draft still belongs to this preview.
+void su_end_stale_preview(const WearSet& requested)
+{
+    const auto& live = wd_cur();
+    if (g_sup.committed(su_owner()) && live.kinds == requested.kinds && live.was == requested.was &&
+        live.base == requested.base && live.tattoo_off == requested.tattoo_off && live.face == requested.face)
+        su_prev_back("preview target changed");
+    else
+        g_sup.finish();
+}
 // Undo and the wardrobe: what Lucia or Jason wear as picks (while a piece is only tried on: what they wore before it)
 bool su_undo_wd_take(std::map<int, std::vector<Item>>& kinds, uint32_t& owner, bool& cross, std::vector<Item>* off = nullptr)
 {
     if (g_pe.on)
         return false;
-    const bool tryon = g_sup.on && !g_sup.pe && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross;
-    const auto& set = tryon ? g_sup.saved : g_wear;
+    const auto* saved = g_sup.committed(su_owner());
+    const auto& set = saved ? *saved : g_wear;
     kinds = set.kinds;
     if (off) *off = set.tattoo_off;
     owner = g_cc_who;
@@ -11299,17 +11279,17 @@ void su_undo_wd_put(const std::map<int, std::vector<Item>>& kinds, uint32_t owne
     ++g_wd_gen;
     wd_undo_picks(now);
     g_wd_changed_in_subj = true;
-    g_sup.sel = -1;
+    g_sup.clear_focus();
     g_su_reselect = true;  // the page goes to what is worn now (12-10 test: resting on the piece undone tried it on again at once)
     logf("creator: undo/redo - the wardrobe picks go back (%zu kinds picked before, %zu now)", now.size(), kinds.size());
 }
 // Enter / A or a click on a row while a piece is tried on: the same piece is kept, anything else first gives it back
 bool su_prev_press(const CcRow& r)
 {
-    if (!g_sup.on)
-        return false;
-    if (r.act == A_WD_PIECE && r.arg == g_sup.piece && wd_arg_ok(r.arg) && g_sup.pe == g_pe.on &&
-        g_sup.owner == su_set_owner() && (g_pe.on || g_sup.cross == g_wear_cross) && g_cc.page == g_sup.page) {
+    const auto effect = g_sup.transition({SuPrev::Command::Press, su_owner(), g_cc.page, r.arg, -1, 0,
+                                          r.act == A_WD_PIECE && wd_arg_ok(r.arg)});
+    if (effect == SuPrev::Effect::None) return false;
+    if (effect == SuPrev::Effect::Keep) {
         if (!g_sup.uncovered.empty()) {  // what was taken off to show it goes back on: only the piece is kept
             WearSet& w = wd_cur();
             for (int c : g_sup.uncovered) {
@@ -11323,8 +11303,7 @@ bool su_prev_press(const CcRow& r)
             g_sup.uncovered.clear();
             su_wd_touched();
         }
-        g_sup.on = false;
-        g_sup.piece = -1;
+        g_sup.finish();
         // Autosave during a preview writes the old set. Save the accepted
         // set without restarting the copy's in-flight wardrobe request.
         if (!g_pe.on) {
@@ -11346,7 +11325,7 @@ void su_prev_tick(const CcView& v)
 {
     if (!g_cc.open) {
         su_prev_back("the editor closed");
-        g_sup.sel = -1;
+        g_sup.clear_focus();
         return;
     }
     const CcRow* r = v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) ? &v.rows[v.sel] : nullptr;
@@ -11357,61 +11336,47 @@ void su_prev_tick(const CcView& v)
     // A selected donor can preview its own alternate without streaming
     // a new owner. A different donor still requires Enter.
     const auto* extra = kind >= 0 && wd_arg_extra(r->arg) ? &g_wd_extra[r->arg - WD_XARG] : nullptr;
-    const auto& kept = g_sup.on ? g_sup.saved : wd_cur();
+    const auto* committed = g_sup.committed(su_owner());
+    const auto& kept = committed ? *committed : wd_cur();
     const bool held = extra && !g_pe.on && g_wd_states.count(extra->h) && kept.has(kind) &&
                       wd_item_in(kept.kinds.at(kind), extra->h);
     const bool piece = kind >= 0 && kind < WD_N && (g_pe.on || kind != 32) && (watch || !wd_stack(kind)) &&
                        (!extra || ((!extra->model || held) && wd_stock_ready(*extra)));
-    if (g_sup.on && (g_sup.pe != g_pe.on || g_sup.owner != su_set_owner() || !piece || !cc_is_wd(g_cc.page) ||
-                     g_cc.page != g_sup.page || (!g_pe.on && g_sup.cross != g_wear_cross) ||
-                     (g_sup.piece >= 0 && (!wd_arg_ok(g_sup.piece) || wd_arg_kind(g_sup.piece) != kind)))) {
+    const bool same_kind = !g_sup.active() || g_sup.piece < 0 ||
+                           (wd_arg_ok(g_sup.piece) && wd_arg_kind(g_sup.piece) == kind);
+    const auto effect = g_sup.transition({SuPrev::Command::Focus, su_owner(), g_cc.page, r ? r->arg : -1,
+                                          v.sel, g_now, piece && cc_is_wd(g_cc.page) && same_kind,
+                                          !g_su_preview || g_cc.cmp, r && r->on});
+    if (effect == SuPrev::Effect::Restore || effect == SuPrev::Effect::Abandon) {
         su_prev_back(!piece ? "moved off the pieces" : "another page or character");
         return;
     }
-    if (!piece || !g_su_preview || g_cc.cmp || !cc_is_wd(g_cc.page)) {
-        g_sup.sel = -1;
-        return;
-    }
-    // The dwell starts on this body, even if the previous selection had not triggered a preview yet.
-    if (v.sel != g_sup.sel || g_cc.page != g_sup.page || r->arg != g_sup.arg ||
-        g_sup.pe != g_pe.on || g_sup.owner != su_set_owner() || (!g_pe.on && g_sup.cross != g_wear_cross)) {
-        g_sup.sel = v.sel, g_sup.page = g_cc.page, g_sup.arg = r->arg;
-        g_sup.pe = g_pe.on, g_sup.owner = su_set_owner(), g_sup.cross = g_wear_cross;
-        g_sup.rest = g_now;
-        return;
-    }
-    if (g_now - g_sup.rest < 0.3 || g_sup.piece == r->arg || (!g_sup.on && r->on))
-        return;  // still moving, tried on already, or it is what they wear anyway
+    if (effect == SuPrev::Effect::None) return;
     if (watch) {
-        if (!g_sup.on)
+        if (!g_sup.active())
             g_sup.watch_base = g_wd_seen;
-        const WearSet& original = g_sup.on ? g_sup.saved : wd_cur();
+        const WearSet& original = g_sup.active() ? g_sup.saved : wd_cur();
         const auto& worn = original.has(23) ? original.kinds.at(23) : g_sup.watch_base;
         // wd_press toggles a stack. Returning to the original watch is a
         // cancellation, never a request to remove it.
         if (wd_item_in(worn, wd_arg_item(r->arg).h)) {
-            if (g_sup.on) su_prev_back("back to worn watch");
+            if (g_sup.active()) su_prev_back("back to worn watch");
             return;
         }
     }
-    if (!g_sup.on) {
-        g_sup.saved = wd_cur();
-        g_sup.cover_base = g_wd_seen;
-        g_sup.originalHair=wd_worn_choice(g_sup.saved,31);
-        g_sup.originalHat=wd_worn_choice(g_sup.saved,17);
-        g_sup.pe = g_pe.on;
-        g_sup.pe_dirty = g_pe.dirty;
-        g_sup.owner = su_set_owner(), g_sup.cross = g_wear_cross;
-        g_sup.subj_changed = g_wd_changed_in_subj;
-        g_sup.cover_worn = 0;
-        g_sup.on = true;
-    } else
-        wd_cur() = g_sup.saved;  // one try-on at a time: the last one comes off first
-    if (watch) g_wd_seen.swap(g_sup.watch_base);
-    wd_press(A_WD_PIECE, r->arg, -1);
-    if (watch) g_wd_seen.swap(g_sup.watch_base);
-    g_sup.piece = r->arg;
-    g_sup.uncovered.clear();
+    g_sup.preview(wd_cur(), g_wd_seen, g_pe.dirty, g_wd_changed_in_subj);
+    if (effect == SuPrev::Effect::Begin) {
+        g_sup.originalHair = wd_worn_choice(g_sup.saved,31);
+        g_sup.originalHat = wd_worn_choice(g_sup.saved,17);
+    }
+    {
+        struct WatchBase {
+            bool swap;
+            explicit WatchBase(bool watching) : swap(watching) { if (swap) g_wd_seen.swap(g_sup.watch_base); }
+            ~WatchBase() { if (swap) g_wd_seen.swap(g_sup.watch_base); }
+        } base(watch);
+        wd_press(A_WD_PIECE, r->arg, -1);
+    }
     std::string off;
     {  // a layer over it comes off while it is looked at
         WearSet& w = wd_cur();
@@ -11452,7 +11417,7 @@ void su_prev_tick(const CcView& v)
 // Keep the fit switch stable while another cut is only being tried on.
 bool su_hair_fit_available()
 {
-    const bool trying = g_sup.on && !g_sup.pe && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross;
+    const bool trying = !g_pe.on && g_sup.committed(su_owner());
     return hairwear::available(g_cc_who, trying ? g_sup.saved : g_wear);
 }
 // shop-ui: a reset waiting for its second press (see su_confirm)
@@ -11531,7 +11496,7 @@ void cc_publish()
     tk_lap("pictures (bake)");
     if (!tb_busy())  // (the bake puts the pieces on itself: no try-on meanwhile)
         su_prev_tick(v);
-    if (g_sup.on && g_sup.pe == g_pe.on && g_sup.owner == su_set_owner())  // a try-on is only looked at: the marks say what is worn
+    if (g_sup.committed(su_owner()))  // a try-on is only looked at: the marks say what is worn
         for (auto& r : v.rows) {                                               // (as a shop keeps "equipped" on yours meanwhile)
             const WearSet& w = g_sup.saved;
             if (r.act == A_WD_OWN && r.arg >= 0)
@@ -11547,19 +11512,19 @@ void cc_publish()
                 continue;
             r.value = r.on ? "on now" : "";
         }
-    if (g_sup.on)  // the piece being tried on says so (the panel's buttons offer to keep it)
+    if (g_sup.active())  // the piece being tried on says so (the panel's buttons offer to keep it)
         for (auto& r : v.rows)
             if (r.act == A_WD_PIECE && r.arg == g_sup.piece)
                 r.value = "trying on", r.on = false;
-    if (g_sup.on && g_sup.pe && g_pe.on && !g_sup.pe_dirty) {  // a person's try-on is only looked at: the head does not say "not saved yet"
+    if (g_pe.on && g_sup.committed(su_owner()) && !g_sup.pe_dirty) {  // a person's try-on is only looked at: the head does not say "not saved yet"
         const std::string tag = " - not saved yet";
         if (const auto at = v.base.find(tag); at != std::string::npos)
             v.base.replace(at, tag.size(), g_pe.saved ? " - saved" : "");
     }
-    if (g_sup.on && g_sup.pe == g_pe.on && g_wd_strip_kinds.size() == v.kind_changed.size())  // a try-on is only looked at: the marks show the picks
+    if (g_sup.committed(su_owner()) && g_wd_strip_kinds.size() == v.kind_changed.size())  // a try-on is only looked at: the marks show the picks
         for (size_t c = 0; c < v.kind_changed.size(); ++c)
             v.kind_changed[c] = g_sup.saved.has(g_wd_strip_kinds[c]) || hc_kind_on(g_wd_strip_kinds[c]) ? 1 : 0;
-    if (g_sup.on && g_sup.pe == g_pe.on && cc_is_wd(g_cc.page) && v.tab >= 0 && v.tab < static_cast<int>(v.tab_changed.size())) {  // and the page's tab
+    if (g_sup.committed(su_owner()) && cc_is_wd(g_cc.page) && v.tab >= 0 && v.tab < static_cast<int>(v.tab_changed.size())) {  // and the page's tab
         const WdPage& P = WD_PAGES[cc_wd_index(g_cc.page)];
         v.tab_changed[v.tab] = std::any_of(P.kinds.begin(), P.kinds.end(), [&](int k) { return g_sup.saved.has(k); }) ? 1 : 0;
     }
@@ -11573,7 +11538,7 @@ void cc_publish()
         static std::string note_seen;
         const int note_key = g_cc.page * 1000 + (cc_is_wd(g_cc.page) ? g_wd_sel[cc_wd_index(g_cc.page)] : 0);  // a kind of the strip too (12-10: "Tops: Jason's own again" stayed on Hoodies)
         if (note_key != note_page) {
-            if (note_page != -1000000 && !g_cc_note.empty() && g_cc_note == note_seen && !v.busy && !g_sup.on)
+            if (note_page != -1000000 && !g_cc_note.empty() && g_cc_note == note_seen && !v.busy && !g_sup.active())
                 g_cc_note.clear();
             note_page = note_key;
         }
@@ -12439,7 +12404,7 @@ void cc_press_do(const CcRow& r, int chip)
     if (g_cc.cmp)
         return;
     tb_on_press(r.act);  // ui2 B2: a click or Enter on a row pauses the pictures (they go on after g_tbt.resume s); the rack's go on under a page change
-    const auto& original = g_sup.on && !g_sup.pe && !g_pe.on && g_sup.owner == g_cc_who && g_sup.cross == g_wear_cross
+    const auto& original = !g_pe.on && g_sup.committed(su_owner())
                            ? g_sup.cover_base : g_wd_seen;
     if (su_prev_press(r))
         return;
@@ -13582,7 +13547,7 @@ void cc_tick()
                             }
                         // The first result can change in place. Restore the outfit
                         // during the new item's dwell, even within the same category.
-                        if (g_sup.on && (!row_ok(g_cc.sel) || now.rows[g_cc.sel].act != A_WD_PIECE ||
+                        if (g_sup.active() && (!row_ok(g_cc.sel) || now.rows[g_cc.sel].act != A_WD_PIECE ||
                                          now.rows[g_cc.sel].arg != g_sup.piece))
                             su_prev_back("search moved off the preview");
                     }

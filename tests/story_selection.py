@@ -123,8 +123,8 @@ bool apply_request(Ped p,Request){
     if(!lost) worn=requested;
     return true;
 }
-""" + section(wear, 'struct WdPut {', '\n};') + r"""
-} g_wd_keep;
+#include "wardrobe_backend_1021.inc"
+WdPut g_wd_keep;
 struct { void request(uint32_t,uint32_t){} } g_orig_guard;
 void gt_prime_body(uint32_t,const List&) {}
 bool fs_head_visible(uintptr_t,uint32_t){return false;}

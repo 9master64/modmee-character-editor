@@ -1009,12 +1009,14 @@ WearSet g_wear;  // the edited main character's (g_cc_who): kept in their charac
 // the other sex's set start with "x" (xwear, xwearoff, xwearwas, xwearbase).
 WearSet g_wear_alt;
 bool g_wear_cross = false;  // g_wear is the set for the other sex's body now
-void wd_write_both(FILE* f)  // (Lucia's and Jason's character files only: the copied faces go with them)
+void wd_write_both(FILE* f, const WearSet& selected)
 {
-    wd_write(f, g_wear_cross ? g_wear_alt : g_wear);
-    wd_write(f, g_wear_cross ? g_wear : g_wear_alt, "x");
-    facecopy::write(f, (g_wear_cross ? g_wear_alt : g_wear).face, "");
-    facecopy::write(f, (g_wear_cross ? g_wear : g_wear_alt).face, "x");
+    const auto& own = g_wear_cross ? g_wear_alt : selected;
+    const auto& other = g_wear_cross ? selected : g_wear_alt;
+    wd_write(f, own);
+    wd_write(f, other, "x");
+    facecopy::write(f, own.face, "");
+    facecopy::write(f, other.face, "x");
 }
 
 // ---- The editor's wardrobe pages

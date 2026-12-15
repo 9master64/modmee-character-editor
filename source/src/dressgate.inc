@@ -793,7 +793,7 @@ void reset_layers(uint32_t who)
         g_game_open_full = g_full_model;
         g_game_open_edit = g_full_edit;
         g_wd_changed_in_subj = false;
-        g_wd_copy.drop();
+        wd_drop_copy_request();
     }
     if (who != g_who_played || (g_subj.on && g_subj.real_who != who)) return;
     ++g_outfit_epoch;
@@ -1568,7 +1568,7 @@ bool keep_whole_layers(uint32_t who, const std::vector<Item>& look, const std::v
         !g_cfg.custom_looks || !g_cfg.look_clothes ||
         g_pe.on || g_bs_on || g_gt_test || g_game_cut || g_load_now || g_story_manual ||
         g_story_editor_hide || orig_due_for(who) || g_gt_pend >= 0 || g_wheel_picked ||
-        g_lc.on || g_sup.on || body_preset::saved.body || g_cc_marks || !g_wear.empty() ||
+        g_lc.on || su_tryon_on() || body_preset::saved.body || g_cc_marks || !g_wear.empty() ||
         !gt_main_set(who).empty() || g_wd_keep.st == 1 || g_wd_exact.who || wardrobe_edited(who))
         return false;
 

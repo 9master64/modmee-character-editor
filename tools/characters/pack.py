@@ -8,6 +8,7 @@ from gta6imp.name64 import name64
 from tools import wholechar, custom_rig, verify_wholechar, model_palette
 from tools.local_gltf import assembled
 import pool as tx
+import slot_contract
 from PIL import Image
 import numpy as np
 sha=tx.sha
@@ -128,7 +129,7 @@ def kit(src,here,b):
  (dst/'manifest.txt').write_text(json.dumps(checks,indent=1))
 
 def slots():
-    return json.loads((ROOT/'slots.json').read_text())
+    return slot_contract.load()
 
 def select(folder,index):
     profile=slots()[index]
@@ -167,7 +168,7 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
                 write(source,doc,buf)
                 for key in changes:del pending[str(key)]
         obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None)
-        src=wholechar.build(source,'fr1',rig,output,prepared=obj)
+        src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
         verify_wholechar.read_one(src,source)
         kit(src,stage,profile)
         atlas(png or src/'diffuse.png',stage,profile)

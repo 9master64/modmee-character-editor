@@ -64,7 +64,7 @@ check("closing the editor, another character, a reload give a preview back",
       all(s in creator for s in ('fc_cancel("the editor closed")', 'fc_cancel("another character")', 'fc_cancel("the mod is being reloaded")')),
       "a leave path keeps the preview")
 check("the character file keeps the face per set (write and read of both sets)",
-      "facecopy::write(f, (g_wear_cross ? g_wear_alt : g_wear).face, \"\")" in wear and "facecopy::read_line(line + 1, g_wear_alt.face)" in creator,
+      "wd_write_both(f, su_wear_for_file());" in creator and "facecopy::read_line(line + 1, g_wear_alt.face)" in creator,
       "no copyface lines in the character file")
 snap_put = between(creator, "void cc_snap_put(", "\nstd::vector<CcSnap> g_cc_undo") or ""
 check("Undo / Redo snapshots carry the face (taken and put back on the same character and set)",
@@ -172,6 +172,7 @@ FILE* _wfopen(const char* p, const wchar_t*) { return fopen(p, "rb"); }
 struct WearSet { std::map<int, std::vector<Item>> kinds; facecopy::Face face; bool operator==(const WearSet& o) const { return kinds == o.kinds && face == o.face; } };
 WearSet g_wear, g_wear_alt;
 bool g_wear_cross = false;
+void wd_write(FILE*, const WearSet&, const char* = "") {}
 uint32_t g_wd_gen = 0;
 bool g_wd_changed_in_subj = false;
 uint32_t g_cc_who = PERSCHAR_LUCIA;
@@ -453,8 +454,7 @@ int main(int argc, char** argv)
         CHECK(v.rows.size() == 1 && v.rows[0].act == A_FC_RESTORE && has(v.rows[0].value, "Mia's face on now"));
         // the character file: written and read back (close / reopen / restart)
         FILE* t = tmpfile();
-        facecopy::write(t, (g_wear_cross ? g_wear_alt : g_wear).face, "");
-        facecopy::write(t, (g_wear_cross ? g_wear : g_wear_alt).face, "x");
+        wd_write_both(t, g_wear);
         rewind(t);
         const facecopy::Face kept = g_wear.face;
         g_wear.face = {};
@@ -463,6 +463,20 @@ int main(int argc, char** argv)
             if (!facecopy::read_line(line, g_wear.face) && line[0] == 'x') facecopy::read_line(line + 1, g_wear_alt.face);
         fclose(t);
         CHECK(g_wear.face == kept && !g_wear_alt.face.on());
+        // The alternate body writes the confirmed view with the x prefix.
+        t = tmpfile();
+        const auto confirmed = g_wear;
+        g_wear.face = {};
+        g_wear_cross = true;
+        wd_write_both(t, confirmed);
+        rewind(t);
+        facecopy::Face own, other;
+        while (fgets(line, sizeof line, t))
+            if (!facecopy::read_line(line, own) && line[0] == 'x') facecopy::read_line(line + 1, other);
+        fclose(t);
+        CHECK(!own.on() && other == kept && !g_wear.face.on());
+        g_wear_cross = false;
+        g_wear = confirmed;
         // Undo / Redo
         cc_undo(false);
         CHECK(!g_wear.face.on() && fs("jaw_s") == 0.05f && g_cc_redo.size() == 1);
@@ -830,7 +844,8 @@ def build_and_run():
     saved_head = between(plugin, "bool head_on()", "bool body_side(")
     assert saved_head
     ui = face_ui.replace("bool cc_face_wait();  // (below)", "")
-    code = CPP.replace("@@WEAR_UI_CHECK@@", saved_head + check_block).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs)
+    writer = between(wear, "void wd_write_both(", "// ---- The editor's wardrobe pages")
+    code = CPP.replace("@@WEAR_UI_CHECK@@", writer + saved_head + check_block).replace("@@FACE_UI@@", ui).replace("@@IMPEX_RECS@@", recs)
     code = code.replace("g_wear.kinds == fresh_kinds()", "g_wear.kinds == std::map<int, std::vector<Item>>{{1, {{HAIR, 3}, {SHIRT, 1}}}}")
     compiler = shutil.which("clang++") or shutil.which("g++")
     if not compiler:

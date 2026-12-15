@@ -53,7 +53,7 @@ void release();
 int bank=-1;
 
 bool blocked32[8]{};
-constexpr uint32_t kit32[]={0x590fa1e4u,0x37a05900u,0xdf1798eeu,0xbca869c8u,0x32506004u,0xb45ff43fu,0x98c6e585u,0xc8f4d437u};
+#include "characters/slot_kits.inc"
 bool attach(){
     release();
     if(bank<0||bank>=8)return false;

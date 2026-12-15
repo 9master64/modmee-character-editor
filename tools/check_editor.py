@@ -8,7 +8,7 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("wheel", "jason_wardrobe", "bed_body", "world_copy", "garment", "tryon", "surprise",
+CHECKS = ("wheel", "jason_wardrobe", "bed_body", "world_copy", "garment", "preview_trace", "tryon", "surprise",
           "palettes", "isolation", "editor_pose", "clothcolour", "face_copy", "copy_modes", "bodysteal", "bodyback", "body_tabs", "sliders")
 
 
@@ -24,13 +24,17 @@ def run(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-j", "--jobs", type=int, default=3, help="parallel test processes")
-    parser.add_argument("checks", nargs="*", help="optional subset of " + ", ".join(CHECKS))
+    parser.add_argument("--all", action="store_true", help="run every offline suite, including the importer tests")
+    parser.add_argument("checks", nargs="*", help="suite names without .py (default: quick checks)")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("jobs must be positive")
-    selected = list(dict.fromkeys(args.checks or CHECKS))
+    if args.all and args.checks:
+        parser.error("choose either --all or individual suite names")
+    available = sorted(p.stem for p in (ROOT / "tests").glob("*.py") if not p.name.startswith("_"))
+    selected = available if args.all else list(dict.fromkeys(args.checks or CHECKS))
     for name in selected:
-        if name not in CHECKS:
+        if name not in available:
             parser.error("unknown check " + name)
     failures = []
     start = time.monotonic()

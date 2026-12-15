@@ -884,7 +884,7 @@ void tb_rack_base()
 {
     TbRack& R = g_tbr;
     const CcDoll& d = g_doll;
-    if (d.st != CcDoll::On || !d.h.valid() || !in_owner_script(d.owner) || g_sup.on || su_load_step() != 4)
+    if (d.st != CcDoll::On || !d.h.valid() || !in_owner_script(d.owner) || su_tryon_on() || su_load_step() != 4)
         return;
     if (!R.base.empty() && R.base_gen == g_wd_gen && g_now - R.base_at < 1.0)
         return;
@@ -1750,7 +1750,7 @@ void tb_watch(const CcView& v)
         return;
     }
     int arg = -1;
-    if (g_sup.on && g_sup.piece >= 0)
+    if (su_tryon_on() && g_sup.piece >= 0)
         arg = g_sup.piece;
     else if (v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && v.rows[v.sel].act == A_WD_PIECE && v.rows[v.sel].on)
         arg = v.rows[v.sel].arg;
@@ -2104,7 +2104,7 @@ void tb_init()  // cc_ui_start, before the panel's thread: where the pictures ar
 void tb_look_tick()
 {
     TbLook& L = g_tbl;
-    if (g_now < L.next || !in_owner_script(g_doll.owner) || g_sup.on || su_load_step() != 4 || (g_tb.on && g_tb.mode == 1) || g_tb.one.key)
+    if (g_now < L.next || !in_owner_script(g_doll.owner) || su_tryon_on() || su_load_step() != 4 || (g_tb.on && g_tb.mode == 1) || g_tb.one.key)
         return;
     L.next = g_now + 0.5;
     const uint32_t s = tb_look_sig();
@@ -2159,7 +2159,7 @@ void tb_tick(const CcView& v)
                 tb_stop("editor input");
         }
     }
-    if (g_sup.on) {
+    if (su_tryon_on()) {
         if (g_tb_sup_since < 0)
             g_tb_sup_since = g_now;
     } else
@@ -2238,11 +2238,11 @@ void tb_tick(const CcView& v)
         return;
     if (rack) {
         g_tbr.want = true;
-        if (g_sup.on && (g_tb_sup_since < 0 || g_now - g_tb_sup_since < g_tbt.tryon_show))
+        if (su_tryon_on() && (g_tb_sup_since < 0 || g_now - g_tb_sup_since < g_tbt.tryon_show))
             return;
         // the curtain goes up once the first group is ready to be photographed (or the portrait is missing)
         const uint32_t pk = tb_who_key();
-        const bool portrait = pk && tb_have(SU_TB_PORTRAIT, pk) == 2 && !g_sup.on;
+        const bool portrait = pk && tb_have(SU_TB_PORTRAIT, pk) == 2 && !su_tryon_on();
         bool front_ready = false;
         if (!g_tbg.empty()) {
             front_ready = true;
@@ -2262,7 +2262,7 @@ void tb_tick(const CcView& v)
         tb_begin(2, std::move(pre), false, portrait ? "the portrait first, then the rack" : "the rack's first pieces are on");
         return;
     }
-    if (g_sup.on)
+    if (su_tryon_on())
         return;  // (one-copy way: the copy itself would be re-dressed under the try-on)
     std::vector<TbItem> pre;
     const uint32_t pk = tb_who_key();

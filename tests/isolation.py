@@ -46,7 +46,7 @@ void wd_finish_fitting(){}
 #include <vector>
 struct Item;
 bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
-struct Item { uint32_t h, v=0; };
+''' + extract('struct Item {', 'bool g_pool_ok', plugin) + r'''
 #include "face_copy.inc"  // WearSet::face (Copy face); none here
 void fc_cancel(const char*,bool=false){}
 ''' + extract('struct WearSet {', 'int wd_hold_set(', wear) + extract('void wd_write(FILE*', '// one line of a file:', wear) + r'''
@@ -163,7 +163,7 @@ uint32_t g_wd_gen=0;
 bool g_wear_cross=false, g_wd_changed_in_subj=false;
 void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
 bool wd_keep_wrist(int arg){assert(!g_pe.on);return false;}
-''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('struct SuPrev {', '// Both the wardrobe') + extract('void su_wd_touched()', '// A click before the preview delay') + extract('void su_prev_back(const char* why)\n{', '// Undo and the wardrobe:') + r'''
+''' + extract('WearSet& wd_cur()', 'std::string wd_who()', wardrobe) + extract('void wd_changed(', '// Lucia and Jason: what they wore', wardrobe) + extract('#include "wardrobe_preview.hpp"', '// Both the wardrobe') + extract('void su_wd_touched()', '// A click before the preview delay') + extract('void su_prev_back(const char* why)\n{', '// Undo and the wardrobe:') + r'''
 decltype(g_wear.kinds) g_game_open_set; struct {void begin(){}} g_cc_opening_outfit;
 int wardrobe_clothes(){return 0;}
 bool wd_hair_fitted(){return false;}
@@ -459,11 +459,11 @@ uint32_t world_hat(){
     return 0;
 }
 void try_hat(int piece){
-    assert(!g_sup.on);
+    assert(!g_sup.active());
     g_cc.page=P_HATS;
     g_cc.sel=4;
     g_sup.saved=wd_cur(); g_sup.pe_dirty=g_pe.dirty;
-    g_sup.on=g_sup.pe=true; g_sup.owner=g_pe.who; g_sup.page=P_HATS;
+    g_sup.phase=SuPrev::Phase::Preview; g_sup.pe=true; g_sup.owner=g_pe.who; g_sup.page=P_HATS;
     g_sup.piece=hat=piece;
     wd_cur().kinds[17]={{uint32_t(piece)}}; wd_changed("Trying on hat");
 }
@@ -488,7 +488,7 @@ void queued_rows(){
         cc_build(g_ccw.v);
         cc_who_ask(100+model-31);
         depart();
-        assert(!g_pe.on && !g_sup.on);
+        assert(!g_pe.on && !g_sup.active());
         g_doll.model=model;
         g_doll.who=g_doll.want_who=g_npc.who;
         pe_begin();

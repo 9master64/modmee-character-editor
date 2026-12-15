@@ -159,7 +159,7 @@ struct Put {
     int st=0; double at=0;uint32_t coll=0;
     std::pair<uint64_t,uint64_t> req{};
     void drop(){st=0;}
-""" + section('wear_ui.inc','    bool expired() const','    // 1 on,') + r"""
+""" + section('wardrobe_backend_1021.inc','    bool expired() const','    // 1 on,') + r"""
     bool ask(const Outfit& w,std::string*){st=1;at=g_now;queue=w;++coll;return true;}
     int poll(Handle,const Outfit* expected=nullptr){assert(st==1);assert(!expected||*expected==queue);worn=queue;++applies;++g_story_dresses;drop();return 1;}
 }g_wd_keep;
@@ -194,11 +194,9 @@ bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
 std::string g_cc_note;
 void wd_kind_changed(int, const std::string&, bool);
 bool g_wd_changed_in_subj=false;
-struct {
-    bool on=false,pe=false; uint32_t owner=0; bool cross=false; WearSet saved;
-    int piece=-1,sel=-1,page=0; std::vector<int> uncovered; bool subj_changed=false,pe_dirty=false;
-    int arg=-1;double rest=0;Outfit watch_base,cover_base;uint32_t originalHair=0,originalHat=0;uint64_t cover_worn=0;
-} g_sup;
+#include "wardrobe_preview.hpp"
+SuPrev g_sup;
+SuPrev::Owner su_owner();
 """ + section('creator.inc','bool su_hair_fit_available()\n{','// shop-ui: a reset waiting') + r"""
 bool g_wheel_picked=false;
 bool wheel_current(uint32_t){return true;}
@@ -240,7 +238,7 @@ bool dirty=false;
 void cc_touch(){dirty=true;}
 const WearSet* tb_file_set();
 """ + section('creator.inc','bool su_tryon_on() {','// Keep suggestion rows') + section(
-    'creator.inc','bool su_wear_for_file(bool begin)\n{','// the kinds worn over') + section(
+    'creator.inc','const WearSet& su_wear_for_file()\n{','// the kinds worn over') + section(
     'thumbs.inc','const WearSet* tb_file_set()','double g_tb_pause_at') + section(
     'thumbs.inc','bool tb_set_same(', '// TIMING (r301)') + r"""
 WearSet& wd_cur(){return g_pe.on?g_pe.wear:g_wear;}
@@ -276,8 +274,8 @@ bool apply_request(Handle,Request){
 }
 """ + section('wear_ui.inc','bool wd_exact_same(', 'bool wd_exact_live(') + section(
     'wear_ui.inc','std::vector<Item> wd_on_main(', '// A worn piece in one of the kinds') + section(
-    'wear_ui.inc','struct WdPut {','std::string wd_names(') + section(
-    'wear_ui.inc','WdPut g_wd_copy;', '// ---- Note 7i') + section(
+    'wear_ui.inc','#include "wardrobe_backend_1021.inc"','std::string wd_names(') + section(
+    'wear_ui.inc','#include "wardrobe_delivery.hpp"', '// ---- Note 7i') + section(
     'wear_ui.inc','struct WdExact {','void orig_match_close(') + r"""
 double g_wd_keep_kick=0;
 bool g_own_back_real=false;
@@ -336,14 +334,14 @@ void first_preview(){
                 g_tb.on=g_tb.changed=true;g_tb.owner=who;
                 g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
             }else{
-                g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+                g_sup.phase=SuPrev::Phase::Preview;g_sup.owner=who;g_sup.saved=saved;
             }
             tick(0.31);tick(0.01);
             assert(worn==trial && requests==1 && !collections);
-            assert(su_wear_for_file(true) && g_wear.kinds==saved.kinds);
-            su_wear_for_file(false);assert(g_wear.has(19));
+            assert(&su_wear_for_file()!=&g_wear && su_wear_for_file().kinds==saved.kinds);
+            assert(g_wear.has(19));
             if(photo)tb_stop("closed");
-            else{g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();}
+            else{g_sup.finish();g_wear=saved;++g_wd_gen;wd_cancel_preview();}
             assert(!g_wd_bake_saved && g_wear.kinds==saved.kinds);
             const bool leaked=wd_close_list(d)!=base;
             tick(0.01);tick(0.01);tick(1.1);tick(1.1);
@@ -356,12 +354,12 @@ void first_preview(){
         // an NPC draft, or a saved cap that is still missing from the copy.
         for(int mode=0;mode<4;++mode){
             wd_copy_reset();++g_wd_gen;worn=base;
-            g_sup={true,mode==2,mode==0?who+1:who,mode==1,{}};
+            g_sup={SuPrev::Phase::Preview,mode==2,mode==0?who+1:who,mode==1,{}};
             g_pe.on=mode==2;wd_cur()={};wd_cur().kinds[19]={mask};
             if(mode==3){g_sup.saved.kinds[17]={cap};std::erase(worn,cap);}
             tick(0.31);
             assert(wd_copy_asking() && g_wd_copy_settled.items.empty());
-            if(mode!=3)assert(!su_wear_for_file(true));
+            if(mode!=3)assert(&su_wear_for_file()==&g_wear);
             g_pe.on=false;g_sup={};
         }
         // The next copy replaces one with a mask ready to apply.
@@ -405,11 +403,11 @@ void dressed_preview(){
             assert(g_wd_copy_settled.items.empty() && requests==1);
             response=Response::OK;
             const WearSet saved=g_wear;
-            g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+            g_sup.phase=SuPrev::Phase::Preview;g_sup.owner=who;g_sup.saved=saved;
             g_wear.kinds[19]={mask};++g_wd_gen;
             tick(0.05);tick(0.01);
             assert(requests==2 && worn==trial && !collections);
-            auto cancel=[&](){g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();};
+            auto cancel=[&](){g_sup.finish();g_wear=saved;++g_wd_gen;wd_cancel_preview();};
             auto settle=[&](){tick(0.01);tick(0.01);tick(1.1);tick(1.1);};
             if(end==0){
                 cancel();
@@ -427,7 +425,7 @@ void dressed_preview(){
                 missed+=worn!=dressed || requests!=4 || wd_close_list(d)!=dressed;
             }else if(end==2){
                 // Enter keeps the hovered mask: it is the outfit now.
-                g_sup.on=false;
+                g_sup.finish();
                 const bool now=wd_close_list(d)==trial;
                 settle();
                 kept+=!now || worn!=trial || requests!=2 || wd_close_list(d)!=trial || g_wd_cancel_gen;
@@ -463,7 +461,7 @@ void dressed_preview(){
                 g_tb.on=g_tb.changed=true;g_tb.owner=who;
                 g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
             }else{
-                g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+                g_sup.phase=SuPrev::Phase::Preview;g_sup.owner=who;g_sup.saved=saved;
             }
             tick(0.05);
             if(mode>=3){
@@ -513,11 +511,11 @@ void pending_real(){
             if(when)tick(0.01);  // 0: the hover comes before the poll
             response=Response::OK;
             const WearSet saved=g_wear;
-            g_sup.on=true;g_sup.owner=who;g_sup.saved=saved;
+            g_sup.phase=SuPrev::Phase::Preview;g_sup.owner=who;g_sup.saved=saved;
             g_wear.kinds[19]={mask};++g_wd_gen;
             tick(0.05);tick(0.01);
             assert(worn==trial && !collections);
-            auto cancel=[&](){g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();};
+            auto cancel=[&](){g_sup.finish();g_wear=saved;++g_wd_gen;wd_cancel_preview();};
             auto settle=[&](){tick(0.01);tick(0.01);tick(1.1);tick(1.1);};
             closes+=end<2;ends+=end==2;
             if(end<2){
@@ -530,7 +528,7 @@ void pending_real(){
                 settle();
                 missed+=worn!=dressed || wd_close_list(d)!=dressed;
             }else if(end==2){
-                g_sup.on=false;
+                g_sup.finish();
                 const bool now=wd_close_list(d)==trial;
                 settle();
                 kept+=!now || worn!=trial || wd_close_list(d)!=trial || g_wd_cancel_gen;
@@ -545,7 +543,7 @@ void pending_real(){
         // A request replaced on another copy never counts for this one.
         pick(false);
         ++d.ptr;
-        g_sup.on=true;g_sup.owner=who;g_sup.saved=g_wear;
+        g_sup.phase=SuPrev::Phase::Preview;g_sup.owner=who;g_sup.saved=g_wear;
         g_wear.kinds[19]={mask};++g_wd_gen;tick(0.05);
         assert(wd_copy_asking() && g_wd_copy_settled.items.empty());
         g_sup={};
@@ -584,7 +582,7 @@ void quiet_change(){
         };
         auto hover=[&](){
             const WearSet saved=g_wear;
-            g_sup.on=true;g_sup.owner=g_cc_who;g_sup.saved=saved;
+            g_sup.phase=SuPrev::Phase::Preview;g_sup.owner=g_cc_who;g_sup.saved=saved;
             g_wear.kinds[19]={mask};++g_wd_gen;
             return saved;
         };
@@ -598,7 +596,7 @@ void quiet_change(){
             const WearSet saved=hover();
             frames(0.1);
             assert(worn==trial && !collections);
-            auto cancel=[&](){g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();};
+            auto cancel=[&](){g_sup.finish();g_wear=saved;++g_wd_gen;wd_cancel_preview();};
             closes+=end!=2;ends+=end==2;
             if(end<2){
                 if(end){g_wear=saved;g_wear.kinds[19]={other};++g_wd_gen;frames(0.1);assert(contains(worn,other.h));}
@@ -607,7 +605,7 @@ void quiet_change(){
                 frames(2.5);
                 missed+=worn!=target||wd_close_list(d)!=target;
             }else if(end==2){
-                g_sup.on=false;  // Enter keeps the hovered mask
+                g_sup.finish();  // Enter keeps the hovered mask
                 const bool now=wd_close_list(d)==trial;
                 frames(2.5);
                 kept+=!now||worn!=trial||wd_close_list(d)!=trial||g_wd_cancel_gen;
@@ -657,11 +655,11 @@ void preview_restore(){
             response=Response::OK;requests=0;
             tick(1.1);tick(1.1);
             assert(g_wd_copy_settled.items==base && !requests);
-            g_sup.saved=g_wear;g_sup.on=true;g_wear={};g_wear.kinds[19]={mask};++g_wd_gen;tick(0.01);
+            g_sup.saved=g_wear;g_sup.phase=SuPrev::Phase::Preview;g_wear={};g_wear.kinds[19]={mask};++g_wd_gen;tick(0.01);
             assert(wd_copy_asking() && contains(queue,mask.h));
         };
         auto cancel=[&](){
-            g_sup.on=false;g_wear=g_sup.saved;++g_wd_gen;wd_cancel_preview();requests=0;
+            g_sup.finish();g_wear=g_sup.saved;++g_wd_gen;wd_cancel_preview();requests=0;
         };
         start();cancel();
         const auto before=applies;
@@ -743,18 +741,17 @@ void hair_preview(){
             if(end==1){
                 g_tb.on=g_tb.changed=true;g_tb.owner=who;g_tb.cross=g_wear_cross;
                 g_tb.saved=saved;g_tb.ours=g_wear;g_wd_bake_saved=&g_tb.saved;
-            }else g_sup={true,false,who,g_wear_cross,saved};
+            }else g_sup={SuPrev::Phase::Preview,false,who,g_wear_cross,saved};
             frames(3);
             assert(contains(worn,cap.h) && !collections);
-            assert(su_wear_for_file(true) && g_wear.kinds==saved.kinds);
-            su_wear_for_file(false);
+            assert(&su_wear_for_file()!=&g_wear && su_wear_for_file().kinds==saved.kinds);
             if(end==2){
-                g_sup.on=false;frames(140);  // Enter keeps the cap
+                g_sup.finish();frames(140);  // Enter keeps the cap
                 kept+=!contains(worn,cap.h) || !contains(worn,target.back().h);
                 continue;
             }
             if(end==1)tb_stop("closed");
-            else{g_sup.on=false;g_wear=saved;++g_wd_gen;wd_cancel_preview();}
+            else{g_sup.finish();g_wear=saved;++g_wd_gen;wd_cancel_preview();}
             assert(!g_wd_bake_saved && g_wear.kinds==saved.kinds);
             const bool bad=wd_close_list(d)!=target;
             frames(140);
@@ -769,7 +766,7 @@ void hair_preview(){
         worn={{who,7},cut};response=Response::Refuse;requests=0;
         frames(21);assert(requests==1 && !collections);
         response=Response::OK;
-        g_sup={true,false,who,g_wear_cross,g_wear};
+        g_sup={SuPrev::Phase::Preview,false,who,g_wear_cross,g_wear};
         g_wear.kinds[17]={cap};++g_wd_gen;frames(3);
         assert(!collections && contains(worn,cap.h));
         refused+=!g_wd_copy_settled.items.empty();
@@ -794,7 +791,7 @@ void switch_during_preview(){
         g_wear_cross=who==PERSCHAR_JASON;
         auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
         auto hover=[&](Item hat){
-            g_sup={true,false,who,g_wear_cross,g_wear};
+            g_sup={SuPrev::Phase::Preview,false,who,g_wear_cross,g_wear};
             g_wear.kinds[17]={hat};++g_wd_gen;frames(3);
             assert(!collections && contains(worn,hat.h));
         };
@@ -828,7 +825,7 @@ void switch_during_preview(){
                         frames(150);
                         second+=bad || !wd_same(worn,target);
                     }else{
-                        g_sup.on=false;frames(150);  // Enter on the second cap
+                        g_sup.finish();frames(150);  // Enter on the second cap
                         auto expected=target;expected.push_back(other);
                         kept+=!wd_same(worn,expected) || !wd_same(wd_close_list(d),expected);
                     }
@@ -887,14 +884,14 @@ void pending_cap(){
                 for(int i=0;i<22;++i){
                     su_prev_tick(view);
                     if(during && i==9){
-                        if(index==1)assert(!g_sup.on && requests==1 && g_wd_copy_settled.items==start);
+                        if(index==1)assert(!g_sup.active() && requests==1 && g_wd_copy_settled.items==start);
                         else assert(g_sup.piece==row && requests==2 && contains(worn,cap.h) && contains(worn,start[1].h));
                         worn=*during;  // 150 ms into the 300 ms dwell
                     }
                     if(g_sup.piece==view.rows[index].arg && response==Response::Timeout)response=Response::OK;
                     frames(1);
                 }
-                assert(g_sup.on && g_sup.piece==view.rows[index].arg && !collections);
+                assert(g_sup.active() && g_sup.piece==view.rows[index].arg && !collections);
             };
             auto begin=[&](Response initial){
                 wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
@@ -956,7 +953,7 @@ void pending_cap(){
                 begin(Response::Delayed);
                 if(read==NoTint)g_wear.kinds[32]={tint};
                 frames(idle);
-                assert(requests==1 && g_wd_copy_real.on && worn==start && g_wd_copy_check==(idle==21));
+                assert(requests==1 && g_wd_copy_real.on && worn==start && wd_awaiting_read()==(idle==21));
                 if(read==NoHair)worn.erase(worn.begin()+1);
                 if(read==Variant)++worn[1].v;
                 if(read==Duplicate)worn.push_back(worn[1]);
@@ -1228,7 +1225,7 @@ void floating_hair(){
         assert(g_wear.kinds==saved);
     }
     g_wheel_picked=false;
-    g_sup={true,false,g_cc_who,false,g_wear};g_wear.kinds[31]={fit};
+    g_sup={SuPrev::Phase::Preview,false,g_cc_who,false,g_wear};g_wear.kinds[31]={fit};
     assert(su_hair_fit_available()); // no row shift from hovering another cut
     g_wear=g_sup.saved;g_sup={};
     g_wd_bake_saved=&g_wear;assert(current()==cut);g_wd_bake_saved=nullptr;
@@ -1396,7 +1393,7 @@ void remove_watch_with_bracelet(){
         if(hover){
             CcView view{};view.rows.push_back({A_WD_PIECE,arg});
             for(int i=0;i<25;++i){su_prev_tick(view);frames(1);}
-            assert(g_sup.on && su_prev_press(view.rows.front()));
+            assert(g_sup.active() && su_prev_press(view.rows.front()));
         }else wd_press(A_WD_PIECE,arg,-1);
         frames(80);
         assert(contains(worn,watch.h) && !contains(worn,previous.h));
@@ -1414,7 +1411,7 @@ void remove_watch_with_bracelet(){
             // and cancelling it must respect the pending watch removal.
             CcView view{};view.rows.push_back({A_WD_PIECE,shirt});
             su_prev_tick(view);g_now+=.33;su_prev_tick(view);
-            assert(g_sup.on && !g_sup.uncovered.empty());
+            assert(g_sup.active() && !g_sup.uncovered.empty());
             // Before apply, just after it, and after the next sample.
             frames(dwell);
             assert(contains(worn,removeJacket?hoodie.h:jacket.h)==(dwell==1));
@@ -1488,7 +1485,7 @@ void wrist_after_shirt(){
         assert(contains(worn,watch.h) && contains(worn,jacket.h));
         CcView view{};view.rows={{A_WD_PIECE,shirt}};
         su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(dwell);
-        assert(g_sup.on && !g_sup.uncovered.empty() && contains(worn,jacket.h)==(dwell==1));
+        assert(g_sup.active() && !g_sup.uncovered.empty() && contains(worn,jacket.h)==(dwell==1));
         // Switch again, then click the watch before the next tick, while
         // loading, after acceptance with a stale read, or after the new shirt goes on.
         if(second!=Single){
@@ -1502,7 +1499,7 @@ void wrist_after_shirt(){
             frames(second==BeforeTick?0:second==Loading?1:second==Delayed?2:dwell);
             response=Response::OK;
             assert(wd_copy_asking()==(second==Loading));
-            assert(g_sup.on && contains(worn,wd_arg_item(second==Applied?next:shirt).h) && !contains(worn,jacket.h));
+            assert(g_sup.active() && contains(worn,wd_arg_item(second==Applied?next:shirt).h) && !contains(worn,jacket.h));
         }
         if(changed)++worn.front().v;  // a new body state must win
         else std::reverse(worn.begin(),worn.end());
@@ -1641,7 +1638,7 @@ void wrist_preview_after_removal(){
         auto hover=[&](Item x){
             view.rows={{A_WD_PIECE,row(x)}};
             su_prev_tick(view);g_now+=.33;su_prev_tick(view);
-            assert(g_sup.on && g_sup.piece==row(x));
+            assert(g_sup.active() && g_sup.piece==row(x));
             frames(dwell);
         };
         hover(alternate);
@@ -1700,7 +1697,7 @@ void native_wrist(){
         auto hover=[&](Item item,int ticks){
             v.rows={{A_WD_PIECE,row(item)}};
             su_prev_tick(v);frames(20);su_prev_tick(v);
-            assert(g_sup.on && g_sup.piece==row(item));frames(ticks);
+            assert(g_sup.active() && g_sup.piece==row(item));frames(ticks);
         };
         Outfit expected={{who,7}};
         for(unsigned i=1;i<38;++i)expected.push_back({0xfb00+i,9});
@@ -1760,7 +1757,7 @@ void cross_wrist_edits(){
         auto hover=[&](Item x){
             v.rows={{A_WD_PIECE,row(x)}};
             su_prev_tick(v);g_now+=.33;su_prev_tick(v);
-            assert(g_sup.on && g_sup.piece==row(x));frames(dwell);
+            assert(g_sup.active() && g_sup.piece==row(x));frames(dwell);
         };
         Outfit expected={{who,7},{0x95955ccb,WD_BASE}};
         if(paired)expected.push_back(other);
@@ -1953,7 +1950,7 @@ void kept_wrist_pair(){
         frames(90);
         CcView v{};v.rows={{A_WD_PIECE,row}};
         su_prev_tick(v);g_now+=.33;su_prev_tick(v);
-        assert(g_sup.on);
+        assert(g_sup.active());
         if(mode==Early)frames(3);
         else if(mode==Retrying){
             for(int i=0;i<120 && requests<2;++i)frames(1);
@@ -1974,8 +1971,8 @@ void kept_wrist_pair(){
         if(mode==ChangedRevision)++g_wd_gen;
         if(mode==ChangedVariant)++worn.back().v;
         // A long preview already autosaved the outfit from before the try-on.
-        assert(su_wear_for_file(true) && g_wear.kinds.at(23)==Outfit{prior});
-        su_wear_for_file(false);dirty=false;
+        assert(&su_wear_for_file()!=&g_wear && su_wear_for_file().kinds.at(23)==Outfit{prior});
+        dirty=false;
         if(mode==Cancel){su_prev_back("cancel");frames(100);}
         else {
             assert(su_prev_press(v.rows.front()));
@@ -2096,13 +2093,13 @@ void wrist_history_during_preview(){
         if(step==Redo){su_undo_wd_put(base,owner,cross);frames(85);}
         CcView view{};view.rows={{A_WD_PIECE,int(wd_find(trial.h)-wd::PIECES)}};
         su_prev_tick(view);g_now+=.33;su_prev_tick(view);frames(delay);
-        assert(g_sup.on && contains(worn,trial.h) && !contains(worn,other.h));
+        assert(g_sup.active() && contains(worn,trial.h) && !contains(worn,other.h));
         assert(su_undo_wd_take(hovered,owner,cross) && hovered==(step==Redo?base:chosen));
         if(step==CancelUndo)su_prev_back("cancel");
         response=result;
         su_undo_wd_put(step==Redo?chosen:base,owner,cross);
         if(step==UndoRedo)su_undo_wd_put(chosen,owner,cross);
-        assert(!g_sup.on);
+        assert(!g_sup.active());
         auto expected=step==Redo||step==UndoRedo?after:before;
         if(step==NewColour){
             for(auto& item:worn)if(item.h==trial.h)item.v=0x22330003;
@@ -2233,17 +2230,17 @@ void kept_layers(){
         CcView v{};v.rows={{A_WD_PIECE,row}};
         // Let the copy tick during the dwell, including any wrist request.
         auto hover=[&](bool queued=false,Response result=Response::OK){
-            for(int i=0;i<22 && !g_sup.on;++i){
+            for(int i=0;i<22 && !g_sup.active();++i){
                 su_prev_tick(v);
-                if(g_sup.on)response=result;
+                if(g_sup.active())response=result;
                 frames(1);
             }
-            assert(g_sup.on);
+            assert(g_sup.active());
             if(!queued)frames(dwell-1);
             response=Response::OK;
         };
         hover();
-        assert(g_sup.on && !contains(worn,jacket.h) && contains(worn,wd_arg_item(row).h));
+        assert(g_sup.active() && !contains(worn,jacket.h) && contains(worn,wd_arg_item(row).h));
         assert(su_prev_press(v.rows.front()));
         if(step!=Early && step!=PickShirt && step!=PickWatch){
             response=Response::Timeout;frames(30);
@@ -2275,7 +2272,7 @@ void kept_layers(){
                 if(step>=CrossDone){
                     // Leave the first rack. Only the control waits for Back to finish.
                     g_cc.page=nextKind==35?P_WD:P_WD-4;
-                    su_prev_tick(CcView{});assert(!g_sup.on);
+                    su_prev_tick(CcView{});assert(!g_sup.active());
                     if(step==CrossDone){
                         frames(150);assert(wd_exact_same(worn,target));
                     }else{
@@ -2775,12 +2772,12 @@ void kept_layers(){
             const int next=first(23,wd_arg_item(first(23)).h);
             v.rows={{A_WD_PIECE,next}};
             response=Response::Timeout;
-            for(int i=0;i<22 && !g_sup.on;++i){
+            for(int i=0;i<22 && !g_sup.active();++i){
                 su_prev_tick(v);
-                if(g_sup.on)break;
+                if(g_sup.active())break;
                 frames(1);
             }
-            assert(g_sup.on && !contains(worn,jacket.h));
+            assert(g_sup.active() && !contains(worn,jacket.h));
             response=step==WatchFail?Response::Fail:step==WatchRetry?Response::Refuse:Response::OK;
             const bool queued=step==WatchQueued || step==QueuedUndo || step==QueuedRedo;
             frames(queued?1:dwell);
@@ -2829,7 +2826,7 @@ void kept_layers(){
             const int next=first(1,wd_arg_item(row).h);
             v.rows={{A_WD_PIECE,next}};
             response=Response::Timeout;hover();
-            assert(g_sup.on && contains(worn,wd_arg_item(next).h));
+            assert(g_sup.active() && contains(worn,wd_arg_item(next).h));
             if(step==NextKeep){
                 assert(su_prev_press(v.rows.front()));
                 target.back()=wd_arg_item(next);
@@ -2849,7 +2846,7 @@ void kept_layers(){
             const bool wrist=step==PickWatch || step==PendingWatch;
             const int next=wrist?first(23,wd_arg_item(first(23)).h):first(1,wd_arg_item(row).h);
             v.rows={{A_WD_PIECE,next}};
-            su_prev_tick(v);assert(!g_sup.on && !su_prev_press(v.rows.front()));
+            su_prev_tick(v);assert(!g_sup.active() && !su_prev_press(v.rows.front()));
             wd_press(A_WD_PIECE,next,-1);
             if(step==QuickUndo){
                 frames(1);su_undo_wd_put(kept,who,false);
@@ -3083,11 +3080,11 @@ void cap_history(bool helmets=false){
         if(hover){
             CcView v{};v.rows={{A_WD_PIECE,int(wd_find(trial.h)-wd::PIECES)}};
             su_prev_tick(v);g_now+=.33;su_prev_tick(v);frames(delay);
-            assert(g_sup.on && contains(worn,trial.h) && !contains(worn,arm.h));
+            assert(g_sup.active() && contains(worn,trial.h) && !contains(worn,arm.h));
         }
         response=result;
         su_undo_wd_put(before,owner,cross);
-        assert(g_wear.kinds==before && !g_sup.on);
+        assert(g_wear.kinds==before && !g_sup.active());
         if(step==Closing){
             if(delay==85)frames(1); // the restore has already been requested
             const auto prior=applies;
@@ -3151,7 +3148,7 @@ void primary_hair(){
             closed+=!wd_exact_same(wd_close_list(d),target);
             frames(110); // a late sample can become the settled outfit
             response=Response::OK;
-            g_sup={true,false,who,g_wear_cross,saved};
+            g_sup={SuPrev::Phase::Preview,false,who,g_wear_cross,saved};
             g_wear.kinds[17]={cap};++g_wd_gen;
             frames(4);
             auto shown=target;shown.push_back(cap);
@@ -3595,10 +3592,10 @@ void salon_follow(){
 
         g_cc.open=g_subj.on=true;game[1]=before;
         worn[1]=pick;g_wd_copy_settled={who,worn,saved,g_now};
-        g_sup={true,false,who,false,saved};g_sup.page=P_WD;
+        g_sup={SuPrev::Phase::Preview,false,who,false,saved};g_sup.page=P_WD;
         g_sup.piece=int(wd_find(shop.h)-wd::PIECES);
         wd_press(A_WD_PIECE,g_sup.piece,-1);worn[1]=shop;
-        assert(su_wear_for_file(true) && wd_set_same(g_wear,saved));su_wear_for_file(false);
+        assert(&su_wear_for_file()!=&g_wear && wd_set_same(su_wear_for_file(),saved));
         assert(!su_prev_press({A_WD_OWN,31}));
         CutHistory history;history.take(g_wear);
         dirty=false;wd_press(A_WD_OWN,31,-1);
@@ -3736,13 +3733,12 @@ void preview_save_then_keep(){
         const auto opening=g_wear.kinds;
         CcView v{0,{{A_WD_PIECE,int(wd_find(cut.h)-wd::PIECES)}}};
         su_prev_tick(v);g_now+=.325;su_prev_tick(v);
-        assert(g_sup.on && dirty && g_wear.kinds.at(31)==Outfit{cut});
+        assert(g_sup.active() && dirty && g_wear.kinds.at(31)==Outfit{cut});
         auto save=[](){
-            su_wear_for_file(true);
-            FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
+            FILE* f=tmpfile();assert(f);wd_write(f,su_wear_for_file());rewind(f);
             WearSet read;char line[1024];
             while(fgets(line,sizeof line,f))assert(wd_read_line(line,read));
-            fclose(f);su_wear_for_file(false);dirty=false;
+            fclose(f);dirty=false;
             return read.kinds;
         };
         auto file=save();
@@ -3759,7 +3755,7 @@ void preview_save_then_keep(){
         }
         auto expected=opening;
         if(accept)expected[31]={cut};
-        assert(!g_sup.on && g_wear.kinds==expected);
+        assert(!g_sup.active() && g_wear.kinds==expected);
         if(dirty)file=save();
         if(accept)missedSave+=file!=expected;
         else assert(file==opening);
@@ -3918,9 +3914,9 @@ void review_save_then_keep(){
         const auto opening=g_wear.kinds;
         CcView v{0,{{A_WD_PIECE,int(wd_find(cut.h)-wd::PIECES)}}};
         su_prev_tick(v);g_now+=.325;su_prev_tick(v);
-        assert(g_sup.on && dirty && g_wear.kinds.at(31)==Outfit{cut});
-        assert(su_wear_for_file(true) && g_wear.kinds==opening);
-        su_wear_for_file(false);dirty=false;g_subj.on=true;
+        assert(g_sup.active() && dirty && g_wear.kinds.at(31)==Outfit{cut});
+        assert(&su_wear_for_file()!=&g_wear && su_wear_for_file().kinds==opening);
+        dirty=false;g_subj.on=true;
         if(early)g_wd_changed_in_subj=false; // simulate an attach resetting visit state
         const auto gen=g_wd_gen;
         if(accept){
@@ -3932,11 +3928,11 @@ void review_save_then_keep(){
         }
         auto expected=opening;
         if(accept)expected[31]={cut};
-        assert(!su_wear_for_file(true) && g_wear.kinds==expected);
+        assert(&su_wear_for_file()==&g_wear && g_wear.kinds==expected);
         FILE* f=tmpfile();assert(f);wd_write(f,g_wear);rewind(f);
         WearSet read;char line[1024];
         while(fgets(line,sizeof line,f))assert(wd_read_line(line,read));
-        fclose(f);su_wear_for_file(false);assert(read.kinds==expected);
+        fclose(f);assert(read.kinds==expected);
     }
     printf("Keep after preview save: missed save %d/4, missed close %d/4, cancellations ok 4/4\n",missedSave,missedClose);
     fflush(stdout);assert(!missedSave && !missedClose);
@@ -4096,7 +4092,7 @@ void dyed_layers(){
         CcView view{};view.rows={{A_WD_PIECE,other},{A_WD_PIECE,pick}};
         auto hover=[&](int row){
             view.sel=row;su_prev_tick(view);g_now+=.33;su_prev_tick(view);
-            assert(g_sup.on);frames(delay);
+            assert(g_sup.active());frames(delay);
         };
         if(mode==0)su_wardrobe_press(A_WD_PIECE,pick,-1,g_wd_seen);
         else if(mode==4){
@@ -4144,7 +4140,7 @@ void dress_to_top(){
         worn=before;frames(80);
         CcView v{};v.rows={{A_WD_PIECE,other},{A_WD_PIECE,arg}};
         auto hover=[&](int i){
-            v.sel=i;su_prev_tick(v);g_now+=.34;su_prev_tick(v);assert(g_sup.on);
+            v.sel=i;su_prev_tick(v);g_now+=.34;su_prev_tick(v);assert(g_sup.active());
             assert(g_wear.kinds.at(8).empty());
             frames(wait);
         };
@@ -4282,7 +4278,7 @@ void checked_fittings(){
         };
         if(rapid)pick(good);
         pick({id,WD_BASE});
-        assert(su_wear_for_file(true) && wd_set_same(old,g_wear));su_wear_for_file(false);
+        assert(&su_wear_for_file()!=&g_wear && wd_set_same(old,su_wear_for_file()));
         assert(g_wd_fitting.current());
         auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
         tick(.02);tick(.04);
@@ -4299,7 +4295,7 @@ void checked_fittings(){
         }
         assert(!g_wd_fitting.current());
         if(mode==0 || mode==2){
-            assert(contains(worn,id) && g_wear.has(7) && !su_wear_for_file(true));
+            assert(contains(worn,id) && g_wear.has(7) && &su_wear_for_file()==&g_wear);
         }else{
             assert(wd_set_same(old,g_wear) && old.base==g_wear.base);
             assert(wd_exact_same(wd_close_outfit(d,worn),base));

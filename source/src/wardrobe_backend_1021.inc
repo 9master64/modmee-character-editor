@@ -1,0 +1,69 @@
+// Native collection adapter for build 1.0.2.1. The version-checked
+// primitives are supplied by the plugin (or the offline game fixture).
+// The caller owns the script context and must drop before leaving it.
+struct WardrobeBackend1021 {
+    int st = 0;  // 1 asked of the game
+    uint32_t coll = 0xFFFFFFFF;
+    std::pair<uint64_t, uint64_t> req{};
+    double at = 0;
+    void drop()
+    {
+        if (coll_valid(coll))
+            coll_release(coll);
+        coll = 0xFFFFFFFF, st = 0;
+    }
+    // the pieces asked of the game; false: refused (nothing is put on: never half of it)
+    bool ask(const std::vector<Item>& want, std::string* refused)
+    {
+        drop();
+        const uint32_t c = coll_new();
+        if (!coll_valid(c))
+            return false;
+        // The queue owns the collection only after the request is accepted.
+        struct Pending {
+            uint32_t id;
+            ~Pending() { if (coll_valid(id)) coll_release(id); }
+        } pending{c};
+        int bad = 0;
+        std::string ref;
+        std::vector<uint32_t> bad_h;
+        insert_items(c, want, &bad, &ref, &bad_h);
+        for (uint32_t h : bad_h)
+            wd_extra_refused(h);  // a person's own piece of a set: left out of the sets for a while, the rest goes on
+        if (bad > 0 || !internal_request(c)) {
+            if (refused)
+                *refused = std::to_string(bad) + " of " + std::to_string(want.size()) + " refused: " + ref;
+            return false;
+        }
+        req = coll_request_id(c);
+        coll = c, pending.id = 0xFFFFFFFF, at = g_now, st = 1;
+        return true;
+    }
+    bool expired() const { return g_now - at > 10.0; }
+    // 1 on, -1 failed or timed out, 0 still waiting
+    int poll(vise::NativeHandle h, const std::vector<Item>* preview = nullptr)
+    {
+        if (st != 1)
+            return -1;
+        if (tw_wait(h))  // (edit_twin=1: 1 s at most, so this change is covered too)
+            return 0;
+        if (request_loaded(req)) {
+            if (preview && !wd_preview_complete(*preview, coll_items(coll))) {
+                logf("wardrobe: skipped incomplete outfit after %.0f ms", (g_now-at)*1000);
+                drop();
+                return -1;
+            }
+            const bool ok = story_collection_ok(h, coll) && apply_request(h, req);
+            if (preview)
+                logf("wardrobe: preview request %s after %.0f ms", ok ? "applied" : "refused", (g_now-at)*1000);
+            drop();
+            return ok ? 1 : -1;
+        }
+        if (expired()) {
+            drop();
+            return -1;
+        }
+        return 0;
+    }
+};
+using WdPut = WardrobeBackend1021;

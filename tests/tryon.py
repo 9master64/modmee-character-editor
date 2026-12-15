@@ -103,11 +103,14 @@ uint32_t mask(const WearSet& w) {
     assert(w.kinds.at(19).size()==1);
     return w.kinds.at(19).front().h;
 }
-uint32_t saved(bool swapping){
+uint32_t saved(bool preview){
     FILE* f=tmpfile(); assert(f);
-    assert(su_wear_for_file(true)==swapping);
-    wd_write(f,g_wear);
-    su_wear_for_file(false);
+    const auto draft = g_wear.kinds;
+    const auto& view = su_wear_for_file();
+    assert((&view!=&g_wear)==preview);
+    assert(&view==&su_wear_for_file() && g_wear.kinds==draft);
+    wd_write(f,view);
+    assert(g_wear.kinds==draft);
     rewind(f);
     WearSet read; char line[512];
     while(fgets(line,sizeof line,f)) assert(wd_read_line(line,read));
@@ -128,35 +131,35 @@ int main(){
     auto tick=[&](int sel,double dt=0.0){v.sel=sel;g_now+=dt;su_prev_tick(v);};
     auto hover=[&](int sel){tick(sel);tick(sel,.31);};
     g_wear.kinds[19]={{old,WD_BASE}};
-    tick(0);tick(0,.29);assert(!g_sup.on && mask(g_wear)==old);
-    tick(0,.02);assert(g_sup.on && mask(g_wear)==m60 && g_cc_note.starts_with("Trying on Mascot 060"));
+    tick(0);tick(0,.29);assert(!g_sup.active() && mask(g_wear)==old);
+    tick(0,.02);assert(g_sup.active() && mask(g_wear)==m60 && g_cc_note.starts_with("Trying on Mascot 060"));
     assert(saved(true)==old && mask(g_wear)==m60);
-    hover(1);assert(g_sup.on && mask(g_wear)==m59 && g_cc_note.starts_with("Trying on Mascot 059"));
+    hover(1);assert(g_sup.active() && mask(g_wear)==m59 && g_cc_note.starts_with("Trying on Mascot 059"));
     assert(saved(true)==old && mask(g_wear)==m59);
-    tick(2);assert(!g_sup.on && !g_wd_changed_in_subj && mask(g_wear)==old);
+    tick(2);assert(!g_sup.active() && !g_wd_changed_in_subj && mask(g_wear)==old);
     assert(cancelled==g_wd_gen && cancelled!=0);
-    for(int sel:{3,4,5,-1,60}) { hover(sel);assert(!g_sup.on && mask(g_wear)==old); }
-    hover(0);assert(su_prev_press(v.rows[0]) && !g_sup.on && saved(false)==m60);
+    for(int sel:{3,4,5,-1,60}) { hover(sel);assert(!g_sup.active() && mask(g_wear)==old); }
+    hover(0);assert(su_prev_press(v.rows[0]) && !g_sup.active() && saved(false)==m60);
     assert(g_cc_note.starts_with("Mascot 060 - Chase Fox: kept"));
     hover(1);assert(mask(g_wear)==m59 && saved(true)==m60);
-    g_cc.open=false;tick(1);assert(!g_sup.on && mask(g_wear)==m60);
-    g_cc.open=true;hover(1);assert(g_sup.on);
+    g_cc.open=false;tick(1);assert(!g_sup.active() && mask(g_wear)==m60);
+    g_cc.open=true;hover(1);assert(g_sup.active());
     g_cc_who=2;g_wear.kinds[19]={{other,WD_BASE}};tick(1,.5);
-    assert(!g_sup.on && saved(false)==other && mask(g_wear)==other);
+    assert(!g_sup.active() && saved(false)==other && mask(g_wear)==other);
     hover(1);assert(mask(g_wear)==m59);
     g_cc_who=1;g_wear.kinds[19]={{m60,WD_BASE}};
-    assert(!su_prev_press(v.rows[1]) && !g_sup.on && mask(g_wear)==m60);
+    assert(!su_prev_press(v.rows[1]) && !g_sup.active() && mask(g_wear)==m60);
     g_pe.on=true;hover(1);
-    assert(g_sup.on && g_pe.dirty && mask(g_pe.wear)==m59 && saved(false)==m60);
+    assert(g_sup.active() && g_pe.dirty && mask(g_pe.wear)==m59 && saved(false)==m60);
     su_prev_back("discard NPC preview");
     assert(!g_pe.dirty && mask(g_pe.wear)==0 && mask(g_wear)==m60);
     // Leaving after only 290 ms must not donate the dwell period to another owner.
     g_pe.on=false;
-    tick(1);tick(1,.29);assert(!g_sup.on);
+    tick(1);tick(1,.29);assert(!g_sup.active());
     g_cc_who=2;g_wear.kinds[19]={{other,WD_BASE}};
-    tick(1,.02);assert(!g_sup.on && mask(g_wear)==other);
-    tick(1,.31);assert(g_sup.on && mask(g_wear)==m59 && saved(true)==other);
-    tick(2);assert(!g_sup.on && mask(g_wear)==other);
+    tick(1,.02);assert(!g_sup.active() && mask(g_wear)==other);
+    tick(1,.31);assert(g_sup.active() && mask(g_wear)==m59 && saved(true)==other);
+    tick(2);assert(!g_sup.active() && mask(g_wear)==other);
     puts("PASS Mascot 060/059 preview, leaving, keeping, autosave isolation, stale owner, NPC draft and invalid extra rows");
     int stale=0;
     for(bool npc:{false,true}) for(bool backspace:{false,true}){
@@ -167,21 +170,21 @@ int main(){
         g_cc.search=backspace ? "Mascot 05" : "Mascot 0";
         cc_build(v);
         hover(1);
-        assert(g_sup.on && mask(wd_cur())==(backspace ? m59 : m60));
+        assert(g_sup.active() && mask(wd_cur())==(backspace ? m59 : m60));
         type_key(v,backspace ? 8 : '5');
         const auto next=backspace ? m60 : m59;
         assert(v.sel==1 && wd_arg_item(v.rows[1].arg).h==next);
         tick(1,.29);
-        if(g_sup.on || mask(wd_cur())!=old || g_pe.dirty || g_wd_changed_in_subj) ++stale;
-        assert(saved(!npc && g_sup.on)==old);
+        if(g_sup.active() || mask(wd_cur())!=old || g_pe.dirty || g_wd_changed_in_subj) ++stale;
+        assert(saved(!npc && g_sup.active())==old);
         tick(1,.02);
-        assert(g_sup.on && mask(wd_cur())==next && saved(!npc)==old);
+        assert(g_sup.active() && mask(wd_cur())==next && saved(!npc)==old);
         // Narrowing to the same piece keeps it. No results or Esc return it.
         const auto gen=g_wd_gen;
         type_key(v,backspace ? '6' : '9');
-        assert(g_sup.on && mask(wd_cur())==next && g_wd_gen==gen);
+        assert(g_sup.active() && mask(wd_cur())==next && g_wd_gen==gen);
         type_key(v,backspace ? 'x' : 27);
-        assert(!g_sup.on && mask(wd_cur())==old && !g_pe.dirty && !g_wd_changed_in_subj);
+        assert(!g_sup.active() && mask(wd_cur())==old && !g_pe.dirty && !g_wd_changed_in_subj);
         if(!npc) assert(cancelled==g_wd_gen);
     }
     printf("Stale mask previews during a changed search: %d/4\n",stale);

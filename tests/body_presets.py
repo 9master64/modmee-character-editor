@@ -114,7 +114,7 @@ int fs_find(const char*){return 0;}int jg_find(const char*){return 0;}
 struct HcSpec{}g_cc_hair;
 struct CmVals{};
 std::map<uint64_t,CmVals> g_cm_v;
-void hc_write(FILE*){} void cm_write(FILE*){} void wd_write_both(FILE*){}
+void hc_write(FILE*){} void cm_write(FILE*){} void wd_write_both(FILE*,const WearSet&){} const WearSet& su_wear_for_file(){return g_wear;}
 bool wd_read_line(const char*,WearSet&){return false;}
 bool cm_read_line(const char*){return false;} bool hc_read_line(const char*){return false;}
 struct Controls{std::set<unsigned> manual;};
@@ -146,7 +146,8 @@ uintptr_t actor=456;
 uintptr_t player_ptr(){return g_subj.on?actor:real_player_ptr();}
 Ped player_ped(){return g_subj.on ? Ped{3,4}:me;}
 bool g_game_cut,g_ol_kick,g_ol_kick_real,g_wd_slots_done=true;
-struct {bool on=false; uint64_t target=0; unsigned who=0;}g_lc,g_sup;
+struct {bool on=false; uint64_t target=0; unsigned who=0;}g_lc;
+bool su_tryon_on(){return false;}
 struct {bool mir=false,veiled=false;}g_doll;
 bool in_load(){return false;}
 bool activity_holds_target(unsigned){return false;}
@@ -228,7 +229,6 @@ bool is_body_mesh(uint32_t h){return story_body::place(h)==story_body::upper||st
 """ + fn((src/'skin.inc').read_text(),'const UnColour* sk_sample(') + r"""
 #include "body_presets.inc"
 struct CcDoll{Ped h{3,4};uint32_t who=0;bool crossed=false;};
-bool su_tryon_on(){return false;}
 // The body picker closes a settled copy. No garment hover is outstanding.
 // Its unchanged preset must already have suppressed an exact handoff.
 struct {
@@ -236,7 +236,7 @@ struct {
     bool current(const CcDoll&) const {return false;}
     void restore(const CcDoll&,List&) const {}
 } g_wd_covers;
-bool g_wd_copy_check=false;
+bool wd_awaiting_read(){return false;}
 struct {
     bool current(const CcDoll&) const {return false;}
     bool still_worn(const List&) const {assert(false);return false;}

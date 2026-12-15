@@ -217,7 +217,7 @@ uint32_t copy_mask(){
 int row_of(int arg){CcView v;cc_build(v);for(size_t i=0;i<v.rows.size();++i)if(v.rows[i].arg==arg && v.rows[i].act==A_WD_PIECE)return int(i);return -1;}
 uint32_t saved(){
     FILE* f=tmpfile(); assert(f);
-    su_wear_for_file(true); wd_write(f,g_wear); su_wear_for_file(false);
+    wd_write(f,su_wear_for_file());
     rewind(f); WearSet read; char line[512];
     while(fgets(line,sizeof line,f)) assert(wd_read_line(line,read));
     fclose(f);
@@ -238,8 +238,8 @@ void fresh(uint32_t who,int start){
     run(0.5);
     // start 0: Mascot 060 tried on over his/her old mask; 1: Mascot 060 worn, its row chosen; 2: no mask, None chosen
     if(start!=2) frame(CHOOSE,row_of(WD_XARG)), run(0.8);
-    if(start==0) assert(g_sup.on && g_cc.sel==row_of(WD_XARG));
-    assert(mask(g_wear)==(start==2 ? 0 : M60) && g_sup.on==(start==0));
+    if(start==0) assert(g_sup.active() && g_cc.sel==row_of(WD_XARG));
+    assert(mask(g_wear)==(start==2 ? 0 : M60) && g_sup.active()==(start==0));
     assert(copy_mask()==(start==2 ? 0 : M60));
     requests=0;
 }
@@ -260,10 +260,10 @@ int main(){
         frame(SURPRISE);
         assert(g_su_surp.on && covered);
         int tries=0;
-        while(g_su_surp.on){frame(); if((g_su_surp.st==1 || g_su_surp.st==2) && g_sup.on) ++tries; assert(g_now-t_case<60);}
+        while(g_su_surp.on){frame(); if((g_su_surp.st==1 || g_su_surp.st==2) && g_sup.active()) ++tries; assert(g_now-t_case<60);}
         const uint32_t at_release=mask(g_wear);
         run(1.5);
-        const bool bad=g_sup.on || mask(g_wear)!=pickm || copy_mask()!=pickm || at_release!=pickm || saved()!=pickm;
+        const bool bad=g_sup.active() || mask(g_wear)!=pickm || copy_mask()!=pickm || at_release!=pickm || saved()!=pickm;
         printf("%-6s %-9s %-9s surprise %-4s: %s (%d try-on frames before the write, set at release %s, %d copy requests)\n",
                who==PERSCHAR_JASON ? "Jason" : "Lucia", start==0 ? "try-on" : start==1 ? "worn row" : "None row",
                newlook ? "new look" : "same look", pickm ? "059" : "none", bad ? "STALE" : "ok", tries,
@@ -273,8 +273,8 @@ int main(){
         if(tries) ++hidden;
         // then: moving to the None row, closing - the set is the Surprise's either way
         frame(CHOOSE,0); run(0.4);
-        assert(!g_sup.on && mask(g_wear)==pickm);
-        g_cc.open=false; frame(); assert(!g_sup.on && mask(g_wear)==pickm && saved()==pickm);
+        assert(!g_sup.active() && mask(g_wear)==pickm);
+        g_cc.open=false; frame(); assert(!g_sup.active() && mask(g_wear)==pickm && saved()==pickm);
     }
     printf("Stale pieces over a Surprise: %d/16 (control None row %d/8), try-ons under the cover %d/%d\n",stale,control,hidden,cases);
     // closing right away (the look not on yet) drops the Surprise and leaves what was worn, not the try-on
@@ -282,13 +282,13 @@ int main(){
     for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}){
         fresh(who,0); surprise_mask=M59; pick=1;
         frame(SURPRISE); g_cc.open=false; frame(); run(0.5);
-        if(g_su_surp.on || g_sup.on || mask(g_wear)!=OLD || saved()!=OLD || covered) ++close_bad;
+        if(g_su_surp.on || g_sup.active() || mask(g_wear)!=OLD || saved()!=OLD || covered) ++close_bad;
         // and closing in the frame the cover lets go keeps the Surprise
         fresh(who,0); surprise_mask=M59; pick=1;
         frame(SURPRISE);
         while(g_su_surp.on){ if(g_su_surp.st==3 && g_now-g_su_surp.done_at>0.55) g_cc.open=false; frame(); assert(g_now-t_case<60); }
         frame(); run(0.3);
-        if(g_sup.on || mask(g_wear)!=M59 || saved()!=M59) ++close_bad;
+        if(g_sup.active() || mask(g_wear)!=M59 || saved()!=M59) ++close_bad;
     }
     printf("Closing at once or at the release: %d/4 wrong\n",close_bad);
     // the last of two presses wins, and a row clicked while the look comes is given back for the Surprise
@@ -300,13 +300,13 @@ int main(){
         frame(SURPRISE);
         while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
         run(1.5);
-        if(g_sup.on || mask(g_wear)!=M58 || copy_mask()!=M58) ++latest_bad;
+        if(g_sup.active() || mask(g_wear)!=M58 || copy_mask()!=M58) ++latest_bad;
         fresh(who,2); surprise_mask=0; pick=1;
         frame(SURPRISE); run(0.2);
         frame(CHOOSE,row_of(WD_XARG+1)); run(0.4);  // Mascot 059 clicked under the cover: tried on meanwhile
         while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
         run(1.5);
-        if(g_sup.on || mask(g_wear)!=0 || copy_mask()!=0) ++latest_bad;
+        if(g_sup.active() || mask(g_wear)!=0 || copy_mask()!=0) ++latest_bad;
     }
     printf("Second press / row clicked during the load: %d/4 wrong\n",latest_bad);
     // A missing worn row must not leave the previous try-on selected during the load.
@@ -316,10 +316,10 @@ int main(){
         fresh(who,0); surprise_mask=M59; pick=newlook;
         frame(SURPRISE);
         int tries=0;
-        while(g_su_surp.on){frame(); if((g_su_surp.st==1 || g_su_surp.st==2) && g_sup.on) ++tries; assert(g_now-t_case<60);}
+        while(g_su_surp.on){frame(); if((g_su_surp.st==1 || g_su_surp.st==2) && g_sup.active()) ++tries; assert(g_now-t_case<60);}
         run(1.5);
         unlisted_hidden+=tries>0;
-        unlisted_bad+=g_sup.on || mask(g_wear)!=M59 || copy_mask()!=M59 || saved()!=M59;
+        unlisted_bad+=g_sup.active() || mask(g_wear)!=M59 || copy_mask()!=M59 || saved()!=M59;
         old_listed=true;
     }
     printf("Worn piece without a row: try-on under the cover %d/4, stale after %d/4\n",unlisted_hidden,unlisted_bad);
@@ -334,7 +334,7 @@ int main(){
         const int arg=prior==M60 ? WD_XARG+1 : WD_XARG;
         const uint32_t picked=wd_arg_item(arg).h;
         frame(CHOOSE,row_of(arg)); run(0.8);
-        assert(g_sup.on && mask(g_wear)==picked && saved()==prior);
+        assert(g_sup.active() && mask(g_wear)==picked && saved()==prior);
         decltype(g_wear.kinds) before,after;
         uint32_t owner; bool cross;
         assert(su_undo_wd_take(before,owner,cross));
@@ -342,10 +342,10 @@ int main(){
         assert(su_prev_press(v.rows.at(v.sel)));
         assert(su_undo_wd_take(after,owner,cross) && saved()==picked);
         su_undo_wd_put(before,owner,cross); run(1.0);
-        undo_bad+=g_sup.on || mask(g_wear)!=prior || copy_mask()!=prior || saved()!=prior ||
+        undo_bad+=g_sup.active() || mask(g_wear)!=prior || copy_mask()!=prior || saved()!=prior ||
                   g_cc.search!="Mascot" || (prior==M59 && g_cc.sel!=row_of(WD_XARG+1));
         su_undo_wd_put(after,owner,cross); run(1.0);
-        redo_bad+=g_sup.on || mask(g_wear)!=picked || copy_mask()!=picked || saved()!=picked ||
+        redo_bad+=g_sup.active() || mask(g_wear)!=picked || copy_mask()!=picked || saved()!=picked ||
                   g_cc.search!="Mascot" || g_cc.sel!=row_of(arg);
         // An ordinary category jump with the same query still goes to the first result.
         int& category=g_wd_sel[cc_wd_index(g_cc.page)];
@@ -366,7 +366,7 @@ int main(){
         const int want=g_su_surp.want;
         while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
         run(1.5);
-        const bool bad=g_sup.on || mask(g_wear)!=0 || copy_mask()!=0 || g_cc.sel!=0;
+        const bool bad=g_sup.active() || mask(g_wear)!=0 || copy_mask()!=0 || g_cc.sel!=0;
         printf("%-6s %-9s %-9s search Mascot: %s, look of %s%s\n",who==PERSCHAR_JASON ? "Jason" : "Lucia",
                start==0 ? "try-on" : "worn row",newlook ? "new look" : "same look",bad ? "PIECE TRIED ON OVER IT" : "ok",
                want>=0 ? g_people[want].second.c_str() : "nobody",want!=int(newlook) ? " (NOT FROM EVERYONE)" : "");
@@ -388,7 +388,7 @@ int main(){
         const int want=g_su_surp.want;
         while(g_su_surp.on){frame(); assert(g_now-t_case<60);}
         run(1.0);
-        filter_bad+=want!=(k ? 2 : 1) || g_cc.search!=(k ? "mascot" : "person b") || g_sup.on || look_now!=want;
+        filter_bad+=want!=(k ? 2 : 1) || g_cc.search!=(k ? "mascot" : "person b") || g_sup.active() || look_now!=want;
         g_cc.page=P_WD-4; g_cc.search.clear(); g_su_reselect=true;
         g_cc.open=false; frame();
     }
@@ -398,10 +398,10 @@ int main(){
     g_pe.on=true; g_pe.wear={}; g_pe.dirty=false; g_su_reselect=true;
     g_cc.search="Mascot";  // (their page's search stays too)
     run(0.3); frame(CHOOSE,row_of(WD_XARG+1)); run(0.4);
-    assert(g_sup.on && mask(g_pe.wear)==M59);
+    assert(g_sup.active() && mask(g_pe.wear)==M59);
     frame(SURPRISE);
-    assert(!g_su_surp.on && g_sup.on && mask(g_pe.wear)==M59 && mask(g_wear)==0 && g_cc_note.find("each page")!=std::string::npos);
-    run(0.5); assert(g_sup.on && mask(g_pe.wear)==M59 && g_cc.search=="Mascot");
+    assert(!g_su_surp.on && g_sup.active() && mask(g_pe.wear)==M59 && mask(g_wear)==0 && g_cc_note.find("each page")!=std::string::npos);
+    run(0.5); assert(g_sup.active() && mask(g_pe.wear)==M59 && g_cc.search=="Mascot");
     puts("PASS person of the world: Surprise refused, their try-on and search kept, the story set untouched");
     fflush(stdout);
     assert(!undo_bad && !redo_bad && !jump_bad && !unlisted_hidden && !unlisted_bad);
