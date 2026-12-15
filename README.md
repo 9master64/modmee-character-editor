@@ -33,6 +33,12 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## Fixed in 0.35.2
+
+- Switching from a one-piece to separates restores a compatible top or bottom from wardrobe history or the character's original outfit when available. The editor also checks that a new top leaves existing pants in place.
+- Custom waits for saves and fitting to finish. It can follow a clothing kit to a single editable component. Fixed textures and kits with several possible targets still need stock colours.
+- Saved NPC looks check the selected head, torso and legs before applying a replacement. The editor keeps the previous outfit if a required mesh is missing from the loaded collection.
+
 ## Fixed in 0.35.1
 
 - Custom is on individual clothing and accessory cards. Click the button to equip the displayed style and check its colour layers. Hover over the button on a supported worn item for a compact wheel.

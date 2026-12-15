@@ -904,15 +904,53 @@ void wd_kind_changed(int kind, const std::string& note, bool reset = false)
 }
 bool wd_retry_accessory(int k, uint32_t h, bool yielded);
 void wd_release_cut(WearSet& w);
-// wd_merge can evict a piece from the live outfit, but deliberately preserves
-// explicit picks. Resolve incompatible saved picks while we know which one
-// the player just chose. Keep empty rows so the look and Own history cannot
-// add those pieces back. A cancelled preview restores the entire saved set.
+bool cr_default_list(int k, std::vector<Item>& out);
+// A dress or suit occupies two halves of the outfit. Splitting it is a
+// single edit, so Undo, cancel and failed fitting restore both halves.
+bool wd_split_one_piece(WearSet& w, int k, Item pick)
+{
+    if (!wd_top_bottom(k)) return false;
+    const bool split = w.any_on(wd_full_body) || std::any_of(g_wd_seen.begin(),g_wd_seen.end(),[&](Item i) {
+        const int kind = wd_kind_of(i.h);
+        return wd_full_body(kind) && !w.has(kind);
+    });
+    if (!split) return false;
+    const bool wantBottom = k < 7;
+    const auto opposite = [&](int kind) { return wd_top_bottom(kind) && (kind >= 10) == wantBottom; };
+    for (const auto& [kind,row] : w.kinds)
+        if (opposite(kind) && !row.empty()) return false;
+    for (auto i : g_wd_seen)
+        if (opposite(wd_kind_of(i.h)) && !w.has(wd_kind_of(i.h))) return false;
+
+    const int body = wd_main_sex(g_cc_who);
+    if (body != 1 && body != 2) return false;
+    const auto places = wd_places(pick.h);
+    for (bool original : {false,true}) {
+        for (int kind : {10,11,12,14,13,0,1,2,3,4,5,6}) {
+            if (!opposite(kind)) continue;
+            std::vector<Item> row;
+            if (original) cr_default_list(kind,row);
+            else if (w.was.count(kind)) row = w.was.at(kind);
+            if (row.size() != 1) continue;
+            const auto item = row.front();
+            const auto* p = wd_find(item.h);
+            if (!p || p->cat != kind || !wd_fits(*p,body) || !wd_usable(*p) ||
+                wd_share_place(places,wd_places(item.h))) continue;
+            wd_note_was(w,kind);
+            gt_note_pick(w,kind,g_cc_who);
+            w.kinds[kind] = {wd_catalog_item(item.h,item.v)};
+            return true;
+        }
+    }
+    return false;
+}
+// Resolve explicit choices while the most recent pick is known.
+// Keep empty rows so the look cannot add displaced pieces back.
 bool wd_replace_conflicts(WearSet& w, int k, Item pick)
 {
     if (g_pe.on || !wd_garment(k)) return false;
     const auto places = wd_places(pick.h);
-    bool changed = false;
+    bool changed = wd_split_one_piece(w,k,pick);
     for (auto& [other, row] : w.kinds) {
         if (other == k || row.empty() || !wd_garment(other)) continue;
         const bool incompatible = (wd_alternatives(k) & wd_bit(other)) != 0;
@@ -1869,6 +1907,7 @@ struct WdFitting {
     WdSettled before;
     WearSet selected;
     bool delayed = false;
+    std::vector<uint32_t> keep;
 
     bool owner() const {
         return actor && g_cc.open && !g_pe.on && g_subj.on && !g_subj.cross && !g_wear_cross &&
@@ -1878,6 +1917,8 @@ struct WdFitting {
         return owner() && gen == g_wd_gen && !su_tryon_on() && !g_wd_bake_saved && wd_set_same(selected,g_wear);
     }
     uint32_t missing(const std::vector<Item>& live) const {
+        for (auto h : keep)
+            if (!contains(live,h)) return h;
         for (const auto& [kind, picks] : selected.kinds) {
             if (!wd_garment(kind) || (before.set.has(kind) && before.set.kinds.at(kind) == picks)) continue;
             for (const auto& x : picks) {
@@ -1916,6 +1957,16 @@ void wd_track_pick(int kind, const WearSet& before)
     else
         prior = {g_cc_who, std::move(live), before, g_now};
     fit = {g_subj.ptr,g_cc_who,g_load_over_gen,g_wd_gen,std::move(prior),g_wear};
+    // A plain top must not succeed at the cost of an unrelated bottom.
+    // Check actual equipped pieces, including game-owned, unsaved pants.
+    if (kind >= 0 && kind <= 6) {
+        for (auto x : fit.before.items) {
+            const int other = wd_kind_of(x.h);
+            if (other >= 10 && other <= 14 &&
+                (!g_wear.has(other) || wd_item_in(g_wear.kinds.at(other),x.h)))
+                fit.keep.push_back(x.h);
+        }
+    }
 }
 const WearSet* wd_confirmed_for_save(const WearSet* preview)
 {

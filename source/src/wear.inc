@@ -512,6 +512,11 @@ bool wd_in_kind(int k, uint32_t h)
     const int kind = wd_kind_of(h);
     if (kind == k)
         return true;
+    // None applies to the category, not every category sharing one of
+    // its slots (pants/leggings, shorts/swimwear, shirts/sweatshirts).
+    // Real replacements still resolve their occupied slots in wd_merge.
+    if (wd_top_bottom(kind) && wd_top_bottom(k) && wd_find(h))
+        return false;
     // Caps and wraps share a slot. Clear and history belong to their
     // own category. Putting on a replacement still uses physical places.
     if ((kind == 19 && k == 17) || (kind == 17 && k == 19))

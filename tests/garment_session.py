@@ -30,7 +30,13 @@ struct SuCol {float r,g,b,a;};
 """ + hsv + r"""
 struct Piece {std::string label;};
 Piece hoodie{"Basic zipped hoodie"};
-Piece* wd_find(uint32_t){return &hoodie;}
+namespace wd { Piece PIECES[]={hoodie,hoodie}; }
+Piece* wd_find(uint32_t h){return h==12 ? wd::PIECES : h==10 ? wd::PIECES+1 : nullptr;}
+struct Kit {std::vector<uint32_t> items;};
+std::vector<Kit> g_wd_kits={{{10,13}}};
+std::vector<uint32_t> g_wd_seen={10,11};
+bool contains(const std::vector<uint32_t>& v,uint32_t h){return std::find(v.begin(),v.end(),h)!=v.end();}
+struct {bool active=false;bool current()const{return active;}}g_wd_fitting;
 Piece* wd_extra(uint32_t){return nullptr;}
 std::string wd_label(Piece p){return p.label;}
 std::string cc_upper(std::string s){return s;}
@@ -201,6 +207,13 @@ void check(){
     worn={doll};saving=true;processLive();assert(!open);
     saving=false;processLive();assert(open && !requested.item && g_cc.sel==2);
     press(toggle,revision);assert(!open);
+    requestCard(12,0);saving=true;g_now+=4;processLive();assert(requested.item && !open);
+    saving=false;g_wd_fitting.active=true;g_now+=4;processLive();assert(requested.item && !open);
+    g_wd_fitting.active=false;processLive();assert(open && !requested.item);
+    press(toggle,revision);assert(!open);
+    worn.push_back(doll);worn.back().g.item=13;
+    assert(locate(12)==worn.size() && locate(10)==0);
+    worn.pop_back();
     requestCard(11,0);processLive();assert(!open);
     g_now+=3.01;processLive();assert(!open && !requested.item && g_cc_note.find("No editable")!=std::string::npos);
     requestCard(10,0);++g_wd_gen;processLive();assert(!open && !requested.item);

@@ -180,6 +180,15 @@ void start(uint32_t w){
 
 main = r"""
 int main(){
+    {
+        const List source={{0xda41b1ae,1},{0x806b7d17,1},{0x2d338191,1},{11,1},{12,1},{13,1},{14,1}};
+        assert(story_body::retains_model(source,source));
+        for(int i=0;i<7;i++){
+            auto live=source;
+            live.erase(live.begin()+i);
+            assert(story_body::retains_model(source,live)==(i>=3));
+        }
+    }
     for(auto w:{L,J}){
         start(w);
         auto path=w==L?g_dir/"modmee.ini":ol_file(J);

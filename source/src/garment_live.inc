@@ -31,9 +31,17 @@ void prime()
 }
 size_t locate(uint32_t item)
 {
+    // A shop kit can resolve into different item IDs on the fitted copy.
+    // Never choose between two editable parts, nor guess by slot or name.
+    const auto* p = wd_find(item);
+    const auto n = p ? size_t(p - wd::PIECES) : g_wd_kits.size();
     size_t found = worn.size();
     for (size_t i=0; i<worn.size(); ++i) {
-        if (worn[i].g.item != item) continue;
+        if (worn[i].g.item != item) {
+            if (n >= g_wd_kits.size()) continue;
+            const auto& parts = g_wd_kits[n].items;
+            if (std::find(parts.begin(), parts.end(), worn[i].g.item) == parts.end()) continue;
+        }
         if (found != worn.size()) return worn.size();
         found = i;
     }
@@ -66,14 +74,14 @@ struct RequestedCard {
     uint32_t item = 0, who = 0, outfit = 0;
     int page = 0, kind = 0;
     uintptr_t copy = 0;
-    double until = 0;
+    double until = 0, deadline = 0;
 } requested;
 void cancelCard() { requested = {}; }
 void requestCard(uint32_t item, int kind)
 {
     if (!item || !g_cc.open || !material_rgb::clothes() || g_pe.on || g_cc.cmp) return;
     pending = {};
-    requested = {item,g_cc_who,g_wd_gen,g_cc.page,kind,actor(),g_now+3.0};
+    requested = {item,g_cc_who,g_wd_gen,g_cc.page,kind,actor(),g_now+3.0,g_now+12.0};
     g_cc_note = "Checking the colour layers on this item...";
     logf("Custom colour: requested item %08x",item);
 }
@@ -98,6 +106,21 @@ void checkCard()
         cancelCard();
         return;
     }
+    if (!requested.copy) requested.copy = actor();
+    if (!profile()) {
+        cancelCard();
+        g_cc_note = "Garment RGB unavailable on this build.";
+        return;
+    }
+    if (busy() || !actor() || g_wd_fitting.current()) {
+        if (g_now < q.deadline) {
+            requested.until = std::min(q.deadline,g_now+3.0);
+            return;
+        }
+        cancelCard();
+        g_cc_note = "Still waiting for the outfit or save. Try Custom again.";
+        return;
+    }
     if (cardReady()) {
         const auto i = locate(q.item);
         if (i < worn.size() && visibleColour(worn[i]) >= 0) {
@@ -107,8 +130,13 @@ void checkCard()
     }
     if (g_now >= q.until) {
         cancelCard();
-        g_cc_note = "No editable RGB layer found on this item. Try its stock colours.";
-        logf("Custom colour: no editable match for %08x on %08x",q.item,q.who);
+        const auto present = std::count_if(worn.begin(),worn.end(),[&](const auto& s){return s.g.item == q.item;});
+        const bool fitted = contains(g_wd_seen,q.item);
+        if (present > 1) g_cc_note = "Several layers match. Select a single piece to colour.";
+        else if (!fitted) g_cc_note = "Item not confirmed on this outfit. Select it again to retry.";
+        else g_cc_note = "No editable RGB layer on this fit. Its stock colours still work.";
+        logf("Custom colour: item %08x on %08x, equipped=%d, matching=%zu, editable=%zu",
+             q.item,q.who,int(fitted),size_t(present),worn.size());
     }
 }
 void cardColour(const CcRow& r, bool expand, int hsv)
@@ -125,7 +153,7 @@ void cardColour(const CcRow& r, bool expand, int hsv)
     if (h >= 360 || s > 100 || v > 100) return;
     const auto c = su_hsv(float(h), float(s)/100, float(v)/100);
     const int rgb = int(std::lround(c.r*255))*65536 + int(std::lround(c.g*255))*256 + int(std::lround(c.b*255));
-    pending = {session,g_cc_who,r.dye_item,i,rgb,g_cc.page,true};
+    pending = {session,g_cc_who,worn[i].g.item,i,rgb,g_cc.page,true};
 }
 void processLive(bool finish)
 {

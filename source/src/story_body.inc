@@ -43,6 +43,16 @@ uint32_t place(uint32_t h)
     return 0;
 }
 bool essential(uint32_t sl) { return sl == face || sl == head || sl == upper || sl == lower; }
+// A majority of matching accessories cannot confirm an NPC model.
+// Only require parts present in the source itself.
+bool retains_model(const std::vector<Item>& source, const std::vector<Item>& equipped)
+{
+    for (const auto& i : source) {
+        if (!in(zt::HEADS,i.h) && !in(zt::BODY_UPPER,i.h) && !in(zt::BODY_LOWER,i.h)) continue;
+        if (!contains(equipped,i.h)) return false;
+    }
+    return true;
+}
 // A mirror may contain shared accessories or a selected look. Only the
 // other protagonist's actual anatomy is disqualifying, even under a later item.
 bool foreign_anatomy(uint32_t who, const std::vector<Item>& items)

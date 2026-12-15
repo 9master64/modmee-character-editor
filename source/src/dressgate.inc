@@ -2149,6 +2149,11 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
     std::vector<Item> game(raw, raw + n);
     int unknown = 0;
     const auto want = pg_want(*e, game, &unknown);
+    if (!story_body::retains_model(e->look_items,want)) {
+        sn->defer = true;
+        ++g_gt_left;
+        return;
+    }
     if (unknown > 0) {  // pieces the tick has not read yet (clothing or not): the tick reads them and dresses them
         sn->defer = true;
         ++g_gt_left;

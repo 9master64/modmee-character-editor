@@ -3951,6 +3951,8 @@ std::unordered_map<uint32_t, uint8_t> g_pg_cls;    // piece -> 1 clothing, 2 the
 std::unordered_map<uint32_t, uint8_t> g_pg_place;  // place -> the same
 uint8_t pg_cls(uint32_t h)  // memory only (the gate uses it too): 0 not known yet
 {
+    // Incomplete appearance reads can make an identity part look like clothing.
+    if (in(zt::HEADS,h) || is_body_mesh(h)) return 2;
     if (const auto it = g_pg_cls.find(h); it != g_pg_cls.end())
         return it->second;
     const uint32_t sl = wd_slot(h);
@@ -4016,7 +4018,7 @@ bool pg_learn(vise::NativeHandle h, const std::vector<Item>& worn)
     if (own < 3)
         return false;  // not a whole appearance: nothing learnt
     for (const auto& i : worn) {
-        const uint8_t c = contains(app, i.h) ? 2 : 1;
+        const uint8_t c = (in(zt::HEADS,i.h) || is_body_mesh(i.h) || contains(app, i.h)) ? 2 : 1;
         if (g_pg_cls.size() < 50000) {
             auto [it, fresh] = g_pg_cls.try_emplace(i.h, c);
             if (fresh || it->second != c)
@@ -5803,6 +5805,14 @@ void npc_world_tick()
                     sn.pending = 0xFFFFFFFF;
                 } else if (coll_valid(sn.pending)) {
                     if (request_loaded(sn.id)) {
+                        if (!e.look_items.empty() && !story_body::retains_model(e.look_items,coll_items(sn.pending))) {
+                            coll_release(sn.pending);
+                            sn.pending = 0xFFFFFFFF;
+                            sn.next = g_now + 2.0;
+                            if (sn.tries >= 3) sn.quiet_until = g_now + 60.0;
+                            logf("person edit: incomplete model %016llx, keeping previous outfit",static_cast<unsigned long long>(e.look));
+                            continue;
+                        }
                         const bool ok = apply_request(h, sn.id);
                         coll_release(sn.pending);
                         sn.pending = 0xFFFFFFFF;
@@ -5852,7 +5862,8 @@ void npc_world_tick()
                         };
                         for (const auto& w : worn)
                             theirs += pg_cls(w.h) == 2 && !contains(e.look_id, w.h) && !g_stuck.count(w.h) && !in_set(w.h) ? 1 : 0;
-                        off = have * 2 < static_cast<int>(e.look_id.size()) || theirs >= 3;
+                        off = have * 2 < static_cast<int>(e.look_id.size()) || theirs >= 3 ||
+                              (sn.tries < 3 && !story_body::retains_model(e.look_items,worn));
                         off = off || !wd_satisfied(worn, e.wear, false, false, false);
                     } else if (!e.look_items.empty())
                         off = !(converged(worn, pg_want(e, worn, nullptr)) && wd_satisfied(worn, e.wear, false, false, false)) && sn.tries < 6;  // whole look: as before
@@ -12476,7 +12487,7 @@ void cc_tick()
                 // A single Custom click fits this exact style first. Keep the
                 // normal ordering, undo history and failed-fit recovery.
                 g_cc.sel = e.a;
-                if (!card.on) cc_press(card,-1);
+                if (!card.on || (su_tryon_on() && g_sup.piece == card.arg)) cc_press(card,-1);
                 clothing_rgb::requestCard(card.dye_item,card.wk);
             }
         } else if (e.type == 32) {

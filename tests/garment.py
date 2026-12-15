@@ -4147,6 +4147,41 @@ void clothing_layers(){
     printf("PASS %d category pairs, %u alternating top changes and lower-body isolation\n",pairs,cases);
     g_wear={};g_wd_seen.clear();dirty=g_wd_changed_in_subj=false;
 }
+void split_fittings(){
+    const Item suit{0xb84d5351,WD_BASE}, top{0xa8d13700,WD_BASE}, jeans{0x5d8591e7,WD_BASE};
+    const Item shorts{0xdaf6ac13,WD_BASE}, oldTop{0x18cd978d,WD_BASE};
+    defaults.deflt={shorts,oldTop};
+    sex=1;g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    g_pe.on=g_cc.cmp=g_wear_cross=g_subj.cross=false;
+    g_subj.on=g_cc.open=true;g_subj.real_who=g_cc_who;g_subj.ptr=123;
+    for(bool saved:{false,true})for(bool history:{false,true})for(bool upper:{false,true}){
+        g_wear={};g_wd_seen={suit};
+        if(saved)g_wear.kinds[7]={suit};
+        if(history)g_wear.was[10]={jeans},g_wear.was[0]={top};
+        const int k=upper?0:10;
+        const Item x=upper?top:jeans, y=upper?(history?jeans:shorts):(history?top:oldTop);
+        wd_press(A_WD_PIECE,int(wd_find(x.h)-wd::PIECES),-1);
+        const auto out=wd_merge(g_wd_seen,g_wear,false);
+        assert(out.size()==2 && contains(out,x.h) && contains(out,y.h));
+    }
+    // An explicit None outside a one-piece must remain empty.
+    g_wear={};g_wd_seen={oldTop};g_wear.kinds[11]={};
+    wd_press(A_WD_PIECE,int(wd_find(top.h)-wd::PIECES),-1);
+    assert(wd_merge(g_wd_seen,g_wear,false)==Outfit{top});
+    for(bool saved:{false,true}){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        if(saved)g_wear.kinds[10]={jeans};
+        worn=g_wd_seen={oldTop,jeans};
+        const auto before=g_wear;
+        wd_press(A_WD_PIECE,int(wd_find(top.h)-wd::PIECES),-1);
+        wd_track_pick(0,before);
+        assert(g_wd_fitting.current() && g_wd_fitting.missing({top})==jeans.h);
+        assert(!g_wd_fitting.missing({top,jeans}));
+        assert(wd_check_fitting({top},true) && wd_set_same(before,g_wear));
+    }
+    defaults={};wd_copy_reset();g_wear={};g_subj={};g_cc={};worn.clear();g_wd_seen.clear();
+    puts("PASS split one-piece, previous and original halves, explicit None and lost pants");
+}
 void checked_fittings(){
     const Item top{0x67ea713f,WD_BASE},bottom{0x5d8591e7,WD_BASE},good{0xb84d5351,WD_BASE};
     int cases=0;
@@ -4332,6 +4367,7 @@ int main(){
     tattoo_toggle();
     tattoo_removal();
     activity_fit();
+    split_fittings();
     checked_fittings();
 }
 """
