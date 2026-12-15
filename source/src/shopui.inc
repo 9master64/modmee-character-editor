@@ -1257,7 +1257,7 @@ void su_send_wheel(const CcView& v, bool finish)
     const auto& w = g_suwh;
     const int hsv = w.h << 14 | w.sv << 7 | w.vv;
     if (w.t == SU_CUSTOM) {
-        if (w.row >= 0 && w.row < static_cast<int>(v.rows.size()) && v.rows[w.row].key == g_custom_drag &&
+        if (w.row >= 0 && w.row < static_cast<int>(v.rows.size()) && v.rows[w.row].dye_item == g_custom_drag &&
             v.dye_session == g_wheel_session && v.rows[w.row].dye_rgb >= 0)
             cc_ev(32,w.row,static_cast<float>(hsv));
     } else if (w.t != 17 || v.dye_session == g_wheel_session)
@@ -1296,7 +1296,7 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
     } else su_hc_now(v, 0, h, sv, vv);
     const int track = compact ? SU_CUSTOM : r.arg;
     if ((g_suwh.mine || g_suwh.drag) && (g_suwh.t != track || g_suwh.row != row ||
-        ((compact || track == 17) && v.dye_session != g_wheel_session) || (compact && r.key != g_custom_drag))) {
+        ((compact || track == 17) && v.dye_session != g_wheel_session) || (compact && r.dye_item != g_custom_drag))) {
         g_suwh.mine = false;
         if (g_suwh.drag) {
             g_suwh.drag = 0;
@@ -1665,11 +1665,12 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
             d.text(SF_VALUE, "+" + std::to_string(m - nshow), sx + 2 * s, ly, 40 * s, lh, SU_DIM);
         }
     }
-    if (sr.dye_rgb >= 0 && sr.key && sr.garment_pick && ps >= 92*s) {
-        const bool active = g_custom_hover == sr.key || (g_suwh.drag && g_custom_drag == sr.key);
+    if (sr.dye_item && ps >= 92*s) {
+        const bool ready = sr.dye_rgb >= 0;
+        const bool active = g_custom_hover == sr.dye_item || (g_suwh.drag && g_custom_drag == sr.dye_item);
         const float w0 = std::min(ps - 8*s, 108*s), h0 = 27*s;
         const float x0 = px + (ps - w0)/2, y0 = py + ps - h0 - 4*s;
-        if (active) {
+        if (active && ready) {
             d.round(px,py,ps,ps,8*s,su_a(SU_INK,.98f));
             if (ps >= 110*s)
                 su_draw_wheel(d,rt,v,sr,shown,px,py,ps,ps-h0-5*s,s,lt,lb,true);
@@ -1678,7 +1679,11 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
         const SuCol tint{float(rgb >> 16 & 255)/255, float(rgb >> 8 & 255)/255, float(rgb & 255)/255, 1};
         d.round(x0,y0,w0,h0,h0/2,active ? SU_GOLD : su_a(SU_INK,.96f));
         d.frame(x0,y0,w0,h0,h0/2,active ? SU_GOLD : su_a(SU_WHITE,.52f),s);
-        d.dot(x0+15*s,y0+h0/2,7*s,tint);
+        if (ready) d.dot(x0+15*s,y0+h0/2,7*s,tint);
+        else for (int j=0;j<12;++j) {
+            const float a = float(j)*6.2831853f/12;
+            d.dot(x0+(15+4*std::cos(a))*s,y0+h0/2+4*std::sin(a)*s,3*s,su_hsv(j*30.f,1,1));
+        }
         d.ring(x0+15*s,y0+h0/2,7*s,SU_WHITE,1.2f*s);
         d.text(SF_SUBTAB,"CUSTOM",x0+23*s,y0,w0-27*s,h0,active ? SU_INK : SU_WHITE,1);
         if (std::min(y0+h0,lb) > std::max(y0,lt))

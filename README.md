@@ -33,6 +33,11 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## Fixed in 0.35.1
+
+- Custom is on individual clothing and accessory cards. Click the button to equip the displayed style and check its colour layers. Hover over the button on a supported worn item for a compact wheel.
+- The Clothes list refreshes when an item becomes editable. A layer refresh no longer discards clicks on Surprise me. Random outfits use the same fitting checks as individual picks.
+
 ## New in 0.35.0
 
 - Hover over **Custom** on an equipped garment to reveal its live colour wheel. Click **Custom** for RGB sliders and the original colour.
@@ -71,17 +76,17 @@ The playable importer now accepts explicit skeleton joint names and checks repla
 
 ### Dye an equipped piece
 
-In **F5 → Clothes**, equip the item and let the outfit finish loading. Hover over **Custom** on a supported card. Drag the outer ring for hue and the centre square for saturation and brightness. The preview updates as you drag. Click **Custom** for a larger wheel, exact red, green and blue values from 0 to 255, and **Restore original colour**. Choose **Done** to return to the list. Close F5 and give the player a few seconds to finish dressing.
+On Lucia or Jason, open **F5 → Clothes** or **Jewellery and accessories**. Click **Custom** on an item card. This equips that style and checks its colour layers. If Modmee finds an editable layer, it opens the wheel and RGB sliders for that piece. If the game has no matching layer, the item stays equipped and a message explains why the wheel is unavailable.
 
-You can also open **Clothes → Garment RGB**, **Jewellery and accessories → Accessory RGB** or **Character → Garment RGB**. Use **Next garment** and **Previous garment** to move between editable pieces.
+On an equipped item with an editable layer, hover over **Custom** for a compact wheel. Drag the outer ring for hue and the centre square for saturation and brightness. The preview updates as you drag. Click **Custom** for the larger wheel, exact RGB values from 0 to 255 and **Restore original colour**. Choose **Done** to return to the list. Close F5 and give the player a few seconds to finish dressing.
 
 - The dye lasts for this session. It is separate from the outfit file. The preview under **Any person** stays on the editor copy and is discarded on close.
-- Only pieces with editable colour layers appear. The wheel sets the layer colour. Lighting, fabric detail and patterns can change how it looks. Some layers have little visible effect. The editor skips ambiguous matches, and pauses changes during saves and character transitions.
+- Only pieces with editable colour layers support live dye. The wheel sets the layer colour. Lighting, fabric detail and patterns can change how it looks. Some layers have little visible effect. The editor skips ambiguous matches, and pauses changes during saves and character transitions.
 - For other designs, select a named item under **Clothes** or **Jewellery and accessories** and open **Colours & patterns**. Its wheel sorts existing presets by their colour names. Pick one to try it on. **Default** restores catalogue order.
 
 ### Work on a custom model
 
-Hide **Garment RGB** to see the imported material controls. The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Use **Face → Imported Iris RGB** for materials or regions named Iris. Export writes a new GLB. The included `pack.py --edit` command converts that copy for play. Stock eyes do not expose the garment colour layer. Use the separate stock export tool for supported game eye maps.
+The [GLB colour tool](tools/README.md#edit-imported-materials) connects to **F5 → Character → Imported materials**. Replace a base texture or give irises, shirts and other regions on one texture independent RGB controls using masks. Use **Face → Imported Iris RGB** for materials or regions named Iris. Export writes a new GLB. The included `pack.py --edit` command converts that copy for play. Stock eyes do not expose the garment colour layer. Use the separate stock export tool for supported game eye maps.
 
 ### Wardrobe fixes since v0.31.21
 

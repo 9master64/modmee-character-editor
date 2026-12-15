@@ -3735,17 +3735,36 @@ void garment_clicks(){
         now=v;now.rows.pop_back();assert(!q[0].matches_row(now));
         r.garment_pick=false;cc_ev(6,1);assert(q.back().type==6);
         cc_ev(4,1);r.garment_pick=true;assert(!q.back().matches_row(v));
-        v.dye_session=123;r.dye_rgb=0x123456;
+        v.dye_session=123;r.dye_rgb=0x123456;r.dye_item=r.key;
         for (int event : {31,32}) {
             cc_ev(event,1,float((359<<14)|(100<<7)|100));
             assert(q.back().type==event && q.back().matches_row(v));
-            now=v;now.rows[1].key++;assert(!q.back().matches_row(now));
-            now=v;now.dye_session++;assert(!q.back().matches_row(now));
-            now=v;now.rows[1].dye_rgb=-1;assert(!q.back().matches_row(now));
+            now=v;now.rows[1].dye_item++;assert(!q.back().matches_row(now));
+            now=v;now.dye_session++;assert(q.back().matches_row(now)==(event==31));
+            now=v;now.rows[1].dye_rgb=-1;assert(q.back().matches_row(now)==(event==31));
+            now=v;now.rows[1].arg++;assert(!q.back().matches_row(now));
+            now=v;now.rows[1].key=0;assert(q.back().matches_row(now));
         }
+        r.garment_pick=false;r.key=0;r.dye_rgb=-1;r.on=false;
+        cc_ev(31,1);assert(q.back().matches_row(v));
+        cc_ev(32,1);assert(!q.back().matches_row(v));
     }
     v={};q.clear();
     puts("PASS garment mouse dispatch and character, page, item and fit guards");
+    constexpr int surprise=410;
+    int count=0;
+    for (int who:{1,2}) for (int row:{5,6}) for(int attempt=0;attempt<16;++attempt) {
+        v={};v.rows.resize(8);v.tab=14;v.who=who;v.dye_session=1+attempt;
+        auto& button=v.rows[row];button.text="Surprise me";button.act=surprise;button.arg=3;
+        cc_ev(4,row,-1.f);auto now=v;++now.dye_session;
+        assert(q.back().matches_row(now));++count;
+        now.rows[row].act++;assert(!q.back().matches_row(now));
+        now=v;now.tab++;assert(!q.back().matches_row(now));
+        now=v;now.who=3-who;assert(!q.back().matches_row(now));
+        cc_ev(29,(17<<24));now=v;++now.dye_session;assert(!q.back().matches_row(now));
+    }
+    printf("PASS %d repeated Surprise clicks across dye refresh, stale drags rejected\n",count);
+    v={};q.clear();
 }
 }
 

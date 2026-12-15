@@ -132,6 +132,11 @@ void refresh()
     if (now.empty()) open = false;
     if (changed || now != worn)
     {
+        // A card opens the controls for a single item. Never silently point
+        // its wheel at the next piece when the outfit is rebuilt.
+        if (open && !g_pe.on && (changed || current >= now.size() || current >= worn.size() ||
+            worn[current].g.item != now[current].g.item || worn[current].g.place != now[current].g.place))
+            open = false;
         edits.erase(std::remove_if(edits.begin(), edits.end(),
                                    [&](auto &e) {
                                        return std::none_of(now.begin(), now.end(), [&](auto &s) { return e.matches(s); });
@@ -435,8 +440,9 @@ void rows(CcView &v)
     const bool clothes = material_rgb::clothes();
     const bool expanded = material_rgb::garmentActive();
     const bool accessories = clothes && cc_wd_index(g_cc.page) == 4;
-    const char *labelText = accessories ? (expanded ? "Back to accessories" : "Accessory RGB") :
-                            !expanded ? "Garment RGB" : clothes ? "Back to clothes" : "Hide garment RGB";
+    if (!expanded && !g_pe.on) return;
+    const char *labelText = !expanded ? "Preview garment colour" :
+                            accessories ? "Back to accessories" : clothes ? "Back to clothes" : "Back";
     cc_row(v, 0, labelText, toggle, 0, g_pe.on ? "Preview only" : expanded ? "This session" : "Dye worn pieces");
     if (!expanded)
         return;
@@ -462,13 +468,15 @@ void rows(CcView &v)
     if (clothes)
         cc_row(v, 2, cc_upper(name));
     const std::string position = std::to_string(current + 1) + " / " + std::to_string(worn.size());
-    cc_row(v, 0, "Next garment", next, revision, clothes ? position : name);
-    cc_row(v, 0, "Previous garment", prev, revision);
+    if (g_pe.on) {
+        cc_row(v, 0, "Next garment", next, revision, clothes ? position : name);
+        cc_row(v, 0, "Previous garment", prev, revision);
+    }
     material_rgb::garment.draw(v, clothes ? "Colour" : "Garment dye", material_rgb::garmentTrack);
     if (g_pe.on)
         cc_row(v, 0, "Preview colour", apply, revision, "Copy only");
     else
-        cc_row(v, 0, "Done", toggle, revision, "Live colour");
+        cc_row(v, 0, "Done", toggle, 0, "Live colour");
     for (auto &e : edits)
         if (e.matches(s))
         {
@@ -484,7 +492,7 @@ bool clothesPanel(CcView &v)
     if (!material_rgb::clothes() || !actor())
         return false;
     const bool expanded = material_rgb::garmentActive();
-    if (!expanded && (!g_cc.search.empty() || g_clothcolour.kind >= 0))
+    if (!expanded && (!g_pe.on || !g_cc.search.empty() || g_clothcolour.kind >= 0))
         return false;
     rows(v);
     if (expanded)

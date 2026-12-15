@@ -24,7 +24,7 @@ struct {bool open=true; int page=1; bool cmp=false; int top=0,sel=0;std::string 
 int cc_wd_index(int page){return page;}
 int g_wd_sel[5]{};
 int wd_kind_of(uint32_t){return 0;}
-struct CcRow {bool garment_pick=true,on=true; uint32_t key=10; int dye_rgb=-1,dye_h=0,dye_s=0,dye_v=0;};
+struct CcRow {bool on=true; uint32_t dye_item=10; int dye_rgb=-1,dye_h=0,dye_s=0,dye_v=0;};
 struct CcView {std::string keys;std::vector<std::string> labels;uint32_t dye_session=0;std::vector<CcRow> rows;};
 struct SuCol {float r,g,b,a;};
 """ + hsv + r"""
@@ -46,7 +46,7 @@ bool garmentActive(){return garmentPage && garmentHost==g_cc.page && (g_cc.page=
 }
 namespace clothing_rgb {
 constexpr int next=973, prev=976, apply=974, reset=975, toggle=972;
-uint32_t g_cc_who=7, g_who_played=7;
+uint32_t g_cc_who=7, g_who_played=7, g_wd_gen=1;
 struct {int kind=-1;} g_clothcolour;
 struct {bool on=false;} g_pe;
 double g_now=1;
@@ -125,17 +125,17 @@ void check(){
     assert(!clothesPanel(missing) && missing.labels.empty());
     fault=false;
     CcView accessories;
-    assert(!clothesPanel(accessories) && accessories.labels.front()=="Accessory RGB");
+    assert(!clothesPanel(accessories) && accessories.labels.empty());
     press(toggle,revision);accessories={};
     assert(clothesPanel(accessories) && accessories.labels.front()=="Back to accessories");
     press(toggle,revision);assert(!open && !calls);
     g_cc.page=3;open=false;worn={doll};
     CcView menu;
-    assert(!clothesPanel(menu) && menu.labels.size()==1 && menu.labels[0]=="Garment RGB");
+    assert(!clothesPanel(menu) && menu.labels.empty());
     press(toggle,revision);menu={};
-    assert(clothesPanel(menu) && menu.labels.size()==6);
+    assert(clothesPanel(menu) && menu.labels.size()==4);
     assert(menu.labels[0]=="Back to clothes" && menu.labels[1]==hoodie.label);
-    assert(menu.labels[4]=="Colour" && menu.labels[5]=="Done");
+    assert(menu.labels[2]=="Colour" && menu.labels[3]=="Done");
     press(toggle,revision);menu={};
     assert(!clothesPanel(menu) && !open && calls==0);
     press(toggle,revision);
@@ -178,7 +178,7 @@ void check(){
     assert(choices.empty()&&player.offset==7680&&calls==before);
     g_cc.open=true;g_cc.page=3;open=false;g_pe.on=false;
     edits.clear();choices.clear();doll.offset=3840;worn={doll};current=0;g_now+=5;
-    CcView card;card.rows.resize(4);card.rows[1].key=11;card.rows[2].on=false;card.rows[3].garment_pick=false;
+    CcView card;card.rows.resize(4);card.rows[1].dye_item=11;card.rows[2].on=false;card.rows[3].dye_item=0;
     decorate(card);auto& row=card.rows.front();
     assert(card.dye_session==session && row.dye_rgb>=0);
     for(int i=1;i<4;++i) assert(card.rows[i].dye_rgb<0);
@@ -196,6 +196,19 @@ void check(){
     material_rgb::garment.rgb=0xffffff;processLive();++g_cc_who;g_now+=.3;processLive();--g_cc_who;
     assert(calls==before+4);
     edit(reset);processLive();assert(doll.offset==3840 && calls==before+5);
+    press(toggle,revision);assert(!open);
+    worn.clear();requestCard(10,0);processLive();assert(!open && requested.item);
+    worn={doll};saving=true;processLive();assert(!open);
+    saving=false;processLive();assert(open && !requested.item && g_cc.sel==2);
+    press(toggle,revision);assert(!open);
+    requestCard(11,0);processLive();assert(!open);
+    g_now+=3.01;processLive();assert(!open && !requested.item && g_cc_note.find("No editable")!=std::string::npos);
+    requestCard(10,0);++g_wd_gen;processLive();assert(!open && !requested.item);
+    requestCard(10,0);++g_cc_who;processLive();--g_cc_who;assert(!open && !requested.item);
+    requestCard(10,0);g_cc.page=4;processLive();assert(!open && !requested.item);
+    requestCard(10,0);processLive(true);assert(!open && !requested.item);
+    assert(calls==before+5);
+    puts("PASS per-card fitting, unsupported and stale cards, closed panel has no global picker");
     puts("PASS inline and expanded live colour, coalescing, reset, stale owner and garment");
     puts("PASS Clothes panel, F5 colour handoff, 12 reopens, repeated edits, NPC isolation, save and stale restore guards");
 }

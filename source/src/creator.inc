@@ -719,6 +719,7 @@ struct CcRow {
     int tag = 0;  // ui2: 1 the None card of a category, 2 its Default card (kind 6, pic 50/52)
     uint32_t outfitFp = 0;
     bool garment_pick = false;  // a fitted, selectable clothing card on a story character
+    uint32_t dye_item = 0; // actual item ID, independent of the thumbnail and its cache key
     int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };
 struct CcView {
@@ -786,10 +787,19 @@ struct CcEv {
     uint32_t dye_session = 0;
     bool matches_row(const CcView& v) const
     {
-        if ((type == 31 || type == 32) && (!garment_key || !dye_session || a < 0 ||
-            a >= static_cast<int>(v.rows.size()) || v.rows[a].dye_rgb < 0)) return false;
-        if ((type == 31 || type == 32 || type == 29 || type == 30 || type == 2 || type == 3 ||
-             (type == 4 && !garment_key)) && dye_session != v.dye_session) return false;
+        if (type == 31 || type == 32) {
+            if (!garment_key || !dye_session || a < 0 || a >= static_cast<int>(v.rows.size())) return false;
+            const auto& row = v.rows[a];
+            return garment_who == v.who && tab == v.tab && !npc_session && !v.npc_session &&
+                   !preset_who && !v.preset_who && garment_key == row.dye_item && act == row.act && arg == row.arg &&
+                   (type == 31 || (dye_session == v.dye_session && row.dye_rgb >= 0));
+        }
+        // Material discovery runs independently of the list. A newer set of
+        // editable layers invalidates a drag, not an unchanged wardrobe button.
+        if ((type == 29 || type == 30 || type == 2 || type == 3) && dye_session != v.dye_session) return false;
+        if (type == 4 && !garment_key && tab >= 0 && (dye_session || v.dye_session) &&
+            (a < 0 || a >= static_cast<int>(v.rows.size()) || tab != v.tab || garment_who != v.who ||
+             act != v.rows[a].act || arg != v.rows[a].arg)) return false;
         if (garment_key || (type == 4 && tab >= 0 && a >= 0 && a < static_cast<int>(v.rows.size()) && v.rows[a].garment_pick))
             return garment_key && garment_who == v.who && tab == v.tab && !npc_session && !v.npc_session &&
                    !preset_who && !v.preset_who && a >= 0 && a < static_cast<int>(v.rows.size()) &&
@@ -1046,14 +1056,16 @@ void cc_ev(int type, int a = 0, float f = 0)
         if (a < 0 || a >= static_cast<int>(v.rows.size()))
             return;
         e.npc_session = v.npc_session, e.tab = v.tab, e.act = v.rows[a].act, e.arg = v.rows[a].arg;
+        e.garment_who = v.who;
         e.npc_controls_who = v.npc_controls_who;
         e.preset_who = v.preset_who;
         e.outfitFp = v.rows[a].outfitFp;
-        if ((type == 4 || type == 6 || type == 31 || type == 32) && v.rows[a].garment_pick) {
+        if (type == 31 || type == 32) {
+            e.garment_key = v.rows[a].dye_item;
+        } else if ((type == 4 || type == 6) && v.rows[a].garment_pick) {
             if (!v.rows[a].key || v.npc_session || (v.who != 1 && v.who != 2))
                 return;
             e.garment_key = v.rows[a].key;
-            e.garment_who = v.who;
             // A mouse click on a clothing card or swatch is an explicit choice.
             // Arrow and pad navigation still use the cancellable try-on.
             if (type == 6) e.type = 4, e.f = -1.f;
@@ -1509,7 +1521,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                         float h0, s0, v0;
                         g_wheel_session = w.v.dye_session;
                         const auto& card = w.v.rows[widx];
-                        g_custom_drag = g_suwh.t == SU_CUSTOM ? card.key : 0;
+                        g_custom_drag = g_suwh.t == SU_CUSTOM ? card.dye_item : 0;
                         if (g_custom_drag) {
                             h0 = float(card.dye_h); s0 = card.dye_s/100.f; v0 = card.dye_v/100.f;
                         } else su_hc_now(w.v, 0, h0, s0, v0);
@@ -1582,7 +1594,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         int idx = -1;
         const int kind = su_hit_box(x, y, &idx);
         const uint32_t hoverKey = (kind == 18 || kind == 10 || kind == 11 || kind == 12) &&
-            idx >= 0 && idx < static_cast<int>(w.v.rows.size()) && w.v.rows[idx].dye_rgb >= 0 ? w.v.rows[idx].key : 0;
+            idx >= 0 && idx < static_cast<int>(w.v.rows.size()) ? w.v.rows[idx].dye_item : 0;
         if (kind == 18 || (g_custom_hover && g_custom_hover != hoverKey)) {
             if (g_custom_hover != hoverKey) {
                 g_custom_hover = kind == 18 ? hoverKey : 0;
@@ -8447,6 +8459,8 @@ void su_put(WearSet& w, int k, std::vector<Item> v)
 {
     if (k < 0 || k >= WD_N || (v.empty() && !wd_can_none(k)))
         return;
+    if (!v.empty() && wd_garment(k))
+        wd_replace_conflicts(w,k,v.front());
     if (!w.has(k))
         wd_note_was(w, k);
     if (!g_pe.on)
@@ -9589,7 +9603,7 @@ void cc_build(CcView& v)
                          (g_cc.page == P_BODY ? "height, shape and skin tone here do not change it (wet skin does)." : "the sliders here do not change it.") +
                          " On " + who + "'s own look they work again.");
     if (g_cc.page == P_WHO) {
-        clothing_rgb::rows(v);
+        if (g_pe.on) clothing_rgb::rows(v);
         if (!g_pe.on && !g_npc_browse && !clothing_rgb::open)
         {
 #ifndef MODMEE_CHARACTER
@@ -9790,7 +9804,12 @@ void cc_build(CcView& v)
     } else if (cc_is_wd(g_cc.page)) {
         if (!clothing_rgb::clothesPanel(v)) {
             wd_build(v, cc_wd_index(g_cc.page));
-            clothing_rgb::decorate(v);
+            if (material_rgb::clothes() && !g_pe.on && !g_cc.cmp) {
+                for (auto& row : v.rows)
+                    if (row.kind == 6 && row.act == A_WD_PIECE && wd_arg_ok(row.arg))
+                        row.dye_item = wd_arg_item(row.arg).h;
+                clothing_rgb::decorate(v);
+            }
         }
     } else if (g_cc.page == P_OUTFITS) {  // shop-ui (12-10): saved outfits
         v.keys = "Up/Down choose   Enter: put that outfit on   Type a name: find a person's outfit   Delete: remove a saved one   Ctrl+Z undo   Esc or F5 close";
@@ -10564,8 +10583,12 @@ void cc_publish()
         sig += std::to_string(c) + ".";
     for (size_t i = 0; i < v.tabs.size(); ++i)
         sig += v.tabs[i] + (v.tab_changed[i] ? "*" : "") + ",";
-    for (auto& r : v.rows)
+    sig += "dye" + std::to_string(v.dye_session);
+    for (auto& r : v.rows) {
         sig += r.text + "=" + r.value + (r.changed ? "*" : "") + (r.on ? "!" : "") + (r.frac >= 1.f && r.kind == 8 ? "~" : "") + "@" + r.var + ";";  // (var: the wheel's colour - keys move it with no other change, rel30 12-11)
+        if (r.dye_item)
+            sig += "d" + std::to_string(r.dye_item) + "/" + std::to_string(r.arg) + "/" + std::to_string(r.dye_rgb);
+    }
     sig += "k" + std::to_string(v.kind) + "npc" + std::to_string(v.npc_session);
     if (v.npc_controls_who)
         sig += "ctl" + std::to_string(v.npc_controls_who);
@@ -11290,6 +11313,7 @@ bool ix_press(const CcRow& r, int chip);  // impex.inc: an import / export press
 // page's reset) becomes one Undo step - a try-on (only looking) does not
 void cc_press(const CcRow& r, int chip)
 {
+    clothing_rgb::cancelCard();
     const bool wd = !g_pe.on && !g_cc.cmp && (r.act == A_WD_PIECE || r.act == A_WD_NONE || r.act == A_WD_OWN || r.act == A_WD_DEFAULT || r.act == A_WD_RESET || r.act == A_SURPRISE_WD || r.act == A_OUTFIT || r.act == A_PP_OUTFIT || (r.copyClothes && chip==103));
     if (!wd) {
         cc_press_do(r, chip);
@@ -11301,12 +11325,13 @@ void cc_press(const CcRow& r, int chip)
         pre.cut.take(saved ? *saved : g_wear);
     }
     // Both direct clicks and accepted try-ons pass through here.
-    const bool fitting = r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_garment(wd_arg_kind(r.arg));
+    const bool outfit = r.act == A_SURPRISE_WD && r.arg == 3;
+    const bool fitting = outfit || (r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_garment(wd_arg_kind(r.arg)));
     const auto* prior = fitting ? su_before_preview() : nullptr;
     WearSet before;
     if (fitting) before = prior ? *prior : g_wear;
     cc_press_do(r, chip);
-    if (fitting) wd_track_pick(wd_arg_kind(r.arg), before);
+    if (fitting) wd_track_pick(outfit ? -1 : wd_arg_kind(r.arg), before);
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
     bool c = false;
@@ -12443,8 +12468,19 @@ void cc_tick()
             else if (!g_npc_browse)
                 cc_reset_all();
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
-        } else if (e.type == 31 || e.type == 32) {
-            clothing_rgb::cardColour(now.rows[e.a], e.type == 31, static_cast<int>(e.f));
+        } else if (e.type == 31) {
+            const auto& card = now.rows[e.a];
+            if (card.dye_rgb >= 0 && card.on) {
+                clothing_rgb::cardColour(card,true,0);
+            } else {
+                // A single Custom click fits this exact style first. Keep the
+                // normal ordering, undo history and failed-fit recovery.
+                g_cc.sel = e.a;
+                if (!card.on) cc_press(card,-1);
+                clothing_rgb::requestCard(card.dye_item,card.wk);
+            }
+        } else if (e.type == 32) {
+            clothing_rgb::cardColour(now.rows[e.a],false,static_cast<int>(e.f));
         } else if (e.type == 29) {  // ui1 snap 2: the any-colour wheel (a: track, hue, strength, brightness; f 1: let go)
             const int track = (e.a >> 24) & 255;
             if (material_rgb::owns(track))

@@ -1904,7 +1904,7 @@ void wd_track_pick(int kind, const WearSet& before)
 {
     if (!g_cc.open || g_pe.on || !g_subj.on || !g_subj.ptr || g_subj.cross || g_wear_cross ||
         g_cc_who != g_subj.real_who || su_tryon_on() || g_wd_bake_saved || !exists(g_subj.h) ||
-        !g_wear.has(kind) || g_wear.kinds.at(kind).empty() || wd_set_same(before,g_wear)) return;
+        (kind >= 0 && (!g_wear.has(kind) || g_wear.kinds.at(kind).empty())) || wd_set_same(before,g_wear)) return;
     auto& fit = g_wd_fitting;
     auto live = capture(g_subj.h);
     WdSettled prior;
