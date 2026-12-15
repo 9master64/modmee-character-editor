@@ -131,6 +131,49 @@ int main(){
           !g_ol_kick_force && !g_ol_kick_real && g_ol.who==L);
     g_cfg.enabled=false;g_who_played=g_cc_who=J;model=CC_DOLL_JASON;worn=A;worn.push_back(clothes[1]);run(40,true);
     check("switch back loads pinned selection without queued work",ol_on() && pinned() && !writes);
+    // The old editor could leave a verified NPC head and shared accessory
+    // over Jason's exact native torso and legs. Replace only that known mix.
+    auto partial=[] {
+        worn=A;
+        worn[1]=Item{0xb9bab173,base}; worn[2]=Item{0x25789079,base};
+        worn.push_back(clothes[1]);
+    };
+    init(); editor_open(); g_subj.on=true; partial();
+    ol_ask(2,123,"next look");run();
+    check("Basketball Casual partial body can switch to Sport",wearing(B) && ol_on() && g_ol.items==B);
+    init(); partial(); run(64);
+    check("startup repairs stale native pair under selected head",wearing(A) && pinned());
+    init(); partial(); worn.front()=B.front(); ol_ask(2,123,"unrelated head");run();
+    check("wrong head cannot authorize replacement",!applies && pinned());
+    init(); partial(); worn.push_back({0x144e6ee3,base}); ol_ask(2,123,"foreign body");run();
+    check("foreign anatomy still blocked",!applies && pinned());
+    init(); partial(); worn[3].v++; ol_ask(2,123,"wrong variant");run();
+    check("shared variant must still match",!applies && pinned());
+    init(); const auto prior=bytes(ol_file(J));
+    editor_open();g_subj.on=true;ol_ask(2,123,"preview");run();
+    check("preview does not overwrite played file",wearing(B) && bytes(ol_file(J))==prior);
+    editor_close();worn=A;reject=true;run(12);
+    check("failed close preserves last confirmed save",bytes(ol_file(J))==prior);
+    ol_load(J);check("reload restores last confirmed source",pinned());
+    init();lost=true;ol_ask(2,123,"ignored");run(48);
+    check("accepted without readback cannot replace saved look",bytes(ol_file(J))==prior && pinned() && !ol_busy());
+    init();lost=true;ol_ask(2,123,"slow");
+    for(int i=0;i<12 && !applies;++i) run(1);
+    check("native acceptance alone leaves file intact",applies==1 && bytes(ol_file(J))==prior);
+    worn=requested;lost=false;run(8);
+    check("confirmed second look persists",wearing(B) && ol_on() && bytes(ol_file(J))!=prior);
+    init();editor_open();g_subj.on=true;
+    check("ready to select Basketball Casual",!ol_pick_blocked());
+    ol_ask(2,123,"Casual");run(1);
+    check("double click cannot replace loading target",ol_pick_blocked());
+    run(12);
+    check("Sport available after Casual settles",!ol_pick_blocked() && wearing(B));
+    init();retry_pending();
+    check("automatic repair yields to editor",!ol_pick_blocked());
+    init();lost=true;ol_ask(2,123,"late");
+    for(int i=0;i<12 && !applies;++i) run(1);
+    ++g_load_over_gen;lost=false;run(24);
+    check("old acceptance cannot be committed after a load",applies==1 && pinned() && bytes(ol_file(J))==prior);
     printf("%d/%d passed\n",passed,total);
     return passed!=total;
 }

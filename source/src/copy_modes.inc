@@ -532,6 +532,10 @@ void cpy_press_person(const CcRow& r)
             g_cc_note = "Copying a part of a person goes onto Lucia and Jason only.";
         return;
     }
+    if (cpy_mode() == CPY_ALL && g_cc_who == PERSCHAR_JASON && ol_pick_blocked()) {
+        g_cc_note = "Still loading the previous look. Try again in a moment.";
+        return;
+    }
     cc_head_pick_end();
     cpy_undo_what.clear();
     const int mode = cpy_mode();

@@ -388,6 +388,10 @@ Item native_of(uint32_t who, uint32_t place)
 // `active` until its own body is confirmed on is stale: never composed again)
 bool own_now(uint32_t who)
 {
+    // A whole look owns both meshes even before it reaches On, including
+    // a restore from disk or an editor handoff with no clothing action.
+    if (who == PERSCHAR_JASON && g_ol.who == who &&
+        (g_ol.st == OlState::Hold || g_ol.st == OlState::Apply)) return false;
     return g_cfg.body_back && g_cfg.body_meshes && (who == PERSCHAR_LUCIA || who == PERSCHAR_JASON) && who == g_cc_who &&
            !saved.body && !preview.body && !(job.actor && job.target.body) && !g_bs_on && !g_pe.on &&
            !g_subj.cross && !current(0).look && !full_pending(who);  // (a full look rides on a look: excluded with it)

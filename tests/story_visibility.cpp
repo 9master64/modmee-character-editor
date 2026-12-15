@@ -33,7 +33,7 @@ double g_now;
 enum class Stage { Ready };
 Stage g_stage = Stage::Ready;
 struct { bool enabled=false, body_meshes=true; uint64_t src_model=0, head_model=0; } g_cfg;
-struct OlState { enum State { Off, Apply, On } st=Off; uint32_t who=0; List items; uint64_t model=0; } g_ol;
+struct OlState { enum State { Off, Hold, Apply, On } st=Off; uint32_t who=0; List items; uint64_t model=0; } g_ol;
 struct BodySwap { enum State { Off, On } st=Off; } g_bs;
 struct { bool on=false; uint32_t real_who=0; } g_subj, g_pe;
 struct { bool open=false; } g_cc;

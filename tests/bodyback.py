@@ -165,6 +165,15 @@ int main(){
     }
     // the test people's bodies are measured in the compiled BN_SKIN (zt::BODY_UPPER/LOWER[n]); Person4's upper is dark
     // (97/68/56), Lucia's and Jason's own torsos 156/121/99 and 173/130/111
+    // A cancelled clothes transaction must never make an incoming whole
+    // look appear to be a request for Jason's own body.
+    setup(PERSCHAR_JASON);
+    for (auto state : {OlState::Hold, OlState::Apply}) {
+        g_ol.st=state; g_ol.model=ids[2]; g_ol.items=parts(2);
+        List selected=g_ol.items;
+        bp::compose(PERSCHAR_JASON,selected);
+        CHECK(selected==g_ol.items);
+    }
     UN_SKIN.clear();
     int s1=0;
     for(uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){

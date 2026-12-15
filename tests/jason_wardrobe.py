@@ -24,6 +24,7 @@ struct SpawnTask {};
 struct IdOut {};
 constexpr uint32_t INVALID_MODEL_ID=0, OL_JASON=PERSCHAR_JASON;
 """ + state + fixture[fixture.index("struct BodySwap {"):])
+fixture = fixture.replace('body_meshes=true;', 'body_meshes=true, custom_looks=true;')
 fixture = fixture.replace("bool fs_head_visible(uintptr_t,uint32_t){return false;}", """
 bool headSeen;
 bool fs_head_visible(uintptr_t actor,uint32_t who){
@@ -73,6 +74,9 @@ bool gt_copy_activity(uint32_t){return false;}
 bool shower_active(uint32_t){return false;}
 struct {List outfit;} g_activity;
 List want_from(const List&){assert(false);return {};}
+bool g_wear_cross=false,g_gt_test=false;
+int g_wear;
+struct { List preview(uintptr_t,uint32_t,const List&,const List&,int){assert(false);return {};} } g_lucia_shop;
 """ + native + copy + r"""
 // Stop at the decision to build a replacement after a missed player callback.
 bool would_replay(const List& game,const List& shown){

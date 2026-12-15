@@ -12633,6 +12633,10 @@ void cc_press_do(const CcRow& r, int chip)
         g_cc_note = g_cfg.look_clothes ? "A person's look comes without their clothes now." : "A person's look brings their clothes along now.";
         break;
     case A_RANDOM_PERSON: {
+        if (g_cc_who == PERSCHAR_JASON && cpy_mode() == CPY_ALL && ol_pick_blocked()) {
+            g_cc_note = "Still loading the previous look. Try again in a moment.";
+            break;
+        }
         lc_cancel();
         const auto ppl = cc_face_people();
         if (!ppl.empty()) {

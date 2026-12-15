@@ -85,6 +85,9 @@ std::vector<uint64_t> cc_people_hashes(){return {123};}
     gate, 'bool gt_preview_piece(const Item& i)\n{', 'bool gt_copy_activity('
 ) + section(gate, 'std::vector<Item> companion_clothes(', '// Keep the selected face/body.') + r'''
 CompanionChoice g_companion;
+uint32_t g_companion_revision=0,g_character_revision[2]{};
+std::string cc_char_file_of(uint32_t){return {};}
+struct {void read(FILE* f){assert(!f);}} g_companion_style;
 std::map<int,int> g_companion_actors;
 ''' + section(gate, 'bool companion_tick(', '    const int resident = hold_outfit(') + r'''
     return true; // the dedicated companion path owns this actor

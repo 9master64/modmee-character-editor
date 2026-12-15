@@ -43,6 +43,9 @@ struct OlState {
     uintptr_t request_actor = 0;
     uint32_t request_load = 0;
     bool verify_back = false, check_selected = false;
+    // Acceptance starts streaming. Only the owner of this request can
+    // confirm the selected source and advance the saved player profile.
+    bool verify_apply = false, resubmitted = false;
     std::vector<Item> last_cap;
     std::vector<Item> items;  // the person's pieces that go onto him (no clothes)
     std::vector<Item> own;    // his own pieces that came off (no clothes)
@@ -223,6 +226,7 @@ void ol_stop_replay()
 {
     if (!g_ol.replaying()) return;
     ol_drop(g_ol.coll);
+    g_ol.verify_apply = false;
     g_ol.st = OlState::On;
     g_ol.was_on = false;
     g_ol.next = g_now + 2.0;
@@ -342,6 +346,7 @@ void orig_cancel(uint32_t who);  // orig.inc
 void ol_fail(const char* why)
 {
     g_ol_bare = false;  // Naked asked for through the look: not on after a failure (the clothes list stays for the next time the look goes on)
+    g_ol.verify_apply = false;
     logf("whole look: stopped - %s", why);
     if (!g_ol.read_only)
         g_cc_note = std::string("Could not take that look: ") + why + ".";
@@ -457,6 +462,14 @@ bool ol_try_cached(uint64_t model)
 bool hv_on();
 std::string hv_status();
 void hv_tick();
+// Check before lc_arm replaces the previous snapshot, walk or target.
+// A background repair can yield, a user-initiated reselect cannot.
+bool ol_pick_blocked()
+{
+    return g_who_played != OL_JASON || g_ol.who != OL_JASON || hv_on() ||
+           (g_ol.src.valid() && g_ol.ours) ||
+           (ol_busy() && (!g_ol.replaying() || full_pending(OL_JASON)));
+}
 // Asked for from the panel. kind 0: his own look back, 1: the nearest person, 2: a person from the list.
 void ol_ask(int kind, uint64_t model, const std::string& label)
 {
@@ -496,6 +509,7 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
         g_cc_note = "His own look comes back in a moment.";
         return;
     }
+    g_ol.resubmitted = false;
     g_ol.was_on = g_ol.st == OlState::On;
     if (orig_due_for(OL_JASON)) orig_cancel(OL_JASON);
     const std::string label_was = g_ol.label;
@@ -1196,7 +1210,15 @@ void ol_tick()
         const auto seen = story_body::inspect(cur);
         if (!hers && seen.mixed(o.who)) {
             const auto matches = [&](const auto& source) {
-                return story_body::selected(seen,cur,source,g_cfg.body_meshes,o.who);
+                if (story_body::selected(seen,cur,source,g_cfg.body_meshes,o.who)) return true;
+                // Older builds sometimes put Jason's own pair under a selected
+                // head. Allow replacing this exact combination only. Keep the
+                // normal source and variant checks on both incoming collections.
+                const auto donor = story_body::inspect(source);
+                return g_cfg.body_meshes && o.who == OL_JASON && donor.h.h &&
+                       in(zt::HEADS,donor.h.h) && donor.u.h && donor.l.h &&
+                       !story_body::foreign_anatomy(o.who,cur) &&
+                       story_body::selected(seen,cur,source,false,o.who);
             };
             const auto same_player = [&] {
                 return !g_subj.on && o.played.actor && o.played.actor == real_player_ptr() &&
@@ -1272,6 +1294,12 @@ void ol_tick()
         o.request_load = g_load_over_gen;
         o.check_selected = !hers && story_body::selected(story_body::inspect(want), want, o.items,
                                                          g_cfg.body_meshes, o.who);
+        if (!hers && !o.check_selected && (full_pending(o.who) ||
+            (g_cfg.body_meshes && story_body::inspect(o.items).u.h &&
+             story_body::selected(story_body::inspect(want),want,o.items,false,o.who)))) {
+            ol_fail("the composed outfit lost the selected body");
+            return;
+        }
         o.st = OlState::Apply;
         o.at = g_now;
         return;
@@ -1283,11 +1311,16 @@ void ol_tick()
             return;
         }
         // A load or a stand-in handoff invalidates a prepared collection.
-        if ((coll_valid(o.coll) || o.verify_back) &&
+        if ((coll_valid(o.coll) || o.verify_back || o.verify_apply) &&
             (o.request_actor != player_ptr() || o.request_load != g_load_over_gen)) {
             ol_drop(o.coll);
-            o.verify_back = false;
-            if (o.st == OlState::Apply) o.st = OlState::Hold;
+            o.verify_back = o.verify_apply = false;
+            if (o.st == OlState::Apply) {
+                if (o.request_load != g_load_over_gen)
+                    ol_fail("the game loaded during the look change");
+                else
+                    o.st = OlState::Hold; // rebuild on the new copy or on the player at close
+            }
             return;
         }
         if (o.st == OlState::Back && !o.verify_back && !coll_valid(o.coll)) {
@@ -1324,7 +1357,24 @@ void ol_tick()
             return;
         }
         bool ok = false;
-        if (o.verify_back) {
+        if (o.verify_apply) {
+            const auto worn = capture(me);
+            ok = story_body::selected(story_body::inspect(worn),worn,o.items,g_cfg.body_meshes,o.who);
+            if (!ok && g_now - o.at < 3.0) return;
+            o.verify_apply = false;
+            if (!ok) {
+                // One bounded resubmission of a new choice. A replay already
+                // has a retry budget and must remain interruptible by F5.
+                if (!o.replaying() && !o.resubmitted) {
+                    o.resubmitted = true;
+                    o.st = OlState::Hold;
+                    o.at = g_now;
+                    return;
+                }
+                ol_fail("could not confirm the selected body on this character");
+                return;
+            }
+        } else if (o.verify_back) {
             // Native acceptance only starts the dress. Keep the selection
             // recoverable until the same actor actually has the native body.
             const auto seen = story_body::inspect(capture(me));
@@ -1355,6 +1405,11 @@ void ol_tick()
                 if (o.st == OlState::Apply) finish_outfit(o.who);
             }
             ol_drop(o.coll);
+            if (ok && o.st == OlState::Apply && o.check_selected) {
+                o.verify_apply = true;
+                o.at = g_now;
+                return;
+            }
             if (ok && o.st == OlState::Back) {
                 o.verify_back = true;
                 o.at = g_now;
@@ -1408,11 +1463,14 @@ void ol_tick()
         o.settled.clear();
         o.fresh = true;
         o.next = g_now + 2.0;
-        ol_save();
+        // The F5 actor is disposable. Close sends the pinned source to the
+        // player and only the player's verified result belongs on disk.
+        if (!g_subj.on && o.check_selected) {
+            o.played = {real_player_ptr(),g_load_over_gen,o.items};
+            ol_save();
+        }
         g_cc_note = "Requested the look of " + o.label + ".";
         if (!g_subj.on) {
-            // Acceptance does not prove that the old body has left. Keep
-            // its actor-scoped proof until the new one is actually seen.
             g_ol_real_model = o.model, g_ol_real_own = o.own, g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
         }
         return;

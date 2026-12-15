@@ -4310,7 +4310,51 @@ void checked_fittings(){
     wd_copy_reset();
     printf("PASS %d fitting checks including missing suits, rapid picks, save, close and late delivery\n",cases);
 }
+namespace story_body {
+    bool essential(uint32_t place){return place==999;}
+    uint32_t place(uint32_t h){return h==0xdeadbeef?999:0;}
+}
+const wd::Piece* wd_piece_of_item(uint32_t h){return wd_find(h);}
+#include "lucia_style.inc"
+void lucia_cosmetics(){
+    const Item head{0xdeadbeef,7},before{0x1d013211,WD_BASE},saved{0x6324c736,WD_BASE},shop{0x1db87671,WD_BASE};
+    const Item tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
+    const Item a{0x014e455e,WD_BASE},b{0x0274b368,WD_BASE},extra{0x0366c929,0x12345678};
+    for(auto x:{before,saved,shop})assert(lucia_style::known(x,31));
+    for(auto x:{a,b,extra})assert(lucia_style::known(x,38));
+    const Outfit baseline{head,before,a},chosen{head,saved,tint,b,cap},incoming{head,shop,a,extra};
+    WearSet settings;
+    settings.kinds[31]={saved};settings.kinds[32]={tint};settings.kinds[38]={b};
+    settings.tattoo_off={a};
+    lucia_style::Baseline start;
+    start.observe(123,1,baseline);start.observe(123,1,incoming);
+    auto preview=[&](const Outfit& row){return start.preview(123,1,row,chosen,settings);};
+    auto view=preview(incoming);
+    assert(view.size()==6 && contains(view,shop.h) && contains(view,extra.h) &&
+           !contains(view,saved.h) && !contains(view,a.h) && contains(view,head.h) &&
+           contains(view,b.h) && contains(view,cap.h) && contains(view,tint.h));
+    assert(preview(baseline)==chosen && preview(incoming)==view);
+    assert(preview({before,shop})==chosen && preview({unknownCut})==chosen);
+    assert(start.preview(124,1,incoming,chosen,settings)==chosen);
+    assert(start.preview(123,2,incoming,chosen,settings)==chosen);
+    start.observe(123,2,incoming);assert(start.preview(123,2,incoming,chosen,settings)==chosen);
+    FILE* f=tmpfile();assert(f);wd_write(f,settings);
+    fprintf(f,"xwear 31 1db87671:44e21c90\nwear 1 e7cf39d5:44e21c90\n");
+    rewind(f);lucia_style::Profile companion;companion.read(f);fclose(f);
+    assert(companion.picks.kinds==settings.kinds && companion.picks.tattoo_off==settings.tattoo_off);
+    auto on=companion.companion({head},incoming);
+    assert(wd_exact_same(on,{head,saved,tint,b,extra}));
+    assert(wd_exact_same(companion.companion(on,on),on));
+    assert(wd_exact_same(companion.companion({head,before,a,cap},{}),chosen));
+    companion.picks.kinds[38]={};companion.picks.tattoo_off.clear();
+    assert(wd_exact_same(companion.companion({head,b},incoming),{head,saved,tint}));
+    companion.read(nullptr);
+    assert(wd_exact_same(companion.companion({head},incoming),incoming));
+    assert(wd_exact_same(companion.companion({head},{before,shop}),{head}));
+    puts("PASS Lucia shop preview, cancellation, load and actor boundaries, companion profile, native tattoos and explicit removals");
+}
 int main(){
+    lucia_cosmetics();
     clothing_layers();
     panel::garment_clicks();
     dress_to_top();

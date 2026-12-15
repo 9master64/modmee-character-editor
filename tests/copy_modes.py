@@ -201,7 +201,9 @@ void wd_changed(const std::string& note) { ++g_changes; g_cc_note = note; }
 struct HcCol { bool on = false; };
 struct HcSpec { HcCol t[3]; bool any() const { for (auto& c : t) if (c.on) return true; return false; } } g_cc_hair;
 bool g_wd_slots_done = true, g_wd_extra_done = true;
-bool ol_busy() { return false; }
+bool busy=false;
+bool ol_busy() { return busy; }
+bool ol_pick_blocked() { return busy; }
 std::atomic<int> g_bc_want{-1};
 // the other paths the modes use (their own tests cover them): what was asked is recorded
 std::vector<std::string> g_calls;
@@ -365,6 +367,20 @@ int main()
     g_calls.clear();
     cpy_press_person(nearest());
     expect(has_call("live_begin lucia editor"), "Everything: the nearest person through the live pick");
+
+    // Two rapid whole-look clicks must only arm one transaction, including the walk.
+    fresh(PERSCHAR_JASON);
+    g_cfg.copy_mode = CPY_ALL;
+    cpy_press_person(person(0));
+    const auto calls = g_calls, walks = g_walk_calls;
+    busy = true;
+    cpy_press_person(person(0));
+    cpy_press_person(person(1));
+    cpy_press_person(nearest());
+    expect(g_calls == calls && g_walk_calls == walks, "A busy whole look keeps the first choice and walk");
+    busy = false;
+    cpy_press_person(person(1));
+    expect(has_call("lc_arm 1"), "The next choice is accepted after completion");
 
     // Clothes: Copy clothes (lc_put) with the whole outfit; whose clothes are recorded and marked
     fresh(PERSCHAR_LUCIA);
