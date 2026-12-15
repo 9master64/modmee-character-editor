@@ -24,6 +24,24 @@ struct Preview {
     bool current(Owner now) const { return sequence && owner == now; }
 };
 
+// A loading button and an Apply button can occupy the same row. Only a
+// successful readback creates an Apply receipt. Repeated matching reads are
+// idempotent. A mismatch invalidates the receipt even on the same actor.
+class VerifiedPreview {
+    Preview draft{};
+    uint64_t receipt{};
+public:
+    void begin(Owner target) { draft = Preview::begin(target); receipt = 0; }
+    bool current(Owner now) const { return draft.current(now); }
+    void observe(bool matched) {
+        if (!matched || !draft.sequence) receipt = 0;
+        else if (!receipt) receipt = next_sequence();
+    }
+    bool verified() const { return receipt != 0; }
+    uint64_t apply_id() const { return receipt ? receipt : draft.sequence; }
+    uint64_t cancel_id() const { return draft.sequence; }
+};
+
 // The same hair card or slider can reappear after a load. A model/row hash
 // alone cannot distinguish an old click from one on the new actor.
 class ViewSession {

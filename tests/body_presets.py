@@ -290,8 +290,8 @@ List without(List v){
 }
 void pick(int k){
     bp::press(A_BP_PICK,k);step(5);
-    if(!bp::confirmed)fprintf(stderr,"preview %d failed %s\n",k,g_cc_note.c_str());
-    assert(bp::confirmed);
+    if(!bp::session.verified())fprintf(stderr,"preview %d failed %s\n",k,g_cc_note.c_str());
+    assert(bp::session.verified());
 }
 void apply(int k){pick(k);bp::press(A_BP_APPLY,k);assert(!bp::preview.body);}
 int main(){
@@ -358,9 +358,16 @@ int main(){
         g_cc.search="person3";v={};bp::rows(v);
         assert(v.rows.back().act==A_BP_PICK && v.rows.back().arg==3);
         waiting=true;bp::press(A_BP_PICK,2);step(2);assert(bp::job.put.st);
-        bp::press(A_BP_PICK,3);step(2);waiting=false;step(5);
-        assert(bp::confirmed && bp::active.id.body==ids[3] && bp::closing(worn).empty());
+        bp::press(A_BP_PICK,3);step(2);
+        v={};bp::rows(v);
+        const int loadingRow=std::find_if(v.rows.begin(),v.rows.end(),[](auto r){return r.act==A_BP_APPLY;})-v.rows.begin();
+        CcEv late{4,loadingRow};late.tab=v.tab;late.preset_who=who;late.act=A_BP_APPLY;late.arg=3;
+        late.transaction=v.rows.at(loadingRow).transaction;
+        assert(late.matches_row(v));
+        waiting=false;step(5);
+        assert(bp::session.verified() && bp::active.id.body==ids[3] && bp::closing(worn).empty());
         v={};bp::rows(v);assert(v.preset_who==who);
+        assert(!late.matches_row(v)); // a click on Loading must not keep a later result
         const int row=std::find_if(v.rows.begin(),v.rows.end(),[](auto r){return r.kind==0;})-v.rows.begin();
         assert(v.rows.at(row).act==A_BP_APPLY && v.rows[row].arg==3);
         CcEv ev{4,row};ev.tab=v.tab;ev.preset_who=who;ev.act=A_BP_APPLY;ev.arg=3;
@@ -370,7 +377,7 @@ int main(){
         --v.rows[row].transaction;assert(ev.matches_row(v));
         v.rows[row].arg=2;assert(!ev.matches_row(v));
         v.rows[row].arg=3;v.preset_who=0;assert(!ev.matches_row(v));
-        bp::press(A_BP_APPLY,2);assert(!bp::saved.body && bp::confirmed);
+        bp::press(A_BP_APPLY,2);assert(!bp::saved.body && bp::session.verified());
         bp::press(A_BP_CANCEL,0);step(6);assert(worn==start && g_cc_undo.empty());
         // A different copy can have an identical outfit after confirmation.
         pick(3);

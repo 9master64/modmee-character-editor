@@ -932,7 +932,7 @@ int main(int argc, char** argv)
     facecopy::g_head_keys = true;
     fresh();
     g_fs_v[fs_find("teeth_u")] = 0.002f;
-    CHECK(copy_person(MIA) && g_fc.on);
+    CHECK(copy_person(MIA) && fc_pending());
     CHECK(fs("jaw_s") == 0 && fs("nose_w") == 0 && fs("head_w") == 0 && fs("ear_s") == 0 && fs("teeth_u") == 0 && fs("neck_w") == 0);
     const std::string note = fc_head_bones_note("her");
     CHECK(note.find("The teeth go into their mouth (Face page, Teeth: Auto)") != std::string::npos && note.find("her head size, ear and teeth sliders rest under it") != std::string::npos);

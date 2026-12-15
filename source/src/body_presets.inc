@@ -5,9 +5,9 @@ namespace body_preset {
 appearance::Owner preview_owner() {
     return {player_ptr(), g_cc_who, g_load_over_gen, g_subj.on ? g_subj.since : 0, g_subj.on};
 }
-appearance::Preview session;
+appearance::VerifiedPreview session;
 Choice saved, preview;
-bool browsing = false, confirmed = false;
+bool browsing = false;
 Checked kept; // the last committed overlay, independent of a temporary preview
 Checked played; // the last verified pair on the actual player, possibly older than kept
 struct Visit {
@@ -67,7 +67,6 @@ void cancel()
 {
     stop();
     session = {};
-    confirmed = false;
     preview = {};
 }
 void select(Choice choice)
@@ -751,7 +750,7 @@ void tick()
                 active.receipt.colourCopy = job.actor;
                 active.receipt.colourVisit = job.visit;
             }
-            if (preview.body) confirmed = true;
+            if (preview.body) session.observe(true);
             else {
                 kept = active;
                 if (!g_subj.on) { played = active; transfer = {}; }
@@ -760,6 +759,7 @@ void tick()
             next = g_now + 0.55;
             return;
         }
+        session.observe(false);
         if (!check(target,job.checked)) {
             if (watch.due && !target.body) {  // bodyback: the own body's re-dress
                 give_back("the head and look worn now could not be checked");
@@ -836,7 +836,7 @@ void tick()
             active.receipt = {actual,real_player_ptr(),g_load_over_gen,g_wd_gen,g_cc_marks,g_subj.on,
                               g_subj.on ? job.actor : 0,job.visit};
         if (preview.body) {
-            confirmed = true;
+            session.observe(true);
             g_cc_note = "Preview ready. Apply to keep it or Cancel to go back.";
         } else {
             kept = active;
@@ -911,13 +911,13 @@ void rows(CcView& v)
                id.look ? "Colour estimates use the selected head. Check neck fit in preview." :
                           "Colour estimates use the stock torso. Check neck fit in preview.");
     if (preview.body) {
-        const int estimate = confirmed && active.id == preview && id == guideFor ?
+        const int estimate = session.verified() && active.id == preview && id == guideFor ?
                              distance(reference,active.pair) : noEstimate;
         cc_row(v,4,"Preview: " + name(preview.body) + "   " + tone(estimate));
-        cc_row(v,0,confirmed ? "Apply body" : "Loading preview...",A_BP_APPLY,index_of(preview.body),name(preview.body));
-        v.rows.back().transaction = session.sequence;
+        cc_row(v,0,session.verified() ? "Apply body" : "Loading preview...",A_BP_APPLY,index_of(preview.body),name(preview.body));
+        v.rows.back().transaction = session.apply_id();
         cc_row(v,0,"Cancel preview",A_BP_CANCEL);
-        v.rows.back().transaction = session.sequence;
+        v.rows.back().transaction = session.cancel_id();
     }
     cc_row(v,0,"Whole look",A_BP_WHOLE,0,"Choose a head and body together");
     if (!g_cfg.body_meshes || g_bs_on || g_subj.cross || (g_subj.on && g_subj.real_who != id.who)) {
@@ -1279,7 +1279,7 @@ void press(int act, int k)
     if (act == A_BP_BASE && saved.body && current(0).look) { commit({}); return; }
     if (act == A_BP_APPLY) {
         Checked fresh;
-        if (!confirmed || !preview.body || k != index_of(preview.body)) return;
+        if (!session.verified() || !preview.body || k != index_of(preview.body)) return;
         if (!session.current(preview_owner()) || !g_cc.open || preview != current(preview.body) ||
             active.id != preview || !check(preview,fresh) ||
             !(fresh.pair.u == active.pair.u && fresh.pair.l == active.pair.l && fresh.base.h == active.base.h) ||
@@ -1296,7 +1296,7 @@ void press(int act, int k)
     if (act != A_BP_PICK || k < -1) return;
     if (k >= 0 && (size_t(k) >= cc_people_hashes().size() || std::find(catalog.begin(),catalog.end(),k) == catalog.end())) return;
     cancel();
-    session = appearance::Preview::begin(preview_owner());
+    session.begin(preview_owner());
     preview = current(k < 0 ? original : cc_people_hashes()[k]);
     g_cc_note = "Loading " + name(preview.body) + ". Your saved body is unchanged.";
 }

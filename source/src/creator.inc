@@ -1013,10 +1013,10 @@ struct CcEv {
         if (tab >= 0) {
             if (view_session != v.view_session) return false;
             const bool valid = a >= 0 && a < static_cast<int>(v.rows.size());
-            if (transaction || (valid && v.rows[a].transaction))
-                return valid && tab == v.tab && transaction == v.rows[a].transaction &&
-                       act == v.rows[a].act && arg == v.rows[a].arg && npc_session == v.npc_session &&
-                       preset_who == v.preset_who;
+            if ((transaction || (valid && v.rows[a].transaction)) &&
+                (!valid || tab != v.tab || transaction != v.rows[a].transaction ||
+                 act != v.rows[a].act || arg != v.rows[a].arg || npc_session != v.npc_session ||
+                 preset_who != v.preset_who)) return false;
         }
         if (type == 31 || type == 32) {
             if (!garment_key || !dye_session || a < 0 || a >= static_cast<int>(v.rows.size())) return false;
@@ -1412,7 +1412,7 @@ void cg_paint()
         shape(px - r / 2, py - r / 2, r, r, 0, DARK, true);
     }
     if (act >= 0 && act < p.n && p.ok[act]) {
-        const int px = static_cast<int>(p.x[act] * g.GW), py = static_cast<int>(p.y[act] * g.GH), r = cc_px(g.drag >= 0 ? 7 : 9);
+        const int px = static_cast<int>(p.x[act] * g.GW), py = static_cast<int>(p.y[act] * g.GH), r = cc_px(g.drag >= 0 ? 7.f : 9.f);
         if (g.drag >= 0) {  // a thin ring, the body shows through its middle
             shape(px - r, py - r, 2 * r, 2 * r, 0, PINK, true);
             shape(px - r + 2, py - r + 2, 2 * r - 4, 2 * r - 4, 0, CG_KEY, true);

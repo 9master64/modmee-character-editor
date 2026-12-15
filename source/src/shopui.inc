@@ -108,7 +108,7 @@ int su_card_line_h()
 inline bool su_is_card(const CcRow& r) { return r.kind == 6 && (r.pic == 50 || r.pic == 51 || r.pic == 52); }
 int cc_row_h(const CcRow& r)
 {
-    static const int HGT[10] = {52, 66, 44, 56, 30, 50, 50, 54, 84, 56};  // ui1: 8 a card (Character page), 9 a row of filter chips
+    static const float HGT[10] = {52, 66, 44, 56, 30, 50, 50, 54, 84, 56};  // ui1: 8 a card (Character page), 9 a row of filter chips
     if (r.kind == 6 && r.pic == 50)  // ui1 snap 2: a piece card, the first of its line in the grid: the line's height
         return su_card_line_h();
     if (r.kind == 6 && (r.pic == 51 || r.pic == 52))  // one more style of it (a swatch on the card); a card further along the line

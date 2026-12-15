@@ -338,7 +338,7 @@ std::string hex8(uint32_t h) { char b[12]; snprintf(b, sizeof b, "%08x", h); ret
 // a refusal changes nothing of hers and starts no preview
 struct Unchanged {
     WearSet a = g_wear, b = g_wear_alt; std::vector<float> s{g_fs_v, g_fs_v + FS_N}; uint32_t gen = g_wd_gen; size_t undo = g_cc_undo.size();
-    bool same() const { return g_wear == a && g_wear_alt == b && std::vector<float>(g_fs_v, g_fs_v + FS_N) == s && g_wd_gen == gen && !g_fc.on && g_cc_undo.size() == undo; }
+    bool same() const { return g_wear == a && g_wear_alt == b && std::vector<float>(g_fs_v, g_fs_v + FS_N) == s && g_wd_gen == gen && !fc_pending() && g_cc_undo.size() == undo; }
 };
 
 int main(int argc, char** argv)
@@ -437,7 +437,7 @@ int main(int argc, char** argv)
         fresh();
         const WearSet before = g_wear, alt = g_wear_alt;
         const uint32_t gen = g_wd_gen;
-        CHECK(copy_person(MIA) && g_fc.on && g_wear.face.on() && g_wear.face.model == MIA && g_wear.face.pieces.size() == 1 && g_wear.face.pieces[0] == (Item{H_MIA, 4}));
+        CHECK(copy_person(MIA) && fc_pending() && g_wear.face.on() && g_wear.face.model == MIA && g_wear.face.pieces.size() == 1 && g_wear.face.pieces[0] == (Item{H_MIA, 4}));
         CHECK(g_wear.kinds == before.kinds && g_wear_alt == alt);                        // hair, clothes, the other set: untouched
         CHECK(fs("jaw_s") == 0 && fs("nose_w") == 0 && fs("head_w") == 0.1f && fs("ear_s") == 0.12f);  // her face shape off the copy, head/ears stay
         CHECK(g_wear.face.before.size() == 2 && g_wd_gen == gen + 1 && g_wd_changed_in_subj && g_cc_undo.empty());
@@ -446,12 +446,12 @@ int main(int argc, char** argv)
         fc_rows(v, true);
         CHECK(v.rows.size() == 4 && v.rows[1].act == A_FC_KEEP && v.rows[2].act == A_FC_CANCEL && g_cc.sel == 1 && has(v.rows[3].text, "Same sex, adults only"));
         // Cancel: all back as it was, no Undo step
-        CHECK(fc_press(plain(A_FC_CANCEL), 0) && !g_fc.on && g_wear == before && fs("jaw_s") == 0.05f && fs("nose_w") == -0.03f && !g_wd_changed_in_subj && g_cc_undo.empty());
+        CHECK(fc_press(plain(A_FC_CANCEL), 0) && !fc_pending() && g_wear == before && fs("jaw_s") == 0.05f && fs("nose_w") == -0.03f && !g_wd_changed_in_subj && g_cc_undo.empty());
         CHECK(has(g_cc_note, "Cancelled"));
         // Keep: one Undo step, saved
         copy_person(MIA);
         const int touched = g_touch;
-        CHECK(fc_press(plain(A_FC_KEEP), 0) && !g_fc.on && g_wear.face.model == MIA && g_cc_undo.size() == 1 && !g_cc_undo.back().fc.on() && g_touch == touched + 1);
+        CHECK(fc_press(plain(A_FC_KEEP), 0) && !fc_pending() && g_wear.face.model == MIA && g_cc_undo.size() == 1 && !g_cc_undo.back().fc.on() && g_touch == touched + 1);
         v = {};
         fc_rows(v, false);
         CHECK(v.rows.size() == 1 && v.rows[0].act == A_FC_RESTORE && has(v.rows[0].value, "Mia's face on now"));
@@ -640,7 +640,7 @@ int main(int argc, char** argv)
             if (fault==3) g_cc.page = P_SAVED;
             if (fault==4) g_cc.open = false;
             fc_keep();
-            CHECK(!g_fc.on && g_wear == committed && g_cc_undo.empty() && fs("jaw_s") == 0.05f);
+            CHECK(!fc_pending() && g_wear == committed && g_cc_undo.empty() && fs("jaw_s") == 0.05f);
         }
         // A newer assignment owns the same set. Old Cancel must leave it alone.
         fresh();
@@ -648,41 +648,41 @@ int main(int argc, char** argv)
         g_wear.face.model = ZOE;
         g_fs_v[fs_find("jaw_s")] = 0.09f;
         fc_cancel("another draft");
-        CHECK(!g_fc.on && g_wear.face.model == ZOE && fs("jaw_s") == 0.09f);
+        CHECK(!fc_pending() && g_wear.face.model == ZOE && fs("jaw_s") == 0.09f);
         // Another control changed during this preview. Only our changes roll back.
         fresh();
         copy_person(MIA);
         g_fs_v[fs_find("jaw_s")] = 0.07f;
         fc_cancel("slider edited");
-        CHECK(!g_fc.on && !g_wear.face.on() && fs("jaw_s") == 0.07f && fs("nose_w") == -0.03f);
+        CHECK(!fc_pending() && !g_wear.face.on() && fs("jaw_s") == 0.07f && fs("nose_w") == -0.03f);
         // another page
         fresh();
         WearSet before = g_wear;
         copy_person(MIA);
         g_cc.page = P_SAVED;
         fc_tick();
-        CHECK(!g_fc.on && g_wear == before && fs("jaw_s") == 0.05f);
+        CHECK(!fc_pending() && g_wear == before && fs("jaw_s") == 0.05f);
         // the editor closed
         fresh();
         copy_person(MIA);
         g_cc.open = false;
         fc_tick();
-        CHECK(!g_fc.on && g_wear == before);
+        CHECK(!fc_pending() && g_wear == before);
         // another press
         fresh();
         copy_person(MIA);
         fc_before_press(plain(A_OTHER), 0);
-        CHECK(!g_fc.on && g_wear == before);
+        CHECK(!fc_pending() && g_wear == before);
         // Undo while previewing: the preview goes, nothing else
         fresh();
         copy_person(MIA);
         cc_undo(false);
-        CHECK(!g_fc.on && g_wear == before && g_cc_undo.empty() && g_cc_redo.empty());
+        CHECK(!fc_pending() && g_wear == before && g_cc_undo.empty() && g_cc_redo.empty());
         // a second Copy face press while previewing: the first goes, Cancel goes back to her own (not to the first)
         fresh();
         copy_person(MIA);
         copy_person(ZOE);
-        CHECK(g_fc.on && g_wear.face.model == ZOE);
+        CHECK(fc_pending() && g_wear.face.model == ZOE);
         fc_cancel("Cancel", true);
         CHECK(g_wear == before && fs("jaw_s") == 0.05f);
         // another character came in under the preview (story switch): their set is never written with hers
@@ -693,7 +693,7 @@ int main(int argc, char** argv)
         jason.kinds[1] = {{SHOES, 9}};
         g_wear = jason;
         fc_tick();
-        CHECK(!g_fc.on && g_wear == jason);
+        CHECK(!fc_pending() && g_wear == jason);
         // ... also when his body is of the other sex (his other set in place): neither of his sets gets her face back
         fresh();
         copy_person(MIA);
@@ -705,7 +705,7 @@ int main(int argc, char** argv)
         jason_alt.face.model = ZOE, jason_alt.face.pieces = {{H_ZOE, 2}}, jason_alt.face.places = {facecopy::P_HEAD};
         g_wear_alt = jason_alt;
         fc_tick();
-        CHECK(!g_fc.on && g_wear == jason && g_wear_alt == jason_alt);
+        CHECK(!fc_pending() && g_wear == jason && g_wear_alt == jason_alt);
         g_wear_cross = false;
         // Keep pressed late, after the switch: not kept on him
         fresh();
@@ -713,7 +713,7 @@ int main(int argc, char** argv)
         g_cc_who = PERSCHAR_JASON;
         g_wear = jason;
         fc_keep();
-        CHECK(!g_fc.on && g_wear == jason && g_cc_undo.empty());
+        CHECK(!fc_pending() && g_wear == jason && g_cc_undo.empty());
         // the body changed sex under the preview (her sets swapped): the face goes back to the set it was put on
         fresh();
         before = g_wear;
@@ -722,13 +722,13 @@ int main(int argc, char** argv)
         g_wear_cross = true;
         const WearSet now = g_wear;
         fc_tick();
-        CHECK(!g_fc.on && g_wear == now && g_wear_alt == before && fs("jaw_s") == 0.05f);
+        CHECK(!fc_pending() && g_wear == now && g_wear_alt == before && fs("jaw_s") == 0.05f);
         // the mod reloaded / the character saved during a preview: given back first
         fresh();
         before = g_wear;
         copy_person(MIA);
         fc_cancel("the character is being saved");
-        CHECK(!g_fc.on && g_wear == before);
+        CHECK(!fc_pending() && g_wear == before);
     }
 
     // ---- Saved characters: a slot's copied face, the face of the look it wears, or its face shape alone
@@ -736,14 +736,14 @@ int main(int argc, char** argv)
         fresh();
         g_cc.page = P_SAVED;
         slot(1, "# name Party\nlook \nface jaw_s 0.0800\ncopyface 00000000000000b2 " + hex8(H_MIA) + ":00000004:378ad10c\ncopyfacename Mia\ncopyfacebefore jaw_s 0.0100\n");
-        CHECK(fc_press(slot_row(1), 104) && g_fc.on && g_wear.face.model == MIA && g_wear.face.name == "Mia" && fs("jaw_s") == 0.08f);
+        CHECK(fc_press(slot_row(1), 104) && fc_pending() && g_wear.face.model == MIA && g_wear.face.name == "Mia" && fs("jaw_s") == 0.08f);
         CHECK(g_wear.face.before.size() == 2 && g_wear.face.before[0].second == 0.05f);  // her own shape, not the slot's 'before'
         fc_cancel("test", true);
         slot(2, "# name Zed\nlook a_f_y_zoe\nwear 1 33333333:00000001\n");
         CHECK(fc_press(slot_row(2), 104) && g_wear.face.model == ZOE && g_fc.name == "Zed (Zoe)" && g_wear.kinds == fresh_kinds());
         fc_cancel("test", true);
         slot(3, "# name Shaped\nlook \nface jaw_s 0.1100\nface head_w 0.2000\n");
-        CHECK(fc_press(slot_row(3), 104) && g_fc.on && !g_wear.face.on() && fs("jaw_s") == 0.11f && fs("head_w") == 0.1f);
+        CHECK(fc_press(slot_row(3), 104) && fc_pending() && !g_wear.face.on() && fs("jaw_s") == 0.11f && fs("head_w") == 0.1f);
         fc_press(plain(A_FC_KEEP), 0);
         CHECK(g_cc_undo.size() == 1 && has(g_cc_note, "face shape"));
         cc_undo(false);

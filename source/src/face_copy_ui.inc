@@ -14,7 +14,6 @@ appearance::Owner fc_owner() {
     return {player_ptr(), g_cc_who, g_load_over_gen, g_subj.on ? g_subj.since : 0, g_subj.on};
 }
 struct FcPending {
-    bool on = false;
     appearance::Preview session;
     facecopy::Face draft;
     std::vector<float> sliders;
@@ -25,7 +24,7 @@ struct FcPending {
     std::string name;
     std::unique_ptr<CcSnap> pre;  // before the preview: Cancel puts the face and the face sliders back; Keep makes it the Undo step
 } g_fc;
-bool fc_pending() { return g_fc.on; }
+bool fc_pending() { return g_fc.session.sequence != 0; }
 struct FcDonor {
     facecopy::Face face;  // off: the character's own face (a saved character of their own look: only its face shape)
     FcSliders sliders;    // the face sliders that come with it (none for a person of the world: their face as they have it)
@@ -238,7 +237,7 @@ void fc_begin(FcDonor d)
         g_cc_note = who + " has this face already.";
         return;
     }
-    if (g_fc.on)
+    if (fc_pending())
         fc_cancel("another face");  // one preview at a time
     su_prev_back("copy face");
     su_surprise_cancel();
@@ -257,7 +256,6 @@ void fc_begin(FcDonor d)
     fc_sliders_put(d.sliders);
     ++g_wd_gen;
     g_wd_changed_in_subj = true;
-    g_fc.on = true;
     g_fc.session = appearance::Preview::begin(fc_owner());
     g_fc.draft = g_wear.face;
     g_fc.sliders.assign(g_fs_v, g_fs_v + FS_N);
@@ -287,11 +285,11 @@ appearance::FaceEffect fc_decide(appearance::FaceAction action) {
                                    g_fc.pre && set.face == g_fc.draft);
 }
 bool fc_same_place() {
-    return g_fc.on && fc_decide(appearance::FaceAction::Check) == appearance::FaceEffect::Continue;
+    return fc_pending() && fc_decide(appearance::FaceAction::Check) == appearance::FaceEffect::Continue;
 }
 void fc_cancel(const char* why, bool said)
 {
-    if (!g_fc.on) return;
+    if (!fc_pending()) return;
     const auto result = fc_decide(appearance::FaceAction::Cancel);
     const bool same = result == appearance::FaceEffect::Restore;
     const bool moved = result == appearance::FaceEffect::RestoreOtherSet;
@@ -311,7 +309,7 @@ void fc_cancel(const char* why, bool said)
         g_cc.sel = g_fc.sel;
         g_cc_note = "Cancelled the face preview.";
     }
-    logf("copy face: preview of %s cancelled (%s)%s", g_fc.name.c_str(), why, same ? "" : moved ? " - given back to the set it was put on" : " - another character: nothing to give back");
+    logf("copy face: preview of %s cancelled (%s)%s", g_fc.name.c_str(), why, same ? "" : moved ? " - given back to the set it was put on" : " - superseded: nothing to give back");
     g_fc = FcPending{};
 }
 // head_bones (12-15): what a head copy does besides the head, said when it is kept (copy modes' Head) - the own head size,
@@ -319,7 +317,7 @@ void fc_cancel(const char* why, bool said)
 // head_teeth=1: their own teeth piece too). "" with head_bones=0. Before fc_keep (the preview's snapshot).
 std::string fc_head_bones_note(const std::string& his)
 {
-    if (!facecopy::g_head_keys || !g_fc.on || !g_fc.pre || !g_wear.face.on())
+    if (!facecopy::g_head_keys || !fc_pending() || !g_fc.pre || !g_wear.face.on())
         return {};
     int rested = 0;
     for (int c = 0; c < FS_N && c < static_cast<int>(g_fc.pre->fs.size()); ++c)
@@ -334,7 +332,7 @@ std::string fc_head_bones_note(const std::string& his)
 }
 void fc_keep()
 {
-    if (!g_fc.on)
+    if (!fc_pending())
         return;
     if (fc_decide(appearance::FaceAction::Keep) != appearance::FaceEffect::Commit) {
         fc_cancel("kept on another character", false);
@@ -355,7 +353,7 @@ void fc_keep()
 }
 void fc_restore()
 {
-    if (g_fc.on) {
+    if (fc_pending()) {
         fc_cancel("restore", true);
         return;
     }
@@ -380,7 +378,7 @@ void fc_restore()
 // preview is given back, as a try-on is
 void fc_tick()
 {
-    if (!g_fc.on)
+    if (!fc_pending())
         return;
     if (!fc_same_place()) fc_cancel("preview context changed", false);
 }
@@ -420,7 +418,7 @@ bool fc_press(const CcRow& r, int chip)
 // any other press while a face is previewed: the preview goes first (as a try-on's does)
 void fc_before_press(const CcRow& r, int chip)
 {
-    if (g_fc.on && r.act != A_FC_KEEP && r.act != A_FC_CANCEL && r.act != A_FC_RESTORE && !(chip == 104 && r.copyFace))
+    if (fc_pending() && r.act != A_FC_KEEP && r.act != A_FC_CANCEL && r.act != A_FC_RESTORE && !(chip == 104 && r.copyFace))
         fc_cancel("another press", false);
 }
 // the rows: what Copy face takes (always shown on Someone's look), the preview's Keep / Cancel, Restore original face
@@ -429,7 +427,7 @@ void fc_rows(CcView& v, bool scope)
     if (g_pe.on || (g_cc_who != PERSCHAR_LUCIA && g_cc_who != PERSCHAR_JASON))
         return;
     const std::string who = fc_who();
-    if (g_fc.on && fc_same_place()) {
+    if (fc_pending() && fc_same_place()) {
         cc_row(v, 2, "COPY FACE - PREVIEW");
         const bool loading = g_wear.face.on() && !wd_face_ready(g_wear.face);
         cc_row(v, 0, "Keep " + g_fc.name + "'s face", A_FC_KEEP, 0, loading ? "loading their face..." : "Enter / A", true);
