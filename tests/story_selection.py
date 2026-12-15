@@ -65,7 +65,7 @@ void ol_word_drop(uint16_t&){}
 bool ol_hold_make(){return true;}
 uint64_t g_ol_real_model,g_ol_real_cloth_model,g_bc_head_next,g_full_model;
 List g_ol_real_own,g_ol_real_own_cloth,g_ol_base_own;
-bool g_ol_own_asked;
+bool g_ol_own_asked, g_ol_kick, g_ol_kick_real, g_ol_kick_force, g_ol_picked_in_subj;
 bool g_ct_off = false;
 bool g_wd_wear_any = true;
 void ol_base_load(){}
@@ -85,7 +85,7 @@ namespace vise::game { uint64_t model_hash64(const char*){return 0;} }
     section(plugin, '#include "people_adult.inc"', 'bool src_adult(') + \
     function(other, 'void ol_reset(uint32_t who)') + \
     section(other, 'bool ol_on() {', '// The person\'s pieces stay') + \
-    function(other, 'void ol_load(uint32_t who)') + \
+    function(other, 'void ol_load(uint32_t who)\n{') + function(other, 'void ol_back_failed()') + \
     section(other, 'void ol_ask(int kind,', '    g_ol.was_on =') + r"""
     assert(false); // only exercise own-look requests
 }

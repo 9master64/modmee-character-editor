@@ -33,6 +33,11 @@ Modmee tries each feature on the running game. There is no list of allowed build
 Face edits use the renderer's refresh interface when available, with a fallback for compatible renderers.
 If an interface or data layout differs, the affected feature can be unavailable. Check `modmee.log` for the reason.
 
+## New in 0.36.4
+
+- Jason keeps the selected person's appearance when his outfit changes or the person leaves the area. A retry uses the recorded look, even when someone else uses the same model.
+- Open **F5** to reselect the look or choose **Back to the original Jason**. Automatic retries stop after six attempts. If the game refuses the change, you can try again.
+
 ## New in 0.36.3
 
 - Select a saved outfit to put it back on, even when the character file already lists it. Outfit fit rules still apply. A later shop change can replace it.

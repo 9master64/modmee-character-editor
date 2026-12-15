@@ -24,6 +24,7 @@ bool live_ready(uint32_t who)
 void live_begin(bool jason, bool editor)
 {
     live_cancel();
+    if (jason) ol_stop_replay();
     LivePick r;
     r.who=jason ? OL_JASON : PERSCHAR_LUCIA;
     r.editor=editor;
@@ -100,8 +101,7 @@ void live_tick()
         ol_ask(1,read.model,"");
         auto& o=g_ol;
         if (o.st!=OlState::Find || o.model!=read.model) {lc_cancel();return stop();}
-        o.exact=true;
-        for (const auto& i:all) if (ol_clothing(i.h)) o.exact_clothes.push_back(i);
+        o.pin_clothes(all);
         o.items=pieces;
         o.dofs=dofs;
         o.merged.clear();

@@ -1,0 +1,136 @@
+// The selected adult has a shared non-anatomy slot. A stranger using the same
+// model has a different head, torso, legs, garment variant and body controls.
+const List A{donor[0],donor[1],donor[2],{0x9a20772d,base}};
+const List B{{0xc98dae8b,base},{0x8c352341,base},{0x6326fdcb,base}};
+const Shape sliders{{1,.25f}};
+List original;
+int passed,total;
+void check(const char* name,bool ok){
+    ++total; passed+=ok;
+    if(!ok) printf("  st=%d applies=%d writes=%d reads=%d scans=%d owner=%d pinned=%d wear=%d msg=%s\n",g_ol.st,applies,writes,reads,scans,int(g_ol.own==original),int(g_ol.items==A),int(selected(inspect(worn),worn,A,true,J)),g_cc_note.c_str());
+    printf("%s %s\n",ok?"PASS":"FAIL",name);
+}
+void run(int count=16,bool repair=false){
+    while(count--){g_now+=.25;ol_tick();orig_tick_one(orig_due_of(J));if(repair)story_repair_tick();}
+}
+bool pinned(){
+    return g_ol.items==A && g_ol.dofs==sliders && person_cloth(123)==clothes;
+}
+bool wearing(const List& l){return selected(inspect(worn),worn,l,true,J);}
+void init(){
+    orig_cancel(J);g_now+=100; ++g_load_over_gen;
+    g_who_played=g_cc_who=g_ol.who=J;model=CC_DOLL_JASON;
+    g_cc.open=g_subj.on=false;g_subj.real_who=g_subj.who=J;
+    g_ol_back_real=g_ol_backing_real=g_ol_kick=g_ol_kick_real=g_ol_kick_force=false;
+    g_ol_real_model=0;g_ol_real_own.clear();g_ol_picked_in_subj=g_ol_own_asked=false;
+    g_story_fix={};g_gt_game.clear();g_story_loop={};g_story_manual=0;
+    g_wd_kind_slots={1};reject=decline=waiting=refused=corrupt=lost=false;
+    g_people={{"catalog","selected"}};
+    ol_reset(J);g_ol_base_own=orig_appearance(J);
+    original=g_ol_base_own;
+    for(auto& i:original)if(i.h==0x90355d25)i.v=0x6fa34840;
+    worn=original;worn.push_back(clothes[1]);
+    record={123,1,1,A,sliders,true};
+    record.items.insert(record.items.end(),clothes.begin(),clothes.end());
+    cc_pick_person(0);run();
+    assert(ol_on() && wearing(A) && g_ol.items==A);
+    (void)person_cloth(123);
+    nearby=B;nearby.push_back({clothes[1].h,99});
+    record={123,1,1,nearby,{{1,.8f}},true};
+    scans=reads=applies=writes=asks=0;
+}
+void native(){
+    worn=original;worn.push_back(clothes[1]);++g_story_dresses;
+}
+void retry_pending(){
+    native();run(1);waiting=true;run(2);
+}
+int main(){
+    init();
+    g_now+=42;native();run(50,true);
+    check("delayed native redress preserves exact source",ol_on() && pinned() && wearing(A) && !reads && !scans);
+    init();
+    record.sure=false;native();run(50,true);
+    check("stream-out with another instance present",ol_on() && wearing(A) && pinned() && !scans);
+    init();
+    nearby.clear();record.sure=false;native();run(50,true);
+    check("stream-out with no replacement available",ol_on() && wearing(A) && pinned() && !scans);
+    init();
+    assert(ol_marks_again(1));run(24);
+    check("mark refresh cannot reread stranger",pinned() && wearing(A) && !scans);
+    init();worn=original;std::erase_if(worn,[](Item i){return essential(place(i.h));});
+    worn.push_back(clothes[1]);gt_note_game(J,worn,true);++g_story_dresses;
+    for(int i=0;i<25;++i){g_now+=.25;story_repair_tick();}bool repaired=own(J,inspect(worn)) && writes==1;
+    run(44,true);
+    check("real damage repaired and selected body reapplied",repaired && wearing(A) && pinned());
+    init();retry_pending();editor_open();
+    check("F5 during a retry reports selection",cc_look_now()==0);
+    g_subj.on=true;waiting=false;cc_pick_person(0);run();
+    bool preview=wearing(A) && pinned() && ol_on();
+    editor_close();native();run(32,true);
+    check("F5 reselect and close",preview && wearing(A) && pinned() && ol_on());
+    init();retry_pending();editor_open();g_subj.on=true;waiting=false;
+    clear_original();run();editor_close();worn=A;worn.push_back(clothes[1]);run(80,true);
+    const auto expected=inspect(original);
+    check("F5 clear during retry restores original face and current clothing",
+          g_ol.st==OlState::Off && own(J,inspect(worn)) && inspect(worn).f==expected.f &&
+          gt_same_clothes(worn,{clothes[1]}) && !std::filesystem::exists(ol_file(J)));
+    int before=writes;run(240,true);
+    check("clear cannot trigger stale replay",g_ol.st==OlState::Off && before==writes && !g_ol_kick_force);
+    init();reject=true;native();run(1000);
+    check("rejected replay stops and preserves choice",applies>0 && applies<=6 && ol_on() && pinned() && !wearing(A));
+    reject=false;cc_pick_person(0);run();
+    check("explicit retry after failures",wearing(A) && pinned());
+    init();decline=true;cc_pick_person(0);run();decline=false;
+    check("request refusal cannot reach apply",!applies && ol_on() && pinned());
+    init();ol_ask(2,123,"other choice");run();
+    check("intentional second selection",ol_on() && wearing(B) && g_ol.items==B && g_ol.own==original);
+    init();reject=true;ol_ask(2,123,"other choice");run();reject=false;
+    check("failed new selection rolls back",ol_on() && wearing(A) && pinned() && g_ol.own==original);
+    init();reject=true;cc_pick_person(-1);run();
+    check("failed direct restore keeps selection",ol_on() && pinned() && wearing(A) && std::filesystem::exists(ol_file(J)));
+    reject=false;cc_pick_person(-1);run();
+    check("restore retry uses original",!ol_on() && own(J,inspect(worn)) && inspect(worn).f==expected.f);
+    init();editor_open();g_subj.on=true;cc_pick_person(-1);run();editor_close();
+    worn=A;worn.push_back(clothes[1]);reject=true;run();
+    check("failed player restore after preview stays recoverable",ol_on() && pinned() && wearing(A) && std::filesystem::exists(ol_file(J)));
+    reject=false;cc_pick_person(-1);run();
+    check("retry failed player restore",g_ol.st==OlState::Off && own(J,inspect(worn)) && inspect(worn).f==expected.f);
+    init();g_wd_kind_slots.clear();cc_pick_person(-1);run(200);
+    check("unbuildable restore releases menu",ol_on() && pinned() && !writes);
+    init();lost=true;cc_pick_person(-1);run(24);
+    check("accepted but ineffective restore keeps recovery",ol_on() && pinned() && wearing(A) && std::filesystem::exists(ol_file(J)));
+    lost=false;cc_pick_person(-1);run();
+    check("readback failure can be retried",g_ol.st==OlState::Off && inspect(worn).f==expected.f);
+    init();cc_pick_person(0);
+    for(int i=0;i<10 && g_ol.st!=OlState::Apply;++i) run(1);
+    requested=original;run(1);
+    check("loaded native replacement declined",ol_on() && pinned() && wearing(A) && !applies);
+    init();cc_pick_person(0);
+    for(int i=0;i<10 && g_ol.st!=OlState::Apply;++i) run(1);
+    ++g_load_over_gen;run(1);
+    check("old collection discarded on load",!applies && g_ol.st!=OlState::Apply);
+    init();native();lost=true;run(1000);
+    check("accepted but ineffective apply stays bounded",applies>0 && applies<=6 && pinned() && !wearing(A));
+    lost=false;cc_pick_person(0);run();
+    check("ineffective apply can be retried",wearing(A) && pinned());
+    init();waiting=true;cc_pick_person(-1);run(150);waiting=false;
+    check("restore timeout releases menu",ol_on() && wearing(A) && pinned());
+    init();refused=true;cc_pick_person(-1);run();refused=false;
+    check("refused restore never applies partial body",ol_on() && !writes && wearing(A) && pinned());
+    init();g_wear_ok=false;ol_ask(2,123,"another");run();g_wear_ok=true;
+    check("known selection does not scan on unavailable model request",ol_on() && wearing(B) && !scans);
+    init();lost=true;ol_ask(2,123,"new look");run(16);lost=false;run(80);
+    check("stale readback of previous NPC is not learned",wearing(B) && g_ol.items==B && applies>=2 && applies<=7);
+    init();g_ol.own.insert(g_ol.own.begin(),donor.front());cc_pick_person(-1);run();
+    check("hidden donor in old return list uses native fallback",own(J,inspect(worn)) && !contains(worn,donor.front().h));
+    init();retry_pending();g_ol_kick_force=g_ol_kick_real=true;
+    g_who_played=g_cc_who=L;model=g_lucia_model;waiting=false;
+    g_cfg.enabled=true;g_src_items=donor;worn=donor;++g_story_dresses;run(32,true);
+    check("switch cancels Jason work, Lucia remains selected",!writes && worn==donor && cc_look_now()!=-1 &&
+          !g_ol_kick_force && !g_ol_kick_real && g_ol.who==L);
+    g_cfg.enabled=false;g_who_played=g_cc_who=J;model=CC_DOLL_JASON;worn=A;worn.push_back(clothes[1]);run(40,true);
+    check("switch back loads pinned selection without queued work",ol_on() && pinned() && !writes);
+    printf("%d/%d passed\n",passed,total);
+    return passed!=total;
+}

@@ -40,6 +40,9 @@ struct OlState {
     double at = 0, t0 = 0, next = 0, settle_at = 0;
     int settle = 0, tries = 0;
     std::vector<Item> reset_clothes;
+    uintptr_t request_actor = 0;
+    uint32_t request_load = 0;
+    bool verify_back = false, check_selected = false;
     std::vector<Item> last_cap;
     std::vector<Item> items;  // the person's pieces that go onto him (no clothes)
     std::vector<Item> own;    // his own pieces that came off (no clothes)
@@ -70,7 +73,12 @@ struct OlState {
     // other body (bodyswap.inc), the wardrobe's sex and the clothes of a look of the other sex all go by the model.
     uint64_t prev_model = 0, prev_cloth_model = 0;
     std::string prev_label;
-    std::vector<Item> prev_items;
+    std::vector<Item> prev_items, prev_own_cloth;
+    // A replay has its own source already. Only a new pick may resolve a model.
+    bool replaying() const {
+        return was_on && !prev_model && !read_only && (st == Find || st == Hold || st == Apply);
+    }
+    void pin_clothes(const std::vector<Item>& all);
     // The F5 preview can change several times before the player changes once.
     // Keep the source for that player until close, never the preview's last pick.
     struct PlayedLook {
@@ -110,7 +118,7 @@ bool g_ol_kick = false;  // the editor's stand-in came up: a look he wears is pu
 // "Own look" chosen in the editor goes onto the editor's copy; the played one still wears the person's look. These
 // keep his own pieces (put aside when the look went on him) so the look machine takes the look off him too on close.
 bool g_ol_back_real = false;       // the editor closed with his own look chosen: off the played character as well
-bool g_ol_backing_real = false;    // that is running now (a failure leaves the machine off, not "on" with nothing)
+bool g_ol_backing_real = false;    // restoring the played character after a preview
 // (12-11 01:35, the "monster" Jason: another man's head, hair, beard and body under his own sliders) When the mod's own
 // put-ons last went onto the played one (his look machine) and onto the editor's copy (the stand-in's list of what the
 // played one wears). A list read off a body in the same pass as such a put-on is still the body from before it: the
@@ -193,6 +201,8 @@ void ol_save()
             fprintf(f, "item %08x %08x\n", i.h, i.v);
         for (const auto& i : g_ol.own)
             fprintf(f, "own %08x %08x\n", i.h, i.v);
+        for (const auto& i : g_ol.exact_clothes)
+            fprintf(f, "garment %08x %08x\n", i.h, i.v);
         if (g_ol.cloth_model)
             fprintf(f, "clothmodel %016llx\n", (unsigned long long)g_ol.cloth_model);
         for (const auto& i : g_ol.own_cloth)
@@ -208,6 +218,21 @@ void ol_drop(uint32_t& c)
         coll_release(c);
     c = 0xFFFFFFFF;
 }
+// Stop only an automatic rebuild. It owns no borrowed person or spawn.
+void ol_stop_replay()
+{
+    if (!g_ol.replaying()) return;
+    ol_drop(g_ol.coll);
+    g_ol.st = OlState::On;
+    g_ol.was_on = false;
+    g_ol.next = g_now + 2.0;
+}
+void ol_forget_actions()
+{
+    g_ol_kick = g_ol_kick_real = g_ol_kick_force = false;
+    g_ol_picked_in_subj = g_ol_own_asked = false;
+    g_ol_back_real = g_ol_backing_real = false;
+}
 // The person's pieces stay in memory through a collection that is kept requested.
 bool ol_hold_make()
 {
@@ -216,8 +241,14 @@ bool ol_hold_make()
     if (!coll_valid(g_ol.hold))
         return false;
     for (const auto& i : g_ol.items)
-        coll_insert(g_ol.hold, i.h, i.v);
-    internal_request(g_ol.hold);
+        if (!coll_insert(g_ol.hold, i.h, i.v)) {
+            ol_drop(g_ol.hold);
+            return false;
+        }
+    if (!internal_request(g_ol.hold)) {
+        ol_drop(g_ol.hold);
+        return false;
+    }
     g_ol.hold_id = coll_request_id(g_ol.hold);
     return true;
 }
@@ -226,6 +257,10 @@ void ol_load(uint32_t who)
     ol_drop(g_ol.hold);
     ol_drop(g_ol.coll);
     ol_reset(who);
+    ol_forget_actions();
+    g_ol_real_model = g_ol_real_cloth_model = 0;
+    g_ol_real_own.clear();
+    g_ol_real_own_cloth.clear();
     if (who != OL_JASON)
         return;
     FILE* f = _wfopen(ol_file(who).c_str(), L"rb");
@@ -242,6 +277,10 @@ void ol_load(uint32_t who)
             g_ol.label = trim(line + 6);
         else if (sscanf(line, "item %x %x", &a, &b) == 2 && g_ol.items.size() < 400)
             g_ol.items.push_back({a, b});
+        else if (sscanf(line, "garment %x %x", &a, &b) == 2 && g_ol.exact_clothes.size() < 255) {
+            if (a && !in(zt::CHILD_ITEMS,a) && !story_body::essential(story_body::place(a)))
+                g_ol.exact_clothes.push_back({a,b});
+        }
         else if (sscanf(line, "own %x %x", &a, &b) == 2 && g_ol.own.size() < 400)
             g_ol.own.push_back({a, b});
         else if (sscanf(line, "clothmodel %llx", &m) == 1)
@@ -266,6 +305,7 @@ void ol_load(uint32_t who)
         return;
     }
     complete_look_legs(g_ol.model,g_ol.items);
+    g_ol.exact = true;  // older files still own their saved body, never a model cache's replacement
     ol_hold_make();
     g_ol.st = OlState::On;
     g_ol.next = g_now + 3.0;
@@ -275,6 +315,16 @@ void ol_load(uint32_t who)
     }
     logf("whole look: %08x wears the look of %s since an earlier start (%zu pieces, %zu of his own put aside)", who, g_ol.label.c_str(), g_ol.items.size(), g_ol.own.size());
 }
+void ol_back_failed()
+{
+    ol_drop(g_ol.coll);
+    g_ol.verify_back = false;
+    if (g_ol_backing_real) ol_load(OL_JASON);
+    else g_ol.st = g_ol.items.empty() ? OlState::Off : OlState::On;
+    g_ol_backing_real = g_ol_own_asked = false;
+    g_cc_note = "His own look could not be put back. Try again.";
+    logf("whole look: %s", g_cc_note.c_str());
+}
 bool g_ol_bare = false;
 std::vector<Item> g_ol_dress;  // the clothes he wore when Naked went on
 void ol_prev_drop()
@@ -282,10 +332,13 @@ void ol_prev_drop()
     g_ol.prev_model = 0, g_ol.prev_cloth_model = 0;
     g_ol.prev_label.clear();
     g_ol.prev_items.clear();
+    g_ol.prev_own_cloth.clear();
     g_ol.prev_dofs.clear();
     g_ol.prev_exact = false;
     g_ol.prev_exact_clothes.clear();
 }
+void lc_cancel();  // creator.inc
+void orig_cancel(uint32_t who);  // orig.inc
 void ol_fail(const char* why)
 {
     g_ol_bare = false;  // Naked asked for through the look: not on after a failure (the clothes list stays for the next time the look goes on)
@@ -303,22 +356,22 @@ void ol_fail(const char* why)
         g_ol.st = OlState::Off;
         return;
     }
+    if (full_pending(OL_JASON)) lc_cancel();
+    if (g_ol.replaying()) {
+        ol_stop_replay();
+        return;
+    }
     ol_word_drop(g_ol.word);
-    if (g_ol.was_on && !g_ol.own.empty()) {  // the look he wore before stays on
-        if (g_ol.prev_model) {  // ... and it is that person's again: the one asked for never went on him
-            const bool other = g_ol.model != g_ol.prev_model;
-            g_ol.model = g_ol.prev_model, g_ol.cloth_model = g_ol.prev_cloth_model;
-            g_ol.label = g_ol.prev_label;
-            g_ol.items = g_ol.prev_items;
-            g_ol.dofs = g_ol.prev_dofs;
-            g_ol.exact = g_ol.prev_exact;
-            g_ol.exact_clothes = g_ol.prev_exact_clothes;
-            g_ol.merged.clear();
-            if (other) {
-                ol_hold_make();  // their pieces are the ones kept in memory again
-                logf("whole look: he still wears the look of %s (%zu pieces)", g_ol.label.c_str(), g_ol.items.size());
-            }
-        }
+    if (g_ol.was_on && g_ol.prev_model) {  // the look he wore before stays on
+        g_ol.own_cloth = g_ol.prev_own_cloth;
+        g_ol.model = g_ol.prev_model, g_ol.cloth_model = g_ol.prev_cloth_model;
+        g_ol.label = g_ol.prev_label;
+        g_ol.items = g_ol.prev_items;
+        g_ol.dofs = g_ol.prev_dofs;
+        g_ol.exact = g_ol.prev_exact;
+        g_ol.exact_clothes = g_ol.prev_exact_clothes;
+        g_ol.merged.clear();
+        ol_hold_make();  // even two people of the same model can have different pieces
         g_ol.word = g_ol.word_old;
         g_ol.word_old = 0;
         g_ol.st = OlState::On;
@@ -326,8 +379,12 @@ void ol_fail(const char* why)
     } else {
         ol_word_drop(g_ol.word_old);
         ol_drop(g_ol.hold);
+        g_ol.items.clear();
+        g_ol.exact_clothes.clear();
+        g_ol.exact = false;
         g_ol.st = OlState::Off;
     }
+    g_ol.was_on = false;
     ol_prev_drop();
 }
 // The pieces of a person that go onto him: no clothes, body meshes only when the setting says so.
@@ -358,40 +415,47 @@ std::vector<Item> ol_pieces(const std::vector<Item>& all, uint64_t model)
     complete_look_legs(model,pieces);
     return pieces;
 }
-// A person read before (modmee_person_<model>.txt, checked again when read): their model is asked for together
-// with their own outfit, and the pieces go on without a hidden copy. Anything the game refuses: the copy after all.
+// The body, clothes and shape must come from the same adult read.
+void OlState::pin_clothes(const std::vector<Item>& all) {
+    exact = true;
+    exact_clothes.clear();
+    for (const auto& i : all)
+        if (ol_clothing(i.h) && !in(zt::CHILD_ITEMS, i.h)) exact_clothes.push_back(i);
+}
 bool ol_try_cached(uint64_t model)
 {
     OlState& o = g_ol;
     PersonRead r;
     if (o.exact && !o.read_only) return false;  // Find will reuse the pinned pieces
-    if (!g_wear_ok || !person_load(model, r) || !r.sure)  // a record without body controls: read from the person again
+    if (!person_load(model, r) || !r.sure)  // a record without body controls: read from the person again
         return false;
     const auto pieces = ol_pieces(r.items, model);
     if (pieces.size() < 3)
         return false;
+    // Keep this source even if the separate model request is unavailable.
+    o.items = pieces;
+    o.pin_clothes(r.items);
+    o.dofs = r.dofs;
+    o.merged.clear();
+    ol_drop(o.hold);
+    if (!g_wear_ok) return true;
     const uint32_t mid = model_id_of(model);
     const auto outfits = model_outfits(model);
     IdOut oid{};
     if (mid == INVALID_MODEL_ID || outfits.empty() || !model_outfit_id(mid, outfits.front().first, oid))
-        return false;
+        return true;
     const uint16_t w = request_model_wearing(mid, oid);
     if ((w & MODEL_REQUEST_INDEX_MASK) == 0)
-        return false;
-    o.word_old = o.word;
+        return true;
     o.word = w;
     o.mid = mid;
     o.oid = oid;
-    o.items = pieces;
-    o.dofs = r.dofs;
-    o.merged.clear();
     o.cached = true;
     o.st = OlState::Cached;
     return true;
 }
 bool hv_on();
 std::string hv_status();
-void ol_uncache();
 void hv_tick();
 // Asked for from the panel. kind 0: his own look back, 1: the nearest person, 2: a person from the list.
 void ol_ask(int kind, uint64_t model, const std::string& label)
@@ -405,6 +469,7 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
         g_cc_note = "Still reading everyone (" + hv_status() + "): wait for it, or stop it on this page.";
         return;
     }
+    ol_stop_replay();
     if (ol_busy() || (g_ol.src.valid() && g_ol.ours)) {
         g_cc_note = "Still busy with the last choice: try in a moment.";
         // (SURPRISE 12-11: said in the log too - a pick lost this way looked like "does not apply properly")
@@ -421,15 +486,18 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
             g_cc_note = "He already wears his own look.";
             return;
         }
+        ol_forget_actions();
         if (g_subj.on)
             g_ol_own_asked = true;  // on close, the played character gets it as well
         g_ol.st = OlState::Back;
+        g_ol.t0 = g_now;
         g_ol.at = g_now;
         g_ol.tries = 0;
         g_cc_note = "His own look comes back in a moment.";
         return;
     }
     g_ol.was_on = g_ol.st == OlState::On;
+    if (orig_due_for(OL_JASON)) orig_cancel(OL_JASON);
     const std::string label_was = g_ol.label;
     g_ol_own_asked = false;
     if (g_subj.on)
@@ -449,13 +517,26 @@ void ol_ask(int kind, uint64_t model, const std::string& label)
         g_ol.prev_model = g_ol.model, g_ol.prev_cloth_model = g_ol.cloth_model;
         g_ol.prev_label = label_was;
         g_ol.prev_items = g_ol.items;
+        g_ol.prev_own_cloth = g_ol.own_cloth;
         g_ol.prev_dofs = g_ol.dofs;
         g_ol.prev_exact = g_ol.exact;
         g_ol.prev_exact_clothes = g_ol.exact_clothes;
     }
+    full_target(OL_JASON, model);
+    // Selecting the current row again is an explicit retry. A fresh nearby
+    // selection (kind 1) is always allowed, even on the same model.
+    if (kind == 2 && g_ol.was_on && model == g_ol.model && label == label_was) {
+        ol_prev_drop();
+        g_ol.st = OlState::Find;
+        g_ol.t0 = g_ol.at = g_now;
+        g_ol.tries = 0;
+        g_ol.cached = false;
+        return;
+    }
+    g_ol.word_old = g_ol.word;
+    g_ol.word = 0;
     g_ol.exact = false;
     g_ol.exact_clothes.clear();
-    full_target(OL_JASON, model);
     g_ol.model = model;
     g_ol.st = OlState::Find;
     g_ol.t0 = g_ol.at = g_now;
@@ -528,7 +609,7 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
     // on, are kept and go back on with the next look of his own sex or his own look.
     const bool full = full_pick(g_ol.who, g_ol.model);
     const std::vector<Item>* theirs = (full || ol_cross()) ? &person_cloth(g_ol.model) : nullptr;
-    if (theirs && (!theirs->empty() || full)) {
+    if (theirs && !theirs->empty()) {
         g_ol.cloth_model = g_ol.model;
         for (const auto& i : *theirs)
             if (!contains(w, i.h))
@@ -555,11 +636,11 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
     for (const auto& i : g_ol_dress)  // the clothes Naked took off go back on
         if (!contains(w, i.h))
             w.push_back(i);
-    const bool preparing = !g_subj.on && g_ol.st == OlState::Hold;
+    const bool preparing = g_ol.st == OlState::Hold;
     auto out = retain_layers(g_ol.who, wd_on_main(std::move(w), g_ol.who, un_manual_on()), cur,
                              preparing ? &g_ol.items : nullptr);
 #ifdef MODMEE_ANATOMY
-    if (!preparing)  // anatomy.inc: the look's body wears its anatomy (the prepared list is checked as it is; the next one has it)
+    if (!preparing || g_subj.on)  // anatomy.inc: the look's body wears its anatomy (the prepared list is checked as it is; the next one has it)
         bn_dress(out, &cur, g_ol.who, wd_sex_of_model(g_ol.model), g_ol.model, "Jason");
 #endif
     return out;
@@ -656,22 +737,6 @@ const std::vector<std::pair<uint32_t, float>>* ol_shape(const std::vector<std::p
     return &g_ol.merged;
 }
 bool un_manual_on();
-// The pieces read before could not be used: the person is read from the world or a hidden copy after all.
-void ol_uncache()
-{
-    OlState& o = g_ol;
-    ol_word_drop(o.word);
-    o.word = o.word_old;
-    o.word_old = 0;
-    o.cached = false;
-    DeleteFileW(person_file(o.model).c_str());
-    o.st = OlState::Find;
-    o.at = g_now;
-    o.next = 0;
-    o.tries = 0;
-    o.settle = 0;
-    o.last_cap.clear();
-}
 // A hidden copy of ours is deleted for sure, or said to be left. The game deletes a ped only for the script thread it
 // was made in and does nothing for any other caller - also not for another thread of the same program, which is all
 // the program check (in_owner_script) can tell. Read everyone lost about one copy in five that way: each stayed in the
@@ -817,6 +882,7 @@ void hv_tick()
     }
     hv_stop("finished");
 }
+std::vector<Item> reset_outfit(uint32_t who, const std::vector<Item>& body, const std::vector<Item>& worn);
 void ol_tick()
 {
     const uint32_t who = g_who_played;
@@ -856,7 +922,7 @@ void ol_tick()
                 o.cloth_model = g_ol_real_cloth_model, o.own_cloth = g_ol_real_own_cloth;
                 g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
             }
-            o.st = OlState::Back, o.at = g_now, o.tries = 0;
+            o.st = OlState::Back, o.t0 = o.at = g_now, o.tries = 0;
             g_ol_backing_real = true;
             // (12-11 02:05: with Naked on the way back waits - "Switch Naked off first" - and is asked again each pass:
             // this line came 30 times a second, 1000+ lines. Said once, then every 30 s with the count.)
@@ -903,8 +969,9 @@ void ol_tick()
     switch (o.st) {
     case OlState::Find: {
         // A preview closing or a dress retry must keep the captured person.
-        if (o.exact && !o.read_only) {
-            if (o.items.empty() || (!coll_valid(o.hold) && !ol_hold_make())) {
+        if ((o.exact || o.replaying()) && !o.read_only) {
+            request_model(o.model);
+            if (o.items.empty() || ((!coll_valid(o.hold) || !request_loaded(o.hold_id)) && !ol_hold_make())) {
                 ol_fail("the captured look is unavailable. Please try again");
                 return;
             }
@@ -1067,7 +1134,11 @@ void ol_tick()
             ol_drop(o.hold);
             o.hold = ca;
             ca = 0xFFFFFFFF;
-            internal_request(o.hold);
+            if (!internal_request(o.hold)) {
+                ol_drop(o.hold);
+                ol_fail("the captured outfit request was refused");
+                return;
+            }
             o.hold_id = coll_request_id(o.hold);
         }
         ol_drop(ca);
@@ -1088,6 +1159,7 @@ void ol_tick()
         }
         logf("whole look: read %zu items from %s after %.2f s, %zu of them go onto him, %zu body controls", all.size(), o.label.c_str(), g_now - o.t0, pieces.size(), dofs.size());
         o.items = pieces;
+        o.pin_clothes(all);
         o.dofs = dofs;
         o.merged.clear();
         o.st = OlState::Hold;
@@ -1100,10 +1172,9 @@ void ol_tick()
             return;
         }
         if (!request_loaded(o.hold_id)) {
-            if (o.cached && g_now - o.at > 6) {
-                logf("whole look: the pieces read before did not load in 6 s - reading the person from a hidden copy instead");
-                ol_uncache();
-            } else if (g_now - o.at > 30)
+            if (o.cached && g_now - o.at > 6)
+                ol_fail("the recorded pieces did not load in 6 s");
+            else if (g_now - o.at > 30)
                 ol_fail("that person's pieces did not load in 30 s");
             return;
         }
@@ -1137,11 +1208,20 @@ void ol_tick()
                 return;
             }
         }
-        if ((!o.was_on || o.own.empty()) && !hers) {  // his own pieces, put aside once: never those of a look he already wears
-            o.own.clear();
-            for (const auto& i : body_preset::before_look(o.who,cur))
-                if (!ol_clothing(i.h))
-                    o.own.push_back(i);
+        if ((!o.was_on || o.own.empty()) && !hers) {
+            auto native = [&](const std::vector<Item>& worn) {
+                std::vector<Item> parts;
+                for (const auto& i : body_preset::before_look(o.who,worn))
+                    if (!ol_clothing(i.h)) parts.push_back(i);
+                if (!story_body::own(o.who,story_body::inspect(parts))) parts.clear();
+                return parts;
+            };
+            // Never learn an NPC as the return body. Prefer the played
+            // character over the editor's stock stand-in.
+            const auto real = real_player_ped();
+            o.own = g_subj.on && real.valid() && exists(real) ? native(capture(real)) : std::vector<Item>{};
+            if (o.own.empty()) o.own = native(cur);
+            if (o.own.empty()) o.own = g_ol_base_own;
         }
         if (!hers) {  // his own clothes as he wears them now, for the way back from a look of the other sex - unless what he
                       // wears is such a look's (then the ones kept before stand)
@@ -1177,26 +1257,40 @@ void ol_tick()
             wd_extra_refused(h);  // a person's own piece of his wardrobe set (laid over the look in ol_want): left out, the look goes on
         if (refused > 0) {
             ol_drop(o.coll);
-            if (o.cached && g_now - o.at > 1.5) {
-                logf("whole look: the game refused %d of the pieces read before (%s) - reading the person from a hidden copy instead", refused, ref.c_str());
-                ol_uncache();
-                return;
-            }
-            if (g_now - o.at > 8) {
+            if (g_now - o.at > (o.cached ? 1.5 : 8.0)) {
                 logf("whole look: the game refused %d pieces (%s)", refused, ref.c_str());
                 ol_fail("the game refused some of that person's pieces");
             }
             return;
         }
-        internal_request(o.coll);
+        if (!internal_request(o.coll)) {
+            ol_fail("the game refused the outfit request");
+            return;
+        }
         o.id = coll_request_id(o.coll);
+        o.request_actor = player_ptr();
+        o.request_load = g_load_over_gen;
+        o.check_selected = !hers && story_body::selected(story_body::inspect(want), want, o.items,
+                                                         g_cfg.body_meshes, o.who);
         o.st = OlState::Apply;
         o.at = g_now;
         return;
     }
     case OlState::Apply:
     case OlState::Back: {
-        if (o.st == OlState::Back && !coll_valid(o.coll)) {
+        if (o.st == OlState::Back && g_now - o.t0 > 30) {
+            ol_back_failed();
+            return;
+        }
+        // A load or a stand-in handoff invalidates a prepared collection.
+        if ((coll_valid(o.coll) || o.verify_back) &&
+            (o.request_actor != player_ptr() || o.request_load != g_load_over_gen)) {
+            ol_drop(o.coll);
+            o.verify_back = false;
+            if (o.st == OlState::Apply) o.st = OlState::Hold;
+            return;
+        }
+        if (o.st == OlState::Back && !o.verify_back && !coll_valid(o.coll)) {
             if (un_manual_on()) {
                 g_cc_note = "Switch Naked off first.";
                 if (g_ol_backing_real)  // the played one: his own look is asked for again once Naked is off
@@ -1208,7 +1302,8 @@ void ol_tick()
             const auto cur = capture(me);
             if (cur.empty())
                 return;
-            const auto want = reset_body(OL_JASON, cur, orig_due_for(OL_JASON));
+            auto want = reset_outfit(OL_JASON, o.own, cur);
+            if (want.empty()) want = reset_body(OL_JASON, cur, orig_due_for(OL_JASON));
             if (want.empty()) return;
             o.reset_clothes = want;
             o.coll = coll_new();
@@ -1219,37 +1314,53 @@ void ol_tick()
             if (want.empty() || refused || !internal_request(o.coll)) {
                 ol_drop(o.coll);
                 logf("whole look: Jason's own outfit refused, no partial body applied");
-                o.st = g_ol_backing_real ? OlState::Off : OlState::On;
-                g_ol_backing_real = false;
+                ol_back_failed();
                 return;
             }
+            o.request_actor = player_ptr();
+            o.request_load = g_load_over_gen;
             o.id = coll_request_id(o.coll);
             o.at = g_now;
             return;
         }
-        if (!request_loaded(o.id)) {
-            if (g_now - o.at > 30) {
-                ol_drop(o.coll);
-                if (o.st == OlState::Back) {
-                    logf("whole look: his own look did not load in 30 s - the person's look stays on");
-                    g_cc_note = "His own look did not load: try again.";
-                    o.st = g_ol_backing_real ? OlState::Off : OlState::On;
-                    g_ol_backing_real = false;
-                } else
-                    ol_fail("the look did not load in 30 s");
+        bool ok = false;
+        if (o.verify_back) {
+            // Native acceptance only starts the dress. Keep the selection
+            // recoverable until the same actor actually has the native body.
+            const auto seen = story_body::inspect(capture(me));
+            ok = story_body::own(OL_JASON, seen) && seen.f == story_body::inspect(o.reset_clothes).f;
+            if (!ok && g_now - o.at < 3.0) return;
+            o.verify_back = false;
+        } else {
+            if (!request_loaded(o.id)) {
+                if (g_now - o.at > 30) ol_fail("the look did not load in 30 s");
+                return;
             }
-            return;
+            if (o.st == OlState::Back && !gt_same_clothes(o.reset_clothes, capture(me))) {
+                ol_drop(o.coll);  // rebuild with the outfit the game just supplied
+                return;
+            }
+            // The generic safety gate also accepts a valid native body.
+            // That is not a successful request for a specific donor.
+            if (o.st == OlState::Apply && o.check_selected) {
+                const auto actual = coll_items(o.coll);
+                if (!story_body::selected(story_body::inspect(actual), actual, o.items, g_cfg.body_meshes, o.who)) {
+                    ol_fail("the loaded outfit does not contain the selected body");
+                    return;
+                }
+            }
+            ok = story_collection_ok(me, o.coll) && apply_request(me, o.id);
+            if (ok && !g_subj.on) {
+                g_ol_put_at = g_now;
+                if (o.st == OlState::Apply) finish_outfit(o.who);
+            }
+            ol_drop(o.coll);
+            if (ok && o.st == OlState::Back) {
+                o.verify_back = true;
+                o.at = g_now;
+                return;
+            }
         }
-        if (o.st == OlState::Back && !gt_same_clothes(o.reset_clothes, capture(me))) {
-            ol_drop(o.coll);  // rebuild with the outfit the game just supplied
-            return;
-        }
-        const bool ok = story_collection_ok(me, o.coll) && apply_request(me, o.id);
-        if (ok && !g_subj.on) {
-            g_ol_put_at = g_now;
-            if (o.st == OlState::Apply) finish_outfit(o.who);
-        }
-        ol_drop(o.coll);
         if (o.st == OlState::Back) {
             logf("whole look: his own look back=%d after %.2f s%s", ok, g_now - o.at, g_subj.on ? " (on the editor's copy)" : "");
             if (ok) {
@@ -1260,12 +1371,15 @@ void ol_tick()
                 g_ol_backing_real = false;
                 ol_drop(o.hold);
                 ol_reset(o.who);
-                ol_save();
-                g_cc_note = "His own look is back.";
+                // The player still wears the selection until close. Keep
+                // its file for recovery if the second request fails.
+                if (!g_subj.on) {
+                    ol_forget_actions();
+                    ol_save();
+                }
+                g_cc_note = g_subj.on ? "Original look previewed." : "His own look is back.";
             } else {
-                o.st = g_ol_backing_real ? OlState::Off : OlState::On;
-                g_ol_backing_real = false;
-                g_cc_note = "His own look could not be put back: try again.";
+                ol_back_failed();
             }
             return;
         }
@@ -1277,8 +1391,15 @@ void ol_tick()
             return;
         }
         ol_word_drop(o.word_old);
-        if (!o.cached)
+        if (!o.cached && !o.replaying())
             ol_word_drop(o.word);
+        if (!o.replaying()) {
+            o.shown_model = o.kept_model = 0;
+            o.stays.clear();
+            o.flaky.clear();
+            o.drops.clear();
+            o.drop_seen.clear();
+        }
         ol_prev_drop();  // it is on: no earlier look to fall back to
         o.st = OlState::On;
         o.was_on = false;
@@ -1288,9 +1409,10 @@ void ol_tick()
         o.fresh = true;
         o.next = g_now + 2.0;
         ol_save();
-        g_cc_note = "He now wears the look of " + o.label + ".";
+        g_cc_note = "Requested the look of " + o.label + ".";
         if (!g_subj.on) {
-            o.played = {real_player_ptr(),g_load_over_gen,o.items};
+            // Acceptance does not prove that the old body has left. Keep
+            // its actor-scoped proof until the new one is actually seen.
             g_ol_real_model = o.model, g_ol_real_own = o.own, g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
         }
         return;
@@ -1314,12 +1436,7 @@ void ol_tick()
             logf("whole look: %s was picked in the editor - put on him anew", o.label.c_str());
             o.tries = 0, o.was_on = true, o.st = OlState::Find, o.t0 = o.at = g_now, o.next = 0, o.settle = 0;
             o.last_cap.clear();
-            // owner 12-10: "the clothes in the editor do not match my character after I exit". The copy wore the person's
-            // record (read before, no hidden copy); a new hidden copy of the same model is dressed by the game afresh and
-            // can bring other pieces. The record goes on him, as on the copy; only without one is the person read again.
-            o.read_only = false, o.cached = false;
-            if (ol_try_cached(o.model))
-                logf("whole look: %s - the pieces the editor showed (their record, no hidden copy)", o.label.c_str());
+            o.read_only = o.cached = false;
             return;
         }
         if (g_now < o.next || (un_manual_on() && !g_ol_bare))
@@ -1350,17 +1467,22 @@ void ol_tick()
         size_t back = 0;
         for (const auto& i : o.own)
             back += own_on(i.h) && !kept(i.h) && std::find(o.stays.begin(), o.stays.end(), i.h) == o.stays.end();
-        // A clothes change can put the entire stock body back before the
-        // first readback. Never learn it as the donor or exempt it for 20 s.
-        // Let an in-flight dress finish, then use the normal bounded retry.
-        if (!g_subj.on && !g_bs_on && o.who == OL_JASON && o.model &&
-            story_body::own(o.who, story_body::inspect(cur))) {
-            const auto target = story_body::inspect(want0);
-            if (target.h.h && target.h.h != 0x1ffa54dc &&
-                story_body::selected(target, want0, o.items, g_cfg.body_meshes, o.who)) {
-                if (ol_recovery_wait()) return;
-                o.fresh = false;
-                if (!back) back = 1;
+        // A complete stock body or another NPC can arrive before the
+        // first readback. Never learn that body as the selected donor.
+        if (!g_subj.on && !g_bs_on && o.who == OL_JASON && o.model) {
+            const auto seen = story_body::inspect(cur);
+            if (story_body::selected(seen, cur, o.items, g_cfg.body_meshes, o.who)) {
+                if (o.played.actor != real_player_ptr() || o.played.load != g_load_over_gen || o.played.source != o.items)
+                    o.played = {real_player_ptr(),g_load_over_gen,o.items};
+            } else if (story_body::own(o.who, seen) ||
+                       (o.exact && seen.h.h && seen.u.h && seen.l.h && !story_body::foreign_anatomy(o.who, cur))) {
+                const auto target = story_body::inspect(want0);
+                if (target.h.h && target.h.h != 0x1ffa54dc &&
+                    story_body::selected(target, want0, o.items, g_cfg.body_meshes, o.who)) {
+                    if (ol_recovery_wait()) return;
+                    o.fresh = false;
+                    if (!back) back = 1;
+                }
             }
         }
         auto flaky = [&](uint32_t h) { return std::find(o.flaky.begin(), o.flaky.end(), h) != o.flaky.end(); };
@@ -1582,19 +1704,28 @@ void ol_tick()
                 return;
             }
         }
-        // Never left off for good (12-09: four changes in a row while he slept, and he stayed himself): after four
-        // quick tries it is put on again at longer and longer gaps, at most every 30 s, until it holds.
+        // A permanent refusal must yield to F5. A new pick, actor or load
+        // starts a new budget, as does ten seconds of stable readback.
+        constexpr int max_retries = 6;
+        if (o.tries >= max_retries) {
+            if (!o.said_wait) {
+                logf("whole look: automatic retries stopped. Select the look again in F5 to retry.");
+                o.said_wait = true;
+            }
+            return;
+        }
         if (o.tries >= 4) {
             const double gap = std::min(30.0, 5.0 * static_cast<double>(1 << std::min(o.tries - 4, 3)));
             if (g_now - o.at < gap) {
                 if (!o.said_wait)
-                    o.said_wait = true, logf("whole look: the game keeps changing his pieces back - the look goes on again every %.0f s until it holds", gap);
+                    o.said_wait = true, logf("whole look: the game keeps changing his pieces back - next retry in %.0f s", gap);
                 return;
             }
         }
         if (o.kill)
             return;  // the last hidden copy is not deleted yet: wait for that first
         ++o.tries;
+        o.said_wait = false;
         // put on again for pieces of his own alone (nothing of the look gone, no clothes of his): if the same pieces are
         // on him right after, the game keeps them (see where the look is fresh)
         o.again_own.clear();
@@ -1620,34 +1751,24 @@ void ol_tick()
         }
         logf("whole look: %s - putting the look of %s on again (%d);%s", back ? "his own pieces are back on him" : gone ? "pieces of the look are gone from him" : "his pieces changed", o.label.c_str(), o.tries,
              diff.empty() ? " nothing else changed" : diff.c_str());
-        // From the start, with the person (or a hidden copy) there again: their pieces are refused by the game
-        // when nobody of that model exists (log 12-08 02:17, Abe Gonzales: 3 pieces refused on every retry).
+        // Request the selected pieces, even if the original person left.
         o.was_on = true;
         o.st = OlState::Find;
         o.t0 = o.at = g_now;
         o.next = 0;
         o.settle = 0;
         o.last_cap.clear();
-        // owner 12-10 16:04 "did it just randomly add a hat to me": every close of the editor put Kenton Rees' look on
-        // again from a NEW hidden copy, which the game dresses afresh each time (57, 59, 58, 56 items) - one came with
-        // an orange beanie. The person's record goes on (their model and outfit asked for, no hidden copy), so the look
-        // stays the one he had; only a person with no record yet (or whose pieces do not load) is read again.
-        o.read_only = false, o.cached = false;
-        if (ol_try_cached(o.model))
-            logf("whole look: %s - their record goes on again (no hidden copy, the same pieces as before)", o.label.c_str());
+        o.read_only = o.cached = false;
         return;
     }
     case OlState::Cached: {
         const bool in = model_outfit_loaded(o.mid, o.oid);
         if (!in) {
-            if (g_now - o.t0 > 8) {
-                logf("whole look: their model and outfit did not load in 8 s - reading the person from a hidden copy instead");
-                ol_uncache();
-            }
+            if (g_now - o.t0 > 8) ol_fail("the recorded model and outfit did not load in 8 s");
             return;
         }
         if (!ol_hold_make()) {
-            ol_uncache();
+            ol_fail("the recorded pieces could not be requested");
             return;
         }
         logf("whole look: their model and outfit are in memory after %.2f s", g_now - o.t0);

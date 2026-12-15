@@ -199,7 +199,7 @@ struct OrigDue {
     bool preview_only = false;
     double since = 0, next = 0;
     bool copy_done = false, size_done = false;
-    std::vector<Item> list;
+    std::vector<Item> list, return_body;
     uint32_t load = 0;
     WdPut put;
     vise::NativeHandle on{};
@@ -292,6 +292,10 @@ void orig_ask(uint32_t who)
     d = OrigDue{};
     d.who = who;
     d.requested_load = g_load_over_gen;
+    // Back clears the look state before this second, deferred check runs.
+    // Keep its validated return body so the check preserves the same face and shape.
+    if (who == PERSCHAR_JASON && g_ol.who == who && g_ol.st == OlState::Back &&
+        story_body::own(who,story_body::inspect(g_ol.own))) d.return_body = g_ol.own;
     d.preview_only = g_who_played != who || (g_subj.on && g_subj.real_who != who);
     if (d.preview_only) {
         original_check(who) = {};
@@ -526,6 +530,14 @@ std::vector<Item> orig_appearance(uint32_t who)
 std::vector<Item> reset_outfit(uint32_t who, const std::vector<Item>& body, const std::vector<Item>& worn)
 {
     if (worn.empty() || g_wd_kind_slots.empty() || !story_body::own(who, story_body::inspect(body))) return {};
+    // A saved "own" list is input, not proof. Last-slot wins alone can
+    // hide an earlier donor head under Jason's valid native head.
+    int essentials = 0;
+    for (const auto& i : body) {
+        if (!i.h || in(zt::CHILD_ITEMS, i.h)) return {};
+        if (story_body::essential(story_body::place(i.h))) ++essentials;
+    }
+    if (essentials != 4) return {};
     for (const auto& i : worn)
         if (!i.h || in(zt::CHILD_ITEMS, i.h)) return {};
     auto result = ShowerOutfit::combine(body, worn, gt_preview_piece);
@@ -971,7 +983,8 @@ void orig_tick_one(OrigDue& d)
     }
     // The ordinary own-look path usually already did the entire job.
     // Never put the editor's default clothes on top of that result.
-    d.list = reset_body(d.who, worn, true);
+    d.list = reset_outfit(d.who, d.return_body, worn);
+    if (d.list.empty()) d.list = reset_body(d.who, worn, true);
     if (d.list.empty()) return;
     if (orig_sorted(d.list) == orig_sorted(worn)) {
         done();

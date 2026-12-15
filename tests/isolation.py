@@ -133,6 +133,7 @@ bool npc_pick_index(int i){
 }
 bool npc_pick(){npc_pick_index(0); g_npc.ptr=20; return true;}
 bool ol_busy(){return false;}
+void ol_stop_replay(){}
 bool cc_who_go(uint32_t,std::string&){assert(false); return false;}
 struct {uint32_t home,want; int state; double until;} g_ccwho;
 struct {bool held;} g_ccam;

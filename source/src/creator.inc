@@ -11978,6 +11978,7 @@ void cc_toggle()
     cc_menu_controls();  // claim the opening frame and release the trainer page on close
     if (g_cc.open) {
         g_cc_note.clear();  // shop-ui: a note from the last visit (or from the world while it was closed) is old news
+        ol_stop_replay();  // report the selection and release a pending automatic request before F5 reads it
         g_npc_browse = false;  // it always opens on the one you play
         // the editor's own place: a stand-in of the played character, so where they are (a car, a room) does not matter
         if (g_ccam_doll_auto && (g_who_played == PERSCHAR_LUCIA || g_who_played == PERSCHAR_JASON) && !g_subj.on && g_doll.st == CcDoll::Off)
@@ -12008,6 +12009,7 @@ void cc_original()
     const uint32_t who = g_cc_who;
     if (g_pe.on || (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON))
         return;
+    if (who == PERSCHAR_JASON) ol_stop_replay();
     su_prev_back("back to the original");
     lc_cancel();
     if (cc_mark(-14)) {
