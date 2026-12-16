@@ -86,7 +86,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0-rc.6"
+#define CORE_VERSION "0.38.0-rc.7"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4843,6 +4843,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "dressgate.inc"
 #include "hairhit.inc"
 #include "bodyswap.inc"
+#include "layer_equip_1021.inc"
 #ifdef MODMEE_ANATOMY
 #include "anatomy.inc"
 #endif
@@ -5151,7 +5152,15 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("start checks");
     if (imported::visual::live()) {
         if (!in_load()) bs_save_watch();
-        if (imported::visual::tick(true)) { imported::studio::update(); surface::pause(); rig::stop(); hh_clear_targets(); tk_lap("imported model"); return; }
+        if (imported::visual::tick(true)) {
+            // A custom model mirrors the real player and skips cc_tick. Its
+            // validated source still needs the ordinary walk transitions.
+            const auto& v = imported::visual::view;
+            if (imported::visual::live() && !g_import_panel && !g_bs_sv && !g_bs_sq)
+                walk_visual_tick(v.lead, v.source);
+            imported::studio::update(); surface::pause(); rig::stop(); hh_clear_targets(); tk_lap("imported model");
+            return;
+        }
     }
     const bool bs_hold = bs_tick(!in_load() ? 0 : g_load_black ? 2 : 1);
     tk_lap("body swap");

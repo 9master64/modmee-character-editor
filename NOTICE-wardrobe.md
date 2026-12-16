@@ -1,5 +1,10 @@
 # Wardrobe catalog: credits and licences
 
+The single-piece fallback in `source/src/layer_equip_1021.inc` uses the game item protocol
+documented by nvianin and [Kerosene](https://github.com/ACDevkit/Kerosene/blob/main/src/metaped.cpp).
+[Villain Wear](https://github.com/Villain-GH/Vodka-Villain-Wear/blob/main/SOURCES.md)
+provided the reference for combining outfit and individual item changes.
+
 The editor's wardrobe pages (hair, beards, makeup, nails, tattoos, clothes, jewellery and accessories) use a
 catalog of the game's named wardrobe pieces: `source/src/wardrobe.inc`, about 6,300 pieces in 43 kinds.
 

@@ -886,14 +886,15 @@ void wd_build(CcView& v, int page)
         cc_row(v,7,"Cards\x1f" "Compact|Large|Styles",A_GRID_STYLE,0,
                g_grid_style==0 ? "100" : g_grid_style==1 ? "010" : "001");
         if(page==3)
-            cc_row(v,7,"Preview layers\x1f" "Together|Solo|Stack",A_PREVIEW_LAYERS,0,
-                   g_stack_clothes ? "001" : g_solo_preview ? "010" : "100");
+            cc_row(v,7,"Clothing fit\x1f" "Layered|Classic|Solo",A_PREVIEW_LAYERS,0,
+                   g_stack_clothes ? "100" : g_solo_preview ? "001" : "010");
         if(!g_pe.on && page==3)
             cc_row(v,7,"Failed fits\x1f" "Hide|Show",A_GRID_RETRY,0,g_grid_retry ? "01" : "10");
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
-        const bool stack = !kinds.empty() && (wd_stack(sel) || wd_additive(sel));
+        const bool stack = !kinds.empty() && wd_stack(sel);
         const std::string pick = std::string(kinds.size() > 1 ? "Pick a kind above (Left/Right). " : "") +
-                                 (sel == 23 ? "Rest on a watch to preview. Enter keeps it or removes a worn watch." :
+                                  (wd_additive(sel) ? "One per category. Select to wear, select again to remove. Close F5 to apply." :
+                                  sel == 23 ? "Rest on a watch to preview. Enter keeps it or removes a worn watch." :
                                   stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
         if (g_pe.on)  // a person of the world: nothing stays until Save
             cc_row(v, 4, pick + " Apply to all updates every " + g_pe.label + " in the world.");
@@ -1311,18 +1312,10 @@ void wd_press(int act, int arg, int chip)
         }
         const auto it = std::find_if(v.begin(), v.end(), [&](const Item& x) { return x.h == p.h; });
         if (wd_additive(k)) {
-            if (it != v.end() && wd_state_change(*it,p)) {
-                *it=p;
-                wd_kind_changed(k, plabel + ": changed style");
-            } else if (it != v.end()) {
-                v.erase(it);
-                wd_kind_changed(k, plabel + ": removed");
-            } else if (v.size() >= 64) {
-                g_cc_note = "Remove a layer before adding another.";
-            } else {
-                v.push_back(p);
-                wd_kind_changed(k, plabel + ": added");
-            }
+            const bool remove = it != v.end() && !wd_state_change(*it,p);
+            if (remove) v.clear();
+            else v.assign(1,p);
+            wd_kind_changed(k, plabel + (remove ? ": removed" : ": wearing"));
             return;
         }
         if (wd_stack(k)) {
@@ -1805,6 +1798,19 @@ std::string wd_names(const std::vector<uint32_t>& hs)
 
 // ---- The editor's copy: what is picked goes on at once (in the copy's own script)
 #include "wardrobe_delivery.hpp"
+#include "core/layer_repair.hpp"
+namespace layer1021 { int equip(vise::NativeHandle,uintptr_t,Item,bool); }
+bool wd_repair_layers(modmee::wardrobe::LayerRepair& job, vise::NativeHandle h, uintptr_t actor,
+                      const std::vector<Item>& expected, const std::vector<Item>& live)
+{
+    return job.pending(expected,live,g_now,[](Item a,Item b) {
+        auto* x=wd_find(a.h);
+        auto* y=wd_find(b.h);
+        return x && y && ((x->cat==38 && y->cat==38) ||
+            (x->cat!=y->cat && modmee::wardrobe::clothing(x->cat) && modmee::wardrobe::clothing(y->cat))) &&
+            wd_share_place(wd_places(a.h),wd_places(b.h));
+    },[&](Item i,bool start){return layer1021::equip(h,actor,i,start);});
+}
 WdPut g_wd_copy;
 wardrobe::Delivery g_wd_delivery;
 wardrobe::Ticket g_wd_ticket;
@@ -2165,6 +2171,7 @@ struct WdFitting {
     WearSet selected;
     bool delayed = false;
     std::vector<uint32_t> keep;
+    modmee::wardrobe::LayerRepair repair;
 
     bool owner() const {
         return actor && g_cc.open && !g_pe.on && g_subj.on && !g_subj.cross && !g_wear_cross &&
@@ -2260,6 +2267,13 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
         g_wd_copy_next = g_now + 0.18;
         return true;
     }
+    if (absent && !final && f.delayed && g_wd_request_actor==f.actor && g_wd_copy_gen==f.gen &&
+        contains(g_wd_copy_last,absent) && wd_repair_layers(f.repair,g_subj.h,f.actor,g_wd_copy_last,live)) {
+        g_wd_copy_next = g_now + 0.08;
+        return true;
+    }
+    if (!f.repair.sent.empty())
+        logf("layers: preview confirmed=%d individual=%zu missing=%08x",!absent,f.repair.sent.size(),absent);
     if(!live.empty() && (!absent || f.delayed)) {
         for(const auto& [kind,picks]:f.selected.kinds) {
             if(g_stack_clothes || !wd_garment(kind) || picks.size()!=1 || (f.before.set.has(kind) && f.before.set.kinds.at(kind)==picks))continue;
@@ -2288,6 +2302,34 @@ void wd_finish_fitting()
         wd_check_fitting(exists(g_subj.h) ? capture(g_subj.h) : std::vector<Item>{},true);
     g_wd_fitting = {};
 }
+// A close gesture while a confirmed card is streaming must not silently
+// cancel that card. Only defer the user's close, never a forced shutdown.
+struct WdCloseWhenFitted {
+    uintptr_t actor=0;
+    uint32_t who=0,gen=0,load=0;
+    double until=0;
+    bool take(bool close) {
+        const auto& f=g_wd_fitting;
+        if(actor && (!g_cc.open || !g_subj.on || g_subj.ptr!=actor || g_cc_who!=who ||
+                     g_load_over_gen!=load || g_wd_gen!=gen || g_pe.on || g_cc.cmp || su_tryon_on()))
+            *this={};
+        if(actor) {
+            if(!close && f.current() && g_now<until) return false;
+            *this={};
+            return true;
+        }
+        if(!close || !f.current() || g_cc.cmp) return close;
+        for(const auto& [kind,row]:f.selected.kinds) {
+            if(row.empty() || (kind!=38 && !wd_additive(kind)) ||
+               (f.before.set.has(kind) && f.before.set.kinds.at(kind)==row))continue;
+            if(!exists(g_subj.h) || !f.missing(capture(g_subj.h)))break;
+            *this={f.actor,f.who,f.gen,f.load,g_now+3.0};
+            g_cc_note="Checking layers before applying. Close again to skip the wait.";
+            return false;
+        }
+        return true;
+    }
+} g_wd_close_fit;
 // Retry a hidden pick or a saved pick that just regained priority.
 // Both leave the settled close list stale under an identical set.
 bool wd_retry_accessory(int k, uint32_t h, bool yielded)
@@ -3775,6 +3817,8 @@ struct WdExact {
     uint32_t load = 0;
     int puts = 0;        // our writes of it
     bool again = false;  // the match line was not equal: once more
+    modmee::wardrobe::LayerRepair repair;
+    double verify_at = 0;
     bool current(uint32_t player) const {
         return who && who == player && gen == g_wd_gen && load == g_load_over_gen &&
                actor && actor == real_player_ptr() && !g_cc.open;
@@ -4078,6 +4122,10 @@ void wd_keep_tick()
             return;
         }
         const int r = g_wd_keep.poll(me, &asked);
+        if (r>0 && asked_exact && g_wd_exact.current(g_who_played)) {
+            g_wd_exact.verify_at=g_now+0.45;
+            g_wd_exact.repair={};
+        }
         if (r > 0) resume_before.clear();
         if (r > 0 && !wd_exact_live(g_who_played)) finish_outfit(g_who_played);
         if (r < 0 && wd_exact_live(g_who_played)) {
@@ -4135,6 +4183,15 @@ void wd_keep_tick()
     }
     if (wd_exact_live(g_who_played)) {  // note 7i: the copy's list from the close, as it is
         WdExact& e = g_wd_exact;
+        if(e.verify_at && g_now>=e.verify_at && !g_bs_on && !g_game_cut){
+            if(g_now-e.verify_at<2.0 && wd_repair_layers(e.repair,me,e.actor,e.items,cur)){
+                next=g_now+0.08;
+                return;
+            }
+            logf("layers: player confirmed=%d individual=%zu expected=%zu actual=%zu",
+                 wd_exact_same(cur,e.items),e.repair.sent.size(),e.items.size(),cur.size());
+            e.verify_at=0;
+        }
         const bool due = e.puts == 0 || (e.again && e.puts == 1);
         if (!due) {
             g_wd_keep_done_at = g_now;

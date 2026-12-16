@@ -1,4 +1,6 @@
 using StreamId=pair<uint64_t,uint64_t>;
+#include "core/layer_repair.hpp"
+bool wd_repair_layers(modmee::wardrobe::LayerRepair&,H,uintptr_t,const vector<Item>&,const vector<Item>&){return false;}
 bool coll_valid(unsigned c){return c==333;}
 unsigned coll_new(){queued.clear();return 333;}
 void coll_release(unsigned c){assert(c==333&&!stale);++freed;}

@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.0-rc.6
+Modmee Character Editor 0.38.0-rc.7
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -50,11 +50,12 @@ by words in any order or by the eight-digit item ID. Local item pictures
 uses your generated pack without screen capture. Some pieces
 have labels and icons only. No picture pack is bundled.
 
-Clothes > Preview layers defaults to Together. Try a top with a shirt.
-Choose Stack for multiple items in the same category. Select an item
-again to remove it. For imported characters, use Stack clothes under
-Game wardrobe. In Tattoos, expand a body area and select several designs.
-The game may reject a combination. Check the preview before saving.
+Clothes > Clothing fit defaults to Layered. Try a top with a shirt.
+Choose another shirt to replace the first. Pick it again to remove it.
+In Tattoos, expand a body area and select several designs.
+Close F5 to apply. Allow up to three seconds for a pending fit check.
+Check the player after closing. The game can still reject combinations.
+Imported models have a separate Clothing fit option under Game wardrobe.
 
 Custom models
 

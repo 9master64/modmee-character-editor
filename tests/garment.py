@@ -175,6 +175,16 @@ uint32_t g_pending=0,PERSCHAR_LUCIA=11;
 using Outfit=std::vector<Item>;
 Outfit worn,queue,g_wd_seen;
 Outfit capture(Handle){return worn;}
+namespace layer1021 {
+bool enabled=false;
+int calls=0;
+int equip(Handle,uintptr_t,Item i,bool first){
+    if(!enabled)return -1;
+    ++calls;
+    if(first)return 0;
+    worn.push_back(i);return 1;
+}
+}
 Outfit coll_items(uint32_t,bool* complete=nullptr){if(complete)*complete=true;return queue;}
 unsigned applies=0;
 void logf(const char*,...);
@@ -4440,6 +4450,71 @@ void lucia_cosmetics(){
     assert(wd_exact_same(companion.companion({head},{before,shop}),{head}));
     puts("PASS Lucia shop preview, cancellation, load and actor boundaries, companion profile, native tattoos and explicit removals");
 }
+void apply_layers(){
+    const Item top{0xc2896a70,WD_BASE},shirt{0x1d93b99c,WD_BASE};
+    assert(wd_kind_of(top.h)==0 && wd_kind_of(shirt.h)==1);
+    const Outfit ink={{0xb247ea02,WD_BASE},{0xc34a93fd,WD_BASE},{0xac0e3a97,WD_BASE},
+                      {0xdd56dbfa,WD_BASE},{0xdfab263d,WD_BASE}};
+    layer1021::enabled=true;
+    forcedOverlap=true;
+    for(int mode=0;mode<3;++mode){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;sex=1;
+        g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;g_now+=2;
+        response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        const auto add=mode==0?shirt:mode==1?top:ink.back();
+        const Outfit prior=mode==2?Outfit(ink.begin(),ink.end()-1):Outfit{mode?shirt:top};
+        Outfit base={{d.who,7},{2,20},{3,30},{4,40},{5,50},{6,60},{7,70},{8,80}};
+        base.insert(base.end(),prior.begin(),prior.end());
+        g_wear.kinds[wd_kind_of(prior.front().h)]=prior;
+        g_wd_seen=worn=base;g_wd_copy_settled={d.who,base,g_wear,g_now};
+        const auto old=g_wear;
+        wd_press(A_WD_PIECE,int(wd_find(add.h)-wd::PIECES),-1);wd_track_pick(wd_kind_of(add.h),old);
+        assert(g_wd_fitting.current()&&wd_set_same(old,su_wear_for_file()));
+        assert(!g_wd_close_fit.take(true) && !g_wd_close_fit.take(false));
+        assert(g_wd_close_fit.take(true)); // explicit second close
+        assert(!g_wd_close_fit.take(true));
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        tick(.02);tick(.04);Outfit whole=base;whole.push_back(add);
+        assert(wd_exact_same(worn,whole));
+        for(auto x:prior)std::erase(worn,x);
+        const auto partial=worn;
+        layer1021::calls=0;
+        tick(.65);tick(.2);
+        assert(wd_set_same(old,su_wear_for_file()));
+        for(int i=0;i<12 && g_wd_fitting.current();++i)tick(.09);
+        assert(!g_wd_fitting.current() && wd_exact_same(worn,whole));
+        assert(g_wd_close_fit.take(false) && !g_wd_close_fit.take(false));
+        assert(layer1021::calls==int(prior.size()*2));
+        assert(wd_set_same(g_wear,su_wear_for_file()));
+        auto target=wd_close_outfit(d,worn);
+        assert(wd_exact_same(target,whole));
+        g_cc.open=g_subj.on=false;
+        worn=base;
+        wd_exact_note(d.who,target);
+        auto player=[](double dt){g_now+=dt;wd_keep_tick();};
+        player(.3);player(.3);
+        assert(wd_exact_same(worn,whole) && g_wd_exact.verify_at);
+        worn=partial;
+        player(.51);
+        for(int i=0;i<12 && g_wd_exact.verify_at;++i)player(.09);
+        assert(!g_wd_exact.verify_at && wd_exact_same(worn,whole));
+        assert(layer1021::calls==int(prior.size()*4));
+        modmee::wardrobe::LayerRepair job;
+        auto changed=partial;changed.front().v++;
+        assert(!wd_repair_layers(job,d.h,d.ptr,whole,changed));
+        assert(wd_repair_layers(job,d.h,d.ptr,whole,partial));
+        auto swapped=base;
+        assert(!wd_repair_layers(job,d.h,d.ptr,whole,swapped));
+        g_now+=1.5;
+        assert(!wd_repair_layers(job,d.h,d.ptr,whole,partial));
+        g_wd_exact={};g_wd_keep_kick=0;
+    }
+    layer1021::enabled=forcedOverlap=false;
+    wd_copy_reset();g_wear={};g_wd_seen.clear();g_subj={};g_cc={};worn.clear();g_gt_game.clear();
+    puts("PASS top and shirt in both orders, five tattoos, preview through player apply, changed and expired requests");
+}
 void stack_checks(){
     assert(wd_layers(0,1) && wd_layers(1,0) && wd_layers(2,3) && wd_layers(3,2));
     g_cc_who=g_who_played=PERSCHAR_LUCIA;sex=1;
@@ -4454,9 +4529,12 @@ void stack_checks(){
     const Item a{0x67ea713f,WD_BASE},b{0xa6edf990,WD_BASE};
     assert(wd_kind_of(a.h)==0&&wd_kind_of(b.h)==0);
     g_wear={};g_wd_seen={a};press(b);
-    assert(wd_exact_same(wd_merge({a},g_wear,false),{a,b}));
-    press(a);assert(wd_exact_same(wd_merge({a,b},g_wear,false),{b}));
-    press(b);assert(wd_merge({b},g_wear,false).empty());
+    assert(wd_exact_same(wd_merge({a},g_wear,false),{b}));
+    press(a);assert(wd_exact_same(wd_merge({a,b},g_wear,false),{a}));
+    press(a);assert(wd_merge({a},g_wear,false).empty());
+    WearSet legacy;
+    assert(wd_read_line("wear 0 67ea713f:44e21c90 a6edf990:44e21c90",legacy));
+    assert(legacy.kinds.at(0)==Outfit{b});
     g_stack_clothes=false;
     const Outfit ink={{0xb247ea02,WD_BASE},{0xc34a93fd,WD_BASE},{0xac0e3a97,WD_BASE},
                       {0xdd56dbfa,WD_BASE},{0xdfab263d,WD_BASE}};
@@ -4481,7 +4559,7 @@ void stack_checks(){
     puts("PASS all Clothes pairs, same-kind toggle, 5 tattoo IDs, delayed and partial game readback");
 }
 void layered_picks(){
-    assert(!g_solo_preview);
+    assert(!g_solo_preview && g_stack_clothes);
     forcedOverlap=true;
     unsigned cases=0;
     for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) {
@@ -4529,6 +4607,7 @@ void layered_picks(){
 }
 int main(){
     layered_picks();
+    apply_layers();
     stack_checks();
     g_solo_preview=true; // Exercise original hide-and-restore transitions in Solo mode.
     lucia_cosmetics();

@@ -337,6 +337,10 @@ uint64_t g_near_skip_model = 0;
 uintptr_t cc_doll_ptr() { return 0; }
 uint64_t g_near = 0;
 bool nearest_person(vise::NativeHandle, uintptr_t& p, vise::NativeHandle& g, uint64_t& m, float& d) { if (!g_near) return false; p = NPC, g = {21, 0}, m = g_near, d = 2.5f; return true; }
+bool story_model(uint32_t who,uintptr_t p){return who==g_who_played&&p==g_player;}
+uint32_t heldAction = 0;
+bool bs_ctl(uint32_t h){return h==heldAction;}
+''' + between(creator,"constexpr uint32_t cc_input_hash(const char* name)\n{","void cc_pad_closing") + r'''
 #include "walkstyle.inc"
 
 int pass_n = 0, fail_n = 0;
@@ -453,8 +457,10 @@ int main()
     g_ans["AIMING"] = false; g_ans["MELEE"] = true; ticks(20);
     expect(writes() == w1 + 1, "still fighting (melee): nothing more");
     g_ans["MELEE"] = false; ticks(20);
+    expect(writes()==w1+1, "between attacks: wait for a quiet interval");
+    ticks(10);
     expect(writes() == w1 + 2 && field() == 0xA1A1A1A1, "the fight over: ours back on once");
-    g_ans["COVER"] = true; ticks(3); g_ans["COVER"] = false; g_ans["SHOOTING"] = true; ticks(3); g_ans["SHOOTING"] = false; ticks(3);
+    g_ans["COVER"] = true; ticks(3); g_ans["COVER"] = false; g_ans["SHOOTING"] = true; ticks(3); g_ans["SHOOTING"] = false; ticks(30);
     expect(writes() == w1 + 4, "cover then shooting: one off, one on");
     g_cfg.walk_style_fight = false;
     const int w2 = writes();
@@ -618,7 +624,7 @@ int main()
     g_ans["ARMED"] = false; g_ans["STRAFING"] = true; ticks(5);
     g_ans["STRAFING"] = false; g_ans["AIMING"] = true; ticks(5);
     expect(g_loco_writes == 3, "strafing then aiming: still hers, nothing more");
-    g_ans["AIMING"] = false; ticks(5);
+    g_ans["AIMING"] = false; ticks(30);
     expect(loco_want(MCOMP_P) == H_BOB && g_loco_writes == 4 && field() == 0xA1A1A1A1, "the fight over: his loco set and speed set back on once");
     // Own: her own set back
     walk_press(row(walk::A_OWN, 0), 0);
@@ -756,6 +762,33 @@ int main()
     expect(walk::pick().style == 0xB0B5B0B5 && field() == 0xB0B5B0B5 && logged("is not 1.0.2.1's"), "resolver off: the model's own style; the native still puts it on");
     expect(!has("The game's walking styles (3)", -1), "table reader off: no list of the game's styles");
 
+    for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON})for(bool custom:{false,true})
+    for(bool motion:{false,true})for(bool option:{false,true})
+    for(auto action:{"input_attack","input_melee_attack"}){
+        fresh();g_cc_who=g_who_played=who;g_cfg.walk_motion=motion;g_cfg.walk_style_fight=option;
+        walk_press(row(walk::A_PERSON,1),0);ticks(3);
+        auto step=[&](double dt){
+            g_now+=dt;
+            if(custom)walk_visual_tick(who,PLAYER);else walk_tick();
+            game_update(MCOMP_P);
+        };
+        heldAction=cc_input_hash(action);
+        walk_visual_tick(who,NPC);walk_visual_tick(who==PERSCHAR_LUCIA?PERSCHAR_JASON:PERSCHAR_LUCIA,PLAYER);
+        expect(field()!=0,"wrong visual source or lead ignored");
+        step(.01);heldAction=0;
+        expect(!field() && loco_now(MCOMP_P)==H_LUCIA,"first press returns the real player to native movement before combat");
+        auto saved=writes();step(.061);g_ans["MELEE"]=true;step(.1);g_ans["MELEE"]=false;step(.7);
+        expect(writes()==saved&&!field(),"no flicker while chaining punches");
+        step(.2);
+        expect(field()!=0 && loco_now(MCOMP_P)==(motion?H_BOB:H_LUCIA),"restore the walk just once after the last hit");
+    }
+    fresh();g_cfg.walk_motion=true;
+    walk_press(row(walk::A_PERSON,1),0);ticks(3);
+    g_mem[PLAYER+0x20]=ARCH_A;
+    walk::g_live={};ticks(1);
+    expect(logged("recovered matching walk"),"matching pair inherited on core reload");
+    heldAction=cc_input_hash("input_melee_attack");ticks(1);heldAction=0;
+    expect(!field() && loco_now(MCOMP_P)==H_LUCIA,"release an inherited walk by asking the game for its own variation");
     printf("%s: %d walk style checks passed, %d failed\n", fail_n ? "FAIL" : "PASS", pass_n, fail_n);
     return fail_n ? 1 : 0;
 }

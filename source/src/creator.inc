@@ -9136,10 +9136,10 @@ void wd_close_player(const CcDoll& d)
     // A place can hold several selected designs. Protect existing IDs
     // confirmed alongside the new pick, keeping the player's own variants.
     for (auto& [k, row] : edits.kinds) {
-        if ((!wd_stack(k) && !wd_additive(k)) || row.empty() || !g_wear.has(k)) continue;
+        if (!wd_stack(k) || row.empty() || !g_wear.has(k)) continue;
         for (const auto& x : out)
             if (wd_item_in(g_wear.kinds.at(k),x.h) && contains(items,x.h) && !wd_item_in(row,x.h) &&
-                (wd_additive(k) || std::any_of(row.begin(),row.end(),[&](Item y){return wd_share_place(wd_places(y.h),wd_places(x.h));})))
+                std::any_of(row.begin(),row.end(),[&](Item y){return wd_share_place(wd_places(y.h),wd_places(x.h));}))
                 row.push_back(x);
     }
     out = wd_merge(out, edits, false, true);
@@ -10189,7 +10189,9 @@ void lc_copy(const CcRow& r)
 }
 #include "face_copy_ui.inc"  // Copy face (12-13): the buttons, the preview, Restore original face
 #include "copy_modes.inc"    // copy modes (12-15): the People page's Copy choice - Everything, Clothes, Body, Head, Hair, Makeup & tattoos
-#include "walkstyle.inc"     // walkstyle (12-15): Walking style - move like another person, keep our own fighting
+constexpr uint32_t cc_input_hash(const char* name);
+bool bs_ctl(uint32_t action);
+#include "walkstyle.inc"     // Walking style - move like another person, keep our own fighting
 #include "teeth_fit_game.inc"  // head_bones (12-15): the teeth into the mouth of the head worn (Auto of the Teeth group)
 bool gt_preview_piece(const Item& i);
 bool full_reselect(uint32_t who)
@@ -12634,12 +12636,12 @@ void cc_press_do(const CcRow& r, int chip)
         g_ink_groups.mask() = r.arg ? modmee::ink::Browser::all : 0;
         break;
     case A_PREVIEW_LAYERS:
-        if (chip<0) chip=g_stack_clothes ? 0 : g_solo_preview ? 2 : 1;
-        g_stack_clothes = chip==2;
-        g_solo_preview = chip==1;
+        if (chip<0) chip=g_stack_clothes ? 1 : g_solo_preview ? 0 : 2;
+        g_stack_clothes = chip==0;
+        g_solo_preview = chip==2;
         ++g_cc.top;
-        g_cc_note = g_stack_clothes ? "Stack adds clothing on press. Press again to remove one item." : g_solo_preview ? "Solo preview hides outer layers while browsing." :
-                                    "Together keeps outer layers visible. Some cuts may clip.";
+        g_cc_note = g_stack_clothes ? "Layered keeps one piece per category. Close F5 to apply." : g_solo_preview ? "Solo preview hides outer layers while browsing." :
+                                    "Classic replaces conflicting pieces.";
         break;
     case A_GRID_RETRY:
         g_grid_retry=chip<0 ? !g_grid_retry : chip==1;
@@ -13675,7 +13677,7 @@ void cc_tick()
         g_cc.sel = g_cpad.tab_sel;
     }
     if (pad_toggle && g_cc.open) cc_pad_closing(g_cpad.combo);
-    if ((f5 && front) || pad_toggle) {
+    if (g_wd_close_fit.take((f5 && front) || pad_toggle)) {
         if (!g_cc.open) {
             if (!g_subj.on && !ch_hold() && !g_load_now && !g_load_screen) tk_game_sample();
             cc_remember_entry();
@@ -13716,7 +13718,7 @@ void cc_tick()
         if (!e.matches_row(now))
             continue;  // a rebuild can put Apply to all at the index of an unrelated button
         if (e.type == 5) {
-            if (g_cc.open)
+            if (g_cc.open && g_wd_close_fit.take(true))
                 cc_toggle();
             return;
         }
@@ -14166,7 +14168,7 @@ void cc_tick()
                 g_su_reselect = true;  // shop-ui: back on the worn row (the row at the old place would be tried on)
             } else {
                 if (ph.b) cc_pad_closing(cpad::B);
-                cc_toggle();
+                if(g_wd_close_fit.take(true))cc_toggle();
                 return;
             }
         }

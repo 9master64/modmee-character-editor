@@ -25,7 +25,7 @@ constexpr int WD_N = static_cast<int>(std::size(wd::CATS));
 // bracelets, rings, piercings & earrings - a click puts a piece on or takes it off again
 #include "core/wardrobe.hpp"
 bool g_solo_preview = false;
-bool g_stack_clothes = false;
+bool g_stack_clothes = true;
 bool wd_additive(int k) { return g_stack_clothes && modmee::wardrobe::clothing(k); }
 bool wd_layers(int a,int b) {
     return modmee::wardrobe::layers(a,b) || (a!=b && wd_additive(a) && wd_additive(b));
@@ -994,6 +994,11 @@ bool wd_read_line(const char* line, WearSet& w)
         w.base[static_cast<int>(k)] = std::move(v);
     else {
         if (k == 38) w.tattoo_off.clear();
+        // RC6 could save multiple cards for one category. Only collapse
+        // independent catalogue choices, never the components of a kit.
+        if (modmee::wardrobe::clothing(k) && v.size()>1 &&
+            std::all_of(v.begin(),v.end(),[&](Item x){auto p=wd_find(x.h);return p && p->cat==k;}))
+            v = {v.back()};
         w.kinds[static_cast<int>(k)] = std::move(v);
     }
     return true;

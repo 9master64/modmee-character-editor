@@ -27,16 +27,18 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.0-rc.6 · Wardrobe layers, tattoos and custom characters
+## 0.38.0-rc.7 · Clothing categories, tattoo layers and walk styles
 
-**[Download RC6 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.6)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
+**[Download RC7 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.7)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
-- **Clothes → Preview layers → Together** lets you combine a top and a shirt, or a sweatshirt and a hoodie. It keeps outerwear on while you browse. Choose **Solo** to hide outer layers during previews.
-- Choose **Stack** to add multiple pieces from any Clothes category, including two from the same category. Press a card to add it, then press it again to remove it. Hover previews pause in Stack. For custom characters, turn on **Clothes → Game wardrobe → Stack clothes**. Some combinations clip or fail to fit.
+- **Clothes → Clothing fit → Layered** is the default. Choose a top, then a shirt. Choosing a different shirt replaces the shirt and keeps the top. Press the selected card again to remove it. The same rule applies across Clothes categories. Old profiles with multiple catalogue picks in one clothing category use the last pick.
+- **Close F5 to apply.** If your last choice is still loading, give the fit check up to three seconds. Closing again skips the wait. The editor checks the player separately and tries to equip missing pieces individually when the game drops a shared layer. The game can still reject pieces or hide one mesh behind another.
+- **Classic** uses the earlier clothing conflicts. **Solo** also hides outerwear while browsing. For imported models use **Clothes → Game wardrobe → Clothing fit**. Those changes stay on the visual model for the session and are excluded from Save fit.
+- **Movement** releases a borrowed walk on attack input and waits for a quiet interval before resuming it. This also runs while a custom visual model follows the player. Live combat transitions still need testing.
 - **Tattoos** opens with collapsible body areas once the game catalogue is ready. Select an area with a controller, mouse or keyboard, or search for words like `upper back` or `torso front`. Search opens matching groups and clearing the search restores your browsing state.
 - Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character. **Not confirmed** means the editor has no matching item in the preview. If the game drops a design during a fit check on a regular lead, the editor requests the previous look again. Some placements only accept one design.
 
-RC6 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
+RC7 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
 
 In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for same-session retries and Jason.
 

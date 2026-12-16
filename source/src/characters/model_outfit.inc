@@ -13,7 +13,8 @@ struct State {
     uint32_t collection=0xffffffffu;
     StreamId request{};
     uint64_t expires=0,poll=0;
-    bool refit=false,stack=false;
+    bool refit=false,stack=true;
+    modmee::wardrobe::LayerRepair repair;
     std::string message;
     int category=-1,offset=0,source=0,expanded=-1,returnOffset=0;
     Layers catalog;
@@ -109,7 +110,10 @@ bool tick(uint64_t now){
             }
             s.current=std::move(s.next);s.worn=std::move(s.planned);
             finish("Outfit confirmed on the model.");
-        }else if(!matches(live))return false;
+        }else if(now<s.expires && !g_bs_sv && !g_bs_sq && allowed() && gameFront() &&
+                 stream_current(s.collection,s.request) && collectionMatches() &&
+                 wd_repair_layers(s.repair,v.copy,v.model,s.planned,live))return true;
+        else if(!matches(live))return false;
         else if(now>=s.expires)finish("Game kept the previous outfit.");
         return true;
     }
@@ -146,7 +150,7 @@ bool tick(uint64_t now){
     if(!call(nat::APPLY_INVENTORY_ITEM_TO_PED,n)||!n.return_bool()){
         finish("Game refused the item.");return matches(capture(v.copy));
     }
-    s.phase=Confirm;s.expires=now+1800;s.poll=now+30;
+    s.repair={};s.phase=Confirm;s.expires=now+1800;s.poll=now+30;
     v.audit=s.poll;return true;
 }
 enum Action { Browse=2170,More,Try,RemoveAll,Source,Variants,Back,Stack };
@@ -246,7 +250,8 @@ bool act(int action,int k,std::string& hint,int& selection){
         for(auto x:s.current){
             if(x.item.h==it->item.h)continue;
             const bool additive=s.stack && modmee::wardrobe::clothing(x.kind) && modmee::wardrobe::clothing(it->kind);
-            if(!remove&&!additive&&(x.kind==it->kind||(modmee::wardrobe::blocked(it->kind)&modmee::wardrobe::bit(x.kind))||
+            if(!remove && x.kind==it->kind)continue;
+            if(!remove&&!additive&&((modmee::wardrobe::blocked(it->kind)&modmee::wardrobe::bit(x.kind))||
                (!modmee::wardrobe::layers(x.kind,it->kind)&&wd_share_place(wd_places(x.item.h),wd_places(it->item.h)))))continue;
             next.push_back(x);
         }
@@ -259,8 +264,8 @@ bool act(int action,int k,std::string& hint,int& selection){
 void rows(CcView& v){
     const auto& s=state;
     cc_row(v,2,"GAME WARDROBE");
-    cc_row(v,4,"Try on over the imported outfit. Some shapes may clip.");
-    cc_row(v,0,"Stack clothes",Stack,0,s.stack?"On":"Off");
+    cc_row(v,4,"Wear one item per category over this model. Select again to remove.");
+    cc_row(v,0,"Clothing fit",Stack,0,s.stack?"Layered":"Classic");
     if(!s.current.empty())cc_row(v,0,"Remove game layers",RemoveAll,0,std::to_string(s.current.size()));
     if(s.category<0){
         for(int p:{3,4}){

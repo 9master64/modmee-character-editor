@@ -231,9 +231,14 @@ int main(){
         wear(4,22);assert(state.current.size()==1&&current.size()==2&&current.back().h==120);
         wear(1,20);assert(state.current.empty()&&current.size()==1);
     }
-    press(Stack);wear(0,0);wear(0,1);assert(state.current.size()==2);
-    wear(0,0);assert(state.current.size()==1&&current.back().h==101);
-    wear(0,1);assert(state.current.empty());press(Stack);
+    assert(state.stack);
+    for(bool layered:{true,false}){
+        assert(state.stack==layered);
+        wear(0,0);wear(0,1);assert(state.current.size()==1&&current.back().h==101);
+        wear(1,20);wear(0,0);assert(state.current.size()==2&&current.back().h==100);
+        wear(0,0);assert(state.current.size()==1&&current.back().h==120);
+        wear(1,20);assert(state.current.empty());press(Stack);
+    }
     puts("PASS imported outfit shares a slot across shirt and jacket, either order, independent removal");
     g_wd_kits[18].items={2001,2002};wear(0,18);assert(current.size()==3&&matches(current));
     auto good=current;current.back().v++;assert(!matches(current));current=good;
