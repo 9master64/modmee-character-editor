@@ -142,7 +142,7 @@ def clear_body(point,tri,body,height):
     return v
 
 
-def dress(paths,doc,data,pivots,attrs,paint,axes,overrides,reference=None,groups=None):
+def dress(paths,doc,data,pivots,attrs,paint,axes,overrides,reference=None,groups=None,normals=None):
     require(0<len(paths)<=8,'Expected one to eight clothing layers')
     buf=bytearray(data)
     # Later layers always sample the original body, never an earlier garment.
@@ -170,7 +170,7 @@ def dress(paths,doc,data,pivots,attrs,paint,axes,overrides,reference=None,groups
             else:convert=warp(rig,target)
         else:
             with assembled(path) as src:
-                obj,raw,rig,parts,tints,_=adapt(src,W.NAMES,overrides,static=None,garment=True)
+                obj,raw,rig,parts,tints,_=adapt(src,W.NAMES,overrides,static=None,garment=True,normals=normals)
                 fingerprint=W.sha(src)
             transform=axes
             if spec.mode=='rigid':
@@ -210,6 +210,7 @@ def dress(paths,doc,data,pivots,attrs,paint,axes,overrides,reference=None,groups
             if index not in remap:
                 remap[index]=material(doc,buf,obj,raw,index)
             attrs.append((pos,tri,uv,skin,remap[index]))
+            if spec.mode=='native' and normals is not None:normals.append(np.zeros_like(pos))
             if groups is not None:groups.append(number)
             paint.append(colour)
         layers.append(dict(name=path.name,mode=spec.mode,joint=spec.joint,sha256=fingerprint,credit=obj['asset'].get('copyright','')))

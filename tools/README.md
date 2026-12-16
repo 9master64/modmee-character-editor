@@ -85,7 +85,11 @@ py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --t
 py -3.12 -IB tools/characters/pack.py hero.glb --rig $rig --plugins $plugins --edit hero-edited.glb --region 2:Shirt=shirt-mask.png --region 3:Iris=iris-mask.png
 ```
 
-The last command waits for **F5 → Character → Imported materials**. Use the wheel or RGB sliders and choose **Export colours**. A region or material named **Iris** or **Irises** is also accessible under **Face**. The command writes a new GLB and fits it automatically. The original file stays intact. Use **Load in F5** to see the result after conversion. This works on imported textures only. For a full replacement atlas use `--atlas diffuse.png` with the exact layout of the slot's baked `diffuse.png`. The atlas is stored at 2048² with BC1 compression, including when the supplied PNG is 4096². Small features can lose detail.
+The last command waits for **F5 → Character → Imported materials**. Use the wheel or RGB sliders and choose **Export colours**. A region or material named **Iris** or **Irises** is also accessible under **Face**. The command writes a new GLB and fits it automatically. The original file stays intact. Use **Load in F5** to see the result after conversion. This works on imported textures only.
+
+New imports share identical colour sources and allocate larger tiles according to surface area and texture resolution. For a full replacement use `--atlas diffuse.png` with the exact layout of the slot's baked atlas. Add `--legacy-layout` for atlases painted on the previous fixed grid. The atlas is stored at 2048² with BC1 compression, including when the supplied PNG is 4096². Small features can lose detail.
+
+The importer uses fitted mesh normals, preserves matching smoothing groups across UV seams and suppresses the carrier garment's bump and wrinkle detail. All surfaces still share one shader with reduced specular strength. Source normal, metallic and roughness maps and unlit effects are not imported.
 
 # Shared colours in F5
 

@@ -24,9 +24,12 @@ def atlas(src,here,b):
  desc=tx.Record(0x71ffc7ff,0x200243,1,0)
  size,ixs,_=tx.surface(desc)
  raw=np.zeros(size//8,'V8')
+ # The live texture is BC1 sRGB. Average light, not gamma-encoded bytes.
+ level=T.linear(np.asarray(im,dtype='f')/255)
  for l,ix in enumerate(ixs):
   w=2048>>l
-  raw[ix]=tx.encode(im if l==0 else im.resize((w,w),Image.Resampling.LANCZOS))
+  if l:level=level.reshape(w,2,w,2,3).mean(axis=(1,3))
+  raw[ix]=tx.encode(im if l==0 else Image.fromarray(T.srgb(level)))
  batch=raw.tobytes()
  header=bytearray(4096)
  struct.pack_into('<4sIII',header,0,b'ETPF',634,5,144)
@@ -57,17 +60,32 @@ def atlas(src,here,b):
  pack=here/'pack';pack.mkdir()
  (pack/'variants.ttpf').write_bytes(buf)
  (pack/'verified.txt').write_text(f'{len(buf)} {zlib.crc32(buf)} CUSTOM MODEL ATLAS')
-def detail_at(s):
+def neutral_surface(s):
+    """Keep dynamic lighting. The donor's normal and gloss maps use unrelated UVs."""
     sh,=[m.start()-4 for m in re.finditer(b'atem',s)]
+    require(W.u32(s,sh) in (0x7574b09b,0x76c45dd8),'Unsupported character shader')
     def ptr(i):
         p=W.u64(s,i)-0x50000000
         assert 0<=p<len(s)
         return p
     pt=ptr(sh+32)
-    # lyr0detailsettings
-    fmt,=[W.u32(s,pt+12+8*i) for i in range(s[pt+1],s[pt+4]) if W.u32(s,pt+8+8*i)==0x6022028b]
-    assert fmt&255==3 and fmt>>22==4
-    return ptr(ptr(sh+8))+((fmt>>8)&0x3fff)
+    base=ptr(ptr(sh+8))
+    out=bytearray(s)
+    for key,original,replacement in (
+        (0x6022028b,(1.5,1.5,28.,28.),(0.,0.,28.,28.)),  # cloth detail
+        (0xf6712b81,(1.,),(0.,)),   # bumpiness
+        (0x22f30325,(1.,),(0.,)),   # wrinkle bump scale
+        (0xa98e2243,(1.,),(.15,)),  # attenuate carrier specular highlights
+    ):
+        fields=[W.u32(s,pt+12+8*i) for i in range(s[pt+1],s[pt+4]) if W.u32(s,pt+8+8*i)==key]
+        require(len(fields)==1,'Missing or duplicate surface parameter')
+        fmt=fields[0]
+        require(fmt&255==3 and fmt>>22==len(original),'Unexpected surface parameter type')
+        pos=base+((fmt>>8)&0x3fff)
+        pattern='<%df'%len(original)
+        require(struct.unpack_from(pattern,s,pos)==original,'Unexpected carrier surface value')
+        struct.pack_into(pattern,out,pos,*replacement)
+    return out
 def kit(src,here,b):
  info=json.loads((src/'offline.json').read_text())
  require(info['sex']=='fr1' and 'whole' in info['parts'],'Choose an FR1 whole character with up to 65,535 triangles.')
@@ -96,11 +114,8 @@ def kit(src,here,b):
   ref=buf.index(ptr)-48
   assert W.u64(buf,ref+24)==0 and W.u32(buf,ref+56)==0
   out=bytearray(data)
-  offset=16+detail_at(buf)
-  assert 16<=offset<16+virt-16 and struct.unpack_from('<4f',data,offset)==(1.5,1.5,28.,28.)
-  struct.pack_into('<2f',out,offset,0.,0.)
-  assert struct.unpack_from('<4f',out,offset)==(0.,0.,28.,28.)
-  print("Neutral detail",suffix or "base")
+  out[16:16+virt]=neutral_surface(buf)
+  print("Neutral surface",suffix or "base")
   struct.pack_into('<I',out,r['joaat_at'],b['mesh'])
   struct.pack_into('<Q',out,16+slot,0x50000000+ref)
   struct.pack_into('<Q',out,16+loc+8,b['keys'][-1])
@@ -162,7 +177,7 @@ def joint_map(items):
     return result
 
 
-def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None,clothes=(),smooth_weights=False):
+def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None,clothes=(),smooth_weights=False,legacy_layout=False):
     from material_colours import apply
     from prepare_character import read,write
     require(model.suffix.lower() in ('.glb','.gltf','.vrm'),'Choose a GLB, glTF or VRM')
@@ -180,7 +195,7 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
                 source=stage/'edited.glb'
                 write(source,doc,buf)
                 for key in changes:del pending[str(key)]
-        obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig)
+        obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig,legacy_layout=legacy_layout)
         obj.smooth_weights=smooth_weights
         src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
         verify_wholechar.read_one(src,source)
@@ -205,6 +220,7 @@ def main():
                         help='With the game closed, back up and upgrade one existing slot module')
     parser.add_argument('--select',type=int,choices=range(8))
     parser.add_argument('--atlas',type=Path,help='Replace the entire baked atlas with a matching PNG')
+    parser.add_argument('--legacy-layout',action='store_true',help='Use the old UV layout for an atlas painted before adaptive packing')
     parser.add_argument('--static',action='store_true',help='Fit an unskinned model in a neutral pose')
     parser.add_argument('--set',action='append',default=[],metavar='INDEX=RRGGBB')
     parser.add_argument('--edit',type=Path,metavar='NEW.glb',help='Edit via F5, save a new GLB and import it')
@@ -282,7 +298,7 @@ def main():
     if args.check:
         require(args.select is None,'Choose check or select')
         with tempfile.TemporaryDirectory() as tmp:
-            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights)
+            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout)
         return
     if not args.plugins:parser.error('Supply --plugins for installation or selection')
     root=args.plugins.resolve(strict=True)
@@ -304,7 +320,7 @@ def main():
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage=Path(tmp)
         source=prepare_source(stage,root)
-        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights)
+        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout)
         if args.clothing or args.overlay:
             label=args.model.stem+' + '+(', '.join(getattr(g,'path',g).stem for g in args.clothing) or 'artwork')
             (stage/'custom.txt').write_text(label.replace('\n',' ')[:60],encoding='utf-8')
