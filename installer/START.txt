@@ -1,0 +1,48 @@
+Modmee Experimental Release 0.37.0-experimental.1
+Windows x64   |   Universal installer   |   GPL-3.0-or-later
+
+1. Close the game and back up your saves. Use a separate test installation
+   with VISE already installed. Extract this whole ZIP to its own folder.
+2. Run Install Modmee.exe. It is unsigned, works offline and requires no
+   Python. Check the destination. If your runner is elsewhere, drop its
+   folder into the window or click Browse. Select one result if prompted.
+3. Leave the VISE checkbox clear to install only Modmee. Check it to
+   update an older supported VISE installation to 0.6.2. Review the exact
+   files and confirm. Keep this folder if you might want to undo changes.
+4. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
+   close the VISE menu, then press F5 in free roam.
+
+Custom models
+
+Older VISE builds such as 0.3.1 can support the editor but lack the hooks
+needed for custom characters. See tools\README.md for optional import
+dependencies and instructions. Install a fresh slot with this version.
+Existing numbered plugins keep their old code. From free roam as Lucia,
+open F5 > Character. The separate body has no story inventory.
+No models, game assets, saves or runners are included.
+
+Undo and troubleshooting
+
+Close the game, run the same installer, choose the same folder, and click
+Undo last install. Recover resumes an interrupted restoration. Backups live
+under Modmee-backups in that VISE folder. Files with later changes are
+preserved. Undo covers installer changes only. It does not restore saves,
+user settings or models installed separately.
+
+For a manual editor-only install, copy payload\editor\plugins into the
+folder containing vise_core.dll. On LMB this is normally bin\vise.
+Keep the launcher's own loader and input configuration. Never copy the
+runtime payload by hand. A manual copy has no installer backup.
+
+This build has passed offline tests. Gameplay across runners remains
+unverified. For a menu failure, report your runner and VISE versions,
+whether F4 worked, and redacted excerpts from vise.log and
+plugins\modmee.log. Mention if either file is missing.
+
+Source
+
+Modmee-source.zip contains the editor, installer, importer, build scripts
+and tests. See REBUILD.md there and REVISION.txt here. License texts
+are under Licenses and payload\runtime\licenses.
+https://github.com/Modmee/modmee-character-editor/tree/experimental
+https://github.com/letilav0/VISE/tree/v0.6.2

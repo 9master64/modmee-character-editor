@@ -1,0 +1,195 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Run in a disposable working directory. No installed game is required or launched.
+using System;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+using Modmee.Setup;
+
+class InstallerTests
+{
+    static int checks;
+    static string fixtures, work;
+    static Payload files;
+
+    static void Expect(bool ok, string label)
+    {
+        if (!ok) throw new Exception(label);
+        checks++;
+    }
+
+    static void Reject(Action operation, string label)
+    {
+        try { operation(); }
+        catch (IOException) { checks++; return; }
+        throw new Exception("Allowed " + label);
+    }
+
+    static string Copy(string id, string source)
+    {
+        string dest = Path.Combine(work,id);
+        Directory.CreateDirectory(dest);
+        foreach(var f in Directory.GetFiles(source,"*",SearchOption.AllDirectories))
+        {
+            var target=Path.Combine(dest,f.Substring(source.Length+1));
+            Directory.CreateDirectory(Path.GetDirectoryName(target));
+            File.Copy(f,target);
+        }
+        return dest;
+    }
+
+    static string Fresh(string name, string layout)
+    {
+        return Copy(name,Path.Combine(fixtures,layout));
+    }
+
+    static string[] Snapshot(string root)
+    {
+        return Directory.GetFiles(root,"*",SearchOption.AllDirectories)
+            .Where(f=>!f.Contains(@"\Modmee-backups\"))
+            .OrderBy(f=>f,StringComparer.Ordinal).Select(f=>Files.Hash(f)+" "+f).ToArray();
+    }
+
+    static void Preview(string folder)
+    {
+        using(var form=new Window(files,folder))
+        using(var bitmap=new Bitmap(form.Width,form.Height))
+        {
+            Expect(form.Controls.OfType<Button>().Any(b=>b.Enabled && b.Text=="Install Modmee"),"install button");
+            Expect(!form.Controls.OfType<CheckBox>().Single().Checked,"no default change to VISE");
+            Expect(form.Controls.OfType<TextBox>().Single().Text==Path.Combine(folder,@"bin\vise"),"destination text");
+            var handle=form.Handle;
+            foreach(Control control in form.Controls) handle=control.Handle;
+            form.PerformLayout();
+            form.DrawToBitmap(bitmap,new Rectangle(Point.Empty,form.Size));
+            bitmap.Save(Path.Combine(work,"preview.png"),System.Drawing.Imaging.ImageFormat.Png);
+            var button=Enumerable.Range(0,bitmap.Width/5).SelectMany(x=>Enumerable.Range(0,bitmap.Height/5)
+                .Select(y=>bitmap.GetPixel(x*5,y*5))).Count(pixel=>pixel.G>220 && pixel.R<140);
+            Expect(handle!=IntPtr.Zero && button>120,"installer did not paint");
+        }
+    }
+
+    static void Exercise(string location,string label,string version,bool update)
+    {
+        string error;
+        var target=Installation.Find(location,out error).Single();
+        string dir=target.Root;
+        Expect(target.Kind==label && target.VersionText==version, "wrong target: "+target);
+        Expect(Installation.Find(Path.Combine(dir,"plugins"),out error).Single().Root==dir,"plugins picker");
+        Expect(target.CanUpgrade==update,"upgrade offer");
+        var p=Path.Combine(dir,"plugins");
+        foreach (string file in new[]{"modmee.ini","modmee_character_2.asi","modmee.asi","profile.txt","modmee_people.txt"})
+            File.WriteAllText(Path.Combine(p,file),"existing");
+        var original=Snapshot(location);
+        string core=Files.Hash(Path.Combine(dir,"vise_core.dll"));
+        var tx=new Transaction(files,dir);
+        string first=tx.Install(false);
+        Expect(first!=null && tx.Last()==first,"backup");
+        Expect(files.Select(target,false).Count==0,"editor files");
+        Expect(tx.Install(false)==null && tx.Last()==first,"reinstall");
+        Expect(Files.Hash(Path.Combine(dir,"vise_core.dll"))==core,"editor upgrade by default");
+        if (update)
+        {
+            var before=Snapshot(location);
+            string second=tx.Install(true);
+            var changed=new Installation(dir);
+            Expect(changed.VersionText==Installation.Upgrade && !changed.CanUpgrade,"runtime version");
+            Expect(files.Select(changed,false).Count==0,"upgrade changed editor");
+            Expect(!target.IsLmb || !File.Exists(Path.Combine(dir,"xinput1_4.dll")),"proxy added");
+            Expect(!target.IsLmb || !File.Exists(Path.Combine(p,"vise-mnk.asi")),"mouse plugin added");
+            var upgraded=Snapshot(location);
+            Expect(original.Where(s=>s.EndsWith(".ini")||s.EndsWith("launcher.cmd")||s.EndsWith("vise_loader.dll")||
+                s.EndsWith("xinput1_4.dll")||s.EndsWith("modmee_character_2.asi")||s.EndsWith("profile.txt"))
+                .All(s=>upgraded.Contains(s)),"user or launcher files changed");
+            Reject(()=>tx.Install(true),"duplicate upgrade");
+            tx.Undo(second);
+            Expect(Snapshot(location).SequenceEqual(before),"upgrade rollback");
+        }
+        else Reject(()=>tx.Install(true),"downgrade");
+        tx.Undo(first);
+        Expect(Snapshot(location).SequenceEqual(original),"restore exact original");
+        Console.WriteLine("PASS "+label+" "+version+" editor, repeat, upgrade policy and rollback");
+    }
+
+    [STAThread]
+    static int Main(string[] args)
+    {
+        try { Run(args); return 0; }
+        catch (Exception e) { Console.Error.WriteLine(e); return 1; }
+    }
+
+    static void Run(string[] args)
+    {
+        fixtures=Path.GetFullPath(args[0]);
+        work=Path.Combine(Directory.GetCurrentDirectory(),"setup-"+Guid.NewGuid().ToString("N").Substring(0,6));
+        Directory.CreateDirectory(work);
+        string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
+        files=new Payload(data);
+        Expect(files.Verify()==21,"payload count");
+        string a=Fresh("old","stock031");
+        string b=Fresh("runner bin/bin","stock052");
+        string c=Fresh("lmb1","lmb051"), d=Fresh("lmb2","lmb053");
+        string e=Fresh("Vodka test","stock052");
+        File.WriteAllText(Path.Combine(e,"vodka.exe"),"layout marker");
+        string recent=Copy("current",Path.Combine(data,"runtime"));
+        Application.EnableVisualStyles();
+        Preview(c);
+        Exercise(a,"VISE","0.3.1",true);
+        Exercise(Path.GetDirectoryName(b),"VISE","0.5.2",true);
+        Exercise(c,"LMB","0.3.1",true); Exercise(d,"LMB","0.3.1",true);
+        Exercise(e,"Vodka","0.5.2",true); Exercise(recent,"VISE","0.6.2",false);
+
+        string error;
+        Expect(Installation.Find(work,out error).Count==0,"search beyond known directories");
+        var two=Fresh("both","stock031");
+        Fresh("both/bin","stock052");
+        Expect(Installation.Find(two,out error).Count==2,"selecting between two installs");
+        Expect(Installation.Nearby(Path.Combine(two,"unpacked")).Count==2,"nearby discovery");
+        var adjacent=Fresh("games/vodka","stock052");
+        File.WriteAllText(Path.Combine(adjacent,"vodka.exe"), "layout marker");
+        Fresh("games/lmb","lmb053");
+        var detected=Installation.Nearby(Path.Combine(work,"games","unpacked"));
+        Expect(detected.Count==2 && detected.Any(t=>t.Kind=="Vodka") && detected.Any(t=>t.IsLmb),
+            "adjacent Vodka and LMB");
+        var test=Fresh("rollback","stock031");
+        var tx=new Transaction(files,test);
+        string plugin=Path.Combine(test,"plugins","modmee.asi"), file=Path.Combine(test,"plugins","modmee_core");
+        File.WriteAllText(file,"blocking directory");
+        var original=Snapshot(test);
+        Reject(()=>tx.Install(false),"partial editor install");
+        Expect(!File.Exists(plugin)&&Snapshot(test).SequenceEqual(original),"partial rollback");
+        Expect(Directory.GetFiles(Path.Combine(test,"Modmee-backups"),"restored.txt",SearchOption.AllDirectories).Length==1,"did not reach rollback");
+        File.Move(file,Path.Combine(test,"kept.txt"));
+        using(File.Open(Path.Combine(test,"vise_core.dll"),FileMode.Open,FileAccess.Read,FileShare.None))
+            Reject(()=>tx.Install(true),"locked VISE");
+        string backup=tx.Install(false);
+        File.Move(Path.Combine(backup,"installed.txt"),Path.Combine(backup,"pending.txt"));
+        Expect(tx.Interrupted(),"interrupted state");
+        Reject(()=>tx.Install(false),"ignored pending restore");
+        tx.Undo(backup);
+        Expect(!tx.Interrupted() && !File.Exists(plugin),"interrupted recovery");
+        backup=tx.Install(false);
+        File.WriteAllText(plugin,"later edit");
+        Reject(()=>tx.Undo(backup),"overwrite later edit");
+        Expect(File.ReadAllText(plugin)=="later edit","edit lost");
+        string tmp=Copy("bad",data);
+        File.AppendAllText(Path.Combine(tmp,"editor","plugins","modmee.asi"),"tamper");
+        var untouched=Snapshot(b);
+        Reject(()=>new Transaction(new Payload(tmp),b).Install(false),"changed payload");
+        Expect(Snapshot(b).SequenceEqual(untouched),"changed target");
+        var future=Fresh("future","stock052");
+        string manifest=Path.Combine(future,"vise-bundle.json");
+        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("0.5.2","1.0.0"));
+        Reject(()=>new Transaction(files,future).Install(true),"newer VISE");
+        File.WriteAllText(manifest,File.ReadAllText(manifest).Replace("1.0.0","0.3.1").Replace("1.0.2.1","2.0.0.1"));
+        Reject(()=>new Transaction(files,future).Install(true),"other target build");
+        var clean=Fresh("clean","stock031");
+        string cleanBackup=new Transaction(files,clean).Install(true);
+        Expect(File.Exists(Path.Combine(clean,"plugins","modmee.asi")) && cleanBackup!=null,"clean installation");
+        Console.WriteLine("Clean standalone 0.3.1 upgraded for diagnostics: "+clean);
+        var standard=Fresh("standard","stock052");
+        Expect(new Transaction(files,standard).Install(true)!=null,"stock 0.5.2 upgrade");
+        Console.WriteLine("PASS "+checks+" installer checks including partial writes, cancellation recovery, locks, later changes and tampering");
+    }
+}

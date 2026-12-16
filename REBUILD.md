@@ -8,7 +8,30 @@ Character imports use one request for both modes. The requested mode is fixed wh
 
 Use the build instructions in README with the VISE 0.6.2 SDK for the editor. Use the 0.5.2 SDK for `CHARACTER_SDK` to retain ABI 1.6 compatibility. Set `VISE_TEST_SDK` to the 0.6.2 headers and `MODMEE_PANEL_TEST=ON`. Build `vise_test`, `file_contracts` and `panel_test` in Release. Run them in a new disposable directory. Pass `--soak` to the panel test. The optional argument to `vise_test` is a verified slot 2 data folder. It uses only the newly built plugin binaries.
 
-Run `python -B tools/check_editor.py --all -j 5` for offline replays. To package a Windows build for a fresh LMB folder, use Python 3.11 or newer.
+Run `python -B tools/check_editor.py --all -j 5` for offline replays.
+
+### Universal Windows package
+
+Build from a clean Git checkout or the extracted source archive. Use Python 3.11+ for packaging and the Windows x64 .NET Framework 4.8 compiler for the installer. The GUI and installation logic are in [installer](installer/). The installer runs offline. It needs neither Python nor an elevated terminal for a user-writable installation.
+
+Download the official [VISE 0.6.2 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.6.2). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
+
+```powershell
+$vise = "VISE-Runner-Bundle-0.6.2-windows-x64.zip"
+python -B tools/package_universal.py stage out/Release $vise out/Universal
+installer\build.cmd out\Universal test
+python -B tools/package_universal.py finish out/Release $vise out/Universal Modmee-Universal.zip
+```
+
+The packager verifies the pinned VISE SHA-256, includes the runtime licenses, and embeds the allowed paths and content hashes in the installer. It takes the editor files from the Release directory and the shipped catalogue from the source tree. It never packages installed models, personal profiles or user settings. `finish` includes the source and tests and excludes the test executable. To check an extracted release without installing, run `(Start-Process '.\Install Modmee.exe' -ArgumentList '--verify' -Wait -PassThru).ExitCode`. Zero means every payload file matched. Check the distribution ZIP's published SHA-256 separately.
+
+The `test` argument also compiles [InstallerTests.exe](tests/installer_windows.cs). From a new disposable directory run the test executable with a fixture directory argument. Provide its four subfolders `stock031` and `stock052` (the unpacked VISE runtime roots), `lmb051` and `lmb053` (LMB roots with the 0.5.1 and 0.5.3 experimental VISE layouts). Only the VISE files, launcher and loader markers are needed. The harness uses disposable copies, creates a Vodka layout with a placeholder, renders the window offscreen and leaves the fixtures intact. No game or runner is executed.
+
+The optional update is limited to older Windows bundles for 1.0.2.1. It updates existing VISE plugins alongside the runtime, compatibility library and profiles. Existing input proxies, loader files, scripts, localization, settings and other plugins stay in place. The install journal records only the changed files. Undo verifies the saved and installed hashes first. A newer edit stops restoration.
+
+### Developer-only layout checks
+
+The earlier LMB packer is retained for testing the LMB layout in isolation.
 
 ```text
 python tools/package_lmb.py out/Release Modmee-LMB.zip

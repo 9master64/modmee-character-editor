@@ -29,13 +29,22 @@
 
 ## Experimental 0.37.0-experimental.1
 
-This branch contains the complete editor rework and the custom character importer. The latest stable download above is a different build. Use a separate test installation and back up saves before testing. See [build and test notes](REBUILD.md).
+This branch contains the editor rework, character importer and [open-source Windows installer](installer/). The stable badge links to a separate version. Back up saves and use a test copy. See [build and test notes](REBUILD.md).
+
+### Universal Windows download
+
+1. Close the game and extract the whole **Universal** ZIP into its own folder. Run **Install Modmee.exe**. The installer works offline with an existing Windows x64 VISE installation.
+2. Check the detected folder. If needed, drag a runner folder onto the installer or choose **Browse**. Pick one destination when several are found.
+3. The default installs only Modmee. Select **Also update VISE to 0.6.2** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, configuration, saves and numbered character slots in place.
+4. Start the game, check F4, then try F5 in free roam. For a manual editor-only copy, merge `payload\editor\plugins` into the folder containing `vise_core.dll`. Manual copies have no automatic backup.
+
+To undo, close the game and reopen the same installer. Choose the same folder and **Undo last install**. Backups are under `Modmee-backups`. **Recover** resumes an interrupted rollback. Later edits are protected. The ZIP includes the complete Modmee source in `Modmee-source.zip`.
 
 ### Larp More Better (LMB)
 
 LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The full test package uses [VISE 0.6.2](https://github.com/letilav0/VISE/releases/tag/v0.6.2).
 
-1. Close the game. Use a fresh LMB test folder. Extract the LMB package beside `launcher.cmd`. The full package replaces the test copy's VISE runtime and bundled plugins. The editor-only package leaves VISE unchanged.
+1. Select the LMB test folder containing `launcher.cmd` in the universal installer. For custom characters on stock LMB, select the VISE upgrade.
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
 3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
 

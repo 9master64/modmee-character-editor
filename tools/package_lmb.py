@@ -10,7 +10,7 @@ VISE_ROOT = "VISE-Runner-Bundle-0.6.2-windows-x64/"
 # LMB has its own bootstrap, input, configuration and scripts.
 RUNTIME = (
     "vise_core.dll", "vise-bundle.json", "ViceHook.dll",
-    "licenses/VISE.txt", "licenses/Luau.txt",
+    "licenses/VISE.txt", "licenses/Luau.txt", "licenses/vicehook.txt",
     "profiles/1.0.2.1.json", "profiles/natives.1.0.2.1.json",
     "plugins/vise-menu.asi", "plugins/vise-vfs.asi", "plugins/vise-luau.asi",
 )

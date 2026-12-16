@@ -4,7 +4,7 @@ This experimental importer fits a whole model to the FR1 skeleton and builds a s
 
 ## Set up
 
-1. Extract the Windows release and merge its `plugins` folder into the VISE folder. Keep `character.bin` beside `modmee_core.dll`. The regular editor runs independently of the optional importer.
+1. Extract the Universal ZIP and run **Install Modmee.exe**. To install manually, merge `payload\editor\plugins` into the VISE folder. Keep `character.bin` beside `modmee_core.dll`. The regular editor runs independently of the optional importer.
 2. Install 64-bit Python 3.12 with NumPy, SciPy and Pillow. Run these commands in the extracted release folder. Use the actual paths to your plugins and reference files.
 
 ```powershell
