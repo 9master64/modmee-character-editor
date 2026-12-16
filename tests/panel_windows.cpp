@@ -95,7 +95,54 @@ static bool editor_tools_test() {
     return true;
 }
 
+static bool shape_library_test() {
+    using namespace shape_library;
+    g_dir=std::filesystem::temp_directory_path() /
+        (L"modmee-shapes-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+    if (!std::filesystem::create_directory(g_dir)) return false;
+    const auto folder=g_dir/L"modmee_shapes"/L"female";
+    if (!std::filesystem::create_directories(folder)) return false;
+    std::ofstream(folder/L"one.shape",std::ios::binary)<<"Modmee shape 1 female\nRunner\ngcweightbelly -0.6\ngcmuscleback 0.4\nend\n";
+    std::ofstream(folder/L"bad.shape",std::ios::binary)<<"Modmee shape 1 male\nOther\ngcmuscleback 0.5\nend\n";
+    g_cc_who=PERSCHAR_LUCIA;
+    g_cc.page=P_BODY;
+    reload();
+    if (active().entries.size()!=1 || active().entries.front().name!="Runner") return false;
+    CcView v;
+    rows(v);
+    if (v.rows.size()!=4 || v.rows.back().act!=A_SHAPES_APPLY) return false;
+    press(v.rows[2],1);
+    if (active().strength!=1) return false;
+    g_cc_who=PERSCHAR_JASON;
+    if (active().shown || active().strength!=3 || !active().entries.empty()) return false;
+    g_cc_who=PERSCHAR_LUCIA;
+    g_cc_ctls={{0xefc858c0u,1.f},{0x74a5940eu,1.f},{0x083e8443u,1.f}};
+    g_subj.on=true;
+    g_subj.who=g_cc_who;
+    g_doll.st=CcDoll::On;
+    reload();
+    press(v.rows.back(),-1);
+    if (!g_cc_undo.empty() || !g_cc_over.empty()) return false;
+    v.rows.clear();
+    rows(v);
+    press(v.rows.back(),-1);
+    if (g_cc_undo.size()!=1 || g_cc_over.size()!=2 ||
+        std::fabs(cg_pair(0xefc858c0u,0x74a5940eu)+.3f)>.0001f ||
+        std::fabs(cg_pair(0x083e8443u,0)-.2f)>.0001f) return false;
+    g_cc_undo.clear(); g_cc_over.clear(); g_cc_ctls.clear();
+    g_cc_undo_key=0; g_cc_dirty=false;
+    g_subj.on=false; g_subj.who=0;
+    g_doll.st=CcDoll::Off;
+    active()=Library{};
+    g_cc_who=0;
+    std::filesystem::remove_all(g_dir);
+    g_dir.clear();
+    puts("PASS imported shapes, partial blending, actor isolation, stale clicks and grouped undo");
+    return true;
+}
+
 int main(int argc,char** argv) {
+    if (!shape_library_test()) return 25;
     if (!editor_tools_test()) return 24;
     if(!favorite_test())return 23;
     const HRESULT co=CoInitializeEx(nullptr, COINIT_MULTITHREADED);

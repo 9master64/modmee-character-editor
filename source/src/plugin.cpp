@@ -60,6 +60,7 @@
 #include "core/wardrobe.hpp"
 #include "core/favorites.hpp"
 #include "core/editor_options.hpp"
+#include "core/shape_library.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
 #include "vise_compat.hpp"
@@ -80,7 +81,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0-rc.2"
+#define CORE_VERSION "0.38.0-rc.3"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"

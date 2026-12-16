@@ -2571,6 +2571,7 @@ enum CcAct {
     , A_SKIN_GAIN  // bodyback: the People page's Match strength row under Skin match (chip 0..3: 70, 100, 140, 180 %; skin_match_gain)
     , A_WD_CLOTHES_FILTER, A_WD_FAVORITES
     , A_SAVED_PART, A_KEEP_PART, A_RESTORE_ENTRY, A_LOCAL_REPORT
+    , A_SHAPES_REFRESH, A_SHAPES_HIDE, A_SHAPES_BLEND, A_SHAPES_APPLY
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -10488,6 +10489,7 @@ void cc_defaults(int arg)
     logf("creator: Return to Defaults - %s (page %d kind %d): %zu put back, the other categories untouched (Undo brings it back)", what.c_str(), pg, k, n);
 }
 #include "editor_tools.inc"
+#include "shape_library.inc"
 void cc_build(CcView& v)
 {
     {
@@ -10777,6 +10779,7 @@ void cc_build(CcView& v)
     } else if (g_cc.page == P_BODY) {
         if (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)
             cc_row(v,0,"Body presets",A_BP_OPEN,0,"Keep my head and outfit");
+        shape_library::rows(v);
         cc_defaults_row(v);
         cc_row(v, 2, "The whole body");
         const float base = cc_size_base(), size = cc_size_now();
@@ -12779,6 +12782,9 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     case A_SLOT_NEW:
         cc_slot_new();
+        break;
+    case A_SHAPES_REFRESH: case A_SHAPES_HIDE: case A_SHAPES_BLEND: case A_SHAPES_APPLY:
+        shape_library::press(r,chip);
         break;
     case A_SAVED_PART:
         cycle(cc_options().part,saved_part::Count);

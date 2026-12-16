@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.0-rc.2
+Modmee Character Editor 0.38.0-rc.3
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -18,6 +18,12 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    close the VISE menu, then press F5 in free roam.
 
 New in this build
+
+After installing, Import shapes accepts local VICBBE version 1 JSON files.
+Use F5 > Body > Load shape library on the matching regular body. Pick a
+strength, then select a preset. Undo reverses one blend. Missing sliders
+stay as they were. Bones and textures are skipped. Imported presets stay
+in plugins/modmee_shapes as user files when undoing an installation.
 
 Under F5 > Saved characters, choose which section to load before selecting
 a slot, set Surprise me locks, restore the appearance from a checked F5

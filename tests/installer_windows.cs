@@ -119,6 +119,32 @@ class InstallerTests
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
     }
 
+    static void ShapeChecks()
+    {
+        string root=Path.Combine(work,"shape test"), src=Path.Combine(work,"preset.json");
+        string good=@"{""schema_version"":1,""name"":""Runner"",""gender"":""female"",""morphs"":{""gcweightbelly"":-0.35,""gcmuscleback"":2,""other"":1},""bones"":{""test"":1}}";
+        File.WriteAllText(src,good);
+        var path=ShapeFiles.Import(root,src);
+        Expect(Path.GetDirectoryName(path)==Path.Combine(root,@"plugins\modmee_shapes\female"),"female directory");
+        Expect(File.ReadAllBytes(path).SequenceEqual(System.Text.Encoding.UTF8.GetBytes(
+            "Modmee shape 1 female\nRunner\ngcmuscleback 1.5\ngcweightbelly -0.35\nend\n")),"normalized shared sliders");
+        Expect(ShapeFiles.Import(root,src)==path,"deduplicate");
+        File.WriteAllText(path,"custom");
+        Reject(()=>ShapeFiles.Import(root,src),"overwrite edited shape");
+        Expect(File.ReadAllText(path)=="custom","preserve edited shape");
+        File.WriteAllText(src,good.Replace("female","male").Replace("gcmuscleback","gcbreasts"));
+        string male=ShapeFiles.Import(root,src);
+        Expect(File.ReadAllText(male)=="Modmee shape 1 male\nRunner\ngcweightbelly -0.35\nend\n","male controls");
+        foreach (var bad in new [] {good.Replace(":1,",":2,"),good.Replace("female","../parent"),
+            good.Replace("Runner",@"Line\nBreak"),good.Replace("-0.35","true"),good.Replace("-0.35","\"1\""),
+            good.Replace("gcmuscleback","other1").Replace("gcweightbelly","other2"),"{",new string(' ',65537)}) {
+            File.WriteAllText(src,bad);
+            Reject(()=>ShapeFiles.Import(root,src),"invalid shape");
+        }
+        Expect(Directory.GetFiles(root,"*",SearchOption.AllDirectories).Length==2,"no partial imports");
+        Console.WriteLine("PASS shape schema, gender, deduplication, partial data, limits, malformed input and existing files");
+    }
+
     static void Run(string[] args)
     {
         fixtures=Path.GetFullPath(args[0]);
@@ -127,6 +153,7 @@ class InstallerTests
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
         Expect(files.Verify()==21,"payload count");
+        ShapeChecks();
         var channel=System.Net.WebExceptionStatus.SecureChannelFailure;
         var trust=System.Net.WebExceptionStatus.TrustFailure;
         Expect(Pictures.RetryTls(channel,0),"fallback to TLS 1.2");

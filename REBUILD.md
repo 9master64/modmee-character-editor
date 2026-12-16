@@ -1,8 +1,12 @@
-# Rebuilding Modmee 0.38.0-rc.2
+# Rebuilding Modmee 0.38.0-rc.3
 
 The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## RC3 verification
+
+Run `python -B tools/check_editor.py shape_library` to check the JSON allowlist against the native reader and the Modmee controls. The Windows installer tests exercise local conversion. The panel harness checks that one click creates one undo step for multiple changes and rejects selections from an older list. In game, check a 50% blend on each regular body, compare with Undo, save and reload. Verify that unrelated sliders, clothing, hair and skin remain intact. Test alternate bodies with the original preset controls.
 
 ## RC2 verification
 

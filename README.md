@@ -27,6 +27,16 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## 0.38.0-rc.3 · Blend imported body presets
+
+1. After installing Modmee, select **Import shapes** in the installer. Choose one or more local JSON presets for [VICBBE by fxceless](https://github.com/fxceless/VICBBE/tree/c31e6df47184e6727af84181ffeb3f693c222311). The original files stay unchanged.
+2. On the matching protagonist’s regular body, open **F5 → Body → Load shape library**. Use **Refresh shape library** to pick up later imports.
+3. Set **Blend from current shape** to 25%, 50%, 75% or 100%, then choose a preset. Half strength moves halfway from your current sliders to the supported targets. Each click starts from the current shape. Use **Undo** once before comparing another strength. Save the result as usual.
+
+The importer understands version 1 JSON with a name, gender and morph map. It translates 35 shared controls, including paired positive and negative values. Female-only sliders are excluded for male presets. Sliders missing from the file stay as they were. Values are limited to ±1.5 on import and to the available slider range on application. Bone scaling, textures, other settings and unavailable sliders are skipped. Only the selected body controls change. Existing Modmee presets, full saves and alternate-body editing keep their own controls.
+
+The library holds up to 256 presets per character under `plugins/modmee_shapes`. Importing the same normalized preset again reuses its file. Loading the library is manual so ordinary gameplay never scans this folder. No VICBBE runtime, presets or game assets are bundled for this feature.
+
 ## 0.38.0-rc.2 · Saved characters, recovery and performance
 
 On **F5 → Saved characters**, choose **Load from saved character** before selecting a slot. **All** restores the whole character. **Face** uses the saved face sliders and copied face, **Body** includes skin and body controls, **Hair** includes beard and dyes, **Cosmetics** includes nails and tattoos. **Clothes** and **Accessories** are separate. These controls use the regular body. Only All switches the base look. Missing selections in the chosen section return to that section's defaults. Undo reverses the change.
