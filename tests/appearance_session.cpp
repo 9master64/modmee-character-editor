@@ -104,7 +104,11 @@ int main(){
     ImportSwitch::Target target{3,11,1,{2,50}};
     uint64_t last=0;
     for(int i=0;i<1000;++i){
-        assert(sw.arm(target) && sw.pending() && sw.sequence()>last);
+        using Mode=ImportSwitch::Mode;
+        const Mode mode=i%2?Mode::Model:Mode::SeparateBody;
+        assert(sw.arm(target,mode) && sw.pending() && sw.sequence()>last);
+        assert(!sw.arm(target,mode==Mode::Model?Mode::SeparateBody:Mode::Model));
+        assert(sw.mode()==mode);
         last=sw.sequence();
         assert(!sw.arm(target) && !sw.accepts(target));
         auto changed=target;

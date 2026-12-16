@@ -32,6 +32,7 @@ struct CcRow {
     int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };
 struct CcView {
+    uint64_t import_id = 0;  // only a close event from this preview can cancel it
     bool operator==(const CcView&) const = default;
     uint32_t dye_session = 0;
     bool open = false;

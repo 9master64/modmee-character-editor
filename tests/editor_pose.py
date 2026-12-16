@@ -67,6 +67,10 @@ std::string st_hook_install(){return {};}
 void st_hook_attach(){}
 int st_bone_id(const char* s){return !strcmp(s,"skel_head")?1:!strcmp(s,"skel_root")?0:-1;}
 int un_bone_idx(uintptr_t,int id){return id;}
+namespace model_pose {
+    uintptr_t seen=0;
+    void pose(uintptr_t skel){seen=skel;}
+}
 ''' + source + r'''
 int main(){
     using namespace editor_pose;
@@ -78,7 +82,7 @@ int main(){
     assert(!start(0) && start(cc_pose_target()));
     const auto s=uintptr_t(&sk);
     a.local[1][3]=1; a.local[1][5]=0.25f;
-    pose(s+1);assert(!frame.captured);
+    pose(s+1);assert(!frame.captured && model_pose::seen==s+1);
     pose(s);assert(frame.captured && !updates);
     for(int i=1;i<=120;++i){
         auto& next = i%2 ? b : a;

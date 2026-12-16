@@ -189,6 +189,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     photo::stream10::names=v.mesh;photo::stream10::atlasKey=v.combined;
 
     if(core_init(host,dir.c_str())||!g_log)return VISE_ERR_NOT_FOUND;
+    people_load();
+    if(g_people.empty()){
+        logf("Character import: missing or empty modmee_people.txt in slot %u",i);
+        core_shutdown();
+        return VISE_ERR_NOT_FOUND;
+    }
     g_cfg.import_kit=(dir/L"kits").string();logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
     return VISE_OK;
 }
@@ -220,6 +226,15 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
        !mg::receipt.pending&&!mg::selected&&!mg::shared&&trial.noLoan()&&cameraGone()&&at::drained()&&ai::g_items.empty())
         trial.phase=held;
     if(trial.marked)*actor=trial.actor;
+    if(trial.phase==held && trial.canReplay && !trial.marked && !trial.copy.valid() &&
+       !trial.job.active && !coll_valid(trial.coll) && trial.noLoan() && cameraGone() &&
+       at::drained() && stream10::off() && !aborted12 && trial.life.erased &&
+       noEntity(trial.life.h) && !trial.life.birth.live(trial.actor)){
+        // Retain the private assets as after a successful return. No change
+        // to any registration, no transfer, no automatic restart.
+        trial=Trial{};at::target={};reuse=true;started=false;approved=false;aborting=false;
+        return -1;
+    }
     if(trial.phase==held){
         if(!stream10::off() || trial.initial || trial.marked || trial.actor || trial.copy.valid() || trial.job.active ||
            coll_valid(trial.coll) || mg::receipt.pending || mg::selected || mg::shared || !trial.noLoan() ||

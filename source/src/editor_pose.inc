@@ -1,6 +1,9 @@
 // Hold only the current F5 copy. Never pause the world or change entity flags.
 // Sample local rotations before the fit and face passes. Only the torso/head
 // chain needs locked translations, leaving face offsets and scale live.
+#ifndef MODMEE_CHARACTER
+namespace model_pose { void pose(uintptr_t); }
+#endif
 namespace editor_pose {
 struct Frame {
     uintptr_t skeleton = 0, part = 0;
@@ -51,6 +54,9 @@ bool run(uintptr_t sk)
 }
 void pose(uintptr_t sk)
 {
+#ifndef MODMEE_CHARACTER
+    model_pose::pose(sk);
+#endif
     if (!sk || active.load()!=sk || busy.test_and_set()) return;
     __try {
         if (!run(sk)) stop();

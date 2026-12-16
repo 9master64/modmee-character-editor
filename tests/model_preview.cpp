@@ -1,0 +1,56 @@
+#include<cstdio>
+#include<initializer_list>
+#include<cstring>
+#include<cassert>
+#include<cstdint>
+struct Bit{bool b=false;bool load(){return b;}};
+bool gone=true,camera=true,drain=true,ok=true,ready=true,valid=true,world=true,stock=true,others=true;
+bool worldSame(){return world;} bool donor(bool){return stock;} bool crowd(bool){return others;}
+bool noEntity(int){return gone;} bool cameraGone(){return camera;}bool coll_valid(int){return !valid;}
+struct Ref{bool pending=true;};
+namespace mg {Ref receipt;int selected=1,leg11=0;bool check32(){return ok;}}
+namespace at {Bit busy,enabled;bool installed=false;struct {int ped=9;}target;bool drained(){return drain;}void stop(){}}
+namespace stream10 {bool isolated=true;Bit active;bool off(){return !active.b;}int sample(bool){return ready?3:2;}bool published13(){return ok;}int order14[]{3},atlasKey=1;}
+struct Life{bool erased=true;int h=2;struct {bool on=false;bool live(int){return on;}}birth;};
+enum {showing,held,draining};
+struct Trial {int phase=held;bool canReplay=true,marked=false;struct {bool on=false;bool valid(){return on;}}copy;struct {bool active=false;}job;
+int coll=0,actor=9;bool returned=true;bool noLoan(){return returned;}Life life;};
+bool interrupted=true,aborted12=false,uncertain=false,initial=true,callbacks=true,cam=true,saves=true,allowed=true,quietWorld=true;
+int actor=9,arm=1;
+Life life; Trial trial;
+bool keep(){return (/*KEEP*/;}
+bool retry(){return (/*RETRY*/;}
+bool qualify(int phase,bool observed,bool success,const char* why){/*STOP*/return interrupted;}
+struct Demo{
+ bool announced=false,fail=false,done=false;
+ int view=0,frame=0,lightPairs=0,pic=0,lights=0,confirmed=0;
+ uint64_t viewAt=0;const char* angle[2]={"near","eyes"};
+ void finish(uint64_t,bool,const char*){fail=true;}void cameraOff(){done=true;}
+ int frames(){return pic;}bool aim(int,int){return true;}bool light14(){if(pic!=lights){lights=pic;++lightPairs;}return true;}
+ void logf(const char* label,...){if(!strncmp(label,"MATERIAL",8))++confirmed;}
+ void tick(uint64_t ms){
+         /*FRAMES*/
+ }
+};
+int main(){
+ int n=0;
+ assert(qualify(showing,true,false,"session"));++n;
+ assert(!qualify(showing,true,false,"world"));++n;
+ assert(!qualify(showing,false,false,"session"));++n;
+ assert(!qualify(draining,true,false,"session"));++n;
+ assert(!qualify(showing,true,true,"session"));++n;
+ interrupted=true;assert(keep()&&retry());++n;
+ bool* block[]={&interrupted,&aborted12,&uncertain,&initial,&life.erased,&life.birth.on,&gone,&callbacks,&cam,&saves,&allowed,&quietWorld,&world,&stock,&others,&stream10::isolated,&stream10::active.b,&at::busy.b,&at::installed,&at::enabled.b,&mg::receipt.pending,&ok,&ready};
+ for(auto b:block){*b=!*b;assert(!keep());*b=!*b;++n;}
+ at::target.ped=5;assert(!keep());++n;at::target.ped=9;
+ mg::selected=4;assert(!keep());++n;mg::selected=1;
+ bool* block2[]={&trial.canReplay,&trial.marked,&trial.copy.on,&trial.job.active,&valid,&trial.returned,&camera,&drain,&stream10::active.b,&aborted12,&trial.life.erased,&gone,&trial.life.birth.on};
+ for(auto b:block2){*b=!*b;assert(!retry());*b=!*b;++n;}
+ trial.phase=draining;assert(!retry());++n;
+ for(int period:{16,24,50,120}){
+ Demo d;int ms=0;for(;ms<10000&&!d.fail&&!d.done;ms+=period){d.pic++;d.tick(ms);}
+ assert(d.done&&!d.fail&&d.confirmed==2&&ms>=800&&ms<2000);++n;printf("%d ms frames, handoff ready by %d ms\n",period,ms);}
+ Demo h;for(int i=0;i<=2600;i+=25)h.tick(i);assert(h.fail&&!h.done&&h.confirmed==0);++n;
+ Demo u;ok=false;for(int i=0;i<=1500;i+=25){u.pic++;u.tick(i);}assert(u.fail&&!u.done&&u.confirmed==0);++n;
+ printf("PASS %d cases, menu timing, missing frames, material checks, cleanup and retry\n",n);
+}

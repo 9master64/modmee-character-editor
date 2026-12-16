@@ -50,6 +50,19 @@ int main(int argc,char** argv) {
             printf("height %d grid %d mean ms %.4f\n",height,grid,ms/30);
             if (height==1080 && ver<=4 && !su_save_png(grid ? L"grid.png" : L"panel.png")) return 6;
         }
+        for(int busy:{1,0}) {
+            CcView progress;
+            progress.open=true;
+            progress.import_id=12;
+            progress.base="Imported character";
+            progress.busy=busy;
+            progress.note=busy?"Loading model and textures...":"Model unavailable this session.";
+            progress.keys=busy?"Keep the game in focus  /  3 s":"Open the editor to try again.";
+            if(!su_render(progress,w,width,height)||!g_suh.boxes.empty())return 10;
+            auto button=modmee::panel::import_button(w.s);
+            if(!button.contains(36*w.s,200*w.s)||button.contains(36*w.s,185*w.s))return 11;
+            if(busy && height==1080 && !su_save_png(L"import.png"))return 12;
+        }
         if (height==1440) su_free();
     }
     if (argc>1 && !strcmp(argv[1],"--soak")) {
@@ -80,5 +93,6 @@ int main(int argc,char** argv) {
     }
     su_free();
     if (SUCCEEDED(co)) CoUninitialize();
+    puts("PASS 8 import panels and button bounds");
     puts("PASS 248 offscreen paints, resize and recreate");
 }

@@ -15,6 +15,16 @@ def require(condition, message):
         raise ValueError(message)
 
 
+def check_catalogue(path):
+    require(path.is_file(), "Missing character catalogue (modmee_people.txt)")
+    with path.open("rb") as f:
+        for raw in f:
+            name = raw.partition(b"=")[0].strip()
+            if name and not name.startswith((b"#", b";")):
+                return
+    raise ValueError("Empty character catalogue (modmee_people.txt)")
+
+
 def verify_assets(slot, profile):
     """Check the exact meshes and texture bank the runtime will open."""
     root = slot / "kits/additem-arm3-f"
@@ -65,9 +75,15 @@ def verify_assets(slot, profile):
         raise ValueError("Incomplete character assets") from err
 
 
+def verify_slot(slot, profile):
+    # A standalone conversion has no game catalogue. A playable slot needs it.
+    check_catalogue(slot / "modmee_people.txt")
+    verify_assets(slot, profile)
+
+
 def select(folder, profile):
     index = profile["i"]
-    verify_assets(folder / str(index), profile)
+    verify_slot(folder / str(index), profile)
     module = folder.parent / f"modmee_character_{index}.asi"
     require(module.is_file() and module.stat().st_size > 0, "Missing character module")
     with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
@@ -86,7 +102,7 @@ def publish(ready, module, folder, profile):
     """Only roll back objects created by this attempt, never a pre-existing slot."""
     target = folder / str(profile["i"])
     dest = folder.parent / f"modmee_character_{profile['i']}.asi"
-    verify_assets(ready, profile)
+    verify_slot(ready, profile)
     require(module.is_file() and module.stat().st_size > 0, "Missing staged module")
     require(not os.path.lexists(dest) and not os.path.lexists(target), "Slot already occupied")
     # Reserve the index across simultaneous conversions. All files live on

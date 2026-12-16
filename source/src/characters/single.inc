@@ -616,6 +616,7 @@ struct Trial {
     std::pair<uint64_t,uint64_t> request{};
 
     uint64_t began=0, until=0, last=0, viewAt=0;
+    bool interrupted=false, canReplay=false;
     int view=0;
     bool ok=false,clean=false, uncertain=false, announced=false;
     bool worldSame()const{
@@ -715,6 +716,9 @@ struct Trial {
     void finish(uint64_t ms,bool success,const char* why){
         if(phase>=drain)return;
         logf("photo stop %s phase=%d",why,int(phase));
+        // Only a session interruption of an already verified preview may
+        // reuse the normal replay path, after cleanup has proved retirement.
+        interrupted=phase==showing && observed && !success && !strcmp(why,"session");
         ok=success;phase=drain;until=ms+14000;traceAt=0;
         cameraOff();at::stop();
     }
@@ -827,6 +831,15 @@ struct Trial {
             }
             logf("SWEEP baseline %s removed=1 callbacks=0 camera=0 world=1 donor=1 crowd=1",arm->command);
             phase=done; return;
+        }
+        if(interrupted && !aborted12 && !uncertain && initial && life.erased &&
+           !life.birth.live(actor) && noEntity(life.h) && callbacks && cam && saves &&
+           allowed && quietWorld && worldSame() && donor(false) && crowd(false) &&
+           stream10::isolated && !stream10::active.load() && !at::busy.load() &&
+           !at::installed && !at::enabled.load() && at::target.ped==actor &&
+           mg::receipt.pending && mg::selected==arm && mg::check32() && stream10::sample(false)==3){
+            logf("PLAY24 cancelled preview retired, keep verified kit for replay");
+            canReplay=true;phase=held;return;
         }
         hold("retaining private registrations until process exit");
     }
@@ -984,7 +997,9 @@ struct Trial {
             g_editor_peds.erase(actor);marked=false;copy={};delivered=true;phase=done;
             return;
         }
-        if(ms-viewAt>=2600){
+        // Advance on verified frames in both views. Do not spend an extra
+        // 2.2 seconds in each still after its material and lighting checks.
+        if(announced || ms-viewAt>=2600){
             if(!announced)return finish(ms,false,"no fresh frames");
             if(++view==2){cameraOff();at::stop();return;}
             frame=frames();viewAt=ms;announced=false;lightPairs=0;

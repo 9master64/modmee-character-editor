@@ -3772,11 +3772,14 @@ void preview_save_then_keep(){
 namespace panel {
 #include "core/view.hpp"
 struct {CcView v;} g_ccw;
-struct {std::mutex mx;std::vector<CcEv> ev;} g_ccui;
+struct {std::mutex mx;std::vector<CcEv> ev;CcView view;} g_ccui;
 """ + section('creator.inc','void cc_ev(int type,','int cc_px(') + r"""
 void haircut_clicks(){
     {
         auto& v=g_ccw.v; auto& q=g_ccui.ev;
+        v.import_id=77;g_ccui.view.import_id=78;
+        cc_ev(5);assert(q.empty());
+        v.import_id=g_ccui.view.import_id=0;
         v={};v.rows.resize(1);v.who=1;v.view_session=7;
         v.rows[0].arg=12;
         for (int t:{2,3,4,6,23}) {

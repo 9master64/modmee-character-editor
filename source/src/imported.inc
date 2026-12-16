@@ -15,6 +15,9 @@ using Transfer=bool(*)(H,H,uintptr_t,uintptr_t,uint32_t);
 using Step=int(*)(uint64_t,double,int,DWORD,Transfer,uintptr_t*);
 Step entry=nullptr;
 constexpr uint64_t magic=0x4d4d434800320001ULL;
+bool gameFront();
+#include "characters/model_view.inc"
+#include "characters/import_panel.inc"
 int bank=-1;
 appearance::ImportSwitch::Target target() {
     return {real_player_ptr(), g_who_played, g_load_over_gen, {bank, importedKit}};
@@ -27,6 +30,9 @@ bool take(H me,H body,uintptr_t actor,uintptr_t prog,uint32_t key){
        bs_hurt_get(me)<0||!exists(body)||bs_is_body(body)||!story_model(PERSCHAR_LUCIA,real_player_ptr()))return false;
     const auto items=capture(body);
     if(items.size()!=1||items[0].h!=importedKit||items[0].v!=WD_BASE)return false;
+    if (!importSwitch.accepts(target())) return false;
+    if (importSwitch.mode()==appearance::ImportSwitch::Mode::Model)
+        return visual::begin(me,body,actor,prog,key);
     auto pos=coords_of(me);
     if(!std::isfinite(pos.x+pos.y+pos.z)||(!pos.x&&!pos.y))return false;
     const float head=bs_heading(me);
@@ -60,19 +66,27 @@ bool blocked32[8]{};
 bool attach(){
     release();
     if(bank<0||bank>=8)return false;
-    HMODULE h=nullptr;
-    auto name=std::wstring(L"modmee_character_")+std::to_wstring(bank);
-    if(!GetModuleHandleExW(0,(name+L".asi").c_str(),&h))h=nullptr;
-    for(unsigned i=1;!h&&i<=48;++i){
-        std::wstring leaf=name+L"."+std::to_wstring(i)+L"."+std::to_wstring(GetCurrentProcessId())+L".asi";
-        if(!GetModuleHandleExW(0,leaf.c_str(),&h))h=nullptr;
-    }
-    if(!h)return false;
-    auto e=reinterpret_cast<Step>(GetProcAddress(h,"modmee_character_step"));
-    uintptr_t p=0;
-    if(!e||e(magic,0,0,0,take,&p)!=0||p!=kit32[bank]){FreeLibrary(h);return false;}
-    importedKit=uint32_t(p);heldModule=h;entry=e;
-    logf("PLAY21 connected bank=%d kit=%08x",bank,importedKit);return true;
+    const auto name=std::wstring(L"modmee_character_")+std::to_wstring(bank);
+    // A VISE hot copy can remain mapped after shutdown. Require a live
+    // response before keeping a reference and continue past retired copies.
+    auto connectSlot=[&](const std::wstring& leaf)->bool{
+        HMODULE h=nullptr;
+        if(!GetModuleHandleExW(0,leaf.c_str(),&h)||!h)return false;
+        auto e=reinterpret_cast<Step>(GetProcAddress(h,"modmee_character_step"));
+        uintptr_t p=0;
+        if(!e||e(magic,0,0,0,take,&p)!=0||p!=kit32[bank]){
+            FreeLibrary(h);
+            return false;
+        }
+        importedKit=uint32_t(p);heldModule=h;entry=e;
+        logf("PLAY21 connected bank=%d kit=%08x module=%ls",bank,importedKit,leaf.c_str());
+        return true;
+    };
+    if(connectSlot(name+L".asi"))return true;
+    const auto suffix=L"."+std::to_wstring(GetCurrentProcessId())+L".asi";
+    for(unsigned i=48;i>0;--i)
+        if(connectSlot(name+L"."+std::to_wstring(i)+suffix))return true;
+    return false;
 }
 int choice=-1;
 std::filesystem::path folder(){return g_dir/L"modmee_characters";}
@@ -80,7 +94,8 @@ bool present(int i){
     if(i<0||i>=8||blocked32[i])return false;
     std::error_code ec;
     auto root=folder()/std::to_wstring(i);
-    return std::filesystem::is_regular_file(root/L"custom.txt",ec) &&
+    return std::filesystem::is_regular_file(root/L"modmee_people.txt",ec) &&
+        std::filesystem::is_regular_file(root/L"custom.txt",ec) &&
         std::filesystem::is_regular_file(root/L"pack"/L"verified.txt",ec) &&
         std::filesystem::is_regular_file(root/L"modmee.log",ec);
 }
@@ -118,30 +133,36 @@ void rows(CcView& v){
         }
     }
     if(choice<0){
-        if(installed)cc_row(v,4,"Character unavailable. Check the import module and log.");
+        if(installed)cc_row(v,4,note.empty()?"Character unavailable. Check the import module and log.":note);
         return;
     }
     cc_row(v,0,importPending?"Cancel character switch":"Play imported character",importPending?983:981,choice,
            std::to_string(choice)+"   "+name);
     if(importPending)v.rows.back().transaction=importSwitch.sequence();
+    else cc_row(v,0,"Play as separate body",984,choice,"No story inventory");
     if(!importPending && alternative>=0 && alternative!=choice)
         cc_row(v,0,"Next imported character",982,choice);
     if(!note.empty())cc_row(v,4,note);
 }
 void press(int action,int i){
     if(action==983){
-        if(importSwitch.pending()){importSwitch.cancel();fail("Switch cancelled.");}
+        if(importSwitch.pending()){importSwitch.cancel();release();panel::hide();fail("Switch cancelled.");}
         return;
     }
-    if(action!=981 && action!=982)return;
+    if(action!=981 && action!=982 && action!=984)return;
     if(importSwitch.busy()||!present(i)||i!=choice||g_subj.cross||g_cc_who!=PERSCHAR_LUCIA)return;
     if(action==982){choice=locate(i+1);note.clear();return;}
     if(!row::lucia()||g_bs_on||!allowed())return fail("Wait until Lucia is free and saving has finished.");
     bank=choice;
     if(!attach())return fail("Character module unavailable. Check your installation.");
-    if(!importSwitch.arm(target()))return fail("Character changed. Select the character again.");
-    deadline=GetTickCount64()+100000;
-    fail("Close F5 and stay still through both views. F5 returns to Lucia.");
+    using Mode=appearance::ImportSwitch::Mode;
+    if(!importSwitch.arm(target(),action==984?Mode::SeparateBody:Mode::Model)){
+        release();
+        return fail("Character changed. Select the character again.");
+    }
+    panel::begin(folder()/std::to_wstring(i)/L"custom.txt",importSwitch.sequence());
+    deadline=GetTickCount64()+18000;
+    fail("Preparing the character preview...");
 }
 void release(){if(entry){entry=nullptr;if(heldModule)FreeLibrary(heldModule);heldModule=nullptr;}}
 
@@ -153,25 +174,42 @@ bool playtick(double dt){
     static uint64_t clearSince=0,reported=0,last=0;
     if(last!=importSwitch.sequence()){last=importSwitch.sequence();clearSince=0;}
     const auto ms=GetTickCount64();
-    if (!importSwitch.busy()) return false;
-    if(!importSwitch.matches(target()) || in_load()){
+    if (!importSwitch.busy()) return panel::dismissing(ms);
+    const bool changed=in_load() || !importSwitch.matches(target());
+    const bool cancel=changed || panel::cancelled();
+    if(cancel || ms>=deadline){
         importSwitch.cancel();
-        if(!importSwitch.busy()){fail("Character changed. Switch cancelled.");return false;}
+        if(!importSwitch.busy()){
+            panel::hide();
+            release();
+            fail(changed?"Character changed. Switch cancelled.":cancel?"Switch cancelled.":"Import timed out. Try again.");
+            return false;
+        }
     }
-    if(g_bs_sv||g_bs_sq||g_cc.open||g_subj.on||g_bs.st!=BodySwap::Off)clearSince=0;
-    else if(!clearSince)clearSince=ms;
     const bool begin=importSwitch.pending();
     LASTINPUTINFO li{sizeof(li),0};
     if(begin){
-        if(ms>=deadline){importSwitch.cancel();fail("Import timed out. Try again.");return false;}
-        if(g_cc.open||!clearSince||ms-clearSince<3500)return false;
-        auto why=bs_unsafe(real_player_ped(),true);
-        if(!who_fresh()||!allowed()||!row::quiet_world()||!row::lucia()||
-           g_bs.st!=BodySwap::Off||*why||g_pe.on||g_npc_browse||su_tryon_on()||g_bs_test||
-           g_bs_orphans.size()||g_bs_tasks.size()||coll_valid(g_pending)||
-           !GetLastInputInfo(&li)||!li.dwTime||DWORD(GetTickCount()-li.dwTime)<3000||
-           !gameFront()){
-            if(ms>=reported){reported=ms+2000;logf("PLAY21 waiting: %s fresh=%d quiet=%d lucia=%d fg=%llu idle=%u",why,who_fresh(),row::quiet_world(),row::lucia(),(uintptr_t)GetForegroundWindow(),GetTickCount()-li.dwTime);}
+        // Let the regular editor close and tick until its copy, camera and
+        // visibility request are gone. Never start on a hidden player.
+        if(g_cc.open){
+            cc_toggle();
+            if(g_cc.open)return false;
+        }
+        const bool front=gameFront();
+        panel::show(!front?"Return to the game to continue":"Preparing the preview...");
+        const auto player=real_player_ped();
+        if(!front||!who_fresh()||!allowed()||!row::quiet_world()||!row::lucia()||
+           g_bs.st!=BodySwap::Off||g_bs_sv||g_bs_sq||g_pe.on||g_subj.on||g_npc_browse||su_tryon_on()||g_bs_test||
+           !g_bs_orphans.empty()||!g_bs_tasks.empty()||coll_valid(g_pending)||g_story_editor_hide||
+           !player.valid()||!exists(player)||bs_q(bsn::IS_ENTITY_VISIBLE,player)!=1||story_alpha(player)!=255){
+            clearSince=0;
+            return false;
+        }
+        if(!clearSince)clearSince=ms;
+        if(ms-clearSince<400)return false;
+        auto why=bs_unsafe(player,true);
+        if(*why||!GetLastInputInfo(&li)||!li.dwTime){
+            if(ms>=reported){reported=ms+2000;logf("PLAY21 waiting: %s",why);}
             return false;
         }
         // Yield only our own inactive editor camera to the importer's camera.
@@ -188,22 +226,32 @@ bool playtick(double dt){
                 logf("PLAY38 yielded the closed editor camera");
             if(h->cb||h->busy)return false;
         }
-        if(!importSwitch.start(target())){importSwitch.cancel();fail("Character changed. Switch cancelled.");return false;}
+        if(!importSwitch.start(target())){importSwitch.cancel();panel::hide();release();fail("Character changed. Switch cancelled.");return false;}
         deadline=ms+54000;
         logf("PLAY21 test starting");
     }
-    if(ms>=deadline||g_bs_sv||g_bs_sq||g_cc.open)importSwitch.cancel();
+    if(g_bs_sv||g_bs_sq||g_cc.open)importSwitch.cancel();
+    panel::show(importSwitch.draining()?"Returning to Lucia...":marked?"Verifying both views...":"Loading model and textures...");
     uintptr_t actor=0;
     int result=entry(magic,dt,importSwitch.draining()?3:begin?1:2,li.dwTime,take,&actor);
     if(!marked&&actor&&!g_editor_peds.count(actor)){marked=actor;g_editor_peds[actor]=0;}
     if(result==1&&ms<deadline+15500)return true;
     if(result==1)logf("PLAY25 preparation timed out; editor resumed");
     if(marked&&!actor){g_editor_peds.erase(marked);marked=0;}
+    const bool stopped=importSwitch.draining();
     importSwitch.finish();
     logf("PLAY21 result=%d",result);
-    if(result==-1)fail("Import paused before loading. Try again.");
-    else if(result==2)fail("F5 returns to Lucia.");
-    else {if(bank>=0)blocked32[bank]=true;fail("Outfit verification failed. Choose another slot.");}
+    if(result==2){
+        panel::hide();
+        fail("F5 returns to Lucia.");
+    }else{
+        if(result==-1)fail(stopped?"Switch cancelled.":"Import paused. Try again.");
+        else{
+            if(bank>=0&&bank<8)blocked32[bank]=true;
+            fail(result==-6?"Model unavailable this session.":"Model verification failed.");
+        }
+        panel::report(note);
+    }
     return true;
 }
 

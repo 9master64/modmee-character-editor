@@ -1,0 +1,146 @@
+// Mirror local rotations from Lucia into the disposable rendered model only.
+// Both subjects use the FR1 rig. Always resolve each side by bone ID, since
+// FR1 and story LODs can reassign slots independently during one animation.
+namespace model_pose {
+using modmee::motion::Mapping;
+using modmee::motion::Motion;
+using modmee::motion::capacity;
+struct Link : Mapping {
+    bool add(const StSkel& a,const StSkel& b,const char* name,bool pos=false){
+        const auto id=st_bone_id(name);
+        int i=un_bone_idx(a.obj,id),j=un_bone_idx(b.obj,id);
+        if(i<0||i>=sc||j<0||j>=dc||count==capacity)return false;
+        for(int k=0;k<count;k++)if(joint[k].target==j)return true;
+        joint[count++]={i,j,pos};return true;
+    }
+    bool bind(const StSkel& a,const StSkel& b){
+        if(!a.obj||!b.obj||a.obj==b.obj||!a.n||!b.n||a.count>4096||b.count>4096)return false;
+        src=a.obj;dst=b.obj;sc=int(a.count);dc=int(b.count);count=0;
+        if(!rd(a.obj+0x18,sourcePart)||!rd(b.obj+0x18,part)||!part||!sourcePart)return false;
+        add(a,b,"skel_root",true);
+        if(!add(a,b,"skel_pelvis",true)||!add(a,b,"skel_head")||
+           !add(a,b,"skel_l_upperarm")||!add(a,b,"skel_r_upperarm")||
+           !add(a,b,"skel_l_thigh")||!add(a,b,"skel_r_thigh"))return false;
+        for(auto* name:{"skel_spine_root","skel_spine0","skel_spine1","skel_spine2","skel_spine3",
+            "skel_spine4","skel_spine5","skel_neck1","skel_neck2","bm_spine_root","bm_spine0",
+            "bm_spine1","bm_spine2","bm_spine3","bm_spine4","bm_spine5","bm_neck1","bm_neck2","bm_head"})
+            add(a,b,name);
+        for(auto* side:{"l","r"}){
+            char name[56]{};
+            for(auto* group:{"skel","bm"})for(auto* bone:{"clavicle","upperarm","forearm","hand","thigh","calf","foot","toe0","toe1"}){
+                snprintf(name,sizeof name,"%s_%s_%s",group,side,bone);add(a,b,name);
+            }
+            for(int i=0;i<5;i++)for(int j=0;j<3;j++){
+                snprintf(name,sizeof name,"skel_%s_finger%d%d",side,i,j);
+                add(a,b,name);
+            }
+        }
+        return count>=16;
+    }
+};
+// A source callback only reads its own skeleton. Publish a complete pose,
+// then release the mailbox before updating the copy. The game can dispatch
+// source and copy concurrently. Never wait for another animation job.
+std::atomic_flag lock=ATOMIC_FLAG_INIT, rendering=ATOMIC_FLAG_INIT;
+std::atomic<uintptr_t> active{0},watch{0};
+std::atomic<unsigned> count{0},faults{0},captures{0},repeats{0},fallbacks{0};
+std::atomic<unsigned> generation{0};
+Motion frame;                   // accessed only under rendering
+Motion published;               // accessed only under lock
+Link links,callbackLinks;        // script thread, mailbox respectively
+unsigned frameGen=0,serial=0,lastSerial=0;
+void stop(){watch.store(0);active.store(0);++generation;}
+bool captureSource(uintptr_t obj){
+    if(!obj||watch.load()!=obj||callbackLinks.src!=obj||active.load()!=callbackLinks.dst||
+       *reinterpret_cast<uintptr_t*>(obj+0x18)!=callbackLinks.sourcePart)return false;
+    const auto buf=*reinterpret_cast<uintptr_t*>(obj);
+    const int n=*reinterpret_cast<int*>(obj+0x1D8);
+    const int bones=*reinterpret_cast<int*>(obj+0x1D4);
+    if(buf<0x10000||(buf&15)||n<1||n>2048||bones<1||bones>4096||bones!=callbackLinks.sc)return false;
+    const auto* map=reinterpret_cast<const int16_t*>(buf+size_t(2*n+1)*48);
+    Motion next;
+    if(!next.sample(callbackLinks,map,n,reinterpret_cast<const float*>(buf)))return false;
+    published=next;++serial;++captures;
+    return true;
+}
+bool consume(uintptr_t obj){
+    const unsigned gen=generation.load();
+    if(!obj||active.load()!=obj)return false;
+    if(!lock.test_and_set()){
+        if(published.dst==obj && (gen!=frameGen||serial!=lastSerial)){
+            frame=published;frameGen=gen;lastSerial=serial;
+        }else ++repeats;
+        lock.clear();
+    }else ++repeats;
+    return frameGen==gen&&frame.dst==obj&&gen==generation.load()&&active.load()==obj;
+}
+bool run(uintptr_t obj){
+    if(!obj||obj!=active.load()||obj!=frame.dst||*reinterpret_cast<uintptr_t*>(obj+0x18)!=frame.part)return false;
+    auto buf=*reinterpret_cast<uintptr_t*>(obj);
+    int n=*reinterpret_cast<int*>(obj+0x1D8);
+    int bones=*reinterpret_cast<int*>(obj+0x1D4);
+    if(buf<0x10000||(buf&15)||n<=0||n>2048||bones!=frame.dc)return false;
+    const auto* map=reinterpret_cast<const int16_t*>(buf+size_t(2*n+1)*48);
+    if(!frame.apply(reinterpret_cast<float*>(buf),map,n,bones))return false;
+    reinterpret_cast<void (*)(uintptr_t)>(g_base+S_SKEL_UPDATE.rva)(obj);
+    return true;
+}
+void pose(uintptr_t obj){
+    if(!obj)return;
+    if(obj==watch.load()){
+        if(lock.test_and_set())return;
+        __try {
+            __try {captureSource(obj);}
+            __except(EXCEPTION_EXECUTE_HANDLER){stop();++faults;}
+        } __finally {lock.clear();}
+        return;
+    }
+    if(obj!=active.load()||rendering.test_and_set())return;
+    __try {
+        __try { if(consume(obj)&&run(obj))++count;else ++faults; }
+        __except(EXCEPTION_EXECUTE_HANDLER) {stop();++faults;}
+    } __finally {rendering.clear();}
+}
+bool sample(uintptr_t source,uintptr_t model){
+    StSkel a{},b{};
+    if(!source||!model||model==source||model==real_player_ptr()||source!=real_player_ptr()||
+       !st_open(source,a)||!st_open(model,b)||a.obj==b.obj||a.buf==b.buf)return false;
+    uintptr_t s=0,d=0,buf=0;
+    if(!rd(a.obj+0x18,s)||!rd(b.obj+0x18,d))return false;
+    if(links.src!=a.obj||links.dst!=b.obj||links.sourcePart!=s||links.part!=d||
+       links.sc!=int(a.count)||links.dc!=int(b.count)){
+        stop();
+        Link next;
+        if(!next.bind(a,b))return false;
+        links=next;
+        logf("MODEL joints=%d player=%u model=%u",links.count,a.count,b.count);
+    }
+    // Seed once or if the game suppresses callbacks on a hidden player.
+    // Never replace a new animation sample with an older script-tick copy.
+    static unsigned seen=0;
+    static uint64_t lastCapture=0;
+    const auto now=GetTickCount64();
+    const unsigned before=captures.load();
+    const bool bound=active.load()==b.obj&&watch.load()==a.obj;
+    if(bound){
+        if(seen!=before){seen=before;lastCapture=now;}
+        if(now-lastCapture<120)return true;
+    }
+    static int16_t map[4096];
+    static float local[2048*12];
+    int slots=0;
+    if(!safe_read(a.slot_tab(),map,size_t(a.count)*2)||!safe_read(a.buf,local,size_t(a.n)*48)||
+       !rd(a.obj,buf)||buf!=a.buf||!rd(a.obj+0x1D8,slots)||slots!=a.n)return false;
+    Motion next;
+    if(!next.sample(links,map,a.n,local))return false;
+    if(lock.test_and_set())return active.load()==b.obj;
+    if(!bound||before==captures.load()){
+        if(!bound){callbackLinks=links;lastCapture=now;seen=before;}
+        else ++fallbacks;
+        published=next;++serial;
+        active.store(b.obj);watch.store(a.obj);
+    }
+    lock.clear();
+    return true;
+}
+}

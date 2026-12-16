@@ -95,6 +95,7 @@ struct BodySwap {
     bool kill = false;           // the body died: the story character takes the death
     vise::NativeHandle veh{};    // Back: the vehicle the body sat in, and the seat
     int seat = -2;
+    int importStartHp = -1;  // Observed after transfer, for imported characters only.
     int body_hp = -1, body_max = -1;  // Back: the body's health when the controls went back (its share goes to the story body)
     std::string why;             // why the controls go back
     int tries = 0, refusals = 0;
@@ -887,7 +888,10 @@ bool bs_tick(int load)
             if (mx > 0 && hp > 0) {  // his health on the body
                 bs_hp_max_set(B.body, mx);
                 bs_hp_set(B.body, std::min(hp, mx));
-                logf("body: his health %d of %d goes with him: the body has %d of %d now", hp, mx, bs_hp(B.body, false), bs_hp(B.body, true));
+                const int actual = bs_hp(B.body, false);
+                if (importedBody)
+                    B.importStartHp = actual;
+                logf("body: his health %d of %d goes with him: the body has %d of %d now", hp, mx, actual, bs_hp(B.body, true));
             }
             B.st = BodySwap::On, B.on_at = g_now;
             g_bs_on = true;
@@ -1064,12 +1068,13 @@ bool bs_tick(int load)
             const int seat = B.seat;
             const bool in_veh = veh.valid() && exists(veh);
             bs_story_normal(B.why.c_str(), !in_veh);
-            if (!hp_kill && B.body_hp > 0 && B.body_max > 0) {  // the body's share of health goes back with him (not the number:
-                const int mx = bs_hp(B.story, true);           // a body from an older build had its own maximum)
+            if (!hp_kill && B.body_hp > 0 && B.body_max > 0) {
+                const int mx = bs_hp(B.story, true);
                 const int was = bs_hp(B.story, false);
                 if (mx > 0) {
-                    const int v = std::clamp(static_cast<int>(std::lround(static_cast<double>(B.body_hp) * mx / B.body_max)), 1, mx);
-                    bs_hp_set(B.story, v);
+                    const int v = bs_return_hp(was, mx, B.body_hp, B.body_max, importedBody ? B.importStartHp : -1);
+                    if (!importedBody || (v != was && was > 0 && B.importStartHp > 0))
+                        bs_hp_set(B.story, v);
                     logf("body: the body's health %d of %d goes back with him: %d -> %d of %d", B.body_hp, B.body_max, was, bs_hp(B.story, false), mx);
                 }
             }

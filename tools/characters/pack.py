@@ -230,6 +230,7 @@ def main():
         return select(folder,args.select)
     template=root/'modmee_core'/'character.bin'
     require(template.is_file() and (root/'modmee.asi').is_file(),'Install the current Modmee release first')
+    installation.check_catalogue(root/'modmee_people.txt')
     folder.mkdir(exist_ok=True)
     require(not folder.is_symlink() and folder.resolve().parent==root,'Invalid character folder')
     profile=next((b for b in slots() if not (folder/str(b['i'])).exists() and not (root/f"modmee_character_{b['i']}.asi").exists()),None)
@@ -243,8 +244,7 @@ def main():
         ready.mkdir()
         for n in ['asked.txt','kits','pack','diffuse.png','custom.txt']:
             (stage/n).rename(ready/n)
-        if (root/'modmee_people.txt').is_file():
-            shutil.copyfile(root/'modmee_people.txt',ready/'modmee_people.txt')
+        shutil.copyfile(root/'modmee_people.txt',ready/'modmee_people.txt')
         module=stage/'character.bin'
         shutil.copyfile(template,module)
         require(sha(module.read_bytes())==sha(template.read_bytes()),'Incomplete module')

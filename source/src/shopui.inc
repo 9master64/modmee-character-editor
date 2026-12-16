@@ -1724,6 +1724,27 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     SuDraw d(rt);
     g_suh.boxes.clear();
+    if (v.import_id) {
+        // Keep the world and both live previews visible to the right of the F5 card.
+        g_sua.busy = false;
+        const float width=std::min(452.f*s,0.46f*float(W));
+        d.round(12*s,12*s,width,234*s,12*s,su_a(SU_INK,0.97f));
+        d.rect(24*s,30*s,3*s,18*s,SU_GOLD);
+        d.text(SF_EYEBROW,"MODMEE   /   CHARACTER",36*s,24*s,width-42*s,29*s,SU_GOLD);
+        d.text(SF_TITLE,v.base,24*s,57*s,width-25*s,49*s,SU_WHITE,0,false);
+        d.text(SF_SUB,v.note,24*s,108*s,width-26*s,32*s,SU_WHITE);
+        d.text(SF_SUB,v.keys,24*s,142*s,width-26*s,28*s,SU_DIM);
+        const auto b=modmee::panel::import_button(s);
+        d.round(b.x,b.y,b.w,b.h,6*s,su_a(SU_WHITE,0.12f));
+        d.text(SF_SUBTAB,v.busy?"Cancel   Esc":"Close   Esc",b.x,b.y,b.w,b.h,SU_WHITE,1);
+        if (v.busy) for (int k=0;k<8;++k) {
+            const float a=6.2831853f*float(k)/8;
+            d.dot(width-21*s+std::sin(a)*8*s,39*s-std::cos(a)*8*s,2*s,
+                  k==v.busy-1?SU_GOLD:su_a(SU_GOLD,.25f));
+        }
+        if (FAILED(rt->EndDraw())) { su_free(); w.dirty=true; return false; }
+        return true;
+    }
     const CcLay L = su_lay();
     const float PW = static_cast<float>(L.pw);
     su_thumbs_gen(v.tgen);  // ui2: new pictures taken - the missing ones are looked for again

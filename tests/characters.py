@@ -76,6 +76,15 @@ with TemporaryDirectory() as tmp:
         def check_rollback():
             assert not dest.exists() and not slot.exists() and ready.is_dir() and module.is_file()
             assert ((d/'selected.txt').read_bytes() if (d/'selected.txt').exists() else None)==prev
+        installation.verify_assets(ready,s)  # --check has no installation or catalogue
+        catalogue=ready/'modmee_people.txt'
+        for contents in (None, "", "# comments only\n ; no names\n", " = Label"):
+            if contents is not None: catalogue.write_text(contents)
+            try: publish(ready,module,d,s)
+            except ValueError as err: assert "catalogue" in str(err)
+            else: raise AssertionError('Published slot without a usable character catalogue')
+            check_rollback()
+        catalogue.write_text("cs_test = Fixture\n")
         faults=[(installation,"select"),(installation.os,"fsync")]
         if installation.os.name!="nt": faults.append((installation.os,"link"))
         for target,method in faults:
@@ -114,7 +123,7 @@ with TemporaryDirectory() as tmp:
     try:load_rig(d,'fr1')
     except ValueError as e:assert 'Wrong reference' in str(e)
     else:raise AssertionError('Wrong game resources accepted')
-print('PASS eight import slots, 64 distinct keys, rollback, occupied slots, 48 changed assets, 40 invalid mesh fields, selection and rig guards')
+print('PASS eight import slots, 32 incomplete catalogues, 64 distinct keys, rollback, occupied slots, 48 changed assets, 40 invalid mesh fields, selection and rig guards')
 
 assert pack.joint_map(["root=Hips", "Body:chest=Chest"]) == {"root": "Hips", "Body:chest": "Chest"}
 for bad in [["root=other"], ["root=Hips", "hip=Hips"], ["root=Hips", "root=Neck"], ["=Head"]]:

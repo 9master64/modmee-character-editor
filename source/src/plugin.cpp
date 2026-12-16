@@ -59,6 +59,8 @@
 #include "core/wardrobe.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
+#include "core/model_motion.hpp"
+#include "core/return_health.hpp"
 #include "core/stream.hpp"
 #include "core/material.hpp"
 #include "core/mesh.hpp"
@@ -4924,6 +4926,7 @@ bool sync_story_actor()
     return true;
 }
 #ifndef MODMEE_CHARACTER
+#include "characters/model_pose.inc"
 #include "imported.inc"
 #endif
 bool clothing_rgb::busy()
@@ -5087,6 +5090,10 @@ void VISE_CALL on_tick(void*, double dt)
     // bodyswap.inc: the other body for a look of the other sex. It runs before the loading check below: the controls go
     // back to the story body as a fade begins (nothing is touched once the screen is black or the loading screen is up).
     tk_lap("start checks");
+    if (imported::visual::live()) {
+        if (!in_load()) bs_save_watch();
+        if (imported::visual::tick()) { rig::stop(); hh_clear_targets(); return; }
+    }
     const bool bs_hold = bs_tick(!in_load() ? 0 : g_load_black ? 2 : 1);
     tk_lap("body swap");
     // While the game loads (black screen, loading screen) it takes the world and Lucia apart: touch nothing then.
@@ -5114,8 +5121,6 @@ void VISE_CALL on_tick(void*, double dt)
     if (!bs_hold && imported::playtick(dt)) {
         rig::stop();
         hh_clear_targets();
-        if (importSwitch.running() && (GetAsyncKeyState(VK_F5)&0x8000 || GetAsyncKeyState(VK_ESCAPE)&0x8000))
-            importSwitch.cancel();
         return;
     }
     if (bs_hold) {
@@ -6078,6 +6083,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
+    imported::visual::leave("editor shutdown");
     imported::release();
     rig::stop();
     gt_shutdown();  // first: no game thread may be in the dress gate's callback when this DLL goes

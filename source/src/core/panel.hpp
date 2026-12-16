@@ -11,6 +11,16 @@ inline float camera_ratio(int pw,int height) {
 
 // A logical line can contain several cards and each card can have swatches.
 // Every member shares the same measured bounds. Pixel intervals are half open.
+struct ImportButton {
+    float x,y,w,h;
+    bool contains(float px,float py) const {
+        return px>=x && px<x+w && py>=y && py<y+h;
+    }
+};
+inline ImportButton import_button(float scale) {
+    return {24*scale,188*scale,164*scale,42*scale};
+}
+
 struct Range { int first, end; };
 class Layout {
     struct Line { int first, top; };

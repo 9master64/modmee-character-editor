@@ -1192,6 +1192,7 @@ void cc_ev(int type, int a = 0, float f = 0)
     const CcView& v = g_ccw.v;
     static editor_input::Queue queue;
     std::lock_guard<std::mutex> lk(g_ccui.mx);
+    if (v.import_id!=g_ccui.view.import_id) return;
     queue.push(g_ccui.ev,CcEv{type,a,f},v);
 }
 int cc_px(float v) { return static_cast<int>(std::lround(v * g_ccw.s)); }
@@ -1522,6 +1523,14 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return m == WM_ERASEBKGND ? 1 : m == WM_MOUSEACTIVATE ? MA_NOACTIVATE : DefWindowProcW(h, m, wp, lp);
     CcWin& w = g_ccw;
     if (!w.interactive && m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
+    if (w.v.import_id) {
+        if (m==WM_CLOSE || (m==WM_LBUTTONDOWN && modmee::panel::import_button(w.s).contains(
+                static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))))) {
+            cc_ev(editor_input::Close);
+            return 0;
+        }
+        if (m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
+    }
     switch (m) {
     case WM_SETCURSOR:
         SetCursor(LoadCursorW(nullptr, MAKEINTRESOURCEW(32512)));
@@ -2021,7 +2030,7 @@ DWORD WINAPI cc_ui_thread(void*)
         // Under the panel's see-through middle: the dots, and under them the window that takes the mouse there
         // (a dot is dragged, the picture itself turns the view). Both lie below the panel, so its bars cover them.
         const int gw = cc_lay().hx1, gh = cr.bottom;
-        if (CC_GRAB && g_cgw.catch_w && g_cgw.marks_w && gw > 200) {
+        if (!v.import_id && CC_GRAB && g_cgw.catch_w && g_cgw.marks_w && gw > 200) {
             if (!g_cgw.shown || moved || gw != g_cgw.W || gh != g_cgw.H) {
                 g_cgw.W = gw, g_cgw.H = gh, g_cgw.GW = cr.right, g_cgw.GH = cr.bottom;
                 SetWindowPos(g_cgw.marks_w, wnd, o.x, o.y, gw, gh, SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -8981,6 +8990,7 @@ std::string cc_flags(int n, int on)
 static_assert(material_rgb::irisTrack == SU_IRIS && SU_IRIS != SU_CUSTOM && material_rgb::irisTrack != material_rgb::garmentTrack,
               "The iris wheel needs its own track");
 #include "import_switch.hpp"
+extern bool importedBody; // bodyswap.inc
 appearance::ImportSwitch importSwitch;
 #ifndef MODMEE_CHARACTER
 namespace imported { void rows(CcView&); void press(int,int); }
@@ -11511,7 +11521,7 @@ void cc_publish()
             v.desc = all[v.rows[v.sel].arg].desc;
     }
     std::lock_guard<std::mutex> lk(g_ccui.mx);
-    publish_panel(g_ccui.view,std::move(v));
+    if (!g_ccui.view.import_id) publish_panel(g_ccui.view,std::move(v));
 }
 // (12-11 07:20 UTC, the owner: "seems to bug out if a pedestrian attacks me while I use the menu") While the editor is
 // open the played one stands hidden in the world, and the people taken out of the picture still live: a fight with him
@@ -12346,7 +12356,7 @@ void cc_press_do(const CcRow& r, int chip)
     };
     switch (r.act) {
 #ifndef MODMEE_CHARACTER
-    case 981: case 982: case 983:
+    case 981: case 982: case 983: case 984:
         if (g_cc.page==P_WHO && !g_pe.on && !g_npc_browse && !clothing_rgb::open && !g_cc.cmp)
             imported::press(r.act,r.arg);
         return;
@@ -13283,7 +13293,8 @@ void cc_tick()
     tk_lap("wardrobe reads");
     npc_world_tick();
     tk_lap("people of the world");
-    wd_keep_tick();  // the played one wears their wardrobe set, in every look
+    // A normal wardrobe write replaces the imported body's single verified kit.
+    if (!importedBody) wd_keep_tick();
     const bool story_player = !g_bs_on && !g_subj.on;
     hl_switch_tick(story_player, story_player && bs_native_switching());
     if (!g_bs_on) hl_tick();
@@ -13355,6 +13366,7 @@ void cc_tick()
         cc_save();
     static CcKey kup, kdn, kl, kr, kent, kdel, kesc, kpu, kpd, khome, ktab;
     // (owner 12-11) the editor reads its own key in every build: nothing else reacts to F5
+    if (importSwitch.pending() && !g_cc.open) return; // Keep the release ticks above, yield input to the preview.
     const bool queued = g_story_open.take();
     const bool f5 = cc_key(g_cfg.editor_vk, g_story_key, false) || queued;  // F5, or the key set with editor_key= in the .ini
     DWORD pid = 0;

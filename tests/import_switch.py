@@ -43,7 +43,23 @@ int g_pending=0,bank=3;
 uint32_t importedKit=4,g_who_played=1,g_load_over_gen=0;
 uintptr_t marked=0,player=100;
 uintptr_t real_player_ptr(){return player;}
-int real_player_ped(){return 1;}
+struct Player {bool valid()const{return true;} operator int()const{return 1;}};
+Player real_player_ped(){return {};}
+bool visible=true,g_story_editor_hide=false;
+bool exists(Player){return true;}
+namespace bsn {constexpr int IS_ENTITY_VISIBLE=0;}
+int bs_q(int,Player){return visible;}
+int story_alpha(Player){return 255;}
+void cc_toggle(){g_cc.open=false;}
+void release(){}
+namespace panel {
+bool stop=false;
+bool cancelled(){return stop;}
+void hide(){}
+void show(const char*){}
+void report(const std::string&){}
+bool dismissing(uint64_t){return false;}
+}
 const char* bs_unsafe(int,bool){return "";}
 uintptr_t GetForegroundWindow(){return 10;}
 void logf(const char*,...){}
@@ -67,7 +83,7 @@ void arm(){
     assert(!playtick(0.1));
 }
 void start(){
-    arm();ms+=3499;assert(!playtick(0.1));++ms;
+    arm();ms+=399;assert(!playtick(0.1));++ms;
     assert(playtick(0.1) && modes==std::vector<int>{1} && marked==42);
 }
 int main(){
@@ -76,7 +92,13 @@ int main(){
     arm();ms+=3000;importSwitch.cancel(); // re-arm before any idle tick
     start();result=2;
     assert(playtick(.1) && modes.back()==2 && !importSwitch.busy() && !marked);
-    for(int fault=0;fault<9;++fault){
+    g_cc.open=true;visible=false;
+    arm();assert(!g_cc.open);
+    ms+=4000;assert(!playtick(.1)&&modes.empty());
+    visible=true;g_story_editor_hide=true;ms+=4000;assert(!playtick(.1)&&modes.empty());
+    g_story_editor_hide=false;assert(!playtick(.1));ms+=399;assert(!playtick(.1));
+    panel::stop=true;assert(!playtick(.1)&&!importSwitch.busy()&&modes.empty());panel::stop=false;
+    for(int fault=0;fault<10;++fault){
         start();
         if(fault==0)++player;
         if(fault==1)++g_load_over_gen;
@@ -87,13 +109,14 @@ int main(){
         if(fault==6)g_bs_sv=true;
         if(fault==7)ms=deadline;
         if(fault==8)importSwitch.cancel();
+        if(fault==9)panel::stop=true;
         assert(playtick(.1) && modes.back()==3 && importSwitch.draining());
-        loading=g_cc.open=g_bs_sv=false;
+        panel::stop=loading=g_cc.open=g_bs_sv=false;
         result=-1;
         assert(playtick(.1) && modes.back()==3 && !importSwitch.busy());
         assert(!marked && g_editor_peds.empty() && !blocked32[bank]);
     }
-    puts("PASS real import tick: re-arm clock, pending invalidation, timeout, successful transfer, nine abort/drain paths");
+    puts("PASS real import tick: re-arm clock, pending invalidation, timeout, successful transfer, visibility wait, cancel, ten abort/drain paths");
 }
 """
 with tempfile.TemporaryDirectory() as d:
