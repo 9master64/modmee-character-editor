@@ -2561,7 +2561,7 @@ bool g_studio=false;
 double g_motion_start=0;
 int g_view_angle=0,g_model_angle=0;
 constexpr int A_GRID_STYLE=14001, A_GRID_RETRY=14002;
-constexpr int A_PREVIEW_LAYERS=14007, A_INK_GROUP=14008, A_INK_ALL=14009;
+constexpr int A_PREVIEW_LAYERS=14007;
 int g_grid_style=1;
 bool g_grid_retry=false;
 constexpr int A_HC_MODE = 908;
@@ -10568,7 +10568,7 @@ void cc_build(CcView& v)
     static appearance::ViewSession session;
     v.view_session = session.observe(fc_owner(), g_wear_cross);
     v.preset_who = 0;
-    v.kinds.clear(), v.kind_changed.clear(), v.kind = -1;
+    v.kinds.clear(), v.kind_changed.clear(), v.kind_count.clear(), v.kind = -1;
     v.tabs.clear();
     v.tab_changed.clear();
     const auto pages = cc_pages();
@@ -11156,6 +11156,10 @@ void cc_build(CcView& v)
 bool g_su_autoframe = true;
 void su_kind_pick(int i)  // shop-ui: the kinds strip (a click, an arrow, Left/Right on the list): kind i of the page
 {
+    if(g_cc.page==P_WD-2){
+        if(g_ink_groups.pick(i))++g_cc.top;
+        return;
+    }
     if (cc_is_wd(g_cc.page) && i >= 0)
         wd_press(A_WD_KIND, cc_wd_index(g_cc.page) * 100, i);
 }
@@ -11619,6 +11623,17 @@ void cc_publish()
         g_sul.ready_at = 0;
     su_load_fill(v);  // ui1: a character coming into the editor - the curtain's steps
     su_open_on_worn(v);
+    if(g_ink_groups.focus){
+        g_ink_groups.focus=false;
+        if(g_cc.page==P_WD-2){
+            int first=-1;
+            for(int i=0;i<int(v.rows.size());++i)if(v.rows[i].act==A_WD_PIECE){
+                if(first<0 || v.rows[i].on)first=i;
+                if(v.rows[i].on)break;
+            }
+            if(first>=0)g_cc.sel=v.sel=first;
+        }
+    }
     cc_pick_hold_tick();  // VIEWCOVER hold
     tk_lap("editor: before pictures");
     tb_tick(v);  // ui2: pictures - a tried-on piece's, the page's bake (thumbs.inc)
@@ -12628,12 +12643,6 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     case A_GRID_STYLE:
         cycle(g_grid_style,3);
-        break;
-    case A_INK_GROUP:
-        g_ink_groups.toggle(r.arg);
-        break;
-    case A_INK_ALL:
-        g_ink_groups.mask() = r.arg ? modmee::ink::Browser::all : 0;
         break;
     case A_PREVIEW_LAYERS:
         if (chip<0) chip=g_stack_clothes ? 1 : g_solo_preview ? 0 : 2;
@@ -13670,7 +13679,22 @@ void cc_tick()
     const bool f5 = cc_key(g_cfg.editor_vk, g_story_key, false) || queued;  // F5, or the key set with editor_key= in the .ini
     // Closed gameplay needs a foreground query only on an actual open gesture.
     const bool front = (g_cc.open || f5) && cc_front();
-    const CcPadHit ph = cc_pad_tick(front);
+    CcPadHit ph = cc_pad_tick(front);
+    // The default close gesture begins with RB. Wait for release before
+    // navigating a wardrobe strip so closing cannot change a category.
+    static uint32_t stripButton=0;
+    static int stripPage=0;
+    if(!front || !g_cc.open || ph.toggle || f5 || g_cc.page!=stripPage)stripButton=0;
+    if(stripButton && !(g_cpad.was & stripButton)){
+        ph.rb=stripButton==cpad::RB;
+        ph.lb=stripButton==cpad::LB;
+        stripButton=0;
+    }else if(g_cc.open && cc_is_wd(g_cc.page) && (ph.lb || ph.rb) &&
+             (g_cpad.combo & (ph.rb?cpad::RB:cpad::LB))){
+        stripButton=ph.rb?cpad::RB:cpad::LB;
+        stripPage=g_cc.page;
+        ph.lb=ph.rb=false;
+    }
     bool pad_toggle = ph.toggle;
     if (pad_toggle && g_cc.open && g_cpad.tab_btn && (g_cpad.combo & g_cpad.tab_btn) && g_cpad.tab_from >= 0) {
         g_cc.page = g_cpad.tab_from;  // the combination's bumper turned the page on its way: back to where it was
@@ -14116,7 +14140,12 @@ void cc_tick()
                 if (!words(g_cc.sel))
                     break;
             }
-        if (pu || pd) {
+        if ((ph.lb || ph.rb) && !pad_toggle && now.kinds.size()>1 && row_ok(g_cc.sel) &&
+            now.rows[g_cc.sel].wk>=0 && now.rows[g_cc.sel].pic>=50 && now.rows[g_cc.sel].pic<=52 &&
+            cc_is_wd(g_cc.page)) {
+            const int nk=int(now.kinds.size());
+            su_kind_pick((std::max(now.kind,0)+(ph.rb?1:nk-1))%nk);
+        } else if (pu || pd) {
             if (ph.lb || ph.rb) {  // a bumper: remembered while it is down (the open combination puts the page back)
                 g_cpad.tab_btn = ph.rb ? cpad::RB : cpad::LB;
                 g_cpad.tab_from = page_was;

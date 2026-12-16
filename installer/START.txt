@@ -52,7 +52,8 @@ have labels and icons only. No picture pack is bundled.
 
 Clothes > Clothing fit defaults to Layered. Try a top with a shirt.
 Choose another shirt to replace the first. Pick it again to remove it.
-In Tattoos, expand a body area and select several designs.
+On a card, use LB/RB or Left/Right for categories and tattoo areas.
+Move up to the controls above the cards to switch pages with LB/RB.
 Close F5 to apply. Allow up to three seconds for a pending fit check.
 Check the player after closing. The game can still reject combinations.
 Imported models have a separate Clothing fit option under Game wardrobe.

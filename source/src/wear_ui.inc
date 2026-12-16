@@ -899,7 +899,9 @@ void wd_build(CcView& v, int page)
         if (g_pe.on)  // a person of the world: nothing stays until Save
             cc_row(v, 4, pick + " Apply to all updates every " + g_pe.label + " in the world.");
         else if (sel == 38)
-            cc_row(v,4,"Open an area to browse. Select a design to layer it, or select it again to remove it. Some designs may cover others.");
+            cc_row(v,4,"Select to add a design. Select again to remove it. Close F5 to apply.");
+        else if(wd_additive(sel))
+            cc_row(v,4,"Wear one item per category. Select again to remove it. Close F5 to apply.");
         else if (sel == 31)
             cc_row(v, 4, "Enter keeps a cut. Follow game hairstyle clears just the cut. Default can select the original cut. A swapped look may supply its own hair.");
         else

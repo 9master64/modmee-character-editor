@@ -26,12 +26,19 @@ int main() {
     assert(ink::area("hand, left")==ink::Hands);
     assert(ink::area("")==ink::Other);
     ink::Browser browser;
-    browser.toggle(ink::Hands);browser.toggle(-1);browser.toggle(ink::Count);
-    assert(browser.mask()==(1u<<ink::Hands));
-    browser.search("upper back");assert(browser.open(ink::Back));
-    browser.toggle(ink::Back);browser.search("upper back");assert(!browser.open(ink::Back));
-    browser.search("torso");assert(browser.open(ink::Back));
-    browser.search("");assert(browser.open(ink::Hands)&&!browser.open(ink::Back));
+    for(unsigned mask=0;mask<(1u<<ink::Count);++mask){
+        browser={};
+        assert(browser.rebuild("",mask)==0);
+        assert(!browser.pick(-1)&&!browser.pick(browser.size));
+        for(int i=1;i<browser.size;++i){
+            assert(browser.pick(i) && (mask & (1u<<browser.area())));
+            assert(browser.rebuild("",mask)==i);
+            assert(browser.rebuild("upper back",1u<<ink::Back)==0);
+            assert(browser.pick(1)&&browser.area()==ink::Back);
+            assert(browser.rebuild("torso",1u<<ink::Front)==0);
+            assert(browser.rebuild("",mask)==i);
+        }
+    }
     {
         wardrobe::Favorites fav;
         const auto a=fav.key(0x0300020b,0x312b3086), b=fav.key(0x0300020b,0x3e73c25e);

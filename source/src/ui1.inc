@@ -584,23 +584,32 @@ void su_wd_cards(CcView& v,int k,const std::vector<uint16_t>& rows,const std::ve
     if(k!=38 || !g_wd_slots_done || !wd_kits_ready() || (rows.empty() && xrows.empty()))
         return su_wd_section(v,k,rows,xrows,xn,picked);
     using namespace modmee::ink;
-    g_ink_groups.search(g_cc.search);
     std::vector<uint16_t> shop[Count];
     std::vector<uint32_t> extra[Count];
     unsigned visible=0;
     for(auto i:rows) shop[su_ink_location(wd::PIECES[i].h,i).group].push_back(i);
     for(auto i:xrows) extra[su_ink_location(g_wd_extra[i].h,-1).group].push_back(i);
     for(int i=0;i<Count;++i) if(!shop[i].empty() || !extra[i].empty()) visible|=1u<<i;
-    const bool expand=(g_ink_groups.mask()&visible)!=visible;
-    cc_row(v,0,expand?"Expand all areas":"Collapse all areas",A_INK_ALL,int(expand));
+    // Use the normal wardrobe strip, including its counts, selection
+    // markers, keyboard, controller, wheel and mouse event targets.
+    auto& browser=g_ink_groups;
+    v.kind=browser.rebuild(g_cc.search,visible);
+    v.kinds={"All"};v.kind_count={int(rows.size()+xrows.size())};v.kind_changed={0};
+    const auto marked=[&](uint32_t h){return picked?wd_item_in(*picked,h):contains(g_wd_seen,h);};
+    for(int c=1;c<browser.size;++c){
+        const auto i=browser.tabs[c];
+        v.kinds.push_back(names[i]);
+        v.kind_count.push_back(int(shop[i].size()+extra[i].size()));
+        bool on=false;
+        for(auto id:shop[i])if(marked(wd::PIECES[id].h)){on=true;break;}
+        if(!on)for(auto id:extra[i])if(marked(g_wd_extra[id].h)){on=true;break;}
+        v.kind_changed.push_back(on);
+        if(on)v.kind_changed[0]=1;
+    }
     g_su_col0=0;
     for(int i=0;i<Count;++i) {
-        if(!(visible&(1u<<i))) continue;
-        const bool show=g_ink_groups.open(i);
-        const auto total=shop[i].size()+extra[i].size();
-        cc_row(v,0,std::string(show?"-  ":"+  ")+names[i],A_INK_GROUP,i,
-               std::to_string(total)+(total==1?" style":" styles"));
-        if(show) su_wd_section(v,k,shop[i],extra[i],extra[i].size(),picked);
+        if(!(visible&(1u<<i)) || (v.kind && browser.area()!=i))continue;
+        su_wd_section(v,k,shop[i],extra[i],extra[i].size(),picked);
     }
 }
 

@@ -20,14 +20,27 @@ inline Area area(std::string_view s) {
     return Other;
 }
 struct Browser {
-    static constexpr unsigned all=(1u<<Count)-1;
-    unsigned expanded=0,results=all;
+    static constexpr int All=-1;
+    int selected=All,results=All;
+    int tabs[Count+1]={All},size=0;
+    bool focus=false;
     std::string last;
-    void search(const std::string& query) {
-        if(last!=query){last=query;results=all;}
+    int& area(){return last.empty()?selected:results;}
+    int rebuild(const std::string& query,unsigned visible) {
+        if(last!=query){last=query;results=All;}
+        size=1;
+        int active=0;
+        for(int i=0;i<Count;++i)if(visible&(1u<<i)){
+            if(area()==i)active=size;
+            tabs[size++]=i;
+        }
+        if(!active)area()=All;
+        return active;
     }
-    unsigned& mask(){return last.empty()?expanded:results;}
-    bool open(int n){return n>=0 && n<Count && (mask()&(1u<<n));}
-    void toggle(int n){if(n>=0 && n<Count)mask()^=1u<<n;}
+    bool pick(int index){
+        if(index<0 || index>=size || tabs[index]==area())return false;
+        area()=tabs[index];focus=true;
+        return true;
+    }
 };
 }

@@ -35,7 +35,7 @@
 - **Close F5 to apply.** If your last choice is still loading, give the fit check up to three seconds. Closing again skips the wait. The editor checks the player separately and tries to equip missing pieces individually when the game drops a shared layer. The game can still reject pieces or hide one mesh behind another.
 - **Classic** uses the earlier clothing conflicts. **Solo** also hides outerwear while browsing. For imported models use **Clothes → Game wardrobe → Clothing fit**. Those changes stay on the visual model for the session and are excluded from Save fit.
 - **Movement** releases a borrowed walk on attack input and waits for a quiet interval before resuming it. This also runs while a custom visual model follows the player. Live combat transitions still need testing.
-- **Tattoos** opens with collapsible body areas once the game catalogue is ready. Select an area with a controller, mouse or keyboard, or search for words like `upper back` or `torso front`. Search opens matching groups and clearing the search restores your browsing state.
+- **Tattoos** uses the same category bar as Clothes. With a card selected, use LB/RB, Left/Right or the arrows on the bar to browse body areas. The bar shows counts and marks areas with selected designs. Search across areas with terms such as `upper back` or `torso front`. Clear the search to return to your area.
 - Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character. **Not confirmed** means the editor has no matching item in the preview. If the game drops a design during a fit check on a regular lead, the editor requests the previous look again. Some placements only accept one design.
 
 RC7 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
@@ -633,7 +633,7 @@ and the cache in `modmee_thumbs`. Every kind starts with
 two cards: **None** (that kind off; not for Hairstyle, Hair colour, Beard colour and Eyebrows) and **Default**
 (the game's default outfit pieces of that kind for Lucia and Jason, the person's own piece for a person of the
 world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by body area
-and placement. Expand an area to see its designs. **Rest on a piece to try it on** with your other layers.
+and placement. Choose an area on the category bar. **Rest on a piece to try it on** where hover previews are available.
 Press <kbd>Enter</kbd> (<kbd>A</kbd>) to keep it. Moving off it or closing the editor cancels the preview. Tattoos, makeup, nails,
 jewellery and piercings stack: <kbd>Enter</kbd> on a piece adds it or takes it off. The search box finds a
 piece by name; with no hits it lists the kinds on the page that have some. "Jason's own" (or Lucia's) puts back what the
@@ -680,7 +680,7 @@ be in front.
 | D-pad <kbd>Left</kbd> / <kbd>Right</kbd> | On a slider: move it (hold to keep going). On a switch or a row of choices: the previous or next choice. On a wardrobe list: the previous or next kind (hair, beards, eyebrows and so on). |
 | <kbd>A</kbd> | Pick the row. On a wardrobe piece you rest on: keep it (tattoos, makeup, nails, jewellery and piercings: add it or take it off). Hold <kbd>A</kbd> for half a second on a slider to put it back to its start. |
 | <kbd>B</kbd> | Close the editor. With text in the search box, the first press empties the search. |
-| <kbd>LB</kbd> / <kbd>RB</kbd> | The previous or next page. |
+| <kbd>LB</kbd> / <kbd>RB</kbd> | On a wardrobe card, switch categories or tattoo areas. Move up to the controls above the cards to switch pages. |
 | Right stick | Left and right turn the camera around the character; up and down zoom in and out. |
 | <kbd>R3</kbd> (press the right stick) | The next camera view: Face, Upper body, Legs, Feet, Whole body. |
 

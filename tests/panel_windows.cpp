@@ -229,7 +229,7 @@ int main(int argc,char** argv) {
             puts("PASS local card cache 2554 loads, 96 retained, hot card kept, 4200 misses, 0 after release");
         }
         // Give real catalogue items synthetic, deliberately shared placements.
-        // Verify the collapsed list, search terms and action routing at every scale.
+        // Verify the clothing-style strip, search terms and routing at every scale.
         {
             auto prior=v;
             v.rows.clear();v.tab=3;v.tabs[3]="Tattoos";v.sel=0;v.ver=++ver;w.scroll=0;
@@ -242,7 +242,8 @@ int main(int argc,char** argv) {
                 g_wd_slot[h]=slots[ink.size()];g_wd_kits[i].items={h};ink.push_back(i);
             }
             if(ink.size()!=8)return 51;
-            g_ink_groups={};g_cc.search.clear();
+            const auto priorPage=g_cc.page;
+            g_cc.page=P_WD-2;g_ink_groups={};g_cc.search.clear();
             auto draw=[&]{
                 v.rows.clear();
                 cc_row(v,3,"",A_SEARCH,0,"Search by design, body area or item ID");
@@ -250,14 +251,14 @@ int main(int argc,char** argv) {
                 arrange_cards(v.rows,0,1);
             };
             draw();
-            if(v.rows.size()!=9)return 52;
-            auto back=std::find_if(v.rows.begin(),v.rows.end(),[](auto& row){
-                return row.act==A_INK_GROUP && row.arg==modmee::ink::Back;
-            });
-            if(back==v.rows.end())return 53;
-            v.sel=int(back-v.rows.begin());
-            cc_press_do(*back,-1);
+            if(v.kinds.size()!=8 || v.kind_count.size()!=8 || v.kind!=0 || v.kind_count[0]!=8)return 52;
+            auto back=std::find(v.kinds.begin(),v.kinds.end(),"Back");
+            if(back==v.kinds.end())return 53;
+            const int ix=int(back-v.kinds.begin());
+            su_kind_pick(ix);
             draw();
+            if(v.kind!=ix || v.kind_count[ix]!=2)return 53;
+            for(int j=0;j<int(v.rows.size());++j)if(v.rows[j].act==A_WD_PIECE){v.sel=j;break;}
             if(std::count_if(v.rows.begin(),v.rows.end(),[](auto& r){return r.act==A_WD_PIECE;})!=2)return 54;
             for(auto q:{"upper back","torso front","knee right","left hand","arm right","neck","ankle left"}){
                 unsigned found=0;
@@ -269,9 +270,12 @@ int main(int argc,char** argv) {
             }
             if(!su_render(v,w,width,height))return 56;
             if(height==1080 && !su_save_png(L"tattoos.png"))return 57;
-            cc_press_do(v.rows[v.sel],-1);
-            if(g_ink_groups.open(modmee::ink::Back))return 58;
-            printf("PASS tattoo browser height %d, 7 areas, shared placement, search, expand and collapse\n",height);
+            for(int i=0;i<8;++i){
+                su_kind_pick(i);draw();
+                if(v.kind!=i || std::count_if(v.rows.begin(),v.rows.end(),[](auto& r){return r.act==A_WD_PIECE;})!=v.kind_count[i])return 58;
+            }
+            g_cc.page=priorPage;g_ink_groups={};
+            printf("PASS tattoo browser height %d, 7 areas, placement search and wardrobe strip routing\n",height);
             v=prior;g_wd_slots_done=false;g_wd_read=0;g_wd_kits.clear();g_wd_slot.clear();g_wd_kind_slots.clear();
         }
         // Exercise the same hit routing as the real mouse path, at every DPI.

@@ -812,7 +812,7 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
             add("Enter|Click", "A", !v.enter.empty() ? v.enter : r->on ? "Selected" : "Select", 4, v.sel, -1.f);
         if (!v.kinds.empty() && r->kind != 1 && r->kind != 5 && r->kind != 7 && r->kind != 9) {  // sideways goes through the kinds strip
             const int nk = static_cast<int>(v.kinds.size());
-            add(LR, "DPAD_LR", "Kind", 24, (std::max(v.kind, 0) + 1) % nk);
+            add(LR, "DPAD_LR", r->wk==38?"Area":"Category", 24, (std::max(v.kind, 0) + 1) % nk);
         }
         if (r->copyFace) add("Ctrl+F","X","Copy face",4,v.sel,104.f);  // Copy face (face_copy_ui.inc)
         if (r->copyClothes) add("Ctrl+C","","Copy clothes",4,v.sel,103.f);
@@ -825,7 +825,9 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
     }
     if (search)
         add("A-Z", "", "Search");
-    add("PgUp|PgDn", "LBRB", "Category");
+    const bool card=r && r->wk>=0 && r->pic>=50 && r->pic<=52 && v.kinds.size()>1;
+    if(card && su_pad(v)) add("", "LBRB", r->wk==38?"Area":"Category");
+    else add("PgUp|PgDn", "LBRB", "Page");
     add("Drag", "RS", "Rotate");
     // (another key set with editor_key= in the .ini closes the editor too: named here, since no other line on screen does)
     add(g_cfg.editor_vk != 0x74 ? "Esc|" + g_cfg.editor_key : std::string("Esc"), "B", "Close", 5);
