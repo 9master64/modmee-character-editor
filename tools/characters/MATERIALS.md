@@ -1,4 +1,4 @@
-# Private offline character material experiment
+# Offline character material experiment
 
 Use a local GLB and the same verified FR1 reference directory as the character converter. Choose a new output directory for each run.
 

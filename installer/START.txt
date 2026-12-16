@@ -23,7 +23,9 @@ F5 > Body > Proportions and skin opens the new controls on either regular
 lead. Native definition, stretch marks, cellulite and tan lines depend on
 the worn body pieces. The game may need an outfit change to show them.
 Reimport older JSON presets to pick up compatible bone and skin settings.
-This is a private test build. Live performance and appearance need checking.
+This experimental release reduces repeat checks on copies without facial
+bones. Live performance and appearance still need testing. If you see a
+hitch, save a local diagnostic report and note whether F5 was open.
 
 After installing, Import shapes accepts local VICBBE version 1 JSON files.
 Use F5 > Body > Load shape library on the matching regular body. Pick a
@@ -57,7 +59,9 @@ to upgrade an existing numbered plugin. Your installed model stays intact.
 In free roam as Lucia or Jason open F5 > Character > Imported models, select one,
 then choose Load in F5. The panel shows progress, then opens on Body.
 Use Face, Body, regional tabs, Proportions and Fit on compatible meshes.
-Clothes adjusts imported layers. Iris, pupil and teeth controls need
+Clothes > Game wardrobe lets you try clothing over an imported outfit.
+Use Remove game layers to clear it. Save fit skips temporary game layers.
+Clothes also adjusts imported layers. Iris, pupil and teeth controls need
 separately named surfaces. Native skin effects do not transfer.
 F5 or Esc closes the controls and keeps the model active. Press F5 to resume.
 Use Character > Return to Lucia or Return to Jason to end the session.
