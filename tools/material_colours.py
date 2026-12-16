@@ -40,7 +40,7 @@ def pick(items, index):
     return items[index]
 
 
-def dye(doc, buf, pbr, regions, replacement=None):
+def dye(doc, buf, pbr, regions, replacement=None, overlay=None):
     """Clone a base map for one material, retaining UV transforms, sampler and alpha."""
     import numpy as np
     from PIL import Image
@@ -90,6 +90,16 @@ def dye(doc, buf, pbr, regions, replacement=None):
         if replacement is None and factor[channel] != 1:
             lut = np.array([srgb(linear(x) * factor[channel]) for x in range(256)], dtype=np.uint8)
             plane[~used] = lut[plane[~used]]
+    if overlay is not None:
+        check(0 < Path(overlay).stat().st_size <= 32 << 20, "Overlay exceeds 32 MiB")
+        with Image.open(overlay, formats=["PNG"]) as layer:
+            check(layer.size == (pixels.shape[1], pixels.shape[0]) and layer.n_frames==1
+                  and "A" in layer.getbands(), "Use a single matching RGBA PNG for the overlay")
+            rgba=np.asarray(layer.convert("RGBA"))
+            check(rgba[:,:,3].any(), "Overlay is fully transparent")
+            # Preserve the original silhouette. Transparent artwork changes no texels.
+            weight=rgba[:,:,3:4].astype(np.float32)/255
+            pixels[:,:,:3]=np.rint(pixels[:,:,:3]*(1-weight)+rgba[:,:,:3]*weight).astype(np.uint8)
     stream = io.BytesIO()
     Image.fromarray(pixels).save(stream, format="PNG")
     raw = stream.getvalue()

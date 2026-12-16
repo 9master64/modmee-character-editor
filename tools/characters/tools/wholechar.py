@@ -25,16 +25,20 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def weld(v,f,weights,joints,maps,materials,ids,atlas,skipped,meta):
+def weld(v,f,weights,joints,maps,materials,ids,atlas,skipped,meta,groups=None):
     # Average weights over coincident source vertices before any cut.
-    u,inv=np.unique(np.round(v,6),axis=0,return_inverse=True)
+    rows=np.round(v,6)
+    if groups is not None:rows=np.column_stack((rows,groups))
+    u,inv=np.unique(rows,axis=0,return_inverse=True)
+    layer=u[:,3].astype(int) if groups is not None else None
+    u=u[:,:3]
     inv=inv.ravel()
     w=np.zeros((len(u),len(joints)))
     np.add.at(w,inv,np.vstack(weights))
     w/=w.sum(1,keepdims=True)
     nz=inv[f]
     good=np.all(np.diff(np.sort(nz,axis=1),axis=1)>0,axis=1)
-    return SimpleNamespace(v=u,w=w,joints=joints,faces=f[good],inv=inv,
+    return SimpleNamespace(v=u,w=w,layer=layer,joints=joints,faces=f[good],inv=inv,
         uv=np.vstack(maps),materials=materials,mat=np.array(ids)[good],atlas=atlas,
         skipped=skipped+int((~good).sum()),credit=meta)
 
@@ -251,6 +255,15 @@ def build(path,sex,src,out,*,prepared=None):
     if obj.credit['sha256']!=sha(path): raise ValueError('input changed during conversion')
     b=A.load_rig(src.resolve(),sex)
     p,t=retarget(obj,b)
+    if getattr(obj,'layer',None) is not None:
+        from tools.layers import settle
+        settle(obj,p)
+    from tools.skinning import check
+    obj.w,stats=check(p,obj.inv[obj.faces],obj.w,getattr(obj,'smooth_weights',False))
+    obj.credit['weights']=stats
+    print('Skinning:',stats['vertices'],'positions,',stats['rigid'],'rigid,',stats['reduced_to_four'],
+          'with more than four influences, sharp short edges',stats['sharp_before'],'to',stats['sharp_after'],
+          'changed vertices',stats['changed'])
     skin=weights(obj,b)
     segmented=getattr(obj,'segmented',False)
     target=out/(path.stem+'-'+sex)

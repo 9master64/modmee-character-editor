@@ -1544,6 +1544,18 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return m == WM_ERASEBKGND ? 1 : m == WM_MOUSEACTIVATE ? MA_NOACTIVATE : DefWindowProcW(h, m, wp, lp);
     CcWin& w = g_ccw;
     if (!w.interactive && m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
+    if(w.v.model_edit && w.v.import_id){
+        if(m==WM_CLOSE) {cc_ev(editor_input::Close);return 0;}
+        if(m==WM_LBUTTONDOWN){
+            int hit=modmee::panel::edit_hit(short(LOWORD(lp)),short(HIWORD(lp)),w.s);
+            if(hit>=0) {
+                const float at=std::clamp((short(LOWORD(lp))/w.s-28.f)/181.f,0.f,1.f);
+                cc_ev(editor_input::ModelEdit,hit,at);
+            }
+            return 0;
+        }
+        if(m>=WM_MOUSEFIRST && m<=WM_MOUSELAST)return 0;
+    }
     if (w.v.import_id) {
         if (m==WM_CLOSE || (m==WM_LBUTTONDOWN && modmee::panel::import_button(w.s).contains(
                 static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))))) {
@@ -1742,6 +1754,15 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
                 if (m == WM_LBUTTONDOWN && hoverKey) cc_ev(31, idx);
                 return 0;
             }
+        }
+        if(kind==21){
+            if(m==WM_LBUTTONDOWN && idx>=0 && idx/16<int(w.v.rows.size()) && w.v.rows[idx/16].pic==60)
+                cc_ev(4,idx/16,float(idx%16));
+            return 0;
+        }
+        if(kind==20) {
+            if(m==WM_LBUTTONDOWN) cc_ev(editor_input::ExpandStyles,idx);
+            return 0;
         }
         const int hb = kind == 3 ? idx : -1, hw = kind == 2 ? idx : -1, hv = kind == 4 ? idx : -1, tab = kind == 1 ? idx : -1, hp = kind == 6 ? idx : -1;
         const int hk = kind == 7 ? idx : -1;
@@ -2547,6 +2568,13 @@ constexpr int A_WHO_CARD = 900;   // ui1: a card of the Character page (arg 1 Lu
 constexpr int A_HC_PRESET = 902;  // ui1: any colour's presets row (arg: hair 0 / beard 1; the chip: the preset)
 constexpr int A_HC_GROUP = 903, A_HC_PART = 904, A_HC_VIEW = 905;
 constexpr int A_FREEZE_POSE = 907;
+constexpr int A_STUDIO=14003,A_STUDIO_POSE=14004,A_STUDIO_VIEW=14005,A_STUDIO_TURN=14006;
+bool g_studio=false;
+double g_motion_start=0;
+int g_view_angle=0,g_model_angle=0;
+constexpr int A_GRID_STYLE=14001, A_GRID_RETRY=14002;
+int g_grid_style=1;
+bool g_grid_retry=false;
 constexpr int A_HC_MODE = 908;
 bool cc_is_wd(int pg) { return pg <= P_WD && pg > P_WD - WD_NPAGES; }
 int cc_wd_index(int pg) { return P_WD - pg; }
@@ -3223,7 +3251,8 @@ int cc_macro_n(int act)
             n += cg_has(id);
     return n;
 }
-constexpr float CC_MACRO_LO[2] = {-1.0f, -0.4f}, CC_MACRO_HI[2] = {1.2f, 1.2f};  // fat, muscle
+constexpr auto& CC_MACRO_LO=modmee::motion::macroLow;
+constexpr auto& CC_MACRO_HI=modmee::motion::macroHigh;
 void cc_macro_set(int act, float v)
 {
     if (act == A_FAT) {
@@ -6278,6 +6307,7 @@ void fs_copies_tick()
             }
         }
     }
+    tk_lap("face copy discovery");
     fs_x_tick();
 }
 // Every quarter second: the people of an edited model who are in the world get the saved change. Each one passes the
@@ -7915,7 +7945,7 @@ uintptr_t cc_pose_target()
         !g_subj.on || g_subj.ptr != p || !same_h(g_subj.h,g_doll.h) || g_subj.who != g_cc_who)
         return 0;
     const auto real = real_player_ptr();
-    return real && p != real && ped_ptr_by_handle(g_doll.h) == p ? p : 0;
+    return real && p != real && gt_ped_live(p) && same_h(entity_guid(p),g_doll.h) ? p : 0;
 }
 // The look (or their own again) onto the person's copy, from inside its own script: their model and outfit first
 // (the game refuses a person's pieces while nobody of that model is in memory), then the pieces.
@@ -8521,6 +8551,7 @@ void cc_cam_tick()  // open: every tick the point the camera circles follows the
         float em[8] = {};
         safe_read(s.emtx, em, sizeof em);
         g_ccam.face = std::atan2(em[1], em[0]) + 1.5707963f;
+        g_model_angle=g_view_angle=0;
         if (g_ccam.view < 0)
             cc_cam_view(2);
         g_ccam.held = true;
@@ -10542,6 +10573,7 @@ void cc_build(CcView& v)
     char b[96];
     v.rows.clear();
     v.dye_session = 0;
+    v.card_style = 0;
     static appearance::ViewSession session;
     v.view_session = session.observe(fc_owner(), g_wear_cross);
     v.preset_who = 0;
@@ -10644,6 +10676,16 @@ void cc_build(CcView& v)
         iris_live::rows(v);
         // Her own head bones, moved and scaled: nobody's look is copied.
         const bool held = editor_pose::active.load() != 0;
+        if(!g_pe.on && !g_npc_browse) {
+            cc_row(v,0,"Preview studio",A_STUDIO,0,g_studio?"Close":"Poses and angles",g_studio);
+            if(g_studio) {
+                cc_row(v,7,"Camera\x1f" "Front|Right|Back|Left",A_STUDIO_VIEW,0,cc_flags(4,g_view_angle));
+                cc_row(v,7,"Turn model\x1f" "Centre|45|90|135|180|225|270|315",A_STUDIO_TURN,0,cc_flags(8,g_model_angle));
+                cc_row(v,7,"Pose\x1f" "Live|Hold|Left|Sway|Right|Nod|Shake|Tilt",A_STUDIO_POSE,0,
+                       cc_flags(8,held?editor_pose::mode.load():0));
+                v.rows.back().pic=60;
+            }
+        }
         cc_row(v, 0, held ? "Resume movement" : "Freeze pose", A_FREEZE_POSE, 0,
                held ? "Held until you close F5 or switch characters" : "Hold the preview still while editing", held);
         cc_defaults_row(v);
@@ -12519,7 +12561,7 @@ void cc_press_do(const CcRow& r, int chip)
     };
     switch (r.act) {
 #ifndef MODMEE_CHARACTER
-    case 981: case 982: case 983: case 984:
+    case 981: case 982: case 983: case 984: case 985: case 986: case 987:
         if (g_cc.page==P_WHO && !g_pe.on && !g_npc_browse && !clothing_rgb::open && !g_cc.cmp)
             imported::press(r.act,r.arg);
         return;
@@ -12585,6 +12627,13 @@ void cc_press_do(const CcRow& r, int chip)
     }
     case A_SETTING:
         su_setting_press(r.arg, chip);
+        break;
+    case A_GRID_STYLE:
+        cycle(g_grid_style,3);
+        break;
+    case A_GRID_RETRY:
+        g_grid_retry=chip<0 ? !g_grid_retry : chip==1;
+        ++g_cc.top;
         break;
     case A_WD_CLOTHES_FILTER:
         wd_clothes_filter_press(chip);
@@ -12769,6 +12818,41 @@ void cc_press_do(const CcRow& r, int chip)
             g_cc_note = "That piece is back as made (Undo brings the shape back).";
         }
         break;
+    case A_STUDIO:
+        g_studio=!g_studio;
+        break;
+    case A_STUDIO_VIEW:
+        if(!g_ccam.held || !cc_pose_target()){g_cc_note="Wait for the preview.";break;}
+        cycle(g_view_angle,4);
+        cc_view_touched();
+        g_ccam.head=180.f+90.f*g_view_angle;
+        break;
+    case A_STUDIO_TURN: {
+        if(!g_ccam.held || !cc_pose_target()){g_cc_note="Wait for the preview.";break;}
+        int angle=g_model_angle;
+        cycle(angle,8);
+        vise::NativeCall command{};
+        command.push_handle(g_doll.h);
+        command.push_f32(std::remainder(g_ccam.face*57.29578f-90.f+angle*45.f,360.f));
+        if(call(0xBA3B9AE430D463F9ULL,command)) g_model_angle=angle;
+        else g_cc_note="Preview rotation unavailable.";
+        break;
+    }
+    case A_STUDIO_POSE: {
+        int mode=editor_pose::active.load()?editor_pose::mode.load():0;
+        cycle(mode,8);
+        if(!mode){editor_pose::stop();break;}
+        if(!cc_pose_target()){g_cc_note="Wait for the preview.";break;}
+        if(editor_pose::active.load() && editor_pose::actor==g_subj.ptr) {
+            editor_pose::phase.store(0.f);
+            editor_pose::mode.store(mode);
+        } else if(!editor_pose::start(cc_pose_target(),mode)){
+            g_cc_note="This preview cannot hold a pose.";
+            break;
+        }
+        g_motion_start=g_now;
+        break;
+    }
     case A_FREEZE_POSE:
         if (editor_pose::active.load()) {
             editor_pose::stop();
@@ -13457,6 +13541,7 @@ void cc_tick()
     cc_doll_tick();
     clothing_rgb::refresh();
     if (const auto sk = editor_pose::active.load()) {
+        if(editor_pose::mode.load()>=2) editor_pose::phase.store(float(g_now-g_motion_start));
         StSkel current;
         const auto p = cc_pose_target();
         if (!p || p != editor_pose::actor || !st_open(p,current) || current.obj != sk)
@@ -13486,12 +13571,14 @@ void cc_tick()
     tk_lap("people of the world");
     // A normal wardrobe write replaces the imported body's single verified kit.
     if (!importedBody) wd_keep_tick();
+    tk_lap("wardrobe keep");
     const bool story_player = !g_bs_on && !g_subj.on;
     hl_switch_tick(story_player, story_player && bs_native_switching());
     if (!g_bs_on) hl_tick();
+    tk_lap("hairstyle keep");
     wself_tick();
     wself_follow_tick();
-    tk_lap("wardrobe keep");
+    tk_lap("outfit follow");
     hl_others_tick();
     tk_lap("hair of others");
     if (g_cc.open) {
@@ -13727,6 +13814,12 @@ void cc_tick()
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
         } else if (e.type == editor_input::Favorite) {
             wd_toggle_favorite(now.rows[e.a]);
+        } else if (e.type==editor_input::ExpandStyles) {
+            if(row_ok(e.a) && cc_is_wd(g_cc.page) && su_is_card(now.rows[e.a])) {
+                g_grid_style=2;
+                g_cc.sel=e.a;
+                cc_build(now);
+            }
         } else if (e.type == 31) {
             const auto& card = now.rows[e.a];
             if (card.dye_rgb >= 0 && card.on) {

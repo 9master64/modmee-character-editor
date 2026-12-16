@@ -38,6 +38,9 @@ DWORD expectedInput=0;
 using Transfer=bool(*)(H,H,uintptr_t,uintptr_t,uint32_t);
 Transfer receive=nullptr;
 bool approved=false, aborting=false, delivered=false, reuse=false;
+// Only set once the whole batch has been requested. Later retries may
+// observe those same handles, never register or request a second batch.
+bool waitingAssets=false;
 bool ticket(int run){
     if(!approved || aborting || run!=2)return false;
     HWND front=GetForegroundWindow();
@@ -599,6 +602,8 @@ bool retained11(){
     return ai::cat_find(cat,mg::parentKit,&refs)&&refs==saved11[0].r.refs+mg::leg11;
 }
 struct Trial {
+    uint32_t lead=0;
+    int resident=0, problem=0;
     RetireProof life{};
     uint64_t nextAudit=0;
     unsigned drainedEntries=0;
@@ -616,14 +621,14 @@ struct Trial {
     std::pair<uint64_t,uint64_t> request{};
 
     uint64_t began=0, until=0, last=0, viewAt=0;
-    bool interrupted=false, canReplay=false;
+    bool interrupted=false, canReplay=false, parked=false;
     int view=0;
     bool ok=false,clean=false, uncertain=false, announced=false;
     bool worldSame()const{
 
         return before && me.valid() && player && same_h(me,real_player_ped()) &&
             real_player_ptr()==player && ped_ptr_by_handle(me)==player &&
-            played_character()==PERSCHAR_LUCIA && story_model(PERSCHAR_LUCIA,player) &&
+            lead && played_character()==lead && story_model(lead,player) &&
             generation==g_load_over_gen && wd_exact_same(*before,capture(me));
     }
     bool owner()const{
@@ -715,6 +720,12 @@ struct Trial {
     }
     void finish(uint64_t ms,bool success,const char* why){
         if(phase>=drain)return;
+        if(!success){
+            using namespace modmee::models;
+            if(!strcmp(why,"residency")) problem=Timeout+resident;
+            else if(aborted12 || g_bs_sv==1 || g_bs_sq==1 || !strcmp(why,"save guard")) problem=Save;
+            else if(!strcmp(why,"readback") || !strcmp(why,"preload mismatch")) problem=Readback;
+        }
         logf("photo stop %s phase=%d",why,int(phase));
         // Only a session interruption of an already verified preview may
         // reuse the normal replay path, after cleanup has proved retirement.
@@ -821,6 +832,14 @@ struct Trial {
         if(initial){
             logf("REQUEST end world=%d donor=%d crowd=%d reserved=%d noLoan=%d",worldSame(),donor(false),crowd(false),mg::receipt.pending,noLoan());
         }
+        if(waitingAssets && initial && !actor && !marked && !copy.valid() && !job.active &&
+           !coll_valid(coll) && noLoan() && !uncertain && cam && callbacks && quietWorld &&
+           saves && allowed && !stream10::active.load() && !stream10::isolated &&
+           !at::installed && !at::enabled.load() && mg::receipt.pending && mg::selected==arm &&
+           mg::item_ok(true) && donor(false) && worldSame() && crowd(false) && stream10::sample(false)>=0){
+            logf("Retaining verified mesh requests for a same-model retry");
+            parked=true;phase=held;return;
+        }
         if(ok&&!aborted12&&initial&&mg::leg11+1<mg::limit11&&life.erased&&noEntity(life.h)&&worldSame()&&donor(false)&&crowd(false)&&
            callbacks&&cam&&saves&&allowed&&quietWorld&&stream10::isolated&&!stream10::active.load()&&!at::busy.load()&&
            !at::installed&&!at::enabled.load()&&at::target.ped==actor&&mg::receipt.pending&&mg::selected==arm){
@@ -861,20 +880,22 @@ struct Trial {
         if(aborted12||!saveClear()){aborted12=true;return finish(ms,false,"save guard");}
         if(phase==start){
             if(!g_base||!g_pool_ok||!g_req_ok||!g_spawn_ok||!labtrial::row::quiet_world())return;
-            if(!saveClear()||!labtrial::allowed()||!quiet()||g_who_played!=PERSCHAR_LUCIA){stable=0;return;}
+            if(!saveClear()||!labtrial::allowed()||!quiet()||(g_who_played!=PERSCHAR_LUCIA && g_who_played!=PERSCHAR_JASON)){stable=0;return;}
             if(!stable)stable=ms;
             static bool readyLogged=false;
             if(!readyLogged){logf("CATALOGUE people=%zu",g_people.size());readyLogged=true;}
             wd_slots_tick(400);
             if(g_wd_slots_done)wd_kits_tick(150);
             wd_places_build();wd_extra_build();
-            if(!g_wd_extra_done||ms-stable<(mg::leg11?350:2500)||!cur_script_key()||!prog_frequent())return;
+            if(!g_wd_extra_done||ms-stable<((reuse||waitingAssets||mg::leg11)?350:2500)||!cur_script_key()||!prog_frequent())return;
             std::string why;
-            me=real_player_ped();player=real_player_ptr();generation=g_load_over_gen;
+            lead=g_who_played;me=real_player_ped();player=real_player_ptr();generation=g_load_over_gen;
             before=std::make_unique<const Items>(capture(me));
             logf("single2 profile=%d hooks=%d routine=%d target=%d",at::profile(*arm)!=nullptr,g_host.has_hooks(),at::knownSetup(),at::target.asset!=nullptr);
             if(before->size()<8||before->size()>255||contains(*before,arm->kit)||contains(*before,mg::donor)||
-               !worldSame()||!(reuse ? (mg::selected==arm && mg::check32() && stream10::isolated) : labtrial::row::lab_idle(why))||!imp::build_ok(why)||!mg::abi()||
+               !worldSame()||!(reuse ? (mg::selected==arm && mg::check32() && stream10::isolated) :
+                  waitingAssets ? (mg::selected==arm && mg::receipt.pending && mg::item_ok(true) &&
+                                   !stream10::isolated && stream10::sample(false)>=0) : labtrial::row::lab_idle(why))||!imp::build_ok(why)||!mg::abi()||
                !at::available(*arm)||!donor(true)||!crowd(true)||!cameraGone()||look_body_place(0x3f50f104u)){
                 logf("preflight items=%zu world=%d abi=%d available=%d ready=%d why=%s",before->size(),worldSame(),mg::abi(),at::available(*arm),cameraGone(),why.c_str());
                 return finish(ms,false,"preflight");
@@ -882,6 +903,11 @@ struct Trial {
             if(!at::survey(player)){stable=0;return;}
             initial=true;
             ownerKey=cur_script_key();
+            if(waitingAssets){
+                if(!ownerKey||!noLoan()||!donor(false)||!worldSame()||!saveClear())
+                    return finish(ms,false,"resume gate");
+                stable=ms;readAt=ms;phase=upload;return;
+            }
             if(reuse){
                 if(!ownerKey||!noLoan()||!donor(false)||!worldSame()||!saveClear()||stream10::sample(false)!=3)
                     return finish(ms,false,"replay gate");
@@ -898,7 +924,7 @@ struct Trial {
             auto a=ai::added(arm->kit);
             if(!a||!a->in_cat||!noLoan()||!mg::item_ok(true)||!mg::hosts(*a,true)||!donor(false)||!worldSame()||!saveClear()||!identity())return finish(ms,false,"new registration declined");
             if(!stream10::direct())return finish(ms,false,"direct declined");
-            stable=ms;readAt=ms+300;phase=upload;return;
+            waitingAssets=true;stable=ms;readAt=ms+300;phase=upload;return;
         }
         if(!saveClear()||!labtrial::allowed()||!quiet()||!labtrial::row::quiet_world()||!worldSame()||!noLoan())return finish(ms,false,"world");
         if(phase==upload){
@@ -906,10 +932,13 @@ struct Trial {
             readAt=ms+750;
             int n=stream10::sample(false);
             logf("DIRECT resident=%d/3 age=%llu",n,ms-stable);
-            if(n<0||ms-stable>8000)return finish(ms,false,"residency");
+            if(n>=0 && n<=3)resident=n;
+            if(n<0)return finish(ms,false,"preload mismatch");
+            if(n!=3 && ms-stable>=8000)return finish(ms,false,"residency");
             if(n!=3)return;
             if(!stream10::prepared12())return finish(ms,false,"preload mismatch");
             if(!(reuse?mg::check32():mg::item_ok(true))||!donor(false)||(!reuse && !stream10::resolveTable())||!at::knownSetup()||!cameraReady())return finish(ms,false,"selection gate");
+            waitingAssets=false;
             logf("photo world player=%llx count=%zu donor verified",player,before->size());
             auto pos=coords_of(me);
             if(!std::isfinite(pos.x+pos.y+pos.z)||(!pos.x&&!pos.y&&!pos.z))return finish(ms,false,"location");
@@ -1046,15 +1075,15 @@ void stepLocked(){
             static uint64_t next=0;
             if(ms<next)return;
             next=ms+150;
-            if(g_base && g_pool_ok && g_req_ok && g_spawn_ok && g_who_played==PERSCHAR_LUCIA &&
+            if(g_base && g_pool_ok && g_req_ok && g_spawn_ok && (g_who_played==PERSCHAR_LUCIA || g_who_played==PERSCHAR_JASON) &&
                !in_load() && labtrial::row::quiet_world() && saveClear() && labtrial::allowed()){
                 static uint64_t nextReady=0;
-                if(ms>=nextReady){logf("mat21 Lucia ready savesClear=1 tick=%llu",ms);nextReady=ms+1000;}
+                if(ms>=nextReady){logf("mat21 player ready savesClear=1 tick=%llu",ms);nextReady=ms+1000;}
             }
             if(!ticket(2))return;
             if(!std::filesystem::exists(mg::path32/L"pack"/L"verified.txt"))return;
             if(!identity() || !g_base || !g_pool_ok || !g_spawn_ok || !g_req_ok ||
-               g_who_played!=PERSCHAR_LUCIA || !labtrial::allowed() || !saveClear() ||
+               (g_who_played!=PERSCHAR_LUCIA && g_who_played!=PERSCHAR_JASON) || !labtrial::allowed() || !saveClear() ||
                !labtrial::row::quiet_world() || !quiet())return;
             started=true;
             trial.arm=&mg::current11();

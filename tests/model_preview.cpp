@@ -8,16 +8,25 @@ bool gone=true,camera=true,drain=true,ok=true,ready=true,valid=true,world=true,s
 bool worldSame(){return world;} bool donor(bool){return stock;} bool crowd(bool){return others;}
 bool noEntity(int){return gone;} bool cameraGone(){return camera;}bool coll_valid(int){return !valid;}
 struct Ref{bool pending=true;};
-namespace mg {Ref receipt;int selected=1,leg11=0;bool check32(){return ok;}}
+namespace mg {Ref receipt;int selected=1,leg11=0;bool shared=false;bool item_ok(bool){return ok;}bool check32(){return ok;}}
 namespace at {Bit busy,enabled;bool installed=false;struct {int ped=9;}target;bool drained(){return drain;}void stop(){}}
 namespace stream10 {bool isolated=true;Bit active;bool off(){return !active.b;}int sample(bool){return ready?3:2;}bool published13(){return ok;}int order14[]{3},atlasKey=1;}
 struct Life{bool erased=true;int h=2;struct {bool on=false;bool live(int){return on;}}birth;};
-enum {showing,held,draining};
-struct Trial {int phase=held;bool canReplay=true,marked=false;struct {bool on=false;bool valid(){return on;}}copy;struct {bool active=false;}job;
+enum {showing,held,draining,start};
+struct Trial {bool initial=false,uncertain=false;int phase=held;bool canReplay=true,marked=false,parked=true;int arm=1;struct {bool on=false;bool valid(){return on;}}copy;struct {bool active=false;}job;
 int coll=0,actor=9;bool returned=true;bool noLoan(){return returned;}Life life;};
 bool interrupted=true,aborted12=false,uncertain=false,initial=true,callbacks=true,cam=true,saves=true,allowed=true,quietWorld=true;
 int actor=9,arm=1;
 Life life; Trial trial;
+namespace ai{struct List{bool empty(){return true;}}g_items;}
+namespace stream10 {bool mapping=false,watching=false;}
+bool aborting=true,reuse=true,waitingAssets=false;
+bool resume(){return (/*RESUME*/;}
+bool park(){
+ auto& marked=trial.marked;auto& copy=trial.copy;auto& job=trial.job;auto& coll=trial.coll;
+ auto noLoan=[](){return trial.noLoan();};
+ return (/*PARK*/;}
+bool early(){return (/*EARLY*/;}
 bool keep(){return (/*KEEP*/;}
 bool retry(){return (/*RETRY*/;}
 bool qualify(int phase,bool observed,bool success,const char* why){/*STOP*/return interrupted;}
@@ -34,6 +43,32 @@ struct Demo{
 };
 int main(){
  int n=0;
+ {
+    waitingAssets=true;stream10::isolated=false;ready=false;
+    actor=trial.actor=0;
+    for(int i=0;i<1000;i++)assert(park()&&resume());
+    for(auto b:{&trial.marked,&trial.copy.on,&trial.job.active,&trial.returned,&valid,&waitingAssets,
+                &stream10::isolated,&stream10::active.b,&mg::receipt.pending}){
+        *b=!*b;assert(!park()&&!resume());*b=!*b;
+    }
+    for(auto b:{&uncertain,&cam,&callbacks,&quietWorld,&saves,&allowed,&stock,&world,&others,&ok,&at::installed,&at::enabled.b}){
+        *b=!*b;assert(!park());*b=!*b;
+    }
+    mg::selected=2;assert(!park()&&!resume());mg::selected=1;
+    actor=trial.actor=9;waitingAssets=false;stream10::isolated=true;ready=true;
+    puts("PASS 1000 incomplete mesh retries and rejection of changed ownership or live resources");
+ }
+ {auto original=trial;
+  trial.phase=start;trial.actor=0;assert(early());
+  for(auto b:{&trial.initial,&trial.uncertain,&trial.marked,&trial.copy.on,&trial.job.active,
+              &stream10::mapping,&stream10::watching,&stream10::active.b}){
+      *b=true;assert(!early());*b=false;
+  }
+  for(auto b:{&aborting,&trial.returned,&camera,&drain,&valid,&reuse}){
+      *b=false;assert(!early());*b=true;
+  }
+  trial=original;assert(!early());}
+
  assert(qualify(showing,true,false,"session"));++n;
  assert(!qualify(showing,true,false,"world"));++n;
  assert(!qualify(showing,false,false,"session"));++n;

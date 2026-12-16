@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
-from material_colours import apply, catalog, choices, exchange, linear, srgb, targets
+from material_colours import dye, apply, catalog, choices, exchange, linear, srgb, targets
 from prepare_character import read, write
 
 
@@ -59,6 +59,23 @@ def pixels_of(doc, buf, slot):
 
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
+    overlay=root/"overlay.png"
+    artwork=np.zeros((8,8,4),dtype=np.uint8)
+    artwork[1,1]=[0,200,255,255]
+    artwork[5,5]=[213,5,0,128]
+    Image.fromarray(artwork).save(overlay)
+    doc,buf,base=sample()
+    pbr=doc['materials'][0]['pbrMetallicRoughness']
+    dye(doc,buf,pbr,[],overlay=overlay)
+    after=pixels_of(doc,buf,0)
+    assert np.array_equal(pixels_of(doc,buf,1),base)
+    assert np.array_equal(after[:,:,3],base[:,:,3])
+    assert np.array_equal(after[artwork[:,:,3]==0],base[artwork[:,:,3]==0])
+    assert tuple(after[1,1])==(0,200,255,255)
+    assert base[5,5,0]<after[5,5,0]<213
+    for size in ((8,8),(7,7)):
+        Image.new('RGBA',size).save(overlay)
+        rejects(lambda:dye(doc,buf,pbr,[],overlay=overlay))
     source = root / "original.glb"
     doc, data, pixels = sample()
     write(source, doc, data)

@@ -587,6 +587,7 @@ void bs_env_adopt()
 
 // The game's save flags as last seen: every change is logged (how often the game saves, with or without the swap).
 int g_bs_sv = -1, g_bs_sq = -1;
+modmee::SaveWindow g_save_window;
 void bs_save_watch()
 {
     const int sv = bs_ask(bsn::IS_SAVE_IN_PROGRESS) ? 1 : 0, sq = bs_ask(bsn::IS_AUTOSAVE_QUEUED) ? 1 : 0;
@@ -594,6 +595,7 @@ void bs_save_watch()
         return;
     if (g_bs_sv >= 0)
         logf("body: the game's save flags - a save runs %d, an autosave is queued %d (%s)", sv, sq, g_bs_on ? "on the other body" : "on the story body");
+    if(sv && !g_bs_sv) g_save_window.started(GetTickCount64());
     g_bs_sv = sv, g_bs_sq = sq;
 }
 // Health and weapons of a person, read only (status).

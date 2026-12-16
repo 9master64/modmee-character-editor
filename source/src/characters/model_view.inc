@@ -3,11 +3,13 @@ namespace visual {
 struct View {
     H player{},copy{};
     uintptr_t source=0,model=0,owner=0;
-    uint32_t ownerKey=0,load=0;
-    bool hidden=false,linked=false;
+    uint32_t ownerKey=0,load=0,lead=0;
+    bool hidden=false,linked=false,triedLinkedShow=false;
+    unsigned moves=0;uint64_t lastMove=0,worstGap=0;
     int inventory=-1;
     uint64_t start=0,seen=0,refresh=0,audit=0,poseAt=0,hideAt=0;
     unsigned frames=0;
+    uint64_t revealUntil=0;
 } view;
 bool live(){return view.model!=0;}
 int inventoryOf(H h){
@@ -25,12 +27,12 @@ int seat(H me){
     return bs_same(s.return_handle(),me)?1:2;
 }
 bool original(const View& v){
-    return v.source && v.player.valid() && exists(v.player) && ped_ptr_by_handle(v.player)==v.source &&
-           bs_same(entity_guid(v.source),v.player)&&story_model(PERSCHAR_LUCIA,v.source);
+    return v.source && v.player.valid() && exists(v.player) && gt_ped_live(v.source) &&
+           bs_same(entity_guid(v.source),v.player)&&story_model(v.lead,v.source);
 }
 bool ours(const View& v){
     return v.model && v.source!=v.model && v.copy.valid() && !bs_same(real_player_ped(),v.copy) &&
-           real_player_ptr()!=v.model && exists(v.copy) && ped_ptr_by_handle(v.copy)==v.model &&
+           real_player_ptr()!=v.model && exists(v.copy) && gt_ped_live(v.model) &&
            bs_same(entity_guid(v.model),v.copy) && entity_model(v.copy)==CC_DOLL_MODEL;
 }
 // The preview's script owns a single visibility request. Alpha = 0 did
@@ -74,6 +76,7 @@ bool linkCopy(const View& v){
 void leave(const char* why){
     if(!live())return;
     model_pose::stop();
+    reset_model_mesh();
     auto v=view;view={};
     if(!g_load_black && !g_load_screen){
         restore(v);
@@ -108,17 +111,17 @@ bool begin(H me,H copy,uintptr_t actor,uintptr_t prog,uint32_t key){
     if(live()||bs_same(me,copy)||story_alpha(me)!=255||bs_q(bsn::IS_ENTITY_VISIBLE,me)!=1||
        !site_ok(S_SKEL_UPDATE)||!site_ok(S_BONE_ID_TO_IDX))return false;
     auto now=GetTickCount64();
-    View v;v.player=me;v.copy=copy;v.source=real_player_ptr();v.model=actor;
+    View v;v.lead=g_who_played;v.player=me;v.copy=copy;v.source=real_player_ptr();v.model=actor;
     v.owner=prog;v.ownerKey=key;v.load=g_load_over_gen;
     v.inventory=inventoryOf(me);v.start=v.seen=v.poseAt=now;
     if(!original(v)||!ours(v)||!bs_in_maker(prog,key))return false;
-    model_pose::stop();model_pose::captures=0;model_pose::repeats=0;model_pose::fallbacks=0;
+    model_pose::stop();model_pose::interpolated=0;model_pose::captures=0;model_pose::repeats=0;model_pose::fallbacks=0;
     model_pose::count=0;model_pose::faults=0;
     if(!st_hook_install().empty()){
         model_pose::stop();logf("MODEL pose unavailable");return false;
     }
     // Some frames do not have the full animation map yet. The visual actor
-    // is still under our control. Keep Lucia visible until valid poses arrive.
+    // is still under our control. Keep the player visible until valid poses arrive.
     if(!model_pose::sample(v.source,v.model))logf("MODEL waiting for rig");
     st_hook_attach();
     bs_col(copy,false);
@@ -136,7 +139,7 @@ bool begin(H me,H copy,uintptr_t actor,uintptr_t prog,uint32_t key){
     logf("MODEL begin player=%llx visual=%llx kit=%08x inventory=%d owner=%u",v.source,v.model,importedKit,v.inventory,key);
     return true;
 }
-bool tick(){
+bool tick(bool managed=false){
     if(!live())return false;
     View& v=view;
     auto now=GetTickCount64();
@@ -144,12 +147,13 @@ bool tick(){
         model_pose::stop();
         return true;
     }
-    const bool key=gameFront()&&cc_key(g_cfg.editor_vk,g_story_key,false);
+    const bool key=!managed&&gameFront()&&cc_key(g_cfg.editor_vk,g_story_key,false);
     if(key||in_load()||v.load!=g_load_over_gen||g_bs.st!=BodySwap::Off||g_cc.open||g_subj.on||
        !bs_same(real_player_ped(),v.player)||real_player_ptr()!=v.source||!original(v)||!ours(v)||
        bs_native_switching()||bs_ask(bsn::IS_CUTSCENE_PLAYING)||bs_q(bsn::IS_ENTITY_DEAD,v.player)!=0){
+        const auto lead=v.lead;
         leave(key?"F5":"player or scene changed");
-        if(key&&!in_load())g_story_open={g_now+2.,g_load_over_gen,PERSCHAR_LUCIA,g_cfg.editor_vk};
+        if(key&&!in_load())g_story_open={g_now+2.,g_load_over_gen,lead,g_cfg.editor_vk};
         return true;
     }
     g_bs.quiet_until=g_now+2.;
@@ -166,7 +170,11 @@ bool tick(){
     v.refresh=now+5;
     unsigned hits=model_pose::count.load();
     if(hits!=v.frames){v.poseAt=now;v.frames=hits;}
-    if(!v.linked&&!moveCopy(v)){leave("position unavailable");return true;}
+    if(!v.linked){
+        if(!moveCopy(v)){leave("position unavailable");return true;}
+        if(v.lastMove && now-v.lastMove>v.worstGap)v.worstGap=now-v.lastMove;
+        v.lastMove=now;++v.moves;
+    }
     if(!model_pose::sample(v.source,v.model)||now-v.poseAt>2000){
         if(now-v.poseAt>2000)leave("pose timed out");
         return true;
@@ -188,22 +196,46 @@ bool tick(){
         const auto p=coords_of(v.player),q=coords_of(v.copy);
         float drift=std::abs(q.x-p.x)+std::abs(q.y-p.y)+std::abs(q.z-p.z);
         const bool paired=v.linked&&attached(v);
-        logf("MODEL player=%llx pose=%u misses=%u alpha=%d invSame=%d seat=%d drift=%.3f count=%zu kit=%08x visible=%d copy=%d link=%d src=%u repeat=%u fallback=%u",v.source,hits,
+        logf("MODEL player=%llx pose=%u misses=%u alpha=%d invSame=%d seat=%d drift=%.3f count=%zu kit=%08x visible=%d copy=%d link=%d src=%u repeat=%u fallback=%u roots=%u maxGapMs=%llu blended=%u",v.source,hits,
              model_pose::faults.load(),a,v.inventory!=-1&&v.inventory==inv,driver,drift,worn.size(),worn.empty()?0:worn[0].h,
-             vis,shown,int(paired),model_pose::captures.load(),model_pose::repeats.load(),model_pose::fallbacks.load());
+             vis,shown,int(paired),model_pose::captures.load(),model_pose::repeats.load(),model_pose::fallbacks.load(),v.moves,(unsigned long long)v.worstGap,model_pose::interpolated.load());
+        v.moves=0;v.worstGap=0;
+        // In some builds hiding the parent also hides the child. Give the
+        // owned child one chance to stay attached for render-rate movement.
+        if(paired && !v.triedLinkedShow && shown==0 && vis==0 && v.hidden &&
+           drift<=1.5f && g_editor_peds.count(v.model) && worn.size()==1 &&
+           worn[0].h==importedKit && worn[0].v==WD_BASE && ours(v)){
+            v.triedLinkedShow=true;
+            bs_vis(v.copy,true);
+            v.audit=now+48;
+            logf("MODEL requested visibility while linked");
+            return true;
+        }
         if(v.linked&&(!paired||shown==0||drift>1.5f)){
             detach(v);v.linked=false;
             if(!moveCopy(v)){leave("position unavailable");return true;}
+            // Some hosts propagate the hidden parent to the attached copy.
+            // Request visibility once on our detached, verified model only.
+            if(shown==0 && v.hidden && vis==0 && g_editor_peds.count(v.model) &&
+               worn.size()==1 && worn[0].h==importedKit && worn[0].v==WD_BASE &&
+               !attached(v) && ours(v)) {
+                bs_vis(v.copy,true);
+                v.revealUntil=now+320;
+                logf("MODEL requested visibility after detach");
+            }
             logf("MODEL root fallback");
             shown=bs_q(bsn::IS_ENTITY_VISIBLE,v.copy);
             const auto at=coords_of(v.copy);
             drift=std::abs(at.x-p.x)+std::abs(at.y-p.y)+std::abs(at.z-p.z);
         }
+        const bool settling=shown==0 && v.revealUntil && now<v.revealUntil;
         if(!g_editor_peds.count(v.model)||worn.size()!=1||worn[0].h!=importedKit||worn[0].v!=WD_BASE||
-           !std::isfinite(drift)||drift>1.5f||shown!=1||
+           !std::isfinite(drift)||drift>1.5f||(!settling && shown!=1)||
            (v.hidden&&now-v.hideAt>650&&vis!=0)){
             leave("model check failed");return true;
         }
+        if(settling)v.audit=now+25;
+        else v.revealUntil=0;
     }
     return true;
 }

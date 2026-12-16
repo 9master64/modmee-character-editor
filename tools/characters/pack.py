@@ -146,7 +146,7 @@ def joint_map(items):
     return result
 
 
-def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None):
+def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None,clothes=(),smooth_weights=False):
     from material_colours import apply
     from prepare_character import read,write
     require(model.suffix.lower() in ('.glb','.gltf','.vrm'),'Choose a GLB, glTF or VRM')
@@ -164,7 +164,8 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
                 source=stage/'edited.glb'
                 write(source,doc,buf)
                 for key in changes:del pending[str(key)]
-        obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None)
+        obj=custom_rig.prepare(source,joints,static,False,None,None,pending or None,None,clothes=clothes,reference=rig)
+        obj.smooth_weights=smooth_weights
         src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
         verify_wholechar.read_one(src,source)
         kit(src,stage,profile)
@@ -181,6 +182,10 @@ def main():
     parser.add_argument('--rig',type=Path,help='Folder with six decoded reference files')
     parser.add_argument('--plugins',type=Path,help='Installed Modmee plugins folder')
     parser.add_argument('--check',action='store_true',help='Validate only, without installing')
+    parser.add_argument('--replace-slot',type=int,choices=range(8),
+                        help='With the game closed, archive the old model and reuse its existing number.')
+    parser.add_argument('--refresh-slot',type=int,choices=range(8),
+                        help='With the game closed, back up and upgrade one existing slot module')
     parser.add_argument('--select',type=int,choices=range(8))
     parser.add_argument('--atlas',type=Path,help='Replace the entire baked atlas with a matching PNG')
     parser.add_argument('--static',action='store_true',help='Fit an unskinned model in a neutral pose')
@@ -188,9 +193,42 @@ def main():
     parser.add_argument('--edit',type=Path,metavar='NEW.glb',help='Edit via F5, save a new GLB and import it')
     parser.add_argument('--region',action='append',default=[],metavar='INDEX:Name=MASK.png')
     parser.add_argument('--texture',action='append',default=[],metavar='INDEX=PNG')
+    parser.add_argument('--smooth-weights',action='store_true',
+                        help='Soften sharp changes on short connected mesh edges. Leave off to preserve authored weights.')
+    parser.add_argument('--clothing',action='append',type=Path,default=[],metavar='GARMENT.glb',
+                        help='Add a garment in the model bind pose. Repeat in layer order, up to eight.')
+    parser.add_argument('--fit-clothing',action='append',type=Path,default=[],metavar='GARMENT.glb',
+                        help='Fit an aligned static garment or retarget a rigged garment with body clearance.')
+    parser.add_argument('--fit-native',action='append',default=[],metavar='VIRTUAL,GEOMETRY=FILE.zdd',
+                        help='Fit one geometry from a local decoded item. Supply the virtual size in bytes.')
+    parser.add_argument('--native-texture',action='append',default=[],metavar='INDEX=FILE.png',
+                        help='Optional base colour for the zero-based --fit-native entry.')
+    parser.add_argument('--native-anchor',action='append',default=[],metavar='INDEX=JOINT',
+                        help='Pin a decoded item to a single joint, e.g. 0=Head. Keeps its native bind offset.')
+    parser.add_argument('--accessory',action='append',default=[],metavar='JOINT=PIECE.glb',
+                        help='Attach a static mesh by its local origin to one bone, e.g. Head or Hand_R.')
+    parser.add_argument('--overlay',action='append',default=[],metavar='INDEX=ART.png',
+                        help='Composite a matching RGBA PNG onto a base material. Repeat to stack.')
     parser.add_argument('--joint', action='append', default=[], metavar='SOURCE=TARGET',
                         help='Map an exact source joint name to ' + ', '.join(wholechar.NAMES))
     args=parser.parse_args()
+    if args.replace_slot is not None and (args.check or args.edit or args.select is not None or args.refresh_slot is not None):
+        parser.error('Use --replace-slot with a model and --plugins while the game is closed')
+    if args.refresh_slot is not None:
+        if not args.plugins or any(v for k,v in vars(args).items() if k not in ('plugins','refresh_slot')) or args.select is not None:
+            parser.error('Use --refresh-slot with --plugins only')
+        root=args.plugins.resolve(strict=True)
+        backup=installation.refresh_slot(root/'modmee_characters',slots()[args.refresh_slot],
+                                         root/'modmee_core'/'character.bin')
+        print('Updated module. Backup saved at',backup) if backup else print('Module already current.')
+        return
+    if args.fit_clothing or args.fit_native or args.accessory or args.native_texture or args.native_anchor:
+        from tools.layers import options
+        args.clothing.extend(options(args.fit_clothing,args.fit_native,args.accessory,args.native_texture,args.native_anchor))
+    if args.smooth_weights and args.select is not None:parser.error('Smoothing requires a model')
+    if (args.clothing or args.overlay) and (args.select is not None or args.atlas):
+        parser.error('Layers require a model and a generated atlas')
+    if len(args.clothing)>8 or len(args.overlay)>16:parser.error('Limit of eight meshes and sixteen overlays')
     if args.joint and (args.static or args.select is not None):
         parser.error('--joint needs a rigged model')
     joints=joint_map(args.joint)
@@ -202,7 +240,7 @@ def main():
     if args.select is None and not (args.model and args.rig):parser.error('Supply MODEL and --rig')
     def prepare_source(stage,root):
         source=args.model.resolve(strict=True)
-        if args.edit or args.texture:
+        if args.edit or args.texture or args.overlay:
             from material_colours import choices, targets, exchange, apply
             from prepare_character import read, write
             destination=args.edit or stage/'textures.glb'
@@ -213,14 +251,21 @@ def main():
                 require(all(isinstance(k,tuple) for k in regions),'Specify INDEX:Name=MASK.png')
                 rows=targets(doc,regions)
                 edits=exchange(root,rows) if args.edit else {}
-                apply(doc,data,edits,regions=regions,textures=choices(args.texture))
+                if edits or args.texture:
+                    apply(doc,data,edits,regions=regions,textures=choices(args.texture))
+                from material_colours import dye
+                for option in args.overlay:
+                    (index,image),=choices([option]).items()
+                    pbr=custom_rig.pick(doc['materials'],index).get('pbrMetallicRoughness',{})
+                    require('baseColorTexture' in pbr,'Overlay requires an existing base colour texture')
+                    dye(doc,data,pbr,[],overlay=image)
                 write(destination,doc,data)
                 source=destination.resolve(strict=True)
         return source
     if args.check:
         require(args.select is None,'Choose check or select')
         with tempfile.TemporaryDirectory() as tmp:
-            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints)
+            convert(prepare_source(Path(tmp),None),args.rig,Path(tmp),slots()[0],args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights)
         return
     if not args.plugins:parser.error('Supply --plugins for installation or selection')
     root=args.plugins.resolve(strict=True)
@@ -234,12 +279,18 @@ def main():
     folder.mkdir(exist_ok=True)
     require(not folder.is_symlink() and folder.resolve().parent==root,'Invalid character folder')
     profile=next((b for b in slots() if not (folder/str(b['i'])).exists() and not (root/f"modmee_character_{b['i']}.asi").exists()),None)
-    require(profile is not None,'All eight slots are occupied. Archive unused slots with the game closed.')
+    if args.replace_slot is not None:
+        profile=slots()[args.replace_slot]
+        installation.verify_slot(folder/str(profile['i']),profile)
+    require(profile is not None,'All eight slots are in use. Close the game and use --replace-slot N to back up and reuse one.')
     i=profile['i']
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage=Path(tmp)
         source=prepare_source(stage,root)
-        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints)
+        convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights)
+        if args.clothing or args.overlay:
+            label=args.model.stem+' + '+(', '.join(getattr(g,'path',g).stem for g in args.clothing) or 'artwork')
+            (stage/'custom.txt').write_text(label.replace('\n',' ')[:60],encoding='utf-8')
         ready=stage/'ready'
         ready.mkdir()
         for n in ['asked.txt','kits','pack','diffuse.png','custom.txt']:
@@ -248,7 +299,11 @@ def main():
         module=stage/'character.bin'
         shutil.copyfile(template,module)
         require(sha(module.read_bytes())==sha(template.read_bytes()),'Incomplete module')
-        installation.publish(ready,module,folder,profile)
+        if args.replace_slot is None:
+            installation.publish(ready,module,folder,profile)
+        else:
+            backup=installation.replace_slot(ready,folder,profile,module)
+            print('Previous slot backed up at',backup)
     print('Selected slot',i,'- open F5 > Character > Play imported character as Lucia.')
 
 if __name__=='__main__':

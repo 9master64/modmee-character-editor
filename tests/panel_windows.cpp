@@ -203,7 +203,61 @@ int main(int argc,char** argv) {
             }
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
             printf("height %d grid %d mean ms %.4f\n",height,grid,ms/30);
-            if (height==1080 && ver<=4 && !su_save_png(grid ? L"grid.png" : L"panel.png")) return 6;
+            if (height==1080 && ver<=7 && !su_save_png(grid ? L"grid.png" : L"panel.png")) return 6;
+        }
+        // Exercise the same hit routing as the real mouse path, at every DPI.
+        v.rows.clear();v.tab=1;v.sel=0;v.ver=++ver;w.scroll=0;
+        cc_row(v,7,"Pose\x1f" "Live|Hold|Left|Sway|Right|Nod|Shake|Tilt",A_STUDIO_POSE,0,"00000100");
+        v.rows.back().pic=60;
+        if(!su_render(v,w,width,height))return 30;
+        int mask=0;
+        for(auto& b:g_suh.boxes)if(b.kind==21){
+            int hit=-1;
+            if(su_hit_box(int((b.x0+b.x1)/2),int((b.y0+b.y1)/2),&hit)!=21 || hit!=b.i)return 31;
+            mask|=1<<b.i;
+        }
+        if(mask!=255)return 32;
+        if(height==1080 && !su_save_png(L"studio.png"))return 33;
+        for(int style:{1,2}){
+            v.ver=++ver;v.rows.clear();v.tab=3;v.card_style=style;
+            for(int j=0;j<12;++j){
+                cc_row(v,6,"Cotton jacket",A_WD_PIECE,j);
+                auto& r=v.rows.back();r.pic=j?51:50;r.var="Style "+std::to_string(j+1);r.wk=0;
+            }
+            arrange_cards(v.rows,0,style);
+            if(!su_render(v,w,width,height))return 34;
+            bool more=false;
+            for(auto& b:g_suh.boxes)if(b.kind==20){
+                int hit=-1;
+                if(su_hit_box(int((b.x0+b.x1)/2),int((b.y0+b.y1)/2),&hit)!=20 || hit!=b.i)return 35;
+                more=true;
+            }
+            if(more!=(style==1))return 36;
+            if(style==2 && (v.rows[1].gx!=1||v.rows[2].pic!=50||su_row_top(v,2)<=su_row_top(v,1)))return 37;
+        }
+        v.card_style=0;
+        puts("PASS preview pose wheel, larger cards and expanded variants");
+        if(height==1080){
+            v.ver=++ver;v.rows.clear();v.tab=0;v.sel=2;
+            cc_row(v,0,"Imported models",985,0,"Close",true);
+            cc_row(v,0,"0   Astronaut",986,0,"Available");
+            cc_row(v,0,"1   Astronaut + jacket",986,1,"Selected",true);
+            cc_row(v,0,"2   Painter",986,2,"Retry");
+            cc_row(v,0,"Play imported character",981,1,"1   Astronaut + jacket");
+            cc_row(v,0,"Play as separate body",984,1,"No story inventory");
+            cc_row(v,0,"Next imported character",982,1);
+            cc_row(v,4,"Slot 2   0 of 3 meshes loaded. Retry this model.");
+            if(!su_render(v,w,width,height)||!su_save_png(L"models.png"))return 38;
+            CcView fit;
+            fit.open=true;fit.import_id=1;fit.model_edit=true;fit.edit_mask=1023;
+            fit.ver=++ver;fit.base="Astronaut + jacket";fit.edit_value[1]=10;fit.edit_value[2]=6;fit.edit_value[4]=-8;fit.sel=1;
+            fit.note="Live preview   /   Save fit to keep";
+            if(!su_render(fit,w,width,height)||!su_save_png(L"model-edit.png"))return 39;
+            fit.edit_jason=true;
+            for(int page=1;page<=3;page++){
+                fit.ver=++ver;fit.edit_page=page;
+                if(!su_render(fit,w,width,height)||!su_save_png(page==1?L"regional.png":page==2?L"muscle.png":L"sides.png"))return 40;
+            }
         }
         for(int busy:{1,0}) {
             CcView progress;

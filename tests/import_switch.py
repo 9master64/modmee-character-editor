@@ -14,6 +14,12 @@ code = r"""
 #include <map>
 #include <string>
 #include "import_switch.hpp"
+#include "core/save_window.hpp"
+modmee::SaveWindow g_save_window;
+#include "core/model_list.hpp"
+int choice=3;int locate(int i){return i;}
+modmee::models::Slot library[8];
+int progress(){return 0;}bool picker=false;
 using DWORD=uint32_t;
 struct LASTINPUTINFO { unsigned size; DWORD dwTime; };
 bool GetLastInputInfo(LASTINPUTINFO* p){p->dwTime=1;return true;}
@@ -35,7 +41,7 @@ bool g_bs_sv,g_bs_sq,g_npc_browse,g_bs_test,loading,blocked32[8]{};
 bool gameFront(){return true;}
 bool who_fresh(){return true;}
 bool allowed(){return !loading;}
-namespace row {bool lucia(){return true;}bool quiet_world(){return true;}}
+namespace row {bool lead(){return true;}bool quiet_world(){return true;}}
 bool su_tryon_on(){return false;}
 bool in_load(){return loading;}
 bool coll_valid(int){return false;}
@@ -56,7 +62,7 @@ namespace panel {
 bool stop=false;
 bool cancelled(){return stop;}
 void hide(){}
-void show(const char*){}
+void show(const std::string&){}
 void report(const std::string&){}
 bool dismissing(uint64_t){return false;}
 }
@@ -116,6 +122,22 @@ int main(){
         assert(playtick(.1) && modes.back()==3 && !importSwitch.busy());
         assert(!marked && g_editor_peds.empty() && !blocked32[bank]);
     }
+    g_save_window.started(ms);ms+=61900;g_save_window.started(ms);
+    assert(!g_save_window.soon(ms+55000));
+    ms+=62000;g_save_window.started(ms);ms+=49000;arm();
+    ms+=900;assert(!playtick(.1)&&modes.empty());
+    ms+=12100;g_bs_sv=true;g_save_window.started(ms);
+    assert(!playtick(.1)&&modes.empty());
+    g_bs_sv=false;ms+=900;assert(!playtick(.1));
+    ms+=400;result=-3;assert(playtick(.1)&&modes.size()==1);
+    assert(!blocked32[bank] && choice==3 && note.find("Previous model")!=std::string::npos);
+    assert(!g_save_window.soon(ms+65000));
+    using namespace modmee::models;
+    assert(picker && library[3].status(false)=="Retry");
+    for(int i=0;i<=3;++i)assert(problem(-7-i,0).find(std::to_string(i)+" of 3")!=std::string::npos);
+    assert(problem(-6,Timeout).find("0 of 3")!=std::string::npos);
+    assert(problem(-6,Save).find("save")!=std::string::npos);
+    assert(modmee::models::progress(Loading+2,false).find("2 / 3")!=std::string::npos);
     puts("PASS real import tick: re-arm clock, pending invalidation, timeout, successful transfer, visibility wait, cancel, ten abort/drain paths");
 }
 """

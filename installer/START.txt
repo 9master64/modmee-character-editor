@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.0-rc.4
+Modmee Character Editor 0.38.0-rc.5
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -52,9 +52,15 @@ Custom models
 
 Older VISE builds such as 0.3.1 can support the editor but lack the hooks
 needed for custom characters. See tools\README.md for optional import
-dependencies and instructions. Install a fresh slot with this version.
-Existing numbered plugins keep their old code. From free roam as Lucia,
-open F5 > Character. The separate body has no story inventory.
+dependencies and instructions. Close the game before using --refresh-slot N
+to upgrade an existing numbered plugin. Your installed model stays intact.
+In free roam as Lucia or Jason open F5 > Character > Imported models, select one,
+then choose Preview and edit imported model. In visual mode F5 or Esc
+closes the panel and keeps the model active. Return to the original player to leave.
+Save fit keeps a separate fit per model and lead. Older slots need a
+module refresh for Jason. Body changes on imported meshes are experimental.
+The separate body has no story inventory. Custom clothing and textures
+are fitted during import. Some pieces may clip or require manual adjustment.
 No models, game assets, saves or runners are included.
 
 Undo and troubleshooting

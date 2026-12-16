@@ -849,6 +849,7 @@ void wd_clothes_filter_press(int chip)
     ++g_cc.top;
     g_cc_note = any ? "All clothes. Other cuts may clip." : "Showing clothes for this body.";
 }
+bool wd_hidden_fit(uint32_t key);
 void wd_build(CcView& v, int page)
 {
     const WdPage& P = WD_PAGES[page];
@@ -878,6 +879,11 @@ void wd_build(CcView& v, int page)
         wd_clothes_filter_row(v);
     const bool wheel = !kinds.empty() && hc_wheel_only(sel);  // colour pages build their own controls
     if (!wheel) {
+        v.card_style=g_grid_style;
+        cc_row(v,7,"Cards\x1f" "Compact|Large|Styles",A_GRID_STYLE,0,
+               g_grid_style==0 ? "100" : g_grid_style==1 ? "010" : "001");
+        if(!g_pe.on && page==3)
+            cc_row(v,7,"Failed fits\x1f" "Hide|Show",A_GRID_RETRY,0,g_grid_retry ? "01" : "10");
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
         const bool stack = !kinds.empty() && wd_stack(sel);
         const std::string pick = std::string(kinds.size() > 1 ? "Pick a kind above (Left/Right). " : "") +
@@ -967,10 +973,14 @@ void wd_build(CcView& v, int page)
     const WdSearch q(g_cc.search);
     const bool recent = !wheel && g_wd_recent_only;
     const bool favorites = !wheel && (g_wd_favorites_only || recent);
-    const int fit_body = favorites && !g_pe.on ? wd_clothing_body() : 0;
+    const bool hiding=page==3 && !g_pe.on && !g_grid_retry && !g_wear_cross;
+    const int fit_body = (favorites || hiding) && !g_pe.on ? wd_clothing_body() : 0;
     auto listed = [&](int arg) {
+        if (!g_pe.on && (favorites || hiding) && wd_garment(wd_arg_kind(arg))) {
+            arg=wd_garment_arg(arg,fit_body);
+            if(arg<0 || (hiding && wd_hidden_fit(wd_arg_item(arg).h))) return false;
+        }
         if (!favorites) return true;
-        if (!g_pe.on && wd_garment(wd_arg_kind(arg))) arg=wd_garment_arg(arg,fit_body);
         return recent ? g_wd_recent.has(wd_favorite_key(arg)) : g_wd_favorites.has(wd_favorite_key(arg));
     };
     // people's own pieces of this kind (wear.inc), after the catalog's - Lucia's own hair first of all
@@ -1022,6 +1032,7 @@ void wd_build(CcView& v, int page)
         }
     } else {
         cc_row(v, 2, std::string(b) + (recent ? "   /   RECENT" : favorites ? "   /   FAVORITES" : "   /   STAR OR INSERT TO FAVORITE"));
+        const auto grid_start=v.rows.size();
         // ui2 (12-11): None and Default, the first two cards of the category's grid (Del / Home on the keyboard; Undo / Redo)
         int col = 0;
         if (wd_can_none(k)) {
@@ -1062,6 +1073,7 @@ void wd_build(CcView& v, int page)
                 row.garment_pick = fit >= 0 && row.key != 0;
             }
         }
+        arrange_cards(v.rows,grid_start,v.card_style);
         g_su_col0 = 0;
     }
     // An empty preset list can still have matches in another category on this page.
@@ -2094,6 +2106,24 @@ bool wd_played_copy(const CcDoll& d)
 }
 // A shop entry can fit the scratch collection and still be discarded when
 // the game fits it to an actual body. Only the latter read confirms a pick.
+// Session only. Never learn from missing reads, a missing previously worn
+// layer, a pending request, a copied body or a different preview.
+struct WdFailedFits {
+    uintptr_t actor=0;
+    uint32_t who=0,load=0;
+    std::vector<uint32_t> keys;
+    void observe(uint32_t id,bool rejected) {
+        if(actor!=g_subj.ptr || who!=g_cc_who || load!=g_load_over_gen)
+            *this={g_subj.ptr,g_cc_who,g_load_over_gen,{}};
+        std::erase(keys,id);
+        if(rejected)keys.push_back(id);
+    }
+} g_failed_fits;
+bool wd_hidden_fit(uint32_t key) {
+    const auto& s=g_failed_fits;
+    return s.actor && s.actor==g_subj.ptr && s.who==g_cc_who && s.load==g_load_over_gen &&
+           std::find(s.keys.begin(),s.keys.end(),key)!=s.keys.end();
+}
 struct WdFitting {
     uintptr_t actor = 0;
     uint32_t who = 0, load = 0, gen = 0;
@@ -2179,6 +2209,13 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
         f.delayed = true;
         g_wd_copy_next = g_now + 0.18;
         return true;
+    }
+    if(!live.empty() && (!absent || f.delayed)) {
+        for(const auto& [kind,picks]:f.selected.kinds) {
+            if(!wd_garment(kind) || picks.size()!=1 || (f.before.set.has(kind) && f.before.set.kinds.at(kind)==picks))continue;
+            const auto id=picks.front().h;
+            if(!absent || (absent==id && !contains(live,id)))g_failed_fits.observe(id,absent!=0);
+        }
     }
     if (absent) {
         g_wd_copy_settled = std::move(f.before);

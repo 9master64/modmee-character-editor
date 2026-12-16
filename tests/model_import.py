@@ -22,6 +22,9 @@ def harness(name):
         trial = (chars / "single.inc").read_text()
         module = (chars / "module.inc").read_text()
         for tag, value in {
+            "PARK": section(trial,"waitingAssets && initial && !actor","{"),
+            "RESUME": section(module,"trial.phase==held && trial.parked","{"),
+            "EARLY": section(module,"aborting && trial.phase==start","{"),
             "KEEP": section(trial, "interrupted && !aborted12", "{"),
             "RETRY": section(module, "trial.phase==held && trial.canReplay", "{"),
             "STOP": section(trial, "interrupted=phase==", "\n"),

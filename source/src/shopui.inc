@@ -94,7 +94,8 @@ SuGrid su_grid()
     const CcLay L = cc_lay();
     SuGrid g{};
     g.gap = static_cast<float>(cc_px(12));
-    g.cw = (static_cast<float>(L.list_x1 - L.list_x0) - g.gap * (SU_GRID_COLS - 1)) / SU_GRID_COLS;
+    const int cols=g_ccw.v.card_style ? 2 : SU_GRID_COLS;
+    g.cw = (static_cast<float>(L.list_x1 - L.list_x0) - g.gap * (cols - 1)) / cols;
     g.pic = g.cw - static_cast<float>(cc_px(14));
     g.h = g.pic + static_cast<float>(cc_px(14 + 58));
     return g;
@@ -114,6 +115,7 @@ int cc_row_h(const CcRow& r)
     if (r.kind == 6 && (r.pic == 51 || r.pic == 52))  // one more style of it (a swatch on the card); a card further along the line
         return 0;
     if (r.kind==5 && r.pic==22) return cc_px(72);  // hair controls and the four strand ramps
+    if (r.kind==7 && r.pic==60) return cc_px(240);
     if (r.kind == 4 && r.pic == 30)  // the colour wheel
         return cc_px(250);
     if (r.kind == 4 && r.pic == 40)  // an empty list
@@ -131,13 +133,14 @@ const modmee::panel::Layout& su_layout()
         size_t count;
         float scale;
         int width,height;
+        int cardStyle;
         bool open,fonts;
         bool operator==(const Key&) const = default;
     };
     static Key prior{};
     const auto& w=g_ccw;
     const auto& rows=w.v.rows;
-    const Key key{w.v.ver,rows.size(),w.s,w.W,w.H,w.v.open,su_help_ready()};
+    const Key key{w.v.ver,rows.size(),w.s,w.W,w.H,w.v.card_style,w.v.open,su_help_ready()};
     if (!(prior==key)) {
         layout.build(static_cast<int>(rows.size()),[&](int i){
             const auto& r=rows[i];
@@ -1666,7 +1669,11 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
             sx += 2 * rad + 7 * s;
         }
         if (m > nshow) {
-            d.text(SF_VALUE, "+" + std::to_string(m - nshow), sx + 2 * s, ly, 40 * s, lh, SU_DIM);
+            const float more=std::min(42*s,x+cw-sx-3*s);
+            d.round(sx,ly,more,lh,lh/2,su_a(SU_GOLD,.18f));
+            d.text(SF_VALUE, "+" + std::to_string(m - nshow), sx, ly, more, lh, SU_GOLD,1);
+            if(std::min(ly+lh,lb)>std::max(ly,lt))
+                g_suh.boxes.push_back({sx,std::max(ly,lt),sx+more,std::min(ly+lh,lb),20,shown});
         }
     }
     if (sr.dye_item && ps >= 92*s) {
@@ -1735,6 +1742,41 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     SuDraw d(rt);
     g_suh.boxes.clear();
+    if(v.import_id && v.model_edit){
+        g_sua.busy=false;
+        d.round(12*s,12*s,420*s,712*s,14*s,su_a(SU_INK,.97f));
+        d.text(SF_EYEBROW,v.edit_page==3?"BODY    /    PROPORTIONS":v.edit_page==1?"BODY    /    REGIONAL FAT":v.edit_page==2?"BODY    /    REGIONAL MUSCLE":"BODY    /    IMPORTED MODEL",28*s,25*s,384*s,24*s,SU_GOLD);
+        d.text(SF_TITLE,v.base,24*s,48*s,390*s,48*s,SU_WHITE,0,false);
+        for(int j=0;j<10;j++){
+            const float y=(108+j*42)*s;
+            bool active=bool(v.edit_mask&(1u<<j));
+            auto ink=active?(j==v.sel?SU_GOLD:SU_WHITE):SU_DIM;
+            d.text(SF_ROW,v.edit_page==3?(j==9?"Torso depth":modmee::finish::labels[j]):v.edit_page?modmee::motion::regions[j]:modmee::motion::labels[j],28*s,y,206*s,31*s,ink);
+            char text[24]{};
+            if(v.edit_page==1 || v.edit_page==2 || (!v.edit_page && (j==modmee::motion::Fat || j==modmee::motion::Muscle)))
+                snprintf(text,sizeof text,"%+.2f",v.edit_value[j]*.05);
+            else snprintf(text,sizeof text,"%d%%",100+v.edit_value[j]);
+            d.text(SF_TAB,active?text:"--",287*s,y,82*s,31*s,ink,1);
+            d.rect(28*s,y+33*s,181*s,2*s,su_a(SU_WHITE,.13f));
+            const int lo=modmee::motion::bottom(v.edit_page*10+j),hi=modmee::motion::top(v.edit_page*10+j);
+            if(active)d.dot((28.f+181.f*(v.edit_value[j]-lo)/(hi-lo))*s,y+34*s,3*s,SU_GOLD);
+        }
+        for(int k=0;k<26;k++){
+            int j=k<24?k:k+10;
+            auto b=modmee::panel::edit_button(j,s);
+            const char* lab=j==20?"Undo":j==21?"Reset":j==22?"Save fit":j==23?(v.edit_jason?"Return to Jason":"Return to Lucia"):
+                j==34?(v.edit_page==0?"Regional fat":v.edit_page==1?"Regional muscle":v.edit_page==2?"Proportions":"Body overview"):
+                j==35?(v.edit_jason?"Use Jason body":"Use Lucia body"):j%2?"+":"-";
+            bool enabled=j>=20 || (v.edit_mask&(1u<<(j/2)));
+            d.round(b.x,b.y,b.w,b.h,7*s,j==22?SU_GOLD:su_a(SU_WHITE,enabled?.12f:.04f));
+            if(j>=20 && v.sel==k-10)d.frame(b.x,b.y,b.w,b.h,7*s,SU_WHITE,2*s);
+            d.text(SF_TAB,lab,b.x,b.y,b.w,b.h,j==22?SU_INK:enabled?SU_WHITE:SU_DIM,1);
+        }
+        d.text(SF_SUB,v.note,26*s,646*s,392*s,32*s,SU_WHITE);
+        d.text(SF_SUB,"F5 / Esc   Play",26*s,679*s,180*s,30*s,SU_DIM);
+        if(FAILED(rt->EndDraw())){su_free();w.dirty=true;return false;}
+        return true;
+    }
     if (v.import_id) {
         // Keep the world and both live previews visible to the right of the F5 card.
         g_sua.busy = false;
@@ -2203,6 +2245,27 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                         d.rect(bx + 4*s + j*step, y + 8*s + ch - 5*s, step + 0.5f, 4*s, SuCol{rgb[0], rgb[1], rgb[2], 1.f});
                     }
                 }
+            }
+        } else if(r.kind==7 && r.pic==60) {
+            bar();
+            const float mx=(LX0+LX1)*.5f, my=y+rh*.5f;
+            const auto options=cc_chips(r.text.substr(r.text.find('\x1f')+1));
+            const int current=static_cast<int>(r.value.find('1'));
+            d.dot(mx,my,86*s,su_a(fg,.1f));
+            d.dot(mx,my,46*s,SU_INK);
+            d.text(SF_TAB,"POSE",mx-45*s,my-18*s,90*s,36*s,SU_GOLD,1);
+            const float half=std::min(44.f*s,LW*.098f);
+            for(int k=0;k<8 && k<int(options.size());++k) {
+                static constexpr int direction[8]={0,1,6,3,2,5,4,7};
+                const float a=direction[k]*.785398163f;
+                const float x=mx+std::sin(a)*LW*.38f-half;
+                const float yy=my-std::cos(a)*83*s-18*s;
+                const float t=std::max(yy,float(L.top)), b=std::min(yy+36*s,float(L.bot));
+                if(b<=t)continue;
+                const bool selected=current==k;
+                d.round(x,yy,half*2,36*s,15*s,selected?(sel?SU_INK:SU_GOLD):su_a(fg,.12f));
+                d.text(SF_TAB,options[k],x,yy,half*2,36*s,selected?(sel?SU_GOLD:SU_INK):fg,1);
+                g_suh.boxes.push_back({x,t,x+half*2,b,21,i*16+k});
             }
         } else if (r.kind == 7) {  // an option: its name, and its choice with arrows (as a shop's option rows)
             bar();

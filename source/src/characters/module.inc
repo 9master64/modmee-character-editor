@@ -198,6 +198,20 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     g_cfg.import_kit=(dir/L"kits").string();logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
     return VISE_OK;
 }
+extern "C" __declspec(dllexport) unsigned modmee_character_leads_v1(){return 3;}
+// Optional progress query, called on the same script thread as step.
+extern "C" __declspec(dllexport) int modmee_character_status_v1(){
+    using namespace photo;
+    using namespace modmee::models;
+    if(delivered)return Complete;
+    if(trial.phase==held)return trial.problem?trial.problem:Held;
+    if(trial.phase==drain)return Returning;
+    if(trial.phase==upload)return Loading+trial.resident;
+    if(trial.phase==waiting)return Creating;
+    if(trial.phase==dressing||trial.phase==settling)return Dressing;
+    if(trial.phase==showing)return trial.view?Second:First;
+    return Checking;
+}
 // Called synchronously by the editor, on the script thread under its dress gate lock.
 // No background thread or independent input. The receiver takes ownership only on success.
 extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double dt,int mode,DWORD idle,photo::Transfer cb,uintptr_t* actor){
@@ -208,7 +222,12 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
     if(mode==1){
         g_cfg.import_kit=(ai::mage::path32/L"kits").string();
         if(delivered){
-            if(!noEntity(trial.life.h)||trial.life.birth.live(trial.actor)||!cameraGone()||!at::drained()||!stream10::off())return -3;
+            const bool gone=noEntity(trial.life.h),prior=trial.life.birth.live(trial.actor);
+            const bool camera=cameraGone(),drained=at::drained(),off=gone && !prior && camera && drained && stream10::off();
+            if(!gone || prior || !camera || !drained || !off){
+                logf("Replay deferred gone=%d prior=%d cameraGone=%d drained=%d streamOff=%d",gone,prior,camera,drained,off);
+                return -3;
+            }
             trial=Trial{};at::target={};reuse=true;delivered=false;started=false;approved=false;
         }
         if(approved||started||!idle)return -4;
@@ -217,6 +236,18 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
     }
     if(!approved)return -5;
     if(mode==3)aborting=true;
+    // The editor may cancel when a save starts while the module is still
+    // checking the scene. Re-arm only before any side effect of this trial.
+    // A previously delivered slot keeps its existing replay requirements.
+    if(aborting && trial.phase==start && !trial.initial && !trial.uncertain &&
+       !trial.actor && !trial.marked && !trial.copy.valid() && !trial.job.active &&
+       !coll_valid(trial.coll) && trial.noLoan() && cameraGone() && at::drained() &&
+       !stream10::active.load() && !stream10::mapping && !stream10::watching &&
+       (reuse || waitingAssets || (!mg::receipt.pending && !mg::selected && ai::g_items.empty()))){
+        logf("Import cancelled during preflight, slot ready for another request");
+        trial=Trial{};aborted12=false;started=false;approved=false;aborting=false;
+        return -1;
+    }
     if(!started&&(aborting||!ticket(2)||!identity())){approved=false;return -1;}
     receive=cb;
     on_tick(nullptr,dt);
@@ -226,6 +257,15 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
        !mg::receipt.pending&&!mg::selected&&!mg::shared&&trial.noLoan()&&cameraGone()&&at::drained()&&ai::g_items.empty())
         trial.phase=held;
     if(trial.marked)*actor=trial.actor;
+    if(trial.phase==held && trial.parked && waitingAssets && !trial.uncertain &&
+       !trial.actor && !trial.marked && !trial.copy.valid() && !trial.job.active &&
+       !coll_valid(trial.coll) && trial.noLoan() && cameraGone() && at::drained() &&
+       stream10::off() && !stream10::isolated && !mg::shared && mg::receipt.pending &&
+       mg::selected==trial.arm){
+        const int count=trial.resident;
+        trial=Trial{};aborted12=false;started=false;approved=false;aborting=false;
+        return -7-count;
+    }
     if(trial.phase==held && trial.canReplay && !trial.marked && !trial.copy.valid() &&
        !trial.job.active && !coll_valid(trial.coll) && trial.noLoan() && cameraGone() &&
        at::drained() && stream10::off() && !aborted12 && trial.life.erased &&

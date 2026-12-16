@@ -107,7 +107,10 @@ struct CcRow {
     uint32_t key=0;
     std::string var,sub; int act=A_NONE; bool on=false,garment_pick=false;
 };
-struct View {std::vector<CcRow> rows; std::string keys;};
+struct View {std::vector<CcRow> rows; std::string keys; int card_style=1;};
+bool g_grid_retry=false,g_wear_cross=false;
+bool wd_hidden_fit(uint32_t){return false;}
+void arrange_cards(std::vector<CcRow>&,size_t,int){}
 void cc_row(View& v,int,const std::string&,int act=0,int arg=-1,const std::string& count={},bool=false){
     v.rows.push_back({act==A_WD_JUMP ? arg : -1,0,count});
 }

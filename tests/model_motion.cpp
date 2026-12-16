@@ -13,6 +13,40 @@ using modmee::motion::Motion;
 #include "core/return_health.hpp"
 
 int main(){
+ {
+    using namespace modmee::motion;
+    Motion m;m.count=m.dc=8;
+    int16_t slots[]={0,1,2,3,4,5,6,7};
+    const char* names[]={"bm_head","bm_spine5","bm_spine0","bm_l_upperarm","bm_r_thigh","bm_l_calf","bm_r_forearm","bm_neck1"};
+    Baseline base[8]{};
+    float d[96]{};
+    Shape change={3,8,15,-8,-6,10,5,7,9,-10};
+    assert(decode(encode(change))==change && decode(0)==Shape{});
+    for(int i=0;i<8;i++){
+        m.values[i].bone=i;m.values[i].scale=scale_group(names[i]);assert(m.values[i].scale==i);
+        for(int j=8;j<=10;j++)d[i*12+j]=1;
+    }
+    for(int i=0;i<3000;i++)m.shape(d,slots,8,base,encode(change));
+    assert(available==1016);
+    for(int i=0;i<8;i++){
+        assert(std::abs(d[12*i+9]-1.f-.01f*width(change,i))<1e-6);
+        if(i!=Skull)assert(d[12*i+8]==1);
+    }
+    d[8]=.6f;
+    m.shape(d,slots,8,base,encode(change));assert(std::abs(d[8]-.54f)<1e-6);
+    m.shape(d,slots,8,base,0);assert(d[8]==.6f&&d[9]==1.f&&d[69]==1.f);
+    slots[5]=-1;m.shape(d,slots,8,base,0);assert(available==(1016u^(1u<<Calves)));
+    Shape fat{},muscle{},weight{};
+    fat[Fat]=20;muscle[Muscle]=20;weight[Weight]=15;
+
+    for(auto v:{fat,muscle,weight})for(int i=0;i<Parts;i++)assert(width(v,i)==0);
+    for(int k=-100;k<=100;k++){
+        Shape values{};values.fill(k);
+        for(int i=0;i<Controls;i++)assert(decode(encode(values))[i]==std::clamp(k,low(i),high(i)));
+        for(int i=0;i<Parts;i++)assert(width(decode(encode(values)),i)>=-20.f&&width(decode(encode(values)),i)<=25.f);
+    }
+    puts("PASS seven rig controls, three mesh controls isolated, macro limits, unchanged limb length axis, 3000 stable poses, reset and missing bones");
+ }
  int health=0;
  assert(bs_return_hp(110,130,110,154,110)==110);
  assert(bs_return_hp(110,130,110,154,-1)==93);

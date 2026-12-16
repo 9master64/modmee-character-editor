@@ -72,6 +72,7 @@ def read_glb(path,static=False,scene=None):
         skinned={i for i,n in enumerate(j['nodes']) if 'mesh' in n and 'skin' in n}
         has_skin=bool(active & skinned) or not skinned
     else:has_skin=False
+    if static is None:static=not has_skin
     if not static:require(has_skin,'no skeleton found. Enable auto-rig only for an upright A or T pose')
     else:require(not has_skin,'this model already has a skeleton. Disable auto-rig')
     require(len(j['buffers'])==1 and 'uri' not in j['buffers'][0],'use embedded resources')
@@ -271,10 +272,13 @@ def diffuse_uv(j,b,attributes,texture,count):
     return uv
 
 
-def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None):
+def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,garment=False):
     from tools import vertex_colour
     j,b=read_glb(path,static,scene)
     graph=scene_graph(j)
+    if garment and static is None:
+        static=not any('skin' in j['nodes'][i] and 'mesh' in j['nodes'][i] for i in graph[2])
+        if static:overrides=None
     if static:
         from tools import auto_rig
         require(not overrides,'joint overrides require an existing skeleton')
@@ -358,7 +362,8 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
         totals=w.sum(1,keepdims=True)
         require(np.all((totals>1e-6)&(totals<2)),'missing or invalid weights')
         attrs.append((pos[used],local,uv[used],w/totals,mt))
-    if static:joints,attrs=auto_rig.estimate(attrs)
+    if static and garment:joints=None
+    elif static:joints,attrs=auto_rig.estimate(attrs)
     return j,b,joints,attrs,paint,changes
 
 
@@ -410,12 +415,16 @@ def align_arms(obj):
         obj.v[:,2]+=(c-1)*q[:,2]-s*q[:,0]
 
 
-def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None):
+def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,clothes=(),reference=None):
     from tools import wholechar as W
     from tools import vertex_colour
     digest=W.sha(path) if path.stat().st_size<=128<<20 else None
     j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor)
     axes=coordinates(pivots)
+    groups=[0]*len(attrs)
+    if clothes:
+        from tools.layers import dress
+        data,changes['clothes']=dress(clothes,j,data,pivots,attrs,paint,axes,overrides,reference,groups)
     materials=sorted(set(a[-1] for a in attrs))
     labels=[j['materials'][i]['name'] for i in materials]
     colours=None
@@ -447,7 +456,8 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
                      modified='Retargeted, weighted, split and packed for offline evaluation.'))
     used,indices=np.unique(np.vstack(faces),return_inverse=True)
     obj=W.weld(v[used],indices.reshape(-1,3),[np.vstack([a[3] for a in attrs])[used]],
-               axes(pivots)-origin,[np.zeros((len(used),2))],labels,ids,atlas,skipped,credit)
+               axes(pivots)-origin,[np.zeros((len(used),2))],labels,ids,atlas,skipped,credit,
+               np.repeat(groups,[len(a[0]) for a in attrs])[used] if clothes else None)
     require(len(obj.faces)>0,'no usable triangles after welding')
     require(large or len(obj.v)<=65535,'more than 65535 distinct positions')
     obj.segmented=large

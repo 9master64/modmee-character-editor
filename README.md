@@ -27,6 +27,18 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## 0.38.0-rc.5 · Imported models and wardrobe previews
+
+In free roam as Lucia or Jason, open **F5 → Character → Imported models**, pick a model and choose **Preview and edit imported model**. In visual mode F5 toggles the panel over the active model. F5 or Esc closes the panel while keeping the model active. **Return to Lucia** or **Return to Jason** ends the session. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for Jason.
+
+- The body panel opens with the saved fit for this lead and model. On first use it starts from the lead’s fat, muscle and proportion settings. **Use Lucia body** or **Use Jason body** copies those settings again. Undo reverses one change. **Save fit** stores the current fit for this lead and slot without editing the original character.
+- Cycle through **Regional fat**, **Regional muscle**, **Proportions** and **Body overview**. Imported models use geometric deformation of verified local mesh positions. Their response differs from native morphs. This does not transfer skin definitions, face data, outfits or textures. Check results in motion and at different distances. The live rendering path is experimental.
+- The picker shows names, load stages and reasons for interruptions. A retry checks the same model. A verified pending request can reuse its three mesh handles. If ownership is uncertain, the loader can still require a restart.
+- The [local importer](tools/README.md#fit-clothing-and-accessories) supports layered textures, clothing, joint attachments and experimental fitting of selected local decoded items. Clothes become part of that model during conversion. The regular wardrobe cannot dress an arbitrary imported body live. Clipping, weight changes and missing materials remain possible.
+- On regular characters choose **Cards → Large** or **Styles**. Open grouped variants with the count on a card. **Failed fits → Show** brings back failed items for another try. Local picture generation saves partial progress and preserves a complete installed pack.
+- **Face → Preview studio** offers camera directions, independent model turns and an eight-choice pose wheel for the preview.
+- The editor has an experimental ScriptHook VI C interface. The normal installer uses VISE. Imported characters still need VISE hooks. See [build notes](REBUILD.md) for test coverage.
+
 ## 0.38.0-rc.4 · Proportions and skin
 
 Open **F5 → Body → Proportions and skin** on Lucia’s or Jason’s regular body. Expand the row to preview changes. Use Undo to roll back a drag, or reset an individual slider to its original value. Character profiles and the Body section of saved looks keep these settings. Older profiles start with game defaults.
@@ -108,7 +120,7 @@ LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor 
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
 3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
 
-With a verified custom slot installed, open **F5 → Character** as Lucia. **Play imported character** keeps Lucia in control and mirrors her pose. **Play as separate body** switches control and has no story inventory. Use Esc during preview to cancel or F5 after handoff to return. Existing numbered modules retain their old code. Install into a fresh slot with this build's matching `character.bin`.
+With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Play imported character** keeps the story player in control and mirrors the pose. **Play as separate body** switches control and has no story inventory or visual-mode fit panel. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
 
 ## Compatibility
 

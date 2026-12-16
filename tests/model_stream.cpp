@@ -47,6 +47,22 @@ int main(){
  b.part=33;assert(!run(dst));b.part=22;
  a.part=44;assert(!captureSource(src));a.part=11;
  stop();assert(!consume(dst)&&!run(dst));watch=src;active=dst;
+ for(int i=0;i<240;i++){
+    float angle=i*.005f;
+    for(int k=0;k<79;k++){
+        a.data[k*12]=std::sin(angle)*(i%2?-1.f:1.f);
+        a.data[k*12+3]=std::cos(angle)*(i%2?-1.f:1.f);
+    }
+    assert(captureSource(src)&&consume(dst)&&run(dst));
+    if(i>=2) assert(std::abs(std::abs(b.data[0])-std::sin(angle-.0025f))<.00001f);
+    assert(consume(dst)&&run(dst));
+    assert(b.data[0]==a.data[0]);
+ }
+ assert(interpolated==238);
+ stop();watch=src;active=dst;
+ for(int k=0;k<79;++k){a.data[k*12]=0.f;a.data[k*12+3]=1.f;}
+ assert(captureSource(src)&&consume(dst)&&run(dst)&&interpolated==238);
+ puts("PASS 240 half-rate poses, shortest arc, exact endpoints and generation reset");
  std::thread producer([&]{for(int i=0;i<20000;i++){
     for(int k=0;k<79;k++)a.data[k*12]=(i%100)*.001f;
     if(!lock.test_and_set()){assert(captureSource(src)); lock.clear();}

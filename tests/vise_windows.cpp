@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <windows.h>
 #include "vise_compat.hpp"
+#include "script_host.hpp"
 namespace fs=std::filesystem;
 int subscriptions=0;
 bool hooks=false;
@@ -81,6 +82,32 @@ int wmain(int argc,wchar_t** argv){
             plugin.shutdown(api);
             assert(!subscriptions);
         }
+        using namespace modmee::scripts;
+        auto start=reinterpret_cast<int(*)(const Host*)>(GetProcAddress(plugin.lib,"shvi_plugin_load"));
+        auto stop=reinterpret_cast<void(*)()>(GetProcAddress(plugin.lib,"shvi_plugin_unload"));
+        assert(start && stop && start(nullptr)<0);
+        Host sh{};sh.size=sizeof(sh);sh.major=1;sh.minor=8;
+        static uint64_t args[2]{},lastHash=0;
+        static unsigned pos=0;
+        static bool block=true;
+        static void (*run)(void*)=nullptr;
+        sh.init=[](uint64_t h){lastHash=h;pos=0;};
+        sh.push=[](uint64_t w){assert(pos<2);args[pos++]=w;};
+        sh.call=[](){return args;};
+        sh.exists=[](uint64_t h){return int(h==55);};
+        sh.blocked=[](){return int(block);};
+        sh.remove=[](void* m){assert(m&&run);run=nullptr;};
+        sh.tick=[](void* m,void(*f)(void*),void*){assert(m&&f&&!run);run=f;return 0;};
+        assert(start(&sh)<0);block=false;sh.size-=8;assert(start(&sh)<0);sh.size+=8;
+        assert(start(&sh)==0 && run && start(&sh)<0);
+        assert(plugin.init(&current,&info)==VISE_ERR_ALREADY_REGISTERED);
+        run(nullptr);
+        vise_native_ctx_v1 c{};c.size=sizeof c;c.arg_count=2;c.args[0]=3;c.args[1]=11;
+        assert(invoke(&sh,55,&c)==VISE_OK && lastHash==55 && pos==2 && c.returns[0]==3 && c.returns[1]==11);
+        assert(invoke(&sh,56,&c)!=VISE_OK && c.return_count==0);
+        block=true;assert(invoke(&sh,55,&c)!=VISE_OK);
+        stop();stop();assert(!run);
+        puts("PASS simulated independent ScriptHook VI ABI 1.8, load, tick, two-cell native, refusal, cleanup");
         assert(fs::is_regular_file(dir/"modmee.log"));
     }
     puts("PASS loader at bin/vise/plugins on simulated ABI 1.1 and modern host, refused four invalid hosts");

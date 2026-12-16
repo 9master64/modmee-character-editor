@@ -16,7 +16,7 @@ struct Item {unsigned h,v;};
 unsigned importedKit=0xdf1798ee,WD_BASE=42;
 std::vector<Item> capture(H h){assert(h.i==2);return {{ok?importedKit:1u,WD_BASE}};}
 int g_story_key=0,CC_DOLL_MODEL=21,S_SKEL_UPDATE=1,S_BONE_ID_TO_IDX=2;
-constexpr unsigned PERSCHAR_LUCIA=7;
+constexpr unsigned PERSCHAR_LUCIA=7,PERSCHAR_JASON=8;unsigned g_who_played=7;void reset_model_mesh(){}
 struct {int editor_vk=116;}g_cfg;
 bool cc_key(int,int&){return key;}
 bool cc_key(int,int&,bool){return key;}
@@ -38,11 +38,12 @@ unsigned long long GetTickCount64(){return ms;}
 bool bs_same(H a,H b){return a.i==b.i;}
 bool exists(H h){return h.i==1?alive:h.i==2?modelHere:h.i==9;}
 uintptr_t ped_ptr_by_handle(H h){return 10*h.i;}
+bool gt_ped_live(uintptr_t p){return (p==10&&alive)||(p==20&&modelHere);}
 H entity_guid(uintptr_t p){return H{int(p/10)};}
 H real_player_ped(){return borrowed?H{2}:H{1};}
 uintptr_t real_player_ptr(){return ped_ptr_by_handle(real_player_ped());}
 int entity_model(H h){return h.i==2?CC_DOLL_MODEL:90;}
-bool story_model(unsigned who,uintptr_t p){return who==7&&p==10;}
+bool story_model(unsigned who,uintptr_t p){return who==g_who_played&&(who==7||who==8)&&p==10;}
 int story_alpha(H h){assert(h.i==1);return alpha1;}
 Vec coords_of(H){return Vec{1,2,3};}
 bool site_ok(int){return true;}
@@ -80,7 +81,8 @@ bool call(uint64_t op,vise::NativeCall& n){
  return true;
 }
 bool bs_in_maker(uintptr_t,unsigned){return own;}
-void bs_vis(H h,bool){assert(h.i==2);}
+int reveals=0,linkedReveals=0;
+void bs_vis(H h,bool show){assert(h.i==2);if(show){if(linked)++linkedReveals;else ++reveals;}}
 void bs_col(H h,bool v){assert(h.i==2&&!v);}
 void bs_maker_note(uintptr_t,unsigned){}
 bool delete_ped_checked(H& h){assert(h.i==2&&!borrowed);deleted++;return true;}
@@ -92,7 +94,7 @@ void ent_call(int,H h,int){assert(own&&h.i==2);}
 unsigned bs_lists_of(H h,unsigned k){assert(k==3&&h.i==1);return hold?15:7;}
 int bs_untake(H h,unsigned k,uint8_t keep){assert(h.i==1&&k==3&&keep==247);hold=false;++releases;return 1;}
 uintptr_t vis_part(uintptr_t s){return s==10&&canQuery?1:0;}
-namespace model_pose{ struct Counter {unsigned x=0;unsigned load(){return x;}void operator=(unsigned a){x=a;}}count,faults,captures,repeats,fallbacks;
+namespace model_pose{ struct Counter {unsigned x=0;unsigned load(){return x;}void operator=(unsigned a){x=a;}}count,faults,captures,repeats,fallbacks,interpolated;
  void stop(){}bool sample(uintptr_t a,uintptr_t b){assert(a==10&&b==20);return valid;} }
 #include "characters/model_view.inc"
 
@@ -114,6 +116,8 @@ int main(){
  }
  assert(poses==before);driver=3;vehicle=1;assert(seat({1})==2);vehicle=0;
  key=true;ms+=30;tick();key=false;end();assert(deleted==2&&g_story_open.who==PERSCHAR_LUCIA);
+ g_who_played=PERSCHAR_JASON;start();key=true;ms+=30;tick();key=false;end();assert(g_story_open.who==PERSCHAR_JASON);
+ g_who_played=9;assert(!begin({1},{2},20,8,3));g_who_played=7;
  start();dead=true;tick();dead=false;end();
  start();swapNow=true;tick();swapNow=false;end();
  start();cut=true;tick();cut=false;end();
@@ -122,13 +126,21 @@ int main(){
  start();own=false;ms+=3200;tick();own=true;end();assert(g_bs_orphans.size()==1);
  start();ms+=2100;tick();end();
  start();alpha1=120;leave("external visibility");assert(alpha1==120);alpha1=255;end();
- start();front=false;ms+=2700;assert(tick()&&live());front=true;ms+=5000;assert(tick()&&live());leave("shutdown");end();assert(deleted==10);
- start();g_editor_peds.erase(20);ms+=800;tick();end();assert(deleted==11);
+ start();front=false;ms+=2700;assert(tick()&&live());front=true;ms+=5000;assert(tick()&&live());leave("shutdown");end();assert(deleted==11);
+ start();g_editor_peds.erase(20);ms+=800;tick();end();assert(deleted==12);
  assert(releases==1);
  start();linked=false;ms+=800;tick();assert(live()&&!view.linked);leave("detach");end();
  canAttach=false;start();assert(!linked&&live());ms+=100;before=poses;tick();assert(poses>before);leave("no attach");end();canAttach=true;
  start();own=false;key=true;tick();key=false;own=true;end();assert(releases==2);
- start();childVis=false;ms+=800;tick();childVis=true;end();
+ start();key=true;ms+=16;tick(true);key=false;assert(live()&&hold);leave("studio test");end();
+ start();childVis=false;ms+=800;tick();assert(live()&&linked&&linkedReveals==1);
+ childVis=true;before=poses;ms+=52;tick();assert(live()&&linked&&poses==before);leave("kept link");end();
+ start();childVis=false;ms+=800;tick();assert(linked&&linkedReveals==2);
+ ms+=52;tick();assert(live()&&!linked&&reveals==1);
+ ms+=32;childVis=true;tick();assert(live()&&hold&&reveals==1);leave("resumed");end();
+ start();childVis=false;ms+=800;tick();ms+=52;tick();assert(live()&&reveals==2);
+ ms+=350;tick();childVis=true;end();
+ start();childVis=false;ok=false;ms+=800;tick();ok=childVis=true;end();assert(reveals==2);
  start();hold=false;ms+=800;tick();end();
  mayHide=false;assert(begin({1},{2},20,8,3));model_pose::count=3;ms+=100;tick();end();mayHide=true;
  canQuery=false;assert(begin({1},{2},20,8,3));model_pose::count=3;ms+=100;tick();end();canQuery=true;

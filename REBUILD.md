@@ -1,8 +1,16 @@
-# Rebuilding Modmee 0.38.0-rc.4
+# Rebuilding Modmee 0.38.0-rc.5
 
-The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
+The VISE entry point requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## RC5 verification
+
+Run `python -B tools/check_editor.py --all -j 5` with the importer dependencies installed. On Windows, run the panel soak, host and file contract tests. The alternate ScriptHook VI entry accepts a compatible 1.5 or later 1.x C table with the required callbacks. The Windows host tests simulate ticks, native calls and unloading. Real host behaviour still needs a game test. For a manual editor-only test, keep the loader and its adjacent `modmee_core` folder from `payload/editor/plugins` together in the host plugin directory. Use one host at a time.
+
+Test a failed attempt, a save interruption, delayed mesh residency and a normal return. Check that Retry keeps the same slot and does not register new files. Repeat F5 while moving and while in a vehicle. Repeat with both leads. Check each fit group, Use lead body, Undo, Save fit, reopen, return to the same lead and reload. Check the saved fits stay separate. Exercise both sides at a seam and each detail level. Run `tests/model_body.py` with optional `MODMEE_TEST_MESH` pointing at a local converted whole-model +hi ZDD. This replay checks packed edits on three simulated blocks. It cannot confirm that the renderer uses those blocks. Check frame times in gameplay and during previews separately. A repeated animation sample is distinct from a slow frame.
+
+Test fitted layers in the bind pose, walking and seated. The converter measures triangle intersections before packing. This check cannot predict all animated collisions. Keep local meshes, game files, presets and generated pictures outside the release.
 
 ## RC4 verification
 

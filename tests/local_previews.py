@@ -25,7 +25,6 @@ with TemporaryDirectory() as tmp:
     (target/'modmee.asi').write_bytes(b'test')
     pack=target/'modmee_thumbs/stock.msc'
     pack.parent.mkdir()
-    pack.write_bytes(b'previous')
     def create():
         buf=io.BytesIO()
         Image.new('RGBA',(192,192),(60,120,220,255)).save(buf,format='PNG')
@@ -36,6 +35,14 @@ with TemporaryDirectory() as tmp:
     path.with_suffix('.sha').write_text(bundle.digest(image))
     paths={key:path for key in ('female:0300020b:44e21c90','male:00000002:44e21c90','male:00000003:abcdef01')}
     folder=bundle.publish(p/'out','synthetic','png',{k:{'single':False} for k in paths},paths,[],lambda:None)
+    partial=pack.with_name('progress.msc')
+    install_cards.progress(target,dict(list(paths.items())[:1]),'png',lambda:['idle'])
+    assert len(bundle.validate(partial.read_bytes(),'png'))==1 and not pack.exists()
+    install_cards.progress(target,paths,'png',lambda:['idle'])
+    assert len(bundle.validate(partial.read_bytes(),'png'))==2
+    install_cards.progress(target,dict(list(paths.items())[:1]),'png',lambda:['idle'])
+    assert len(bundle.validate(partial.read_bytes(),'png'))==2
+    pack.write_bytes(b'previous')
     def reject(probe):
         try:install_cards.install(folder,target,'png',probe)
         except (RuntimeError,ValueError):return

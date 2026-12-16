@@ -1,5 +1,5 @@
-// Mirror local rotations from Lucia into the disposable rendered model only.
-// Both subjects use the FR1 rig. Always resolve each side by bone ID, since
+// Mirror local rotations from the active lead into the disposable rendered model only.
+// The destination uses the FR1 rig. Always resolve each side by bone ID, since
 // FR1 and story LODs can reassign slots independently during one animation.
 namespace model_pose {
 using modmee::motion::Mapping;
@@ -11,7 +11,7 @@ struct Link : Mapping {
         int i=un_bone_idx(a.obj,id),j=un_bone_idx(b.obj,id);
         if(i<0||i>=sc||j<0||j>=dc||count==capacity)return false;
         for(int k=0;k<count;k++)if(joint[k].target==j)return true;
-        joint[count++]={i,j,pos};return true;
+        joint[count++]={i,j,pos,modmee::motion::scale_group(name)};return true;
     }
     bool bind(const StSkel& a,const StSkel& b){
         if(!a.obj||!b.obj||a.obj==b.obj||!a.n||!b.n||a.count>4096||b.count>4096)return false;
@@ -45,7 +45,9 @@ std::atomic_flag lock=ATOMIC_FLAG_INIT, rendering=ATOMIC_FLAG_INIT;
 std::atomic<uintptr_t> active{0},watch{0};
 std::atomic<unsigned> count{0},faults{0},captures{0},repeats{0},fallbacks{0};
 std::atomic<unsigned> generation{0};
-Motion frame;                   // accessed only under rendering
+Motion frame,endpoint;          // accessed only under rendering
+unsigned heldFrames=0,halfIntervals=0;
+std::atomic<unsigned> interpolated{0};
 Motion published;               // accessed only under lock
 Link links,callbackLinks;        // script thread, mailbox respectively
 unsigned frameGen=0,serial=0,lastSerial=0;
@@ -66,12 +68,30 @@ bool captureSource(uintptr_t obj){
 bool consume(uintptr_t obj){
     const unsigned gen=generation.load();
     if(!obj||active.load()!=obj)return false;
+    bool fresh=false,consecutive=false;
     if(!lock.test_and_set()){
         if(published.dst==obj && (gen!=frameGen||serial!=lastSerial)){
-            frame=published;frameGen=gen;lastSerial=serial;
-        }else ++repeats;
+            consecutive=gen==frameGen && serial==lastSerial+1 && endpoint.dst==obj;
+            endpoint=published;frameGen=gen;lastSerial=serial;fresh=true;
+        }
         lock.clear();
-    }else ++repeats;
+    }
+    if(!fresh){
+        ++repeats;
+        if(heldFrames<3)++heldFrames;
+        frame=endpoint;
+    }else{
+        // With a hidden driver, the game sometimes supplies every second
+        // pose. Require repeated evidence before adding one frame of delay.
+        if(consecutive && heldFrames==1)halfIntervals=std::min(3u,halfIntervals+1);
+        else halfIntervals=0;
+        heldFrames=0;
+        if(halfIntervals>=2){
+            Motion mid;
+            if(mid.between(frame,endpoint)){frame=mid;++interpolated;}
+            else frame=endpoint;
+        }else frame=endpoint;
+    }
     return frameGen==gen&&frame.dst==obj&&gen==generation.load()&&active.load()==obj;
 }
 bool run(uintptr_t obj){
@@ -82,6 +102,15 @@ bool run(uintptr_t obj){
     if(buf<0x10000||(buf&15)||n<=0||n>2048||bones!=frame.dc)return false;
     const auto* map=reinterpret_cast<const int16_t*>(buf+size_t(2*n+1)*48);
     if(!frame.apply(reinterpret_cast<float*>(buf),map,n,bones))return false;
+    // Only the visual model receives adjustments, after the verified pose.
+    // The script thread publishes the rig values as one atomic snapshot.
+    static modmee::motion::Baseline state[4096];
+    static unsigned appliedGen=~0u;
+    if(appliedGen!=frameGen){
+        for(auto& s:state)s.slot=-1;
+        appliedGen=frameGen;
+    }
+    if(bones<=4096)frame.shape(reinterpret_cast<float*>(buf),map,n,state,modmee::motion::adjustment.load());
     reinterpret_cast<void (*)(uintptr_t)>(g_base+S_SKEL_UPDATE.rva)(obj);
     return true;
 }

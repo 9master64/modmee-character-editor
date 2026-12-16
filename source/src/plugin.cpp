@@ -66,11 +66,14 @@
 #include "core/panel.hpp"
 #include "vise_compat.hpp"
 #include "core/model_motion.hpp"
+#include "core/model_body.hpp"
 #include "core/return_health.hpp"
 #include "core/stream.hpp"
 #include "core/material.hpp"
 #include "core/mesh.hpp"
 #include "core/worker.hpp"
+#include "core/save_window.hpp"
+#include "core/model_list.hpp"
 #include <vector>
 #include <functional>
 #include <thread>
@@ -82,7 +85,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0-rc.4"
+#define CORE_VERSION "0.38.0-rc.5"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -192,9 +195,9 @@ struct TkProf {
     double freq = 0;
     int64_t t_last = 0, t_start = 0, t_prev_start = 0;
     bool in = false;
-    TkPart part[40] = {};
+    TkPart part[64] = {};
     int n = 0;
-    uint32_t ticks = 0, long_ticks = 0, long_gaps = 0;
+    uint32_t ticks = 0, long_ticks = 0, long_gaps = 0, over16=0, over33=0;
     double tick_sum = 0, tick_max = 0, gap_sum = 0, gap_max = 0, wait_max = 0, wait_sum = 0, since = -1;
 } g_tkp;
 inline int64_t tk_qpc()
@@ -223,7 +226,7 @@ void tk_lap(const char* name)
     while (i < g_tkp.n && g_tkp.part[i].name != name)
         ++i;
     if (i == g_tkp.n) {
-        if (g_tkp.n >= 40)
+        if (g_tkp.n >= 64)
             return;
         g_tkp.part[g_tkp.n++] = TkPart{name, 0, 0};
     }
@@ -251,6 +254,8 @@ void tk_end()
     const double ms = tk_ms(tk_qpc() - g_tkp.t_start);
     g_tkp.tick_sum += ms, g_tkp.tick_max = std::max(g_tkp.tick_max, ms);
     g_tkp.long_ticks += ms > 8.0;
+    g_tkp.over16 += ms > (1000./60.);
+    g_tkp.over33 += ms > (1000./30.);
     ++g_tkp.ticks;
     g_tkp.in = false;
 }
@@ -263,9 +268,9 @@ void tk_game_sample()
     const auto &total=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
         [](const TkPart& a,const TkPart& b){return a.sum<b.sum;});
     char line[512]{};
-    snprintf(line,sizeof line,"gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms highest total %s %.3f ms/tick",
+    snprintf(line,sizeof line,"gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms highest total %s %.3f ms/tick over 16.67 ms %u over 33.33 ms %u",
         g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
-        g_tkp.wait_max,peak.name,peak.max,total.name,total.sum/g_tkp.ticks);
+        g_tkp.wait_max,peak.name,peak.max,total.name,total.sum/g_tkp.ticks,g_tkp.over16,g_tkp.over33);
     tk_game_summary=line;
 }
 void tk_reset()
@@ -274,7 +279,7 @@ void tk_reset()
     for (int i = 0; i < n; ++i)
         g_tkp.part[i].sum = g_tkp.part[i].max = 0;
     g_tkp.n=0;
-    g_tkp.ticks = g_tkp.long_ticks = g_tkp.long_gaps = 0;
+    g_tkp.ticks = g_tkp.long_ticks = g_tkp.long_gaps = g_tkp.over16 = g_tkp.over33 = 0;
     g_tkp.tick_sum = g_tkp.tick_max = g_tkp.gap_sum = g_tkp.gap_max = g_tkp.wait_max = g_tkp.wait_sum = 0;
 }
 // nopoll counters (12-11, log only): the mod's writes into the game per kind; on_tick logs them once a minute as
@@ -5145,7 +5150,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("start checks");
     if (imported::visual::live()) {
         if (!in_load()) bs_save_watch();
-        if (imported::visual::tick()) { surface::pause(); rig::stop(); hh_clear_targets(); return; }
+        if (imported::visual::tick(true)) { imported::studio::update(); surface::pause(); rig::stop(); hh_clear_targets(); tk_lap("imported model"); return; }
     }
     const bool bs_hold = bs_tick(!in_load() ? 0 : g_load_black ? 2 : 1);
     tk_lap("body swap");
@@ -6137,6 +6142,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
+    imported::studio::end();
     imported::visual::leave("editor shutdown");
     imported::release();
     rig::stop();

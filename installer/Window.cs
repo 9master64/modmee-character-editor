@@ -6,8 +6,8 @@ using System.Linq;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.38.0-rc.4")]
-[assembly:System.Reflection.AssemblyVersion("0.38.0.4")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.38.0-rc.5")]
+[assembly:System.Reflection.AssemblyVersion("0.38.0.5")]
 
 namespace Modmee.Setup
 {
@@ -40,7 +40,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="WINDOWS x64  /  0.38.0-rc.4", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="WINDOWS x64  /  0.38.0-rc.5", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -139,7 +139,7 @@ namespace Modmee.Setup
                 detail.Text=selected.Note;
                 note.Text=(upgrade.Checked?"Updates the runtime, profiles and existing VISE plugins. ":"Keeps your installed VISE version. ")+
                     "Settings, input files and saves stay in place. Close the game first.\r\n"+
-                    (selected.HasSlots?"Existing numbered character plugins are kept. Use a fresh slot for this build.":
+                    (selected.HasSlots?"Existing models are kept. See tools/README.md to update a slot loader.":
                     "Changed files are backed up in Modmee-backups.");
                 if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files.";
                 install.Enabled=!pending && count>0;

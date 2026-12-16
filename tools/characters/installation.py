@@ -81,6 +81,101 @@ def verify_slot(slot, profile):
     verify_assets(slot, profile)
 
 
+def require_closed(folder,slot):
+    # Both modules keep their logs open. A running editor can be using a
+    # shadow-loaded DLL even when the .asi on disk is unlocked.
+    if os.name!="nt":return
+    import ctypes
+    from ctypes import wintypes as t
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    open_file=kernel.CreateFileW
+    open_file.restype=t.HANDLE
+    open_file.argtypes=[t.LPCWSTR,t.DWORD,t.DWORD,t.LPVOID,t.DWORD,t.DWORD,t.HANDLE]
+    kernel.CloseHandle.argtypes=[t.HANDLE]
+    for root in [folder.parent,slot]:
+        log=root/"modmee.log"
+        if log.exists():
+            handle=open_file(str(log),0x80000000,0,None,3,0,None)
+            require(handle!=t.HANDLE(-1).value,"Close the game before updating an installed model")
+            kernel.CloseHandle(handle)
+
+
+def replace_slot(ready,folder,profile,template):
+    """Replace assets in one slot only. Keep the old directory outside the stage."""
+    i=profile['i']
+    dest=folder/str(i)
+    module=folder.parent/f"modmee_character_{i}.asi"
+    require(folder.resolve()==folder.absolute() and dest.resolve()==dest.absolute() and
+            module.resolve()==module.absolute(),"Unexpected slot path")
+    verify_slot(ready,profile)
+    lock=folder/f".install-{i}"
+    lock.mkdir()
+    try:
+        verify_slot(dest,profile)
+        require(template.is_file() and 0<template.stat().st_size<=64<<20 and
+                module.stat().st_size==template.stat().st_size and module.read_bytes()==template.read_bytes(),
+                "Use --refresh-slot with the game closed before replacing an older model")
+        require_closed(folder,dest)
+        backup=Path(tempfile.mkdtemp(prefix=f"backup-{i}-",dir=folder))
+        previous=backup/str(i)
+        dest.rename(previous)
+        try:
+            ready.rename(dest)
+            try:
+                select(folder,profile)
+            except BaseException:
+                dest.rename(ready)
+                raise
+        except BaseException:
+            previous.rename(dest)
+            backup.rmdir()
+            raise
+        return previous
+    finally:
+        lock.rmdir()
+
+
+def refresh_slot(folder,profile,template):
+    """Update the module of one verified slot with an immutable rollback copy."""
+    index=profile["i"]
+    slot=folder/str(index)
+    module=folder.parent/f"modmee_character_{index}.asi"
+    require(folder.resolve()==folder.absolute() and slot.resolve()==slot.absolute(),"Unexpected slot path")
+    verify_slot(slot,profile)
+    for p in (template,module):
+        require(p.is_file() and p.resolve()==p.absolute() and 0<p.stat().st_size<=64<<20,"Check the character modules")
+    old=module.read_bytes()
+    new=template.read_bytes()
+    require(all(data.startswith(b'MZ') and b'modmee_character_step\0' in data for data in (old,new)),
+            "Expected a Modmee character module")
+    require(b'modmee_character_status_v1\0' in new,"Install the updated editor first")
+    if old==new:return None
+    require_closed(folder,slot)
+    backup=folder/f"module-{index}-{hashlib.sha256(old).hexdigest()}.bak"
+    lock=folder/f".install-{index}"
+    lock.mkdir()
+    try:
+        if not backup.exists():
+            with backup.open('xb') as out:
+                out.write(old)
+                out.flush()
+                os.fsync(out.fileno())
+        require(backup.resolve()==backup.absolute() and backup.stat().st_size==len(old) and
+                backup.read_bytes()==old,"Module backup differs")
+        with tempfile.TemporaryDirectory(dir=folder) as d:
+            stage=Path(d)/"character.bin"
+            with stage.open('xb') as out:
+                out.write(new)
+                out.flush()
+                os.fsync(out.fileno())
+            require(stage.read_bytes()==new and module.read_bytes()==old,"Module changed during refresh")
+            os.replace(stage,module)
+        require(module.read_bytes()==new,"Updated module differs. Restore the backed up copy.")
+        return backup
+    finally:
+        lock.rmdir()
+
+
 def select(folder, profile):
     index = profile["i"]
     verify_slot(folder / str(index), profile)

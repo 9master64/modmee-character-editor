@@ -81,6 +81,10 @@ void su_stock_init(int mode)
             try {
                 auto pack=std::make_shared<StockCards>();
                 if (pack->read(path)) g_stock.store(pack);
+                else {
+                    auto partial=std::make_shared<StockCards>();
+                    if (partial->read(path.substr(0,path.size()-9)+L"progress.msc")) g_stock.store(partial);
+                }
             } catch (...) {}
             stock_finished.store(true);
         });

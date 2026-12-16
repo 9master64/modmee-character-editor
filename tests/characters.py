@@ -1,5 +1,5 @@
 """Cross-check the importer and runtime without game assets."""
-import json
+import json,shutil
 import hashlib
 import struct
 import zlib
@@ -118,6 +118,24 @@ with TemporaryDirectory() as tmp:
             else:raise AssertionError("Invalid mesh metadata accepted")
         metadata.write_bytes(original)
         pack.select(d,i)
+        previous=b'MZ old modmee_character_step\0'
+        current=b'MZ new modmee_character_step\0modmee_character_status_v1\0'
+        dest.write_bytes(previous)
+        template=d/'replacement.bin'
+        template.write_bytes(current)
+        backup=installation.refresh_slot(d,s,template)
+        assert backup.read_bytes()==previous and dest.read_bytes()==current
+        assert installation.refresh_slot(d,s,template) is None
+        shutil.copytree(slot,ready)
+        (ready/'custom.txt').write_text('Updated')
+        with patch.object(installation,'select',side_effect=OSError("selection interrupted")):
+            try:installation.replace_slot(ready,d,s,template)
+            except OSError:pass
+            else:raise AssertionError("Missing rollback")
+        assert (slot/'custom.txt').read_text()=='Test' and (ready/'custom.txt').read_text()=='Updated'
+        old=installation.replace_slot(ready,d,s,template)
+        assert (old/'custom.txt').read_text()=='Test' and (slot/'custom.txt').read_text()=='Updated'
+        assert dest.read_bytes()==current
         assert (d/'selected.txt').read_text().split()==[str(i),str(s['kit'])]
     for name in REFERENCES:(d/(name+'.zdd')).write_bytes(b'wrong resource')
     try:load_rig(d,'fr1')
