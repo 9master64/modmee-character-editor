@@ -1544,19 +1544,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return m == WM_ERASEBKGND ? 1 : m == WM_MOUSEACTIVATE ? MA_NOACTIVATE : DefWindowProcW(h, m, wp, lp);
     CcWin& w = g_ccw;
     if (!w.interactive && m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
-    if(w.v.model_edit && w.v.import_id){
-        if(m==WM_CLOSE) {cc_ev(editor_input::Close);return 0;}
-        if(m==WM_LBUTTONDOWN){
-            int hit=modmee::panel::edit_hit(short(LOWORD(lp)),short(HIWORD(lp)),w.s);
-            if(hit>=0) {
-                const float at=std::clamp((short(LOWORD(lp))/w.s-28.f)/181.f,0.f,1.f);
-                cc_ev(editor_input::ModelEdit,hit,at);
-            }
-            return 0;
-        }
-        if(m>=WM_MOUSEFIRST && m<=WM_MOUSELAST)return 0;
-    }
-    if (w.v.import_id) {
+    if (w.v.import_id && !w.v.model_edit) {
         if (m==WM_CLOSE || (m==WM_LBUTTONDOWN && modmee::panel::import_button(w.s).contains(
                 static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))))) {
             cc_ev(editor_input::Close);
@@ -3021,7 +3009,7 @@ bool cc_front()
     const HWND wnd=GetForegroundWindow();
     return wnd && GetWindowThreadProcessId(wnd,&pid) && pid==GetCurrentProcessId();
 }
-CcPadHit cc_pad_tick(bool front)
+CcPadHit cc_pad_tick(bool front,bool model=false)
 {
     CcPadHit h;
     const double dt = std::clamp(g_now - g_cpad.last, 0.0, 0.1);
@@ -3034,11 +3022,11 @@ CcPadHit cc_pad_tick(bool front)
     }
     CcPadPage* pg = cc_pad_page();
     g_cpad.direct.store(!pg);
-    if (!g_cpad.th && (g_cc.open || !pg)) {
+    if (!g_cpad.th && ((g_cc.open||model) || !pg)) {
         g_cpad.quit.store(false);
         g_cpad.th = CreateThread(nullptr, 0, &cc_pad_thread, nullptr, 0, nullptr);
     }
-    g_cpad.want.store(g_cc.open || !pg);  // the sticks are only wanted in the editor; the buttons too when there is no page
+    g_cpad.want.store((g_cc.open||model) || !pg);  // the sticks are only wanted in the editor; the buttons too when there is no page
     const int source = g_cpad.xs.load();
     const char* device = source == CcPad::PlayStation ? "PlayStation HID" :
                          source == CcPad::Xbox ? "XInput" : "none";
@@ -3069,14 +3057,14 @@ CcPadHit cc_pad_tick(bool front)
     // that order: the game's own partner switch is the other way round (D-pad Right held for its menu, then RB), and must never
     // open the editor.
     if (c && (b & c) == c && (fresh & g_cpad.combo_last)) {
-        if (front || (!g_cc.open && cc_front())) {
+        if (front || (!(g_cc.open||model) && cc_front())) {
             h.toggle = true;
             g_cpad.used = g_now;
         }
         g_cpad.mute |= b;  // nothing that is down now does more until it is let go
         return h;
     }
-    if (!g_cc.open || !front)
+    if (!(g_cc.open||model) || !front)
         return h;
     auto hit = [&](uint32_t bit, bool repeat) {
         if (!(b & bit) || (g_cpad.mute & bit))
@@ -8528,9 +8516,9 @@ void cc_cam_lamp()
         call(0xF206D80B2D261FB3ULL, n2);
     }
 }
-void cc_cam_tick()  // open: every tick the point the camera circles follows the character
+void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera circles follows the character
 {
-    const uintptr_t pp = cc_doll_ptr() ? cc_doll_ptr() : g_ccam_show == 1 ? cc_show_ptr() : player_ptr();
+    const uintptr_t pp = custom ? custom : cc_doll_ptr() ? cc_doll_ptr() : g_ccam_show == 1 ? cc_show_ptr() : player_ptr();
     StSkel s;
     if (!pp || !site_ok(S_BONE_ID_TO_IDX) || !site_ok(S_SKEL_WORLD_POS) || !st_open(pp, s)) {
         g_cv.on = 0;
@@ -8619,7 +8607,7 @@ void cc_cam_tick()  // open: every tick the point the camera circles follows the
     g_cv.side=std::clamp(-std::tan(g_ccam_fov*0.5f*0.01745329f)*g_ccui.panel_ratio.load(),-1.f,1.f);
     g_cv.farc = g_ccam_far > 0 ? g_ccam.dist * tall + g_ccam_far : 0.f;
     g_cv.nearc = g_ccam_near > 0 ? std::max(0.05f, g_ccam.dist * tall - g_ccam_near) : 0.05f;
-    tb_cam_over();  // ui2 B2: while the picture rack is photographed, the camera is on it (thumbs.inc)
+    if(!custom)tb_cam_over();  // ui2 B2: while the picture rack is photographed, the camera is on it (thumbs.inc)
     g_cv.on = 1;
     cc_cam_lamp();
     static double check_at = 0;
@@ -11909,24 +11897,26 @@ void cc_pad_closing(uint32_t buttons)
     g_cpad.closing = buttons & g_cpad.was;
     g_cpad.closing_until = GetTickCount64() + 500;  // bound a stale sample after disconnect
 }
+bool g_import_panel=false;
 void cc_menu_controls()
 {
-    if (g_cc.open && g_cfg.pad && g_cpad.page) {
+    const bool active=g_cc.open||g_import_panel;
+    if (active && g_cfg.pad && g_cpad.page) {
         InterlockedIncrement(&g_cpad.page->heartbeat);
         InterlockedExchange(&g_cpad.page->menu_open, 1);
         g_cpad.held = true;
     } else if (g_cpad.held) cc_pad_release();
-    if (g_cc.open || !g_cfg.pad_lock || !g_cfg.pad) g_cpad.closing = 0;
-    if (!g_cfg.pad_lock || (!g_cc.open && !g_cpad.closing)) return;
+    if (active || !g_cfg.pad_lock || !g_cfg.pad) g_cpad.closing = 0;
+    if (!g_cfg.pad_lock || (!active && !g_cpad.closing)) return;
     bool ok = true;
     auto disable = [&](int group, uint32_t action) {
         vise::NativeCall nc{};
         nc.push_i32(group);
         nc.push_u32(action);
-        nc.push_bool(g_cc.open);  // after close, never extend to related actions
+        nc.push_bool(active);  // after close, never extend to related actions
         ok = call(0xF863094301664992ULL, nc) && ok;
     };
-    if (!g_cc.open) {
+    if (!active) {
         // The trainer page holds every menu button. Release it immediately
         // and suppress only a still-held closing gesture on either runner.
         if (GetTickCount64() >= g_cpad.closing_until) g_cpad.closing = 0;

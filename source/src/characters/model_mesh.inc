@@ -5,10 +5,12 @@ using modmee::motion::Body;
 CmPiece piece;
 Body applied{};
 bool hasBody(const Body& v){
-    return v[0]||std::any_of(v.begin()+10,v.end(),[](int x){return x!=0;});
+    for(int k=10;k<int(v.size());k++)if(k!=modmee::motion::Height&&v[k])return true;
+    return v[0]!=0;
 }
 bool sameBody(const Body& a,const Body& b){
-    return a[0]==b[0]&&std::equal(a.begin()+10,a.end(),b.begin()+10);
+    for(int k=10;k<int(a.size());k++)if(k!=modmee::motion::Height&&a[k]!=b[k])return false;
+    return a[0]==b[0];
 }
 bool matches(const CmLod& l,const std::vector<uint8_t>& original){
     if(original.size()!=128+l.orig.size()*8 || l.orig.empty())return false;
@@ -54,6 +56,42 @@ void reset(){
     cm_give_back(piece,"imported body closed");
     piece={};applied={};
 }
+// Use the same landmark check and displacement functions as the stock
+// head. Isolate the head first because an import is a single whole mesh.
+bool face_points(const CmLod& base,FsLm& marks){
+    FmHead head{};
+    for(auto word:base.orig){
+        double p[3];cm_dec(base,word,p);
+        if(std::abs(p[0])>.125||p[2]<.50||p[2]>.79||p[1]>.14||p[1]<-.225)continue;
+        head.P.insert(head.P.end(),p,p+3);++head.n;
+    }
+    return fs_landmarks(head,marks);
+}
+// Smooth local fields for regions lacking separate native bone weights.
+// The head centre and depth follow this model's own face landmarks.
+void detail(int k,float amount,const float* p,const FsLm& marks,float* d){
+    float side=p[0]<0?-1.f:1.f,x=std::abs(p[0]),y=p[1]-marks.tipY,z=p[2]-marks.tipZ;
+    auto fall=[](float v,float radius){return 1-fs_ss(.25f*radius,radius,std::abs(v));};
+    if(k>=20&&k<=23){
+        float dx=x-.033f,dz=z-.028f;
+        float w=fall(dx,.029f)*fall(dz,.025f)*fall(y-.025f,.05f)*amount;
+        if(k==20){d[0]+=side*w*dx;d[2]+=w*dz;}
+        if(k==21)d[0]+=side*w;
+        if(k==22)d[2]+=w;
+        if(k==23)d[1]-=w;
+    }else if(k>=26&&k<=31){
+        float dx=x-.081f,dz=z-.006f,dy=y-.106f;
+        float w=fall(dx,.03f)*fall(dz,.055f)*fall(dy,.048f)*amount;
+        if(k==26||k==29){
+            if(k==29){dz+=.022f;w*=fall(dz,.023f);}
+            d[0]+=w*dx*side;d[1]+=w*dy;d[2]+=w*dz;
+        }else if(k==27)d[0]+=side*w;
+        else if(k==28)d[2]+=w;
+        else d[k==30?2:0]+=w*fs_ss(.005f,.025f,dz)*(k==30?1.f:side);
+    }else if(k==36)d[1]+=amount*fs_ss(.126f,.19f,y)*fall(z-.04f,.095f);
+    else if(k==37)d[1]-=amount*fall(x,.035f)*fall(z+.095f,.049f)*fall(y-.065f,.055f);
+    else if(k==38)d[0]+=amount*side*fall(x-.052f,.036f)*fall(z+.097f,.053f);
+}
 bool preview(const Body& value,int index){
     if(sameBody(applied,value))return true;
     if(!hasBody(value)){reset();return true;}
@@ -74,10 +112,30 @@ bool preview(const Body& value,int index){
     // Calculate once for identical detail levels. Preserve the packed box,
     // keep the original depth order and always derive from the unedited data.
     const auto& base=piece.lods.front();
+    constexpr int face=modmee::motion::Face;
+    const bool sculpt=std::any_of(value.begin()+face+3,value.end(),[](int x){return x!=0;});
+    FsLm marks{};
+    if(sculpt&&!face_points(base,marks))return false;
     auto words=base.orig;
     uint32_t clamped=0;
     for(size_t i=0;i<words.size();i++){
         double p[3];cm_dec(base,base.orig[i],p);
+        if(p[2]>.47 && std::abs(p[0])<.17){
+            const double w=fs_ss(.47f,.55f,float(p[2]))*(1-fs_ss(.11f,.17f,float(std::abs(p[0]))));
+            const float point[]={float(p[0]),float(p[1]),float(p[2])};
+            float d[3]{};
+            for(int k=0;k<int(value.size())-face;++k){
+                const int x=value[face+k];if(!x)continue;
+                const auto& ctl=FS_CTLS[modmee::motion::faceControl(k)];
+                const float delta=x*.01f*(x>0?ctl.hi:-ctl.lo);
+                if(k<3){
+                    int axis=k==0?0:k==1?2:1;
+                    d[axis]+=delta*(point[axis]-(axis==2?.59f:0.f));
+                }else if(ctl.mesh>=0)fs_field(ctl.mesh,delta,point,marks,d);
+                else detail(modmee::motion::faceControl(k),delta,point,marks,d);
+            }
+            for(int j=0;j<3;j++)p[j]+=w*std::clamp(d[j],-.025f,.025f);
+        }
         modmee::motion::deform(value,p);
         words[i]=cm_enc(base.hdr,p,clamped);
     }

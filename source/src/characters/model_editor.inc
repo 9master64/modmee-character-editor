@@ -1,19 +1,21 @@
-// An overlay on the rendered copy. Leave the actor, camera, player and
-// inventory alone while opening, adjusting and closing the editor.
+// The same F5 presentation and camera follow the verified copy.
+// Only its mesh, fit file and frame size receive edits.
 namespace studio {
 using Shape=modmee::motion::Body;
 int page=0;
 bool deferred=false;
 namespace fit=modmee::motion;
 Shape shape{};
-std::vector<Shape> undo;
+std::vector<Shape> undo,redo;
+CcKey prior,nextTab,del;
+int lastDrag=-1;double lastChange=0;
 std::string hint;
 uint64_t session=0,identity=0;
 uintptr_t owner=0;
 int index=-1,selected=0;
 CcKey esc,up,down,left,right,enter;
 std::filesystem::path file(){
-    return folder()/std::to_wstring(index)/(visual::view.lead==PERSCHAR_JASON?L"body-jason-v1.txt":L"body-lucia-v1.txt");
+    return folder()/std::to_wstring(index)/(visual::view.lead==PERSCHAR_JASON?L"body-jason-v2.txt":L"body-lucia-v2.txt");
 }
 uint64_t fingerprint(){
     std::ifstream in(folder()/std::to_wstring(index)/L"kits/additem-arm3-f/manifest.txt",std::ios::binary);
@@ -31,7 +33,7 @@ bool read(Shape& value){
     Shape next{};
     uint64_t key=0;
     if(!(in>>key)||key!=identity)return false;
-    for(int j=0;j<40;j++)if(!(in>>next[j])||next[j]<fit::bottom(j)||next[j]>fit::top(j))return false;
+    for(int j=0;j<int(next.size());j++)if(!(in>>next[j])||next[j]<fit::bottom(j)||next[j]>fit::top(j))return false;
     if(!(in>>std::ws).eof())return false;
     value=next;return true;
 }
@@ -53,8 +55,82 @@ bool save(){
     Shape check{};
     return read(check)&&check==shape;
 }
+// F5's regular page renderer and event queue, with private values. Only
+// controls with an imported-mesh target enter this dispatch table.
+enum { Character,FacePage,BodyPage,ChestPage,BellyPage,HipsPage,ArmsPage,
+       LegsPage,BackPage,NeckPage,Proportions,RigPage,PageCount };
+enum { Adjust=2100,UseLead,Return,SaveFit,ResetFit,UndoFit,RedoFit };
+void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
+    v.open=v.model_edit=true;v.import_id=v.view_session=session;
+    v.who=jason?2:1;v.base=name+(jason?": Jason":": Lucia");
+    v.tabs={"Character","Face","Body"," Chest"," Belly and waist"," Hips and butt",
+            " Arms and shoulders"," Legs"," Back"," Neck and head"," Proportions","Fit"};
+    v.tab_changed.resize(v.tabs.size());v.tab=page;v.note=hint;
+    v.sel=selected;v.can_undo=!undo.empty();v.can_redo=!redo.empty();
+    v.can_save=v.can_reset=true;v.can_cmp=false;v.cam=g_ccam.view;
+    v.keys="Drag to adjust   Right-click to reset   PgUp/PgDn tabs   F5 play";
+    auto slider=[&](const char* label,int k){
+        const int n=shape[k],lo=fit::bottom(k),hi=fit::top(k);
+        char shown[32]{};
+        if(k==fit::Height)snprintf(shown,sizeof shown,"%.3f",1+n*.001);
+        else if(k>=fit::Face){
+            const auto& c=FS_CTLS[fit::faceControl(k-fit::Face)];
+            double value=n*.01*(n>0?c.hi:-c.lo);
+            if(std::max(-c.lo,c.hi)>.05)snprintf(shown,sizeof shown,"%+.1f %%",100*value);
+            else snprintf(shown,sizeof shown,"%+.1f mm",1000*value);
+        }else if(k==1||k==2||(k>=10&&k<30)||k>=40)snprintf(shown,sizeof shown,"%+.2f",n*.05);
+        else snprintf(shown,sizeof shown,"%d %%",100+n);
+        cc_row_slider(v,label,shown,float(n),float(lo),float(hi),0,n!=0,Adjust,k);
+        auto& r=v.rows.back();r.key=uint32_t(k+1);
+        if(k>=fit::Torso&&k<10&&!(mask&(1u<<k))){r.rest=true;r.value="Bone missing";}
+    };
+    if(page==Character){
+        cc_row(v,2,"IMPORTED MODEL");
+        cc_row(v,0,jason?"Use Jason body":"Use Lucia body",UseLead);
+        cc_row(v,0,"Save fit",SaveFit);
+        cc_row(v,0,"Reset fit",ResetFit);
+        cc_row(v,0,"Undo",UndoFit);cc_row(v,0,"Redo",RedoFit);
+        cc_row(v,0,jason?"Return to Jason":"Return to Lucia",Return);
+        cc_row(v,4,"F5 closes the editor and keeps this model in play.");
+    }else if(page==BodyPage){
+        cc_row(v,2,"The whole body");
+        slider("Height and build",fit::Height);
+        slider("Body weight",0);slider("Body fat (all parts together)",1);slider("Muscle (all parts together)",2);
+        cc_row(v,0,jason?"Use Jason body":"Use Lucia body",UseLead);
+        cc_row(v,4,"Skin layers need compatible materials. Clothing is fitted at import.");
+    }else if(page==FacePage){
+        const char* section="";
+        for(int i=0;i<int(shape.size())-fit::Face;i++){
+            const auto& c=FS_CTLS[fit::faceControl(i)];
+            if(strcmp(section,c.sect)){section=c.sect;cc_row(v,2,section);}
+            slider(c.label,fit::Face+i);
+        }
+        cc_row(v,4,"Face shapes require matching landmarks. Iris, pupil and teeth need separate geometry.");
+    }else if(page==RigPage){
+        for(int k=3;k<10;k++)slider(fit::labels[k],k);
+        slider("Torso depth",39);
+    }else if(page==Proportions){
+        for(int k=0;k<modmee::finish::Fit;k++)slider(modmee::finish::labels[k],30+k);
+    }else{
+        auto named=[&](uint32_t id,int slot,const char* label=nullptr){
+            for(auto& n:CC_NAMES)if(n.id==id&&v.tabs[page].compare(1,std::string::npos,n.group)==0){
+                slider(label?label:n.label,slot);return;
+            }
+        };
+        int j=0;
+        for(auto& p:CC_PAIRS){
+            if(j<19)named(p.m,j<12?fit::fatSlots[j]:40+j-12,p.label);
+            ++j;
+        }
+        j=0;
+        for(auto id:CC_MUSCLE)if(j<14)named(id,fit::muscleSlots[j++]);
+        for(int k=0;k<3;k++)named(fit::singles[k],47+k);
+    }
+    v.sel=std::clamp(v.sel,0,std::max(0,int(v.rows.size())-1));
+}
 void hide(){
     if(!session)return;
+    cc_cam_close();g_import_panel=false;
     std::lock_guard<std::mutex> lock(g_ccui.mx);
     if(g_ccui.view.import_id==session){
         g_ccui.ev.clear();publish_panel(g_ccui.view,CcView{});
@@ -62,36 +138,53 @@ void hide(){
     session=0;
 }
 void end(){
-    hide();reset_model_mesh();deferred=false;owner=0;index=-1;identity=0;undo.clear();shape={};
-    modmee::motion::adjustment.store(0);
-    modmee::motion::available.store(0);
+    hide();reset_model_mesh();deferred=false;owner=0;index=-1;identity=0;
+    undo.clear();redo.clear();shape={};lastDrag=-1;
+    fit::adjustment.store(0);fit::available.store(0);
+}
+void tab(int to){
+    if(to<0||to>=PageCount)return;
+    page=to;selected=(page==Character||page==BodyPage||page==FacePage)?1:0;
+    lastDrag=-1;
+    cc_cam_view(page==FacePage?0:page==LegsPage?3:page==ChestPage||page==NeckPage?1:2);
 }
 void show(){
-    session=appearance::next_sequence();
-    page=selected=0;esc={};up={};down={};left={};right={};enter={};
-    hint="Click a bar or use arrows";
+    session=appearance::next_sequence();g_import_panel=true;
+    esc={};up={};down={};left={};right={};enter={};prior={};nextTab={};del={};
+    tab(BodyPage);hint="Edits apply to this imported model";
     std::lock_guard<std::mutex> lock(g_ccui.mx);
     g_ccui.ev.clear();
     if(HWND wnd=g_cc_wnd.load())PostMessageW(wnd,WM_NULL,0,0);
 }
+bool apply(const Shape& next){
+    if(!visual::live()||!visual::ours(visual::view)||!visual::original(visual::view)||
+       owner!=visual::view.model||index!=bank||!model_mesh::preview(next,index))return false;
+    if(next[fit::Height]!=shape[fit::Height] && !frame_set(owner,next[fit::Height]*.001f)){
+        model_mesh::preview(shape,index);return false;
+    }
+    shape=next;fit::adjustment.store(fit::rig(shape));return true;
+}
 void update(){
-    if(!visual::live()){end();return;}
-    if(in_load()||g_load_black||g_load_screen){hide();return;}
+    if(!visual::live()){end();if(g_import_panel)panel::hide();return;}
+    if(in_load()||g_load_black||g_load_screen){hide();if(g_import_panel)panel::hide();return;}
     if(owner!=visual::view.model || index!=bank){
         end();
         if(bank<0||bank>=8)return;
         index=bank;owner=visual::view.model;identity=fingerprint();
         if(!read(shape))shape=leadBody;
-        deferred=model_mesh::hasBody(shape);
-        modmee::motion::adjustment.store(fit::rig(shape));
+        deferred=model_mesh::hasBody(shape)||shape[fit::Height];
+        fit::adjustment.store(fit::rig(shape));
         if(editAfterLoad)show();
         editAfterLoad=false;
     }
     if(deferred && visual::view.hidden && !g_bs_sv && !g_bs_sq){
-        deferred=false;
-        if(!model_mesh::preview(shape,index)){
-            shape[0]=shape[1]=shape[2]=0;std::fill(shape.begin()+10,shape.end(),0);
-            hint="Mesh not ready. Retry with the lead button.";
+        deferred=false;auto next=shape;shape={};
+        if(!apply(next)){
+            std::fill(next.begin()+fit::Face,next.end(),0);
+            if(!apply(next)){
+                fit::adjustment.store(0);
+                hint="Mesh not verified. Retry from Character.";
+            }else hint="Face landmarks unavailable. Body fit applied.";
         }
     }
     bool front=gameFront();
@@ -100,78 +193,104 @@ void update(){
         show();
     }
     if(!session)return;
+    auto pad=cc_pad_tick(front,true);
+    if(front&&(pad.b||pad.toggle||cc_key(VK_ESCAPE,esc,false))){hide();return;}
     std::vector<CcEv> events;
     {
         std::lock_guard<std::mutex> lock(g_ccui.mx);
         if(g_ccui.view.import_id==session)events.swap(g_ccui.ev);
     }
-    auto mask=[](){return page?1023u:modmee::motion::available.load()|7u;};
-    auto press=[&](int hit,float at=0.f){
-        if(hit<0||hit>=36||!session)return;
-        if(hit==34){
-            page=(page+1)%4;selected=0;session=appearance::next_sequence();
-            hint="Click a bar or use arrows";return;
-        }
-        if(hit==23){
+    auto build=[](){
+        CcView v;rows(v,library[index].name,visual::view.lead==PERSCHAR_JASON,fit::available.load());
+        return v;
+    };
+    auto act=[&](int action,int k=0,float frac=0.f,int step=0,bool reset=false){
+        if(action==Return){
             if(g_bs_sv||g_bs_sq||!front){hint="Wait until the save finishes.";return;}
-            const auto lead=visual::view.lead;
+            auto lead=visual::view.lead;
             hide();visual::leave("Return to player");end();
-            g_story_open={g_now+2.,g_load_over_gen,lead,g_cfg.editor_vk};
-            return;
+            g_story_open={g_now+2.,g_load_over_gen,lead,g_cfg.editor_vk};return;
         }
-        if(deferred){hint="Waiting for the model.";return;}
-        if(hit==22){hint=save()?"Fit saved for this model.":"Could not verify fit file.";return;}
+        if(deferred||g_bs_sv||g_bs_sq){hint="Waiting for the model or save.";return;}
+        if(action==SaveFit){hint=save()?"Fit saved for this model.":"Could not verify fit file.";return;}
+        Shape next=shape;
+        if(action==UndoFit){if(undo.empty())return;next=undo.back();}
+        else if(action==RedoFit){if(redo.empty())return;next=redo.back();}
+        else if(action==ResetFit)next={};
+        else if(action==UseLead){
+            next=leadBody;
+            for(int i=3;i<10;i++)next[i]=shape[i];
+            std::copy(shape.begin()+fit::Face,shape.end(),next.begin()+fit::Face);
+            next[0]=shape[0];next[39]=shape[39];
+        }else if(action==Adjust){
+            if(k<0||k>=int(next.size())||!std::isfinite(frac)||frac<0||frac>1)return;
+            int lo=fit::bottom(k),hi=fit::top(k);
+            fit::set(next,k,reset?0:step?shape[k]+step*(k>=fit::Height?5:1):lo+int(std::lround(frac*(hi-lo))));
+        }else return;
+        if(next==shape)return;
         auto before=shape;
-        if(hit==20){
-            if(undo.empty()){hint="No earlier adjustment.";return;}
-            shape=undo.back();
-        }else{
-            if(hit==21)shape={};
-            else if(hit==35){
-                shape[fit::Fat]=leadBody[fit::Fat];shape[fit::Muscle]=leadBody[fit::Muscle];
-                std::copy(leadBody.begin()+10,leadBody.end()-1,shape.begin()+10);
-            }
-            else{
-                int j=hit>=24?hit-24:hit/2;selected=j;
-                if(!(mask()&(1u<<j))){hint="Bone missing at this detail level.";return;}
-                j+=page*10;
-                if(hit>=24){
-                    if(!std::isfinite(at)||at<0||at>1)return;
-                    fit::set(shape,j,fit::bottom(j)+int(std::lround(at*(fit::top(j)-fit::bottom(j)))));
-                }else fit::set(shape,j,shape[j]+(hit%2?1:-1));
-            }
-            if(shape==before)return;
-        }
-        if(!model_mesh::preview(shape,index)){
-            shape=before;
-            hint="Mesh not verified. Change skipped.";
-            return;
-        }
-        if(hit==20)undo.pop_back();
+        if(!apply(next)){hint="Mesh or landmarks unavailable. Edit skipped.";return;}
+        if(action==UndoFit){undo.pop_back();redo.push_back(before);}
         else{
-            if(undo.size()>=128)undo.erase(undo.begin());
-            undo.push_back(before);
+            if(action==RedoFit)redo.pop_back();else redo.clear();
+            if(action!=Adjust||step||reset||lastDrag!=k||g_now-lastChange>.35){
+                if(undo.size()>=128)undo.erase(undo.begin());
+                undo.push_back(before);
+            }
         }
-        modmee::motion::adjustment.store(fit::rig(shape));
+        lastDrag=action==Adjust&&!reset&&!step?k:-1;lastChange=g_now;
         hint="Live preview   /   Save fit to keep";
     };
-    for(const auto& e:events)if(session && e.view_session==session){
-        if(e.type==editor_input::Close)hide();
-        else if(e.type==editor_input::ModelEdit)press(e.a,e.f);
+    CcView v=build();
+    for(const auto& e:events){
+        if(!session||e.view_session!=session||!e.matches_row(v)||e.page!=page)continue;
+        using namespace editor_input;
+        if(e.type==Close){hide();return;}
+        if(e.type==Tab)tab(e.a);
+        else if(e.type==Save)act(SaveFit);
+        else if(e.type==ResetAll)act(ResetFit);
+        else if(e.type==Undo)act(UndoFit);
+        else if(e.type==Redo)act(RedoFit);
+        else if(e.type==Camera)cc_cam_view(e.a);
+        else if(e.type==Rotate)cc_cam_turn(-180.f*e.f,0);
+        else if(e.type==Tilt)cc_cam_turn(0,90.f*e.f);
+        else if(e.type==Zoom)cc_cam_zoom(e.f);
+        else if(e.type==editor_input::Character){
+            if(e.a==v.who)act(Return);
+            else if(e.a==3)tab(BodyPage);
+            else hint="Return to the active lead before switching.";
+        }else if(e.a>=0&&e.a<int(v.rows.size())&&editor_input::row_event(e.type)){
+            const auto& r=v.rows[e.a];selected=e.a;
+            if(!r.rest && r.kind==1&&(e.type==Slider||e.type==Reset))act(Adjust,r.arg,e.f,0,e.type==Reset);
+            if(r.kind==0&&e.type==Press)act(r.act);
+        }
+        if(!session)return;
+        v=build();
     }
-    if(!session)return;
     if(front){
-        if(cc_key(VK_ESCAPE,esc,false)){hide();return;}
-        if(cc_key(VK_UP,up,true))selected=(selected+15)%16;
-        if(cc_key(VK_DOWN,down,true))selected=(selected+1)%16;
-        if(selected<10 && cc_key(VK_LEFT,left,true))press(selected*2);
-        if(selected<10 && cc_key(VK_RIGHT,right,true))press(selected*2+1);
-        if(selected>=10 && cc_key(VK_RETURN,enter,false))press(selected>=14?selected+20:selected+10);
+        if(pad.lb||cc_key(VK_PRIOR,prior,false))tab((page+PageCount-1)%PageCount);
+        if(pad.rb||cc_key(VK_NEXT,nextTab,false))tab((page+1)%PageCount);
+        if(pad.turn)cc_cam_turn(-140.f*pad.turn,0);
+        if(pad.zoom)cc_cam_zoom(5.f*pad.zoom);
+        v=build();
+        int dir=(pad.dn||cc_key(VK_DOWN,down,true))-(pad.up||cc_key(VK_UP,up,true));
+        int n=int(v.rows.size());
+        if(dir)for(int i=0;i<n;i++){
+            selected=(selected+n+dir)%n;
+            if(v.rows[selected].kind<=1)break;
+        }
+        if(selected>=0&&selected<n){
+            auto& r=v.rows[selected];
+            int step=(pad.rt||cc_key(VK_RIGHT,right,true))-(pad.lf||cc_key(VK_LEFT,left,true));
+            const bool reset=cc_key(VK_DELETE,del,false);
+            if(!r.rest&&r.kind==1&&(step||reset))act(Adjust,r.arg,0,step,reset);
+            if(r.kind==0&&(pad.a||cc_key(VK_RETURN,enter,false)))act(r.act);
+        }
     }
     if(!session)return;
-    CcView v;v.open=true;v.model_edit=true;v.import_id=v.view_session=session;
-    v.base=library[index].name;v.note=hint;v.edit_mask=mask();v.edit_page=page;v.edit_jason=visual::view.lead==PERSCHAR_JASON;v.sel=selected;
-    for(int i=0;i<fit::Controls;i++)v.edit_value[i]=shape[page*10+i];
+    if(front&&visual::view.hidden)cc_cam_tick(owner);
+    else if(!front&&g_ccam.held)cc_cam_close();
+    v=build();
     std::lock_guard<std::mutex> lock(g_ccui.mx);
     publish_panel(g_ccui.view,std::move(v));
 }

@@ -4,6 +4,10 @@ import subprocess
 import tempfile
 
 src=Path(__file__).resolve().parents[1]/'source/src'
+def part(file,start,end):
+    s=(src/file).read_text()
+    i=s.index(start)
+    return s[i:s.index(end,i)]
 code=r"""
 #include <cassert>
 #include <cstdio>
@@ -34,9 +38,18 @@ bool cc_key(int n,CcKey&,bool){if(n==key){key=0;return true;}return false;}
 std::atomic<int> g_cc_wnd{0};
 struct {std::mutex mx;std::vector<CcEv> ev;CcView view;} g_ccui;
 struct {int editor_vk=7;}g_cfg;
+constexpr int VK_PRIOR=9,VK_NEXT=10,VK_DELETE=11,A_NONE=0;
+bool g_import_panel=false;
+struct {int view=0;bool held=false;}g_ccam;
+void cc_cam_view(int i){g_ccam.view=i;}
+void cc_cam_close(){}void cc_cam_tick(uintptr_t i){assert(i==65||i==77);}
+void cc_cam_turn(float,float){}void cc_cam_zoom(float){}
+struct CcPadHit{bool a=false,b=false,lb=false,rb=false,up=false,dn=false,lf=false,rt=false,toggle=false;float turn=0,zoom=0;};
+CcPadHit cc_pad_tick(bool,bool){return {};}
+bool frame_set(uintptr_t m,float){assert(m==65||m==77);return true;}
 namespace visual{
 struct {uintptr_t model=65;int lead=1;bool hidden=true;}view;
-int exits=0;
+int exits=0;bool ours(decltype(view)){return true;}bool original(decltype(view)){return true;}
 bool live(){return view.model!=0;}
 void leave(const char*){exits++;view.model=0;}
 }
@@ -49,16 +62,28 @@ bool in_load(){return false;}bool gameFront(){return true;}
 modmee::models::Slot library[8];
 modmee::motion::Body leadBody{};
 void reset_model_mesh(){}
+struct {bool open=false;}g_cc;
+int g_who_played=1;
+uint64_t GetTickCount64(){return 2000;}
+int GetAsyncKeyState(int){return 0;}
+bool continuous=false;
+bool observed(CcView& dst,CcView&& src){
+ if(continuous)assert(dst.open&&src.open);
+ return publish_panel(dst,std::move(src));
+}
+#define publish_panel observed
 namespace model_mesh{
 bool accepted=true;
 bool hasBody(const modmee::motion::Body& b){return b[1]||b[2]||b[0];}
 bool preview(const modmee::motion::Body&,int){return accepted;}
 }
+""" +part('creator.inc','struct CcName {','bool g_cc_ctl_v2')+part('creator.inc','struct CcPair {','const CcPair* cc_pair_of(')+part('creator.inc','void cc_row_slider(','// the skin tone slider')+part('creator.inc','void cc_row(CcView& v, int kind,','// clothmesh.inc: no shape')+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+r"""
+#include "characters/import_panel.inc"
 #include "characters/model_editor.inc"
-void click(int i,uint64_t s=0){
- auto b=modmee::panel::edit_button(i,.75f);
- assert(modmee::panel::edit_hit(b.x+b.w/2,b.y+b.h/2,.75f)==i);
- CcEv e{editor_input::ModelEdit,i};assert(e.bind(g_ccui.view));if(s)e.view_session=s;
+#undef publish_panel
+void event(int type,int a=0,float f=0,uint64_t stale=0){
+ CcEv e{type,a,f};assert(e.bind(g_ccui.view));
+ if(stale)e.view_session=stale;
  g_ccui.ev.push_back(e);studio::update();
 }
 int main(){
@@ -66,48 +91,57 @@ int main(){
  auto path=folder()/"2/kits/additem-arm3-f/manifest.txt";
  std::filesystem::create_directories(path.parent_path());
  std::ofstream(path)<<"first";
- update();assert(session&&g_ccui.view.model_edit);
- modmee::motion::available=1023;
- for(int i=0;i<20;i++){click(i);assert(shape[i/2]==(i%2?0:-1));}
- for(int i=0;i<10;i++){
-    click(i+24);assert(shape[i]==fit::low(i));click(20);assert(shape[i]==0);
- }
- click(7);click(22);assert(read(shape)&&shape[3]==1);
+ g_ccui.view.open=true;continuous=true;
+ panel::begin(folder()/"custom.txt",appearance::next_sequence());
+ panel::show("Loading");
+ assert(g_import_panel&&g_ccui.view.busy&&g_ccui.view.import_id==panel::id);
+ CcEv click{editor_input::Press,2,0};
+ assert(click.bind(g_ccui.view)&&click.act==983);
+ g_ccui.ev.push_back(click);
+ assert(panel::cancelled());
+ panel::begin(folder()/"custom.txt",appearance::next_sequence());
+ panel::show("Loading again");
+ g_ccui.ev.push_back(click);
+ assert(!panel::cancelled());
+ panel::handedOff();
+ update();assert(session&&g_ccui.view.model_edit&&g_ccui.view.open&&g_import_panel);
+ assert(g_ccui.view.import_id==session&&session!=panel::id&&!g_ccui.view.busy);
+ continuous=false;
+ fit::available=1016;update();
  auto first=session;
- for(int i=0;i<300;i++){
-   key=7;update();assert(!session&&visual::live()&&!g_ccui.view.open);
-   key=7;update();assert(session&&visual::live()&&g_ccui.view.model_edit);
+ int seen[90]{};
+ for(int pg=0;pg<PageCount;pg++){
+    event(editor_input::Tab,pg);assert(page==pg&&!g_ccui.view.rows.empty());
+    for(int i=0;i<int(g_ccui.view.rows.size());i++){
+        auto r=g_ccui.view.rows[i];
+        if(r.kind!=1)continue;
+        assert(!r.rest&&r.arg>=0&&r.arg<90);seen[r.arg]++;
+        int end=fit::top(r.arg)?fit::top(r.arg):fit::bottom(r.arg);event(editor_input::Slider,i,end>0?1:0);assert(shape[r.arg]==end);
+        event(editor_input::Undo);assert(shape[r.arg]==0);
+        event(editor_input::Redo);assert(shape[r.arg]==end);
+        event(editor_input::Reset,i);assert(shape[r.arg]==0);
+    }
  }
- click(7,first);assert(shape[3]==1);
- click(21);assert(shape[3]==0);click(20);assert(shape[3]==1);
- key=VK_LEFT;update();assert(shape[0]==-1);
- for(int i=0;i<50;i++)click(0);
- assert(shape[0]==-20);
- modmee::motion::available=0;click(7);assert(shape[3]==1);
- model_mesh::accepted=false;click(1);assert(shape[0]==-20);
- model_mesh::accepted=true;
- auto old=session;click(34);assert(page==1);
- click(1,old);assert(shape[10]==0);
- for(int i=0;i<10;i++){click(2*i+1);assert(shape[10+i]==1);}
- assert(shape[1]==1);click(34);assert(page==2);
- for(int i=0;i<10;i++){click(2*i);assert(shape[20+i]==-1);}
- assert(shape[2]==-1);click(34);assert(page==3);
- for(int i=0;i<10;i++){click(2*i+1);assert(shape[30+i]==1);}
- click(34);assert(page==0);
- fit::set(leadBody,1,9);fit::set(leadBody,2,7);
- click(35);assert(shape[1]==9&&shape[2]==7&&shape[3]==1&&shape[15]==9&&shape[26]==7);
- click(20);assert(shape[1]==1&&shape[2]==-1);
- g_load_black=true;update();assert(!session);g_load_black=false;
- end();update();assert(shape[0]==0&&shape[3]==1);
- end();visual::view.lead=2;update();assert(shape[1]==9&&shape[3]==0&&shape[2]==7);
- key=7;update();click(3);click(22);assert(shape[1]==10&&read(shape));
- end();visual::view.lead=1;update();assert(shape[1]==0&&shape[3]==1);
- std::ofstream(path)<<"replacement";assert(!save());end();update();assert(shape[3]==0);
- key=7;update();g_bs_sq=true;click(23);assert(visual::live());g_bs_sq=false;
- click(23);assert(!visual::live()&&visual::exits==1&&!session&&!g_ccui.view.open);
- assert(g_story_open.who==1);
- visual::view.model=77;visual::view.lead=2;editAfterLoad=true;update();click(23);assert(g_story_open.who==2);
- puts("PASS 300 F5 cycles, all 36 targets, four pages, both lead saves and returns, stale events, undo, fit persistence, replaced model and explicit return");
+ for(int i=0;i<90;i++){if(!seen[i])fprintf(stderr,"missing %d\n",i);assert(seen[i]==1);}
+ event(editor_input::Tab,BodyPage);event(editor_input::Slider,3,1);
+ event(editor_input::Save);assert(shape[1]==24&&read(shape));
+ for(int i=0;i<300;i++){
+    key=7;update();assert(!session&&visual::live()&&!g_ccui.view.open&&!g_import_panel);
+    key=7;update();assert(session&&visual::live()&&g_ccui.view.model_edit);
+ }
+ event(editor_input::Reset,3,0,first);assert(shape[1]==24);
+ event(editor_input::ResetAll);assert(shape[1]==0);event(editor_input::Undo);assert(shape[1]==24);
+ model_mesh::accepted=false;event(editor_input::Slider,3,0);assert(shape[1]==24);
+ model_mesh::accepted=true;g_load_black=true;update();assert(!session);g_load_black=false;
+ end();visual::view.lead=2;editAfterLoad=true;update();assert(shape[1]==0);
+ event(editor_input::Slider,4,1);event(editor_input::Save);assert(shape[2]==24&&read(shape));
+ end();visual::view.lead=1;editAfterLoad=true;update();assert(shape[1]==24&&shape[2]==0);
+ std::ofstream(path)<<"replacement";assert(!save());end();editAfterLoad=true;update();assert(shape[1]==0);
+ g_bs_sq=true;event(editor_input::Character,1);assert(visual::live());g_bs_sq=false;
+ event(editor_input::Character,1);assert(!visual::live()&&visual::exits==1&&!session&&!g_ccui.view.open&&g_story_open.who==1);
+ visual::view.model=77;visual::view.lead=2;editAfterLoad=true;update();
+ event(editor_input::Character,2);assert(g_story_open.who==2);
+ puts("PASS continuous F5 handoff, cancel, stale click, normal events, 90 unique sliders, reset, Undo/Redo, 300 cycles, both lead profiles and returns");
 }
 """
 with tempfile.TemporaryDirectory() as d:

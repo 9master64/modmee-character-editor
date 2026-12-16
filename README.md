@@ -29,10 +29,11 @@
 
 ## 0.38.0-rc.5 · Imported models and wardrobe previews
 
-In free roam as Lucia or Jason, open **F5 → Character → Imported models**, pick a model and choose **Preview and edit imported model**. In visual mode F5 toggles the panel over the active model. F5 or Esc closes the panel while keeping the model active. **Return to Lucia** or **Return to Jason** ends the session. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for Jason.
+In free roam as Lucia or Jason, open **F5 → Character → Imported models**, choose your model, then select **Load in F5**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for Jason.
 
-- The body panel opens with the saved fit for this lead and model. On first use it starts from the lead’s fat, muscle and proportion settings. **Use Lucia body** or **Use Jason body** copies those settings again. Undo reverses one change. **Save fit** stores the current fit for this lead and slot without editing the original character.
-- Cycle through **Regional fat**, **Regional muscle**, **Proportions** and **Body overview**. Imported models use geometric deformation of verified local mesh positions. Their response differs from native morphs. This does not transfer skin definitions, face data, outfits or textures. Check results in motion and at different distances. The live rendering path is experimental.
+- Open **Face**, **Body**, the regional tabs, **Proportions** or **Fit**. Drag a slider and right-click to reset it. The editor supports up to 90 adjustments on compatible models. It changes the imported mesh from its original positions. Missing landmarks or bones limit which edits can be made. The results can differ from the original character’s morphs.
+- A new fit starts with the active lead’s body settings. **Use Lucia body** or **Use Jason body** copies those values again. **Character → Save fit** stores changes separately for this model and lead. Undo and Redo affect this session. F5 or Esc closes the controls and keeps the model in play. Press F5 to resume or choose **Character → Return to Lucia** or **Return to Jason** to end the session.
+- Imported models do not automatically gain native skin effects, independent iris, pupil or teeth controls, or a live wardrobe. Check the fit in motion and at different distances. Live rendering is experimental.
 - The picker shows names, load stages and reasons for interruptions. A retry checks the same model. A verified pending request can reuse its three mesh handles. If ownership is uncertain, the loader can still require a restart.
 - The [local importer](tools/README.md#fit-clothing-and-accessories) supports layered textures, clothing, joint attachments and experimental fitting of selected local decoded items. Clothes become part of that model during conversion. The regular wardrobe cannot dress an arbitrary imported body live. Clipping, weight changes and missing materials remain possible.
 - On regular characters choose **Cards → Large** or **Styles**. Open grouped variants with the count on a card. **Failed fits → Show** brings back failed items for another try. Local picture generation saves partial progress and preserves a complete installed pack.
@@ -120,7 +121,7 @@ LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor 
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
 3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
 
-With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Play imported character** keeps the story player in control and mirrors the pose. **Play as separate body** switches control and has no story inventory or visual-mode fit panel. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
+With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Load in F5** keeps the story player in control and mirrors the pose. **Play as separate body** switches control and has no story inventory or imported model sliders. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
 
 ## Compatibility
 
@@ -309,7 +310,7 @@ Accessory Undo and Redo now keep the most recent colour when a previous change l
 - On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
 - More wardrobe pieces appear as the game checks them in an empty outfit. In the relevant category, search by name or enter the eight-digit item ID with or without `0x`. For example, **Chase Fox**, `C69879C5` and `0xC69879C5` all find the same mask. Body and outfit restrictions still apply. Belt attachments are under **Clothes → Other**.
 
-F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Play imported character** in F5.
+F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Load in F5** in F5.
 
 ## New in 0.31.15
 

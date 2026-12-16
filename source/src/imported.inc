@@ -174,11 +174,11 @@ void rows(CcView& v){
         return;
     }
     const auto& name=library[choice].name;
-    cc_row(v,0,importPending?"Cancel character switch":"Play imported character",importPending?983:981,choice,
+    cc_row(v,0,importPending?"Cancel character switch":"Load in F5",importPending?983:981,choice,
            std::to_string(choice)+"   "+name);
     if(importPending)v.rows.back().transaction=importSwitch.sequence();
     else cc_row(v,0,"Play as separate body",984,choice,"No story inventory");
-    if(!importPending)cc_row(v,0,"Preview and edit imported model",987,choice,name);
+
     if(!importPending && alternative>=0 && alternative!=choice)
         cc_row(v,0,"Next imported character",982,choice);
     if(!note.empty())cc_row(v,4,note);
@@ -203,12 +203,13 @@ void press(int action,int i){
     if(!modmee::compat::models(g_host.get()))return fail("Imported models need VISE hooks.");
     if(importSwitch.busy()||!present(i)||i!=choice||g_subj.cross||!row::lead())return;
     if(action==982){choice=locate(i+1);note.clear();return;}
-    if(!row::lead()||g_bs_on||!allowed())return fail("Wait until the player is free and saving has finished.");
-    editAfterLoad=action==987;
+    if(g_bs_on||!allowed())return fail("Wait until the player is free and saving has finished.");
+    editAfterLoad=action!=984;
     leadBody=modmee::motion::capture_body(CC_PAIRS,CC_MUSCLE,
         [](uint32_t high,uint32_t low){return cg_pair(high,low);});
     for(int k=0;k<modmee::finish::Fit;k++)
         modmee::motion::set(leadBody,30+k,g_finish.v[k]-100);
+    if(g_cc_size>0)modmee::motion::set(leadBody,modmee::motion::Height,int(std::lround(1000*(cc_size_now()-1))));
     bank=choice;
     if(!attach()){
         picker=true;
@@ -248,6 +249,7 @@ bool playtick(double dt){
         if(!importSwitch.busy()){
             panel::hide();
             release();
+            if(!changed && !g_cc.open && gameFront())g_story_open={g_now+2.,g_load_over_gen,g_who_played,g_cfg.editor_vk};
             fail(changed?"Character changed. Switch cancelled.":cancel?"Switch cancelled.":"Import timed out. Try again.");
             return false;
         }
@@ -258,6 +260,9 @@ bool playtick(double dt){
         // Let the regular editor close and tick until its copy, camera and
         // visibility request are gone. Never start on a hidden player.
         if(g_cc.open){
+            // Transfer presentation before retiring the stock preview. Its
+            // release ticks must finish before the slot can own the camera.
+            panel::show("Loading the model in F5...");
             cc_toggle();
             if(g_cc.open)return false;
         }
@@ -314,7 +319,8 @@ bool playtick(double dt){
     importSwitch.finish();
     logf("PLAY21 result=%d",result);
     if(result==2){
-        panel::hide();
+        if(visual::live() && editAfterLoad)panel::handedOff();
+        else panel::hide();
         library[bank].worked=true;library[bank].reason.clear();library[bank].retry=true;
         fail("F5 opens the editor for the active character.");
     }else{

@@ -55,8 +55,11 @@ needed for custom characters. See tools\README.md for optional import
 dependencies and instructions. Close the game before using --refresh-slot N
 to upgrade an existing numbered plugin. Your installed model stays intact.
 In free roam as Lucia or Jason open F5 > Character > Imported models, select one,
-then choose Preview and edit imported model. In visual mode F5 or Esc
-closes the panel and keeps the model active. Return to the original player to leave.
+then choose Load in F5. The panel shows progress, then opens on Body.
+Use Face, Body, regional tabs, Proportions and Fit on compatible meshes.
+Skin effects, iris, pupil and teeth controls need separate model support.
+F5 or Esc closes the controls and keeps the model active. Press F5 to resume.
+Use Character > Return to Lucia or Return to Jason to end the session.
 Save fit keeps a separate fit per model and lead. Older slots need a
 module refresh for Jason. Body changes on imported meshes are experimental.
 The separate body has no story inventory. Custom clothing and textures

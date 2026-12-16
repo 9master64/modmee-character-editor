@@ -51,6 +51,8 @@ bool cm_walk(uintptr_t ptr,std::vector<CmCand>& found,std::string&){
 bool cm_block(uintptr_t at,uint8_t* h,uint32_t& n){
     n=(storage[0].size()-128)/8;return fm_copy(h,at,128);
 }
+struct FmHead {uint32_t n=0;std::vector<double> P;};
+'''+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+part('sculpt.inc','float fs_ss(','bool fs_mesh_any()')+r'''
 #include "characters/model_mesh.inc"
 int main(int argc,char** argv){
     auto body=capture_body(CC_PAIRS,CC_MUSCLE,[](uint32_t id,uint32_t){
@@ -80,7 +82,7 @@ int main(int argc,char** argv){
     storage[1].back()^=1;assert(!model_mesh::preview(body,4)&&writes==0);storage[1]=bytes;
     g_bs_sq=true;assert(!model_mesh::preview(body,4)&&!writes);g_bs_sq=false;
     assert(!model_mesh::preview(body,1)&&!writes);
-    for(int j=0;j<40;j++){
+    for(int j=0;j<56;j++){
         if(j>=3&&j<10)continue;
         Body next{};set(next,j,top(j));
         assert(model_mesh::preview(next,4));assert(bytes!=original&&storage[2]==bytes&&storage[1]==bytes);
@@ -91,10 +93,19 @@ int main(int argc,char** argv){
         set(next,j,top(j));assert(model_mesh::preview(next,4)&&positive==bytes);
         assert(model_mesh::preview({},4)&&bytes==original&&storage[1]==bytes&&storage[2]==bytes);
     }
+    if(argc>1){
+        int supported=0;
+        for(int j=57;j<90;j++){
+            Body head{};set(head,j,top(j)?100:-100);
+            if(model_mesh::preview(head,4)){assert(bytes!=original);supported++;}
+            reset_model_mesh();assert(bytes==original);
+        }
+        printf("Face stream changes %d/33\n",supported);
+    }
     assert(model_mesh::preview(body,4));storage[1].back()^=1;auto foreign=storage[1];
     auto next=body;set(next,1,20);assert(!model_mesh::preview(next,4));
     reset_model_mesh();assert(storage[1]==foreign&&bytes==original&&storage[2]==bytes);
-    printf("PASS %zu vertices, 33 mesh controls, three detail blocks, 3300 idle checks, reset, mismatch, save and stale data guards\n",(bytes.size()-128)/8);
+    printf("PASS %zu vertices, 49 mesh controls, three detail blocks, 4900 idle checks, reset, mismatch, save and stale data guards\n",(bytes.size()-128)/8);
 }
 '''
 with tempfile.TemporaryDirectory() as d:

@@ -46,10 +46,7 @@ inline void arrange_cards(std::vector<CcRow>& rows,size_t first,int style) {
     }
 }
 struct CcView {
-    bool model_edit=false,edit_jason=false;
-    int edit_page=0;
-    int edit_value[10]{};
-    unsigned edit_mask=0;
+    bool model_edit=false;
     int card_style=0;
     uint64_t import_id = 0;  // only a close event from this preview can cancel it
     bool operator==(const CcView&) const = default;

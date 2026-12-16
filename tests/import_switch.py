@@ -56,13 +56,19 @@ bool exists(Player){return true;}
 namespace bsn {constexpr int IS_ENTITY_VISIBLE=0;}
 int bs_q(int,Player){return visible;}
 int story_alpha(Player){return 255;}
-void cc_toggle(){g_cc.open=false;}
+bool loadingShown=false,handedOff=false;
+void cc_toggle(){assert(loadingShown);g_cc.open=false;}
 void release(){}
+struct {double until;uint32_t gen,who;int key;}g_story_open;
+double g_now=0;struct {int editor_vk=116;}g_cfg;
+bool editAfterLoad=true;
+namespace visual{bool live(){return true;}}
 namespace panel {
+void handedOff(){::handedOff=true;}
 bool stop=false;
 bool cancelled(){return stop;}
 void hide(){}
-void show(const std::string&){}
+void show(const std::string&){loadingShown=true;}
 void report(const std::string&){}
 bool dismissing(uint64_t){return false;}
 }
@@ -98,6 +104,7 @@ int main(){
     arm();ms+=3000;importSwitch.cancel(); // re-arm before any idle tick
     start();result=2;
     assert(playtick(.1) && modes.back()==2 && !importSwitch.busy() && !marked);
+    assert(handedOff);loadingShown=false;
     g_cc.open=true;visible=false;
     arm();assert(!g_cc.open);
     ms+=4000;assert(!playtick(.1)&&modes.empty());

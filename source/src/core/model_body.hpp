@@ -2,41 +2,41 @@
 #include "model_motion.hpp"
 #include "body_finish.hpp"
 namespace modmee::motion {
-// The first page is the overall fit. Two more pages carry individual
-// regions in the order of the F5 fat pairs and muscle array.
-// The last page matches the nine F5 proportions and adds torso depth.
-using Body=std::array<int,40>;
+// Stable disk keys shared by both leads. Face values use 1/100 of
+// each side of the native slider's range. Height uses thousandths.
+using Body=std::array<int,90>;
 enum Region { Back,Belly,Glutes,LowerLeg,Pecs,LowerArm,Pelvis,Shoulders,UpperLeg,UpperArm };
-inline constexpr const char* regions[]={"Back","Belly","Butt","Calves","Chest","Forearms","Hips","Shoulders","Thighs","Upper arms"};
-constexpr int kind(int i){return i<10?i:i/10;}
-constexpr int bottom(int i){return i>=30?-25:low(kind(i));}
-constexpr int top(int i){return i>=30?35:high(kind(i));}
+inline constexpr int fatSlots[]={10,11,12,13,14,15,16,50,51,17,18,19};
+inline constexpr int muscleSlots[]={20,21,22,23,24,25,26,52,53,27,28,29,54,55};
+inline constexpr uint32_t singles[]={0x5a502ae2u,0xa1aede2au,0x6c83d62bu};
+inline constexpr int Height=56,Face=57;
+constexpr int kind(int i){return i<10?i:i<30?i/10:i==50||i==51?Fat:Muscle;}
+// The imported format has no independent iris, pupil or teeth streams.
+constexpr int faceControl(int k){return k<24?k:k<30?k+2:k+6;}
+constexpr int bottom(int i){return i>=Face?-100:i==Height?-58:i>=40?(i>=50?low(kind(i)):-20):i>=30?-25:low(kind(i));}
+constexpr int top(int i){return i==Face+15?0:i>=Face?100:i==Height?250:i>=40?24:i>=30?35:high(kind(i));}
 inline void set(Body& v,int i,int n){
     v[i]=std::clamp(n,bottom(i),top(i));
-    if(i==Fat||i==Muscle)std::fill_n(v.begin()+10*i,10,v[i]);
-    if(i>=10 && i<30){
-        int sum=0;
-        for(int k=0;k<10;k++)sum+=v[10*(i/10)+k];
-        v[i/10]=int(std::lround(sum*.1));
-    }
+    auto group=[&](int main,const auto& slots){
+        if(i==main){for(int k:slots)v[k]=v[i];return;}
+        int sum=0;bool touched=false;
+        for(int k:slots){sum+=v[k];touched|=i==k;}
+        if(touched)v[main]=int(std::lround(double(sum)/std::size(slots)));
+    };
+    group(Fat,fatSlots);group(Muscle,muscleSlots);
 }
 template<class Pairs,class MuscleIds,class Read>
 Body capture_body(const Pairs& pairs,const MuscleIds& muscles,Read value){
     Body v{};
-    // Fold adjacent native controls into a single continuous region.
-    constexpr int region[]={Back,Belly,Glutes,LowerLeg,Pecs,LowerArm,Pelvis,Belly,Shoulders,Shoulders,UpperLeg,UpperArm,UpperArm,UpperArm};
+    auto take=[&](int k,float x){if(std::isfinite(x)&&std::abs(x)<=4)set(v,k,int(std::round(x*20)));};
     int j=0;
-    for(const auto& p:pairs)if(p.fat && j<12){
-        const int r=region[j++];
-        const float f=value(p.m,p.l);
-        if(std::isfinite(f)&&std::abs(f)<=4 && std::abs(f*20)>std::abs(v[10+r]))set(v,10+r,int(std::round(f*20)));
+    for(const auto& p:pairs){
+        if(j<19)take(j<12?fatSlots[j]:40+j-12,value(p.m,p.l));
+        ++j;
     }
     j=0;
-    for(auto id:muscles)if(j<14){
-        const int r=region[j++];
-        const float m=value(id,0);
-        if(std::isfinite(m)&&std::abs(m)<=4 && std::abs(m*20)>std::abs(v[20+r]))set(v,20+r,int(std::round(m*20)));
-    }
+    for(auto id:muscles)if(j<14)take(muscleSlots[j++],value(id,0));
+    for(int k=0;k<3;k++)take(47+k,value(singles[k],0));
     return v;
 }
 inline uint64_t rig(const Body& v){
@@ -53,7 +53,11 @@ inline void deform(const Body& v,double* p){
         return t*t*(3-2*t);
     };
     const double x=p[0],y=p[1],z=p[2],a=std::abs(x);
-    if(z>=.505||z<=-.925||a>=.49)return;
+    if(z>=.555||z<=-.925||a>=.49)return;
+    double neck=ramp(.36,.46,z)*(1-ramp(.49,.555,z))*(1-ramp(.06,.115,a));
+    p[0]+=neck*x*(.009*v[51]+.006*v[53]);
+    p[1]+=neck*y*(.01*v[51]+.005*v[53]);
+    if(z>=.505)return;
     const double side=x<0?-1.:1.;
     double dx=0,dy=0;
     auto field=[&](int region,double blend,double cx,double cy,double sx,double sy){
@@ -89,6 +93,17 @@ inline void deform(const Body& v,double* p){
     const double limb=.01*(v[33+right]*knee+v[35+right]*(1-knee));
     dx+=body*(x*(waist+hips)+bust*(x-side*.09))+leg*limb*(x-side*.105);
     dy+=body*y*(waist+hips+bust+.01*v[39])+leg*limb*(y+.01*knee);
+    const double split=x/std::max(.045,a);
+    const double breast=body*front*chest*ramp(.02,.065,a);
+    const double lower=body*hip*(1-front);
+    const double flank=body*(1-hip)*(1-chest)*ramp(.04,.14,a);
+    dx+=breast*split*(v[42]*.0009-v[45]*.0007);
+    dy-=breast*(.0018*v[40]+.0009*v[44]*(1-ramp(.05,.1,a)));
+    dy-=body*front*(1-hip)*(1-chest)*v[48]*.002;
+    dy+=lower*v[47]*.002;
+    dx+=split*(flank*(v[50]*.0015+v[52]*.0007)+body*hip*v[49]*.0018);
+    dy+=arm*(1-elbow)*(.0015*v[55]*(1-front)-.0015*v[54]*front);
+    p[2]+=std::clamp(body*(chest*v[43]+hip*v[46])*.0015+breast*(v[41]+.5*v[44])*.001,-.035,.035);
     p[0]+=std::clamp(dx,-.045,.045);
     p[1]+=std::clamp(dy,-.055,.055);
 }

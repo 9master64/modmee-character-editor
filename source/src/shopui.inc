@@ -1742,42 +1742,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     SuDraw d(rt);
     g_suh.boxes.clear();
-    if(v.import_id && v.model_edit){
-        g_sua.busy=false;
-        d.round(12*s,12*s,420*s,712*s,14*s,su_a(SU_INK,.97f));
-        d.text(SF_EYEBROW,v.edit_page==3?"BODY    /    PROPORTIONS":v.edit_page==1?"BODY    /    REGIONAL FAT":v.edit_page==2?"BODY    /    REGIONAL MUSCLE":"BODY    /    IMPORTED MODEL",28*s,25*s,384*s,24*s,SU_GOLD);
-        d.text(SF_TITLE,v.base,24*s,48*s,390*s,48*s,SU_WHITE,0,false);
-        for(int j=0;j<10;j++){
-            const float y=(108+j*42)*s;
-            bool active=bool(v.edit_mask&(1u<<j));
-            auto ink=active?(j==v.sel?SU_GOLD:SU_WHITE):SU_DIM;
-            d.text(SF_ROW,v.edit_page==3?(j==9?"Torso depth":modmee::finish::labels[j]):v.edit_page?modmee::motion::regions[j]:modmee::motion::labels[j],28*s,y,206*s,31*s,ink);
-            char text[24]{};
-            if(v.edit_page==1 || v.edit_page==2 || (!v.edit_page && (j==modmee::motion::Fat || j==modmee::motion::Muscle)))
-                snprintf(text,sizeof text,"%+.2f",v.edit_value[j]*.05);
-            else snprintf(text,sizeof text,"%d%%",100+v.edit_value[j]);
-            d.text(SF_TAB,active?text:"--",287*s,y,82*s,31*s,ink,1);
-            d.rect(28*s,y+33*s,181*s,2*s,su_a(SU_WHITE,.13f));
-            const int lo=modmee::motion::bottom(v.edit_page*10+j),hi=modmee::motion::top(v.edit_page*10+j);
-            if(active)d.dot((28.f+181.f*(v.edit_value[j]-lo)/(hi-lo))*s,y+34*s,3*s,SU_GOLD);
-        }
-        for(int k=0;k<26;k++){
-            int j=k<24?k:k+10;
-            auto b=modmee::panel::edit_button(j,s);
-            const char* lab=j==20?"Undo":j==21?"Reset":j==22?"Save fit":j==23?(v.edit_jason?"Return to Jason":"Return to Lucia"):
-                j==34?(v.edit_page==0?"Regional fat":v.edit_page==1?"Regional muscle":v.edit_page==2?"Proportions":"Body overview"):
-                j==35?(v.edit_jason?"Use Jason body":"Use Lucia body"):j%2?"+":"-";
-            bool enabled=j>=20 || (v.edit_mask&(1u<<(j/2)));
-            d.round(b.x,b.y,b.w,b.h,7*s,j==22?SU_GOLD:su_a(SU_WHITE,enabled?.12f:.04f));
-            if(j>=20 && v.sel==k-10)d.frame(b.x,b.y,b.w,b.h,7*s,SU_WHITE,2*s);
-            d.text(SF_TAB,lab,b.x,b.y,b.w,b.h,j==22?SU_INK:enabled?SU_WHITE:SU_DIM,1);
-        }
-        d.text(SF_SUB,v.note,26*s,646*s,392*s,32*s,SU_WHITE);
-        d.text(SF_SUB,"F5 / Esc   Play",26*s,679*s,180*s,30*s,SU_DIM);
-        if(FAILED(rt->EndDraw())){su_free();w.dirty=true;return false;}
-        return true;
-    }
-    if (v.import_id) {
+    if (v.import_id && !v.model_edit) {
         // Keep the world and both live previews visible to the right of the F5 card.
         g_sua.busy = false;
         const float width=std::min(452.f*s,0.46f*float(W));
@@ -2730,7 +2695,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             std::string label, key;
             bool can, hero;
         };
-        const Bb bbs[5] = {{7, L"\xE74E", v.npc_session ? "APPLY TO ALL" : "SAVE LOOK", "", v.can_save, true},
+        const Bb bbs[5] = {{7, L"\xE74E", v.model_edit ? "SAVE FIT" : v.npc_session ? "APPLY TO ALL" : "SAVE LOOK", "", v.can_save, true},
                            {6, L"\xE8FB", "WEAR", "Enter", wear_row >= 0, false},
                            {5, L"\xE72C", armed ? "PRESS AGAIN" : "RESET", "", v.can_reset, false},
                            {2, L"\xE7A6", "REDO", "Ctrl+Y", v.can_redo, false},
@@ -2804,7 +2769,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         const float hy = by + bh + 14 * s, hh = 38 * s;
         float wx = W - 30 * s;
         const char* names[3] = {"LUCIA", "JASON", nullptr};
-        const std::string any = v.who == 3 && !v.npc.empty() ? su_upper(v.npc) : "ANY PERSON";
+        const std::string any = v.model_edit ? "CUSTOM MODEL" : v.who == 3 && !v.npc.empty() ? su_upper(v.npc) : "ANY PERSON";
         float ww[3];
         const int ld = v.load > 0 && v.load < 4 ? v.load_slot - 1 : -1;
         for (int i = 0; i < 3; ++i)
@@ -2814,7 +2779,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         d.round(wx - 4 * s, hy - 4 * s, segw + 8 * s, hh + 8 * s, 6 * s, su_a(SU_INK, 0.62f));
         float sx = wx;
         for (int i = 0; i < 3; ++i) {
-            const bool lit = v.who == i + 1, can = lit || v.swap == 1 || i == 2;
+            const bool lit = v.model_edit ? i==2 : v.who == i + 1, can = v.model_edit ? (lit || i+1==v.who) : (lit || v.swap == 1 || i == 2);
             const bool hov = w.hover_who == i && can && !lit;
             d.round(sx, hy, ww[i], hh, 4 * s, lit ? SU_WHITE : hov ? su_a(SU_WHITE, 0.16f) : su_a(SU_WHITE, 0.0f));
             float tx = sx;

@@ -243,21 +243,27 @@ int main(int argc,char** argv) {
             cc_row(v,0,"0   Astronaut",986,0,"Available");
             cc_row(v,0,"1   Astronaut + jacket",986,1,"Selected",true);
             cc_row(v,0,"2   Painter",986,2,"Retry");
-            cc_row(v,0,"Play imported character",981,1,"1   Astronaut + jacket");
+            cc_row(v,0,"Load in F5",981,1,"1   Astronaut + jacket");
             cc_row(v,0,"Play as separate body",984,1,"No story inventory");
             cc_row(v,0,"Next imported character",982,1);
             cc_row(v,4,"Slot 2   0 of 3 meshes loaded. Retry this model.");
             if(!su_render(v,w,width,height)||!su_save_png(L"models.png"))return 38;
-            CcView fit;
-            fit.open=true;fit.import_id=1;fit.model_edit=true;fit.edit_mask=1023;
-            fit.ver=++ver;fit.base="Astronaut + jacket";fit.edit_value[1]=10;fit.edit_value[2]=6;fit.edit_value[4]=-8;fit.sel=1;
-            fit.note="Live preview   /   Save fit to keep";
-            if(!su_render(fit,w,width,height)||!su_save_png(L"model-edit.png"))return 39;
-            fit.edit_jason=true;
-            for(int page=1;page<=3;page++){
-                fit.ver=++ver;fit.edit_page=page;
-                if(!su_render(fit,w,width,height)||!su_save_png(page==1?L"regional.png":page==2?L"muscle.png":L"sides.png"))return 40;
+            auto previous=v;
+            namespace studio=imported::studio;
+            studio::session=8;
+            studio::shape[1]=10;studio::shape[2]=6;studio::shape[4]=-8;
+            studio::hint="Live preview   /   Save fit to keep";
+            for(int pg=0;pg<studio::PageCount;pg++){
+                studio::page=pg;v=CcView{};
+                studio::rows(v,"Astronaut + jacket",pg!=studio::BodyPage,1023);
+                v.ver=++ver;
+                if(v.rows.empty()||!su_render(v,w,width,height))return 39;
+                const wchar_t* image=pg==studio::FacePage?L"regional.png":pg==studio::ArmsPage?L"muscle.png":
+                    pg==studio::Proportions?L"sides.png":pg==studio::BodyPage?L"model-edit.png":nullptr;
+                if(image&&!su_save_png(image))return 40;
             }
+            studio::session=0;studio::shape={};v=previous;v.ver=++ver;
+            puts("PASS F5 imported model normal rows on all pages");
         }
         for(int busy:{1,0}) {
             CcView progress;

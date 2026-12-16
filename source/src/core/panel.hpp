@@ -17,20 +17,6 @@ struct ImportButton {
         return px>=x && px<x+w && py>=y && py<y+h;
     }
 };
-inline ImportButton edit_button(int id,float s){
-    if(id==34 || id==35)return {(id==34?24.f:222.f)*s,594*s,193*s,42*s};
-    if(id==23)return {220*s,674*s,195*s,36*s};
-    if(id<0 || id>=34)return {};
-    if(id>=24)return {24*s,(108.f+42.f*(id-24))*s,192*s,40*s};
-    if(id<20)return {(id%2?369.f:241.f)*s,(108.f+42.f*(id/2))*s,46*s,34*s};
-    if(id==20 || id==21)return {(id==20?24.f:142.f)*s,540*s,108*s,42*s};
-    if(id==22)return {260*s,540*s,155*s,42*s};
-    return {24*s,594*s,391*s,42*s};
-}
-inline int edit_hit(float x,float y,float s){
-    for(int i=0;i<36;i++)if(edit_button(i,s).contains(x,y))return i;
-    return -1;
-}
 inline ImportButton import_button(float scale) {
     return {24*scale,188*scale,164*scale,42*scale};
 }
