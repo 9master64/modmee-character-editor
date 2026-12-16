@@ -1,5 +1,6 @@
 // Cosmetics travel separately from donor identity and native clothing.
 // All inputs are snapshots. Never learn a purchase from a mirror or timer.
+#include "core/document.hpp"
 namespace lucia_style {
 using Row = std::vector<Item>;
 constexpr int cut=31, dye=32, ink=38;
@@ -66,13 +67,17 @@ struct Profile {
         });
     }
     void read(FILE* file) {
+        modmee::Document document;
+        document.read_stream(file,WD_N);
+        read(document);
+    }
+    void read(const modmee::Document& document) {
         picks={};
-        if (!file) return;
-        char line[4096];
-        while (fgets(line,sizeof line,file)) {
-            if (strncmp(line,"wear 31 ",8) && strncmp(line,"wear 32 ",8) &&
-                strncmp(line,"wear 38 ",8) && strncmp(line,"wear 38\n",8) && strncmp(line,"wear 42 ",8) &&
-                strncmp(line,"wear 38\r",8) && strncmp(line,"wearoff 38 ",11)) continue;
+        for (const auto& row:document.lines) {
+            const char* line=row.c_str();
+            if (!row.starts_with("wear 31 ") && !row.starts_with("wear 32 ") &&
+                !row.starts_with("wear 38 ") && row!="wear 38" &&
+                !row.starts_with("wear 42 ") && !row.starts_with("wearoff 38 ")) continue;
             wd_read_line(line,picks);
             picks.kinds.erase(42); // ignore unrelated legacy rows
         }

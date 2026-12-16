@@ -44,6 +44,7 @@ fixture = fixture.replace('bool coll_capture_appearance(uint32_t,Ped) { return t
                           'bool coll_capture_appearance(uint32_t,Ped) { return false; }')
 fixture = fixture[:fixture.index('struct WdPut {')]
 code = fixture + r"""
+#include "core/snapshot.hpp"
 #define MM_BASE L"modmee"
 #define MM_NAME "modmee"
 const std::filesystem::path g_dir=".";
@@ -56,9 +57,12 @@ const char* DEFAULT_INI="enabled=0\n";
 bool GetFileAttributesExW(const char* p,int,WIN32_FILE_ATTRIBUTE_DATA*){return std::filesystem::exists(p);}
 int CompareFileTime(int*,int*){return 1;}
 int GetLastError(){return 0;}
-bool MoveFileExW(const char* a,const char* b,int){return std::rename(a,b)==0;}
+bool deny_replace=false;
+bool MoveFileExW(const char* a,const char* b,int){return !deny_replace && std::rename(a,b)==0;}
 bool DeleteFileW(const char* p){return std::remove(p)==0;}
 FILE* _wfopen(const char* p,const wchar_t* mode){return fopen(p,*mode=='r'?"rb":"wb");}
+constexpr int MOVEFILE_WRITE_THROUGH=8;
+#include "snapshot_files.inc"
 bool editor_key_parse(const std::string&,int&,std::string&){return false;}
 void mm_tc_block(bool){}
 void ol_word_drop(uint16_t&){}
@@ -277,7 +281,12 @@ int main(){
         if(failure==0) g_ol.items.push_back({zt::CHILD_ITEMS[0],base});
         if(failure==1) g_ol.own.clear();
         if(failure==2) g_ol.model=CHILD_MODELS[0];
-        ol_save(); ol_load(J); assert(!ol_on());
+        if(failure==1){
+            const auto saved=bytes(ol_file(J));
+            assert(!ol_save() && bytes(ol_file(J))==saved);
+            std::ofstream(ol_file(J))<<"model 123\nitem ab cd\n"; // legacy missing recovery
+        } else assert(ol_save());
+        ol_load(J); assert(!ol_on());
         advance(); ol_load(J); assert(!ol_on() && own(J,inspect(worn)));
     }
     puts("PASS rejected whole-look files stay inactive");

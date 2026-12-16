@@ -98,13 +98,23 @@ with TemporaryDirectory() as tmp:
             except ValueError:pass
             else:raise AssertionError(f'Changed input accepted {path.name}')
             path.write_bytes(original)
+        metadata=slot/'kits/additem-arm3-f/manifest.txt'
+        original=metadata.read_bytes()
+        for changes in (dict(bytes=float(len(base))),dict(joaat_at=-1),dict(joaat_at=len(base)),
+                        dict(joaat_at=False),dict(name="unknown")):
+            altered={**manifest,base:{**manifest[base],**changes}}
+            metadata.write_text(json.dumps(altered))
+            try:pack.select(d,i)
+            except ValueError:pass
+            else:raise AssertionError("Invalid mesh metadata accepted")
+        metadata.write_bytes(original)
         pack.select(d,i)
         assert (d/'selected.txt').read_text().split()==[str(i),str(s['kit'])]
     for name in REFERENCES:(d/(name+'.zdd')).write_bytes(b'wrong resource')
     try:load_rig(d,'fr1')
     except ValueError as e:assert 'Wrong reference' in str(e)
     else:raise AssertionError('Wrong game resources accepted')
-print('PASS eight import slots, 64 distinct keys, rollback, occupied slots, 48 changed assets, selection and rig guards')
+print('PASS eight import slots, 64 distinct keys, rollback, occupied slots, 48 changed assets, 40 invalid mesh fields, selection and rig guards')
 
 assert pack.joint_map(["root=Hips", "Body:chest=Chest"]) == {"root": "Hips", "Body:chest": "Chest"}
 for bad in [["root=other"], ["root=Hips", "hip=Hips"], ["root=Hips", "root=Neck"], ["=Head"]]:

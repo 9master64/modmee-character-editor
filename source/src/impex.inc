@@ -247,7 +247,15 @@ bool ix_export_slot(int n, std::filesystem::path* out_path = nullptr, const std:
         g_cc_note = "Character " + std::to_string(n) + " is gone.";
         return false;
     }
-    const std::vector<std::string> body = ix_lines_of(src);
+    modmee::Document profile;
+    if (!profile.read(_wfopen(src.c_str(),L"rb"),WD_N)) {
+        g_cc_note="Cannot export an incomplete character.";
+        return false;
+    }
+    for (auto& row:profile.lines) if (row=="look *mandy") row="look cs_mandy";
+    for (const auto& note:profile.comments)
+        if (note.starts_with("# history ")) profile.lines.push_back(note);
+    const auto body=ix::sharing_rows(profile.lines);
     if (g_people.empty())
         people_load();
     std::string look, label, custom;
@@ -512,19 +520,20 @@ std::vector<std::string> ix_saved_lines(const ix::File& f, bool for_jason)
 }
 bool ix_put_file(const std::filesystem::path& to, const std::string& comment, const std::vector<std::string>& lines, bool replace)
 {
-    const std::filesystem::path tmp = g_dir / L"modmee_import.tmp";
-    FILE* fp = _wfopen(tmp.c_str(), L"wb");
-    if (!fp)
-        return false;
-    fprintf(fp, "# %s\n", ix::display_name(comment, 200).c_str());
-    for (const std::string& l : lines)
-        fprintf(fp, "%s\n", l.c_str());
-    const bool failed = ferror(fp) != 0;
-    if (fclose(fp) != 0 || failed || !MoveFileExW(tmp.c_str(), to.c_str(), replace ? MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH : MOVEFILE_WRITE_THROUGH)) {
-        DeleteFileW(tmp.c_str());
-        return false;
-    }
-    return true;
+    return publish_file(to,replace,[&](FILE* fp){
+        fprintf(fp,"# %s\n",ix::display_name(comment,200).c_str());
+        fprintf(fp,"%s\n",modmee::Document::header);
+        bool sizeFound=false;
+        for (const auto& row:lines) {
+            if (row.starts_with("size ")) sizeFound=true;
+            fprintf(fp,"%s\n",row.c_str());
+        }
+        if (!sizeFound) fprintf(fp,"size 0.0000\n");
+        return fprintf(fp,"%s\n",modmee::Document::trailer)>0;
+    },[](const auto& path){
+        modmee::Document staged;
+        return staged.read(_wfopen(path.c_str(),L"rb"),WD_N);
+    });
 }
 bool ix_rename(int n, const std::string& value)
 {
@@ -532,20 +541,14 @@ bool ix_rename(int n, const std::string& value)
     if (name.empty()) { g_cc_note="Type a name or press Esc to cancel."; return false; }
     if (g_slot_edit.who!=g_cc_who || n!=g_slot_edit.n || n<1 || n>40) return false;
     const auto file=cc_slot_file(n);
-    std::vector<std::string> lines;
-    FILE* in=_wfopen(file.c_str(),L"rb");
-    if (!in) { g_cc_note="The saved character could not be opened."; return false; }
-    char row[2400];
-    bool complete=true;
-    while (fgets(row,sizeof row,in)) {
-        if ((!strchr(row,'\n') && !feof(in)) || lines.size()>=ix::MAX_LINES) { complete=false; break; }
-        std::string line(row);
-        while (!line.empty() && (line.back()=='\r'||line.back()=='\n')) line.pop_back();
-        if (ix::saved_name(line).empty()) lines.push_back(line);
+    modmee::Document profile;
+    if (!profile.read(_wfopen(file.c_str(),L"rb"),WD_N)) {
+        g_cc_note="Cannot rename an incomplete character.";
+        return false;
     }
-    complete=complete && !ferror(in) && feof(in);
-    fclose(in);
-    if (!complete || lines.empty() || !ix_put_file(file,"name "+name,lines,true)) {
+    for (const auto& note:profile.comments)
+        if (ix::saved_name(note).empty()) profile.lines.push_back(note);
+    if (!ix_put_file(file,"name "+name,profile.lines,true)) {
         g_cc_note="Could not rename. The original file is unchanged.";
         return false;
     }

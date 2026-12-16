@@ -38,7 +38,8 @@ bool file_ok(std::string& why) {
     std::ifstream asked(path32/L"asked.txt");
     std::string a,b1,c,x,y,z;
     if(!(receipt>>kSize>>kCrc>>a>>b1>>c) || !(asked>>x>>y>>z) ||
-       a!=x||b1!=y||c!=z||kSize<131072||kSize>16777216||kSize%256){why="RGB verification";return false;}
+       a!="CUSTOM" || b1!="MODEL" || c!="ATLAS" || a!=x || b1!=y || c!=z ||
+       (asked>>x) || (receipt>>x) || kSize<131072||kSize>16777216||kSize%256){why="RGB verification";return false;}
     std::ifstream f(kPath,std::ios::binary);
     if (!f) { why = "pool file missing"; return false; }
     std::vector<char> b(kSize + 1);

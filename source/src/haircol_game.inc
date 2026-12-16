@@ -599,26 +599,25 @@ int hc_slot_for(uintptr_t p, uint64_t m)
 // that person's body) is none of them: other people of the world have that model too, and a colour by model would be
 // on all of them.
 bool hc_own_model(uint64_t m) { return sk_story_model(m); }
-// Once: Lucia's and Jason's choices from their files and the models the game plays them with - so the one who is not
-// played has their colour from the start, and the played one before the editor's file is loaded.
+// A draft can tint the active actor. On switching, the companion returns
+// to the same saved snapshot used by the face, size and wardrobe readers.
 void hc_mem_files()
 {
-    static bool done = false;
-    if (done)
-        return;
-    done = true;
-    for (const uint32_t who : {PERSCHAR_LUCIA, PERSCHAR_JASON}) {
-        HcMem* m = hc_mem(who);
-        if (!m)
+    static uint64_t serial[2]{};
+    for (const uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}) {
+        auto* m=hc_mem(who);
+        if (!m) continue;
+        const unsigned i=who==PERSCHAR_JASON ? 1u : 0u;
+        if (!m->model) m->model=i ? CC_DOLL_JASON : CC_DOLL_MODEL;
+        if (g_cc.loaded && g_cc_who==who) {
+            serial[i]=0;
             continue;
-        if (!m->model)
-            m->model = who == PERSCHAR_JASON ? CC_DOLL_JASON : CC_DOLL_MODEL;
-        if (FILE* f = _wfopen(cc_char_file_of(who).c_str(), L"rb")) {
-            char line[1200];
-            while (fgets(line, sizeof line, f))
-                hc_read_line(line, m->spec);
-            fclose(f);
         }
+        const auto& profile=cc_mirror(who);
+        if (serial[i]==profile.serial) continue;
+        m->spec={};
+        for (const auto& row:profile.document.lines) hc_read_line(row.c_str(),m->spec);
+        serial[i]=profile.serial;
     }
 }
 // Who gets which colour now. Lucia and Jason by their model (the played body, the editor's copy and the other one when

@@ -108,6 +108,8 @@ CPP = r'''
 #include <vector>
 #include "zrox_tables.hpp"
 #include "impex_fmt.h"
+#include "core/document.hpp"
+constexpr int WD_N=43;
 static int pass_n = 0, fail_n = 0;
 #define CHECK(...) do { if (__VA_ARGS__) ++pass_n; else { ++fail_n; printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); } } while (0)
 constexpr uint32_t PERSCHAR_LUCIA = 0xd058819f, PERSCHAR_JASON = 0x072b3ff4;
@@ -764,6 +766,9 @@ int main(int argc, char** argv)
     {
         fresh();
         g_cc.page = P_SAVED;
+        slot(35, "# Modmee profile 2\nsize 1.0\nface jaw_s 0.0900\n");
+        FcDonor partial{};
+        CHECK(!fc_slot_donor(35,partial).empty() && partial.sliders.empty());
         slot(1, "# name Party\nlook \nface jaw_s 0.0800\ncopyface 00000000000000b2 " + hex8(H_MIA) + ":00000004:378ad10c\ncopyfacename Mia\ncopyfacebefore jaw_s 0.0100\n");
         CHECK(fc_press(slot_row(1), 104) && fc_pending() && g_wear.face.model == MIA && g_wear.face.name == "Mia" && fs("jaw_s") == 0.08f);
         CHECK(g_wear.face.before.size() == 2 && g_wear.face.before[0].second == 0.05f);  // her own shape, not the slot's 'before'

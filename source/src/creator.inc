@@ -289,7 +289,7 @@ void rematch();  // the ped read again (the skin match from what is worn) as at 
 std::map<std::filesystem::path,modmee::Document> cc_pending_files;
 bool cc_file_blocked = false;
 bool lc_unconfirmed();
-bool cc_save_to(const std::filesystem::path& file, bool slot)
+bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
 {
     if (lc_unconfirmed()) return false;
     fc_cancel("the character is being saved");  // Copy face: a preview is never written (Keep makes it the character's)
@@ -344,7 +344,7 @@ bool cc_save_to(const std::filesystem::path& file, bool slot)
         if (fclose(f)!=0 || !ok) return false;
         modmee::Document staged;
         if (!staged.read(_wfopen(tmp.c_str(), L"rb"), WD_N)) return false;
-        if (!MoveFileExW(tmp.c_str(),file.c_str(),MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        if (!MoveFileExW(tmp.c_str(),file.c_str(),(replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH)) {
             if (!slot) cc_pending_files[file]=std::move(staged);
             return false;
         }
@@ -489,6 +489,7 @@ void cc_load()
     g_cc_save_at=g_now+1.0;
     wd_sex_sync();
 }
+#include "profile_mirror.inc"
 std::string cc_lower(std::string s)
 {
     for (auto& ch : s)
@@ -4021,7 +4022,7 @@ void cc_slot_new()
         g_cc_note = "All 40 places are taken: remove one first (select it, press Delete).";
         return;
     }
-    if (!cc_save_to(cc_slot_file(n), true)) {
+    if (ec || !cc_save_to(cc_slot_file(n), true, false)) {
         g_cc_note = "Could not save this character.";
         return;
     }
@@ -4938,11 +4939,10 @@ std::filesystem::path npc_file(uint64_t m)
 }
 bool npc_read(const std::filesystem::path& f, NpcEdit& e)
 {
-    FILE* fp = _wfopen(f.c_str(), L"rb");
-    if (!fp)
-        return false;
-    char line[2400];
-    while (fgets(line, sizeof line, fp)) {
+    modmee::Document document;
+    if (!document.read(_wfopen(f.c_str(), L"rb"),WD_N)) return false;
+    for (const auto& row:document.lines) {
+        const char* line=row.c_str();
         unsigned id = 0;
         unsigned long long m = 0;
         float v = 0;
@@ -4959,7 +4959,6 @@ bool npc_read(const std::filesystem::path& f, NpcEdit& e)
         else if (sscanf(line, "ctl %x %f", &id, &v) == 2 && std::isfinite(v) && e.ctl.size() < 2000)
             e.ctl.emplace_back(id, v);
     }
-    fclose(fp);
     return e.model != 0;
 }
 void npc_load_all()
@@ -5074,6 +5073,7 @@ bool pe_persist(const NpcEdit& e, const std::string& label, bool clear)
     FILE* f = _wfopen(tmp.c_str(), L"wb");
     if (!f)
         return false;
+    fprintf(f,"%s\n",modmee::Document::header);
     fprintf(f, "model %016llx\nlabel %s\nsize %.4f\n", static_cast<unsigned long long>(e.model), label.c_str(), e.size);
     if (e.look)
         fprintf(f, "look %016llx\n", static_cast<unsigned long long>(e.look));
@@ -5082,8 +5082,11 @@ bool pe_persist(const NpcEdit& e, const std::string& label, bool clear)
     for (const auto& [id, v] : e.ctl)
         fprintf(f, "ctl %08x %.6f\n", id, v);
     wd_write(f, e.wear);
-    const bool written = !ferror(f);
-    if (fclose(f) == 0 && written && MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+    fprintf(f,"%s\n",modmee::Document::trailer);
+    const bool written = fflush(f)==0 && !ferror(f);
+    modmee::Document staged;
+    if (fclose(f)==0 && written && staged.read(_wfopen(tmp.c_str(),L"rb"),WD_N) &&
+        MoveFileExW(tmp.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
         return true;
     DeleteFileW(tmp.c_str());
     return false;
@@ -5363,9 +5366,9 @@ void pe_put_saved(int idx)
         return;
     }
     const PeSlot ps = g_pe_slots[idx];
-    FILE* f = _wfopen(ps.file.c_str(), L"rb");
-    if (!f) {
-        g_cc_note = "That saved character is gone.";
+    modmee::Document document;
+    if (!document.read(_wfopen(ps.file.c_str(), L"rb"),WD_N)) {
+        g_cc_note = "Missing or incomplete saved character. Nothing changed.";
         g_pe_slots_at = -1e9;
         return;
     }
@@ -5374,8 +5377,8 @@ void pe_put_saved(int idx)
     int skin = 0;
     std::vector<std::pair<uint32_t, float>> ctl;
     WearSet own, alt;  // the set for the character's own body, and the one for the other sex's
-    char line[2400];
-    while (fgets(line, sizeof line, f)) {
+    for (const auto& row:document.lines) {
+        const char* line=row.c_str();
         unsigned id = 0;
         float v = 0;
         int sv = 0;
@@ -5390,7 +5393,6 @@ void pe_put_saved(int idx)
         else if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && ctl.size() < 2000 && id != 0x0b8484e2u)  // sliders: no
             ctl.emplace_back(id, std::clamp(v, CC_MIN_CTL, CC_MAX_CTL));  // uncapped head size (CC_HEAD_SIZE_2) on a person either
     }
-    fclose(f);
     if (look == "*mandy")
         look = "cs_mandy";
     int li = -1;
@@ -5476,18 +5478,25 @@ void pe_slot_new()
         g_cc_note = std::string(who == PERSCHAR_JASON ? "Jason" : "Lucia") + " has all 40 saved characters taken: remove one first.";
         return;
     }
-    FILE* f = _wfopen(file.c_str(), L"wb");
-    if (!f)
+    // An occupied slot is never a replacement target. Another save could
+    // have claimed the number since the scan.
+    const bool saved=publish_file(file,false,[&](FILE* f) {
+        fprintf(f,"%s\n",modmee::Document::header);
+        fprintf(f, "# Modmee character creator: saved from %s, a person of the world.\n", s.label.c_str());
+        fprintf(f, "look %s\n", key.c_str());
+        fprintf(f, "size %.4f\n", s.size);
+        if (s.skin) fprintf(f, "skin %d\n", s.skin);
+        for (const auto& [id,v]:s.over) fprintf(f,"c %08x %.4f\n",id,v);
+        wd_write(f, s.wear);
+        return fprintf(f,"%s\n",modmee::Document::trailer)>0;
+    },[](const auto& path) {
+        modmee::Document staged;
+        return staged.read(_wfopen(path.c_str(),L"rb"),WD_N);
+    });
+    if (!saved) {
+        g_cc_note="Could not save the character. Existing slots are unchanged.";
         return;
-    fprintf(f, "# Modmee character creator: saved from %s, a person of the world.\n", s.label.c_str());
-    fprintf(f, "look %s\n", key.c_str());
-    fprintf(f, "size %.4f\n", s.size);
-    if (s.skin)
-        fprintf(f, "skin %d\n", s.skin);
-    for (const auto& [id, v] : s.over)
-        fprintf(f, "c %08x %.4f\n", id, v);
-    wd_write(f, s.wear);
-    fclose(f);
+    }
     g_pe_slots_at = -1e9;
     g_cc_slots_at = -1e9;
     const std::string whose = who == PERSCHAR_JASON ? "Jason" : "Lucia";
@@ -5542,16 +5551,11 @@ CompanionChoice read_companion(uint32_t who)
         pick.model=g_src_active;
         pick.source=g_src_items;
     } else if (who == PERSCHAR_JASON) {
-        FILE* f=_wfopen(ol_file(who).c_str(),L"rb");
-        if (!f) return pick;
-        char line[512];
-        while (fgets(line,sizeof line,f)) {
-            unsigned h=0,v=0;
-            unsigned long long m=0;
-            if (sscanf(line,"model %llx",&m)==1) pick.model=m;
-            if (sscanf(line,"item %x %x",&h,&v)==2 && pick.source.size()<400) pick.source.push_back({h,v});
-        }
-        fclose(f);
+        SavedSnapshot saved;
+        if (!SavedSnapshot::read(_wfopen(ol_file(who).c_str(),L"rb"),SnapshotKind::Look,who,saved)) return pick;
+        for (auto i:saved.own) if (in(zt::CHILD_ITEMS,i.h)) return pick;
+        pick.model=saved.model;
+        pick.source=std::move(saved.items);
         complete_look_legs(pick.model,pick.source);
     }
     bool adult=model_adult(pick.model);
@@ -5577,39 +5581,35 @@ WorldSelf& wself_of(uint32_t who)
         w.loaded = true;
         wchar_t fn[48];
         swprintf(fn, 48, L"modmee_world_%08x.txt", who);
-        if (FILE* f = _wfopen((g_dir / fn).c_str(), L"rb")) {
-            char k[16];
-            while (fscanf(f, "%15s", k) == 1) {
-                unsigned id = 0;
-                float v = 0;
-                if (!strcmp(k, "size") && fscanf(f, "%f", &v) == 1)
-                    w.size = v > 0.7f && v < 1.4f ? v : 0;
-                else if (!strcmp(k, "ctl") && fscanf(f, "%x %f", &id, &v) == 2 && std::isfinite(v) && w.ctl.size() < 2000)
-                    w.ctl.emplace_back(id, v);
-                else if (!strcmp(k, "item")) {
-                    unsigned a = 0, b = 0;
-                    if (fscanf(f, "%x %x", &a, &b) == 2 && w.items.size() < 200)
-                        w.items.push_back(Item{a, b});
-                }
-            }
-            fclose(f);
+        SavedSnapshot saved;
+        if (SavedSnapshot::read(_wfopen((g_dir/fn).c_str(),L"rb"),SnapshotKind::World,who,saved)) {
+            w.size=saved.size>0.7f && saved.size<1.4f ? saved.size : 0;
+            w.ctl=std::move(saved.controls);
+            if (std::none_of(saved.items.begin(),saved.items.end(),[](Item i){return in(zt::CHILD_ITEMS,i.h);}))
+                w.items=std::move(saved.items);
             if (story_body::inspect(w.items).mixed(who) && !wself_selected(who,w.items)) w.items.clear();
         }
     }
     return w;
 }
-void wself_save(const WorldSelf& w)
+bool wself_save(const WorldSelf& w)
 {
     wchar_t fn[48];
     swprintf(fn, 48, L"modmee_world_%08x.txt", w.who);
-    if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wb")) {
-        fprintf(f, "size %.4f\n", w.size);
-        for (const auto& [id, v] : w.ctl)
-            fprintf(f, "ctl %08x %.6f\n", id, v);
-        for (const auto& i : w.items)
-            fprintf(f, "item %08x %08x\n", i.h, i.v);
-        fclose(f);
+    char line[128];
+    snprintf(line,sizeof line,"size %.4f\n",w.size);
+    std::string body=line;
+    for (const auto& [id,v]:w.ctl) {
+        snprintf(line,sizeof line,"ctl %08x %.6f\n",id,v);
+        body+=line;
     }
+    for (auto i:w.items) {
+        snprintf(line,sizeof line,"item %08x %08x\n",i.h,i.v);
+        body+=line;
+    }
+    if (save_snapshot(g_dir/fn,SnapshotKind::World,w.who,body)) return true;
+    logf("world copy: could not save %08x, previous file unchanged",w.who);
+    return false;
 }
 // The editor's copy may be read as the character's own body: it is not the body of a look's own person, its look is in
 // place and the shape passes over it have been calm (plugin.cpp Subj and do_shape), the last of them a moment ago. With
@@ -5685,7 +5685,7 @@ void wself_snapshot(uint32_t who, uintptr_t doll, vise::NativeHandle dh, bool to
     }
     if (!to_file)
         return;
-    wself_save(w);
+    if (!wself_save(w)) return;
     logf("world copy: %zu pieces kept with it", w.items.size());
     if (own_body)
         logf("world copy: %s as the editor left them - %zu body controls and size %.3f kept for the one standing in the world", who == PERSCHAR_JASON ? "Jason" : "Lucia", w.ctl.size(), w.size);
@@ -6161,40 +6161,25 @@ const float* fs_vals_of(uint32_t who, float* size)
         return g_fs_v;
     }
     struct C {
-        uint32_t who = 0;
-        double next = 0;
-        std::filesystem::file_time_type mt{};
-        float v[FS_N] = {};
-        float size = 0;
-        uint32_t revision = 0;
+        uint64_t serial=0;
+        float v[FS_N]={};
+        float size=0;
     };
     static C cache[2];
-    C& e = cache[who == PERSCHAR_JASON ? 1 : 0];
-    const uint32_t revision = g_character_revision[who == PERSCHAR_JASON ? 1 : 0];
-    if (e.who != who || e.revision != revision || g_now >= e.next) {
-        e.next = g_now + 2.0;
-        std::error_code ec;
-        const auto file = cc_char_file_of(who);
-        const auto mt = std::filesystem::last_write_time(file, ec);
-        if (e.who != who || e.revision != revision || ec || mt != e.mt) {
-            e.revision = revision;
-            e.who = who, e.mt = ec ? std::filesystem::file_time_type{} : mt;
-            e.size = 0;
-            for (float& x : e.v)
-                x = 0;
-            if (FILE* f = _wfopen(file.c_str(), L"rb")) {
-                char line[2400], key[40] = {};
-                float v = 0;
-                while (fgets(line, sizeof line, f)) {
-                    if (sscanf(line, "size %f",&v)==1 && std::isfinite(v))
-                        e.size=v>0 ? std::clamp(v,CC_MIN_SIZE,CC_MAX_SIZE) : 0.f;
-                    else if (sscanf(line, "face %39s %f", key, &v) == 2)
-                        if (const int c = fs_find(key); c >= 0 && std::isfinite(v))
-                            e.v[c] = std::clamp(v, FS_CTLS[c].lo, FS_CTLS[c].hi);
-                }
-                fclose(f);
-            }
+    C& e=cache[who==PERSCHAR_JASON ? 1 : 0];
+    const auto& profile=cc_mirror(who);
+    if (e.serial!=profile.serial) {
+        e={};
+        for (const auto& row:profile.document.lines) {
+            char key[40]={};
+            float v=0;
+            if (sscanf(row.c_str(),"size %f",&v)==1 && std::isfinite(v))
+                e.size=v>0 ? std::clamp(v,CC_MIN_SIZE,CC_MAX_SIZE) : 0.f;
+            else if (sscanf(row.c_str(),"face %39s %f",key,&v)==2)
+                if (const int c=fs_find(key); c>=0 && std::isfinite(v))
+                    e.v[c]=std::clamp(v,FS_CTLS[c].lo,FS_CTLS[c].hi);
         }
+        e.serial=profile.serial;
     }
     if (size) *size=e.size;
     return e.v;
@@ -9187,10 +9172,13 @@ void wself_follow_tick()
     if (g_now - wrote_at < 5.0)
         return;
     const size_t before = w.items.size();
-    w.items = worn;
-    ++w.gen;
-    wrote_at = g_now;
-    wself_save(w);
+    // Preserve the old comparison baseline so a failed replace will retry.
+    auto staged=w;
+    staged.items=worn;
+    ++staged.gen;
+    wrote_at=g_now;
+    if (!wself_save(staged)) return;
+    w=std::move(staged);
     logf("world copy: %s's pieces follow the played body - %zu pieces kept for the one standing in the world (%zu before)", who == PERSCHAR_JASON ? "Jason" : "Lucia", w.items.size(),
          before);
 }

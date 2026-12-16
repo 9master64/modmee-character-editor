@@ -148,14 +148,16 @@ std::string fc_slot_donor(int n, FcDonor& d)
     FILE* f = _wfopen(cc_slot_file(n).c_str(), L"rb");
     if (!f)
         return "That saved character is gone.";
+    modmee::Document document;
+    if (!document.read(f,WD_N)) return "Incomplete saved character. Nothing changed.";
     facecopy::Face own, alt;
     std::string look, head, custom;
-    char line[2400];
-    while (fgets(line, sizeof line, f)) {
+    for (const auto& note:document.comments)
+        if (custom.empty()) custom=ix::saved_name(ix::trim(note));
+    for (const auto& row:document.lines) {
+        const char* line=row.c_str();
         char key[40] = {};
         float v = 0;
-        if (line[0] == '#' && custom.empty())
-            custom = ix::saved_name(ix::trim(line));
         if (facecopy::read_line(line, own)) {
         } else if (line[0] == 'x' && facecopy::read_line(line + 1, alt)) {
         } else if (!strncmp(line, "look ", 5))
@@ -165,7 +167,6 @@ std::string fc_slot_donor(int n, FcDonor& d)
         else if (sscanf(line, "face %39s %f", key, &v) == 2 && facecopy::copy_key(key) && std::isfinite(v) && v != 0 && d.sliders.size() < 64)
             d.sliders.emplace_back(key, v);
     }
-    fclose(f);
     if (look == "*mandy")
         look = "cs_mandy";
     const std::string base = custom.empty() ? "Character " + std::to_string(n) : custom;

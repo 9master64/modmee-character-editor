@@ -21,8 +21,10 @@ def verify_assets(slot, profile):
     name = profile["stem"] + "_whole"
     try:
         require((slot / "custom.txt").is_file(), "Missing character")
-        manifest = json.loads((root / "manifest.txt").read_text(encoding="utf-8"),
-                              object_pairs_hook=unique_keys)
+        with (root / "manifest.txt").open("rb") as stream:
+            raw = stream.read(16385)
+        require(len(raw) <= 16384 and raw.isascii() and b"\\" not in raw, "Invalid FR1 manifest")
+        manifest = json.loads(raw.decode("ascii"), object_pairs_hook=unique_keys)
         expected = {name + suffix for suffix in ("", "+hi", "+lo")}
         require(type(manifest) is dict and manifest.keys() == expected, "Wrong mesh set")
         records = (root / "additem.txt").read_text(encoding="utf-8").splitlines()
@@ -33,7 +35,15 @@ def verify_assets(slot, profile):
             record = manifest[stem]
             mesh = root / (stem + ".zdd")
             size = mesh.stat().st_size
-            require(size > 0 and size == record["bytes"], f"Wrong mesh size for {stem}")
+            require(type(record) is dict and record.keys() in (
+                {"sha256", "bytes"}, {"sha256", "bytes", "joaat_at"}
+            ), f"Invalid mesh fields for {stem}")
+            require(type(record["bytes"]) is int and 0 < size == record["bytes"],
+                    f"Wrong mesh size for {stem}")
+            if "joaat_at" in record:
+                offset = record["joaat_at"]
+                require(type(offset) is int and 0 <= offset <= size - 4,
+                        f"Mesh offset outside {stem}")
             with mesh.open("rb") as src:
                 actual = hashlib.file_digest(src, "sha256").hexdigest()
             require(actual == record["sha256"], f"Changed mesh for {stem}")

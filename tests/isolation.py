@@ -105,6 +105,8 @@ bool DeleteFileW(const char* file) {
     return false;
 }
 int GetLastError(){return last_error;}
+#include "core/document.hpp"
+constexpr int WD_N=43;
 #define ferror(f) (fault==WRITE || std::ferror(f))
 #define fclose(f) checked_close(f)
 bool g_npc_loaded=true, g_su_reselect=false, g_npc_browse=false;

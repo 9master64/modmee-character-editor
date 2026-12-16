@@ -580,6 +580,7 @@ GtCopy* gt_copy_of(uintptr_t ped, bool add)
 CompanionChoice g_companion;
 lucia_style::Profile g_companion_style;
 uint32_t g_companion_revision=0;
+uint64_t g_companion_serial=0;
 // A model can be resident before its head is registered. Resume a
 // rejected composition on a readiness change, never on a timer.
 struct RefusedPiece {
@@ -2405,15 +2406,15 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
 {
     auto& choice=g_companion;
     const uint64_t lucia=g_cfg.enabled && g_stage==Stage::Ready && g_src_active==g_cfg.src_model ? g_src_active:0;
+    const auto* profile=who==PERSCHAR_LUCIA ? &cc_mirror(who) : nullptr;
     if (choice.who!=who || choice.load!=g_load_over_gen ||
-        (who==PERSCHAR_LUCIA && g_companion_revision!=g_character_revision[0]) ||
+        (profile && (g_companion_revision!=g_character_revision[0] || g_companion_serial!=profile->serial)) ||
         (who==PERSCHAR_JASON ? choice.file!=g_ol_file_generation : (choice.model!=lucia || (lucia && choice.source!=g_src_items)))) {
         choice=read_companion(who);
-        if (who==PERSCHAR_LUCIA) {
+        if (profile) {
             g_companion_revision=g_character_revision[0];
-            FILE* file=_wfopen(cc_char_file_of(who).c_str(),L"r");
-            g_companion_style.read(file);
-            if (file) fclose(file);
+            g_companion_serial=profile->serial;
+            g_companion_style.read(profile->document);
         }
         g_companion_actors.clear();
     }
@@ -2552,6 +2553,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
 void companion_answer(GtRegs* r, uintptr_t ped, uint64_t event) noexcept
 try {
     const auto& c=g_companion;
+    if (c.who==PERSCHAR_LUCIA && g_companion_revision!=g_character_revision[0]) return;
     if (!c.model || c.load!=g_load_over_gen || c.who==g_who_played || gt_who_of(ped)!=c.who ||
         g_cc.open || g_subj.on || g_pe.on || g_bs_on || g_load_screen || story_saving() ||
         (c.who==PERSCHAR_JASON?c.file!=g_ol_file_generation:(!g_cfg.enabled || c.model!=g_src_active || c.source!=g_src_items))) return;
@@ -2583,8 +2585,8 @@ try {
     const auto& o=g_gt_outs[static_cast<size_t>(a.index)];
     if (!a.owns(o.want) || g_other_dresses.last(ped)!=event) return;
     if (!story_body::own(c.who,story_body::inspect(game)) || companion_clothes(game)!=a.clothes) return;
-    if (c.who==PERSCHAR_LUCIA && (g_companion_revision!=g_character_revision[0] ||
-        (g_cfg.custom_looks && g_companion_style.companion(c.source,game)!=a.style_row))) return;
+    if (c.who==PERSCHAR_LUCIA && g_cfg.custom_looks &&
+        g_companion_style.companion(c.source,game)!=a.style_row) return;
     uint64_t token=0,rec=0;
     if (!rd(reinterpret_cast<uintptr_t>(r)+sizeof(GtRegs)+0x28,token) || gt_fits_raw(o.look,token,&rec)!=1) return;
     gt_hand(r,o.look);

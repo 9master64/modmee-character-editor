@@ -28,6 +28,9 @@ code = fixture[:fixture.index("namespace vise {")] + r'''
 #include <unordered_map>
 #include <unordered_set>
 #include "people_tags.inc"
+#include "core/snapshot.hpp"
+using SavedSnapshot=modmee::Snapshot<Item>;
+using SnapshotKind=SavedSnapshot::Kind;
 namespace vise {
 struct NativeHandle { uint64_t lo=0,hi=0; bool valid() const {return lo!=0;} };
 struct NativeCall {bool return_bool();};
@@ -86,8 +89,10 @@ std::vector<uint64_t> cc_people_hashes(){return {123};}
 ) + section(gate, 'std::vector<Item> companion_clothes(', '// Keep the selected face/body.') + r'''
 CompanionChoice g_companion;
 uint32_t g_companion_revision=0,g_character_revision[2]{};
-std::string cc_char_file_of(uint32_t){return {};}
-struct {void read(FILE* f){assert(!f);}} g_companion_style;
+uint64_t g_companion_serial=0;
+struct Mirror { uint64_t serial=1; int document=0; } mirror;
+const Mirror& cc_mirror(uint32_t who){assert(who==PERSCHAR_LUCIA);return mirror;}
+struct {void read(int document){assert(!document);}} g_companion_style;
 std::map<int,int> g_companion_actors;
 ''' + section(gate, 'bool companion_tick(', '    const int resident = hold_outfit(') + r'''
     return true; // the dedicated companion path owns this actor

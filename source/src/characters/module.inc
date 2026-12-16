@@ -177,7 +177,10 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     auto plugins=std::filesystem::path(modulePath).parent_path();
     if(!_wcsicmp(plugins.filename().c_str(),L".vise-hot"))plugins=plugins.parent_path();
     const auto dir=plugins/L"modmee_characters"/std::to_wstring(i);
-    if(!std::filesystem::is_regular_file(dir/L"custom.txt"))return VISE_ERR_NOT_FOUND;
+    std::error_code ec;
+    if(!std::filesystem::is_regular_file(dir/L"custom.txt",ec) ||
+       !modmee::MeshManifest::verify(dir/L"kits"/L"additem-arm3-f",std::string(v.stem)+"_whole",modmee::mesh_matches))
+        return VISE_ERR_NOT_FOUND;
     m32::path32=dir;
     auto& arm=m32::batch[0];arm.stem=v.stem;arm.kit=v.kit;arm.mesh=v.mesh[0];arm.stock=v.combined;
     m32::pool::pathStorage32=(dir/L"pack"/L"variants.ttpf").string();

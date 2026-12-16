@@ -47,6 +47,23 @@ void retry_pending(){
 }
 int main(){
     init();
+    {
+        const auto file=ol_file(J);
+        const auto committed=bytes(file);
+        const auto revision=g_ol_file_generation;
+        deny_replace=true;
+        g_ol.label="unsaved";
+        ol_save();
+        deny_replace=false;
+        check("failed replacement preserves both saved source and revision",
+              bytes(file)==committed && revision==g_ol_file_generation);
+        const auto end=committed.rfind("own ");
+        assert(end!=std::string::npos);
+        std::ofstream(file,std::ios::binary)<<committed.substr(0,end);
+        ol_load(J);
+        check("interrupted restore must not publish a partial look",!ol_on());
+        init();
+    }
     g_now+=42;native();run(50,true);
     check("delayed native redress preserves exact source",ol_on() && pinned() && wearing(A) && !reads && !scans);
     init();

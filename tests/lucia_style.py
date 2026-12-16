@@ -145,6 +145,10 @@ int main(){
     FILE* profile=tmpfile();assert(profile);wd_write(profile,old);rewind(profile);
     g_companion_style.read(profile);fclose(profile);
     assert(g_companion_style.picks.kinds==old.kinds);
+    FILE* partial=tmpfile();assert(partial);
+    fputs("# Modmee profile 2\nsize 1.0\nwear 31 1db87671\n",partial);
+    rewind(partial);g_companion_style.read(partial);fclose(partial);
+    assert(g_companion_style.picks.kinds.empty());
     const Item tint{0x1f0805bf,WD_BASE},root{0x7f111111,WD_BASE},tips{0x7f222222,WD_BASE};
     g_wd_kits.resize(std::size(wd::PIECES));
     const auto idx=wd_find(cut.h)-wd::PIECES;

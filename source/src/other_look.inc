@@ -193,31 +193,40 @@ std::filesystem::path ol_file(uint32_t who)
     return g_dir / fn;
 }
 uint32_t g_ol_file_generation = 0;
-void ol_save()
+bool ol_save()
 {
-    if (!g_ol.who)
-        return;
+    if (g_ol.who!=OL_JASON || ol_busy()) return false;
+    const auto file=ol_file(g_ol.who);
+    if (g_ol.st==OlState::Off) {
+        std::error_code ec;
+        if (!DeleteFileW(file.c_str()) && (std::filesystem::exists(file,ec) || ec)) return false;
+    } else {
+        if (g_ol.label.find_first_of("\r\n")!=std::string::npos) return false;
+        char line[128];
+        snprintf(line,sizeof line,"model %016llx\nlabel ",(unsigned long long)g_ol.model);
+        std::string body=std::string(line)+g_ol.label+"\n";
+        auto append=[&](const char* key,const auto& pieces) {
+            for (const auto& i:pieces) {
+                snprintf(line,sizeof line,"%s %08x %08x\n",key,i.h,i.v);
+                body+=line;
+            }
+        };
+        append("item",g_ol.items);
+        append("own",g_ol.own);
+        append("garment",g_ol.exact_clothes);
+        if (g_ol.cloth_model) {
+            snprintf(line,sizeof line,"clothmodel %016llx\n",(unsigned long long)g_ol.cloth_model);
+            body+=line;
+        }
+        append("owncloth",g_ol.own_cloth);
+        for (const auto& [id,v]:g_ol.dofs) {
+            snprintf(line,sizeof line,"dof %08x %.6f\n",id,v);
+            body+=line;
+        }
+        if (!save_snapshot(file,SnapshotKind::Look,g_ol.who,body)) return false;
+    }
     ++g_ol_file_generation;
-    if (g_ol.st != OlState::On) {
-        DeleteFileW(ol_file(g_ol.who).c_str());
-        return;
-    }
-    if (FILE* f = _wfopen(ol_file(g_ol.who).c_str(), L"wb")) {
-        fprintf(f, "model %016llx\nlabel %s\n", (unsigned long long)g_ol.model, g_ol.label.c_str());
-        for (const auto& i : g_ol.items)
-            fprintf(f, "item %08x %08x\n", i.h, i.v);
-        for (const auto& i : g_ol.own)
-            fprintf(f, "own %08x %08x\n", i.h, i.v);
-        for (const auto& i : g_ol.exact_clothes)
-            fprintf(f, "garment %08x %08x\n", i.h, i.v);
-        if (g_ol.cloth_model)
-            fprintf(f, "clothmodel %016llx\n", (unsigned long long)g_ol.cloth_model);
-        for (const auto& i : g_ol.own_cloth)
-            fprintf(f, "owncloth %08x %08x\n", i.h, i.v);
-        for (const auto& [id, v] : g_ol.dofs)
-            fprintf(f, "dof %08x %.6f\n", id, v);
-        fclose(f);
-    }
+    return true;
 }
 void ol_drop(uint32_t& c)
 {
@@ -271,42 +280,27 @@ void ol_load(uint32_t who)
     g_ol_real_own_cloth.clear();
     if (who != OL_JASON)
         return;
-    FILE* f = _wfopen(ol_file(who).c_str(), L"rb");
-    if (!f)
+    SavedSnapshot saved;
+    if (!SavedSnapshot::read(_wfopen(ol_file(who).c_str(),L"rb"),SnapshotKind::Look,who,saved))
         return;
-    char line[512];
-    while (fgets(line, sizeof line, f)) {
-        unsigned a = 0, b = 0;
-        unsigned long long m = 0;
-        float v = 0;
-        if (sscanf(line, "model %llx", &m) == 1)
-            g_ol.model = m;
-        else if (!strncmp(line, "label ", 6))
-            g_ol.label = trim(line + 6);
-        else if (sscanf(line, "item %x %x", &a, &b) == 2 && g_ol.items.size() < 400)
-            g_ol.items.push_back({a, b});
-        else if (sscanf(line, "garment %x %x", &a, &b) == 2 && g_ol.exact_clothes.size() < 255) {
-            if (a && !in(zt::CHILD_ITEMS,a) && !story_body::essential(story_body::place(a)))
-                g_ol.exact_clothes.push_back({a,b});
-        }
-        else if (sscanf(line, "own %x %x", &a, &b) == 2 && g_ol.own.size() < 400)
-            g_ol.own.push_back({a, b});
-        else if (sscanf(line, "clothmodel %llx", &m) == 1)
-            g_ol.cloth_model = m;
-        else if (sscanf(line, "owncloth %x %x", &a, &b) == 2 && g_ol.own_cloth.size() < 200) {
-            if (!std::binary_search(std::begin(zt::CHILD_ITEMS), std::end(zt::CHILD_ITEMS), a))  // never a child's piece (fail-closed)
-                g_ol.own_cloth.push_back({a, b});
-        }
-        else if (sscanf(line, "dof %x %f", &a, &v) == 2 && g_ol.dofs.size() < 2000)
-            g_ol.dofs.emplace_back(a, v);
-    }
-    fclose(f);
+    g_ol.model=saved.model;
+    g_ol.label=trim(saved.label);
+    g_ol.items=std::move(saved.items);
+    g_ol.own=std::move(saved.own);
+    g_ol.cloth_model=saved.cloth_model;
+    g_ol.dofs=std::move(saved.controls);
+    for (auto i:saved.exact_clothes)
+        if (!in(zt::CHILD_ITEMS,i.h) && !story_body::essential(story_body::place(i.h)))
+            g_ol.exact_clothes.push_back(i);
+    for (auto i:saved.own_cloth)
+        if (!in(zt::CHILD_ITEMS,i.h)) g_ol.own_cloth.push_back(i);
     // what was saved is checked again: only pieces with an adult head among them, nothing of a child's
     bool head = model_adult(g_ol.model), child = model_child(g_ol.model);
     for (const auto& i : g_ol.items) {
         head = head || std::binary_search(std::begin(zt::HEADS), std::end(zt::HEADS), i.h);
         child = child || std::binary_search(std::begin(zt::CHILD_ITEMS), std::end(zt::CHILD_ITEMS), i.h);
     }
+    for (auto i:g_ol.own) child=child || in(zt::CHILD_ITEMS,i.h);
     if (!head || child || g_ol.own.empty()) {
         logf("whole look: the saved look for %08x is not usable - his own look stays", who);
         ol_reset(g_ol.who);
@@ -1439,7 +1433,11 @@ void ol_tick()
                 // its file for recovery if the second request fails.
                 if (!g_subj.on) {
                     ol_forget_actions();
-                    ol_save();
+                    if (!ol_save()) {
+                        g_cc_note="His own look is back, but the previous save could not be cleared.";
+                        logf("whole look: %s",g_cc_note.c_str());
+                        return;
+                    }
                 }
                 g_cc_note = g_subj.on ? "Original look previewed." : "His own look is back.";
             } else {
@@ -1474,11 +1472,14 @@ void ol_tick()
         o.next = g_now + 2.0;
         // The F5 actor is disposable. Close sends the pinned source to the
         // player and only the player's verified result belongs on disk.
+        g_cc_note = "Requested the look of " + o.label + ".";
         if (!g_subj.on && o.check_selected) {
             o.played = {real_player_ptr(),g_load_over_gen,o.items};
-            ol_save();
+            if (!ol_save()) {
+                g_cc_note="Look applied, but saving failed. The previous file is unchanged.";
+                logf("whole look: %s",g_cc_note.c_str());
+            }
         }
-        g_cc_note = "Requested the look of " + o.label + ".";
         if (!g_subj.on) {
             g_ol_real_model = o.model, g_ol_real_own = o.own, g_ol_real_cloth_model = 0, g_ol_real_own_cloth.clear();
         }

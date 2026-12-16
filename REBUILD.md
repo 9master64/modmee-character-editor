@@ -1,4 +1,21 @@
-# Modmee private rebuild 3
+# Modmee private rebuild 4
+
+This private candidate builds on a5957d9 and keeps the 0.36.4 plugin interface. The Windows archive has the plugin folder layout and matching Python tools. It contains no game, profiles, third-party loader, SDK or imported models. It has not been tested inside the game.
+
+## Changes since a5957d9
+
+* Jason's selected look and the inventory kept for restoration now travel together. The player and companion use the same parser. A new save records its character, record type and a checksum for accidental changes. The loader still accepts legacy text. It rejects a missing model, empty selection, missing restoration list, malformed entries and incomplete new files.
+* The Windows writer flushes a sibling staging file, closes it, reopens it and checks the document before requesting replacement. Failed saves leave the previous file and revision intact. An applied look can therefore differ from the disk copy after a save failure. The editor reports that condition. The world copy also uses staged replacement and retries failed follow updates after a stable observation.
+* An unplayed character's size, face, body controls and hair colour now come from a shared profile snapshot. Lucia's companion cosmetics use that same snapshot. A transient read failure during a manual edit can retain the last valid snapshot within one load and revision. A new load or a changed saved revision invalidates it. A file that is absent clears the snapshot. Readers refresh on a save or load, and check external edits at two-second intervals while active.
+* Saved face donors, NPC slot application, NPC edits, naming, sharing and import now use complete documents. A new character slot cannot overwrite one claimed after scanning. The legacy text format cannot identify every truncated file. Profile validation checks structure and wardrobe syntax. Individual feature readers still interpret other fields.
+* The Python installer and Windows character module both check the three FR1 mesh records, sizes and SHA-256 digests. The module does this during startup, outside the drawing loop. It accepts the existing packer's ASCII manifest with an optional in-range joaat_at per record. A digest checks file consistency, not provenance. Keep installed files unchanged during play. Previously installed numbered modules retain their previous code.
+* Run the full offline suite and catalogue comparison as described below. With MODMEE_PANEL_TEST enabled, also build and run file_contracts.exe in a fresh disposable directory. This tests actual Windows file replacement under a sharing violation, an occupied slot and a retry, plus same-size changes in each of three synthetic mesh files.
+
+## Validation limits
+
+The in-game checklist below remains open. In particular, shop previews do not establish a purchase. A new native haircut or tattoo may be previewed, but the game controls the purchase and subsequent load. Neither captured inventory IDs nor a simulated replay identify the face seen on screen. The native UI, hooks, animation and game-specific code described below remain part of this build.
+
+## Previous integration at a5957d9
 
 The private branch starts at fa727d0. It retains the 0.36.4 file names, settings and plugin ABI. This is an incremental rebuild. It has no changes to the installed game, saves or public releases.
 

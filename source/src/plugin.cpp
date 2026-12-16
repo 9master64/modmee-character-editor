@@ -52,6 +52,10 @@
 #include "core/whole.hpp"
 #include "core/appearance.hpp"
 #include "core/document.hpp"
+#include "core/snapshot.hpp"
+#ifdef MODMEE_CHARACTER
+#include "characters/mesh_check.hpp"
+#endif
 #include "core/wardrobe.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
@@ -3234,26 +3238,7 @@ bool look_load()
 }
 
 // Lucia's own slider choices read from her file: for her copies while another character is played.
-const std::unordered_map<uint32_t, float>& lucia_over()
-{
-    static std::unordered_map<uint32_t, float> m;
-    static double next = 0;
-    if (g_now >= next) {
-        next = g_now + 5.0;
-        m.clear();
-        if (FILE* f = _wfopen((g_dir / L"modmee_character.txt").c_str(), L"rb")) {
-            char line[160];
-            while (fgets(line, sizeof line, f)) {
-                unsigned id = 0;
-                float v = 0;
-                if (sscanf(line, "c %x %f", &id, &v) == 2 && std::isfinite(v) && m.size() < 2000 && id != 0x0b8484e2u)  // sliders 12-15: an
-                    m[id] = std::clamp(v, CC_MIN_CTL, CC_MAX_CTL);  // uncapped head size (creator.inc CC_HEAD_SIZE_2) is not applied
-            }
-            fclose(f);
-        }
-    }
-    return m;
-}
+const std::unordered_map<uint32_t, float>& lucia_over();
 // copy: a copy of Lucia (mirror, short film), not the player.
 // nopoll N2: a fight over one body control - set-backs since t, the game's last value, how often that value moved
 std::vector<std::pair<uint32_t,float>> g_jason_dofs;
@@ -4803,6 +4788,7 @@ void menu_shutdown()
 #include "jiggle.inc"
 #include "fit.inc"
 #include "clothmesh.inc"
+#include "snapshot_files.inc"
 #include "other_look.inc"
 #include "haircol.inc"
 #include "dress_v2.inc"  // dress2 (modmee.ini dress_v2): the one composer's core and the baked places (people_slots.inc)

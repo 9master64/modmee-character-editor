@@ -47,7 +47,7 @@ void hc_mem_files(){}
 code += extract('skin.inc','bool sk_story_model(', 'void sk_chars_tick')
 code += extract('haircol_game.inc','struct HcSlot {','struct HcPed {')
 code += extract('haircol_game.inc','struct HcMem {','bool hc_poke(')
-code += extract('haircol_game.inc','HcMem* hc_mem(', '// Once: Lucia')
+code += extract('haircol_game.inc','HcMem* hc_mem(', '// A draft can tint')
 code += extract('haircol_game.inc','void hc_wants()', '// the records of a live slot')
 code += extract('haircol_game.inc','// the record of a ramp of ours','uint32_t hc_set_avg').replace('void hc_ramp_image', 'constexpr int HC_R_STOPS=16,HC_R_PX=164,HC_R_AVG=160,HC_R_CURVE=80; unsigned char g_hc_curve[80]={}; void hc_ramp_image')
 code += r'''

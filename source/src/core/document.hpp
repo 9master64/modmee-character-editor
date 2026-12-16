@@ -14,7 +14,7 @@ struct Document {
     static constexpr auto header = "# Modmee profile 2";
     static constexpr auto trailer = "# End Modmee profile 2";
     static constexpr size_t max_bytes = 4 * 1024 * 1024;
-    std::vector<std::string> lines;
+    std::vector<std::string> lines, comments;
 
     static bool wardrobe(std::string_view s, int categories) {
         if (s.starts_with('x')) s.remove_prefix(1);
@@ -36,7 +36,7 @@ struct Document {
 
     bool parse(std::string_view data, int categories) {
         if (data.empty() || data.size()>max_bytes || data.find('\0')!=data.npos) return false;
-        std::vector<std::string> staged;
+        std::vector<std::string> staged, notes;
         bool framed=false, ended=false, content=false, sizeSeen=false;
         while (!data.empty()) {
             auto n=data.find('\n');
@@ -56,7 +56,11 @@ struct Document {
                 ended=true;
                 continue;
             }
-            if (row[0]=='#') continue;
+            if (row[0]=='#') {
+                if (notes.size()>=32768) return false;
+                notes.emplace_back(row);
+                continue;
+            }
             if (staged.size()>=32768 || !wardrobe(row,categories)) return false;
             const auto key=row.substr(0,row.find(' '));
             if (key=="size") {
@@ -74,12 +78,12 @@ struct Document {
             staged.emplace_back(row);
         }
         if (!content || (framed && !(ended && sizeSeen))) return false;
+        comments.swap(notes);
         lines.swap(staged);
         return true;
     }
 
-    // Takes ownership of the open stream. Never publish part of a read.
-    bool read(FILE* f, int categories) {
+    bool read_stream(FILE* f, int categories) {
         if (!f) return false;
         std::string data;
         char buf[4096];
@@ -89,7 +93,18 @@ struct Document {
             if (n!=sizeof buf) break;
         }
         const bool complete=std::feof(f) && !std::ferror(f);
-        return std::fclose(f)==0 && complete && parse(data,categories);
+        return complete && parse(data,categories);
+    }
+
+    // Takes ownership. Keep the previous snapshot on read or close failure.
+    bool read(FILE* f, int categories) {
+        if (!f) return false;
+        Document next;
+        const bool valid=next.read_stream(f,categories);
+        if (std::fclose(f)!=0 || !valid) return false;
+        lines.swap(next.lines);
+        comments.swap(next.comments);
+        return true;
     }
 };
 }
