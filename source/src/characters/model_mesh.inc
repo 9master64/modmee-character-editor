@@ -96,7 +96,8 @@ void prepare(int index){
 // A converted FR1 whole has one primary piece, with three drawable roots.
 // Follow its own geometry links rather than scanning nearby clothing pointers.
 // The final vertex block must independently match the local import.
-bool whole(uintptr_t actor,std::vector<CmCand>& out,size_t expected){
+using Textures=std::array<uintptr_t,3>;
+bool whole(uintptr_t actor,std::vector<CmCand>& out,size_t expected,Textures* textures=nullptr){
     auto link=[](uintptr_t ptr,size_t offset){
         uintptr_t v=0;
         if(ptr<65536 || ptr>=0x7ffffffff000ULL || (ptr&7) ||
@@ -111,7 +112,7 @@ bool whole(uintptr_t actor,std::vector<CmCand>& out,size_t expected){
     // component table, then recheck that mapping after reading all LODs.
     const auto list=link(app,48),components=link(app,32);
     auto locate=[&](){
-        if(expected==1)return 0;
+        if(expected==1&&!textures)return 0;
         uint32_t info[2]{};
         if(!components||!fm_copy(info,app+24,sizeof info)||info[1]!=expected||
            info[0]<expected||info[0]>224||link(app,32)!=components)return -1;
@@ -129,10 +130,23 @@ bool whole(uintptr_t actor,std::vector<CmCand>& out,size_t expected){
     const int index=locate();
     if(!list||index<0)return false;
     const auto base=list+80ull*index;
-    std::array<uintptr_t,3> roots{};
+    std::array<uintptr_t,3> roots{},groups{};
+    Textures views{};
+    auto colour=[&](uintptr_t group){
+        // All three instances were checked for a single shader with the
+        // private diffuse view in slot four at handoff. Read only.
+        uint16_t n=0;
+        if(!group||!fm_copy(&n,group+24,sizeof n)||n!=1)return uintptr_t(0);
+        return link(link(link(link(group,16),0),16),32);
+    };
     std::vector<CmCand> result;
     for(unsigned i=0;i<3;i++){
         auto x=roots[i]=link(base,i*24);
+        if(textures){
+            groups[i]=link(base,i*24+8);
+            views[i]=colour(groups[i]);
+            if(!views[i]||views[i]!=views.front())return false;
+        }
         for(auto offset:{80,0,0,8,0,8,24})x=link(x,offset);
         if(!x||std::any_of(result.begin(),result.end(),[&](auto& c){return c.at==x;}))return false;
         result.push_back({0,i,x});
@@ -140,9 +154,17 @@ bool whole(uintptr_t actor,std::vector<CmCand>& out,size_t expected){
     if(link(actor,40)!=handler||link(handler,0x150)!=app||link(app,48)!=list)return false;
     uint32_t after[2]{};
     if(!fm_copy(after,app+40,sizeof after)||memcmp(counts,after,sizeof after)||locate()!=index)return false;
-    for(unsigned i=0;i<3;i++)if(link(base,i*24)!=roots[i])return false;
+    for(unsigned i=0;i<3;i++){
+        if(link(base,i*24)!=roots[i])return false;
+        if(textures&&(link(base,i*24+8)!=groups[i]||colour(groups[i])!=views[i]))return false;
+    }
+    if(textures)*textures=views;
     out.swap(result);
     return true;
+}
+bool read_textures(uintptr_t actor,size_t count,Textures& out){
+    std::vector<CmCand> found;
+    return whole(actor,found,count,&out);
 }
 // The typed path identifies a stream, not a guessed 64K page. Validate
 // FR1 position packing and the exact first stream boundary on disk and in use.

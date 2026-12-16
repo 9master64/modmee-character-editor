@@ -24,7 +24,16 @@ bool wd_extra_usable(unsigned){return true;}
 bool wd_stock_ready(int){return true;}
 bool g_bs_sv=false,g_bs_sq=false;
 bool allowed(){return true;}
-namespace model_mesh{void reset(){}}
+namespace model_mesh{
+using Textures=std::array<uintptr_t,3>;
+void reset(){}
+uintptr_t tex=5;
+bool read_textures(uintptr_t actor,size_t n,Textures& t){
+ assert(actor==20&&n==(current.empty()?1:current.size()));t.fill(tex);return tex!=0;
+}
+}
+int wd_places(unsigned h){return int(h);}
+bool wd_share_place(int a,int b){return a==b;}
 vector<int> wd_kind_list(int k){vector<int> q;for(int i=0;i<22;i++)if(wd_arg_kind(i)==k)q.push_back(i);return q;}
 uint64_t wd_bit(int i){return 1ULL<<i;}
 uint64_t wd_alternatives(int k){return k==1?wd_bit(0):k==0?wd_bit(1):0;}

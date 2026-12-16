@@ -104,6 +104,16 @@ int main(int argc,char** argv){
         pieces.ptr[36]=1234;assert(!model_mesh::whole(uintptr_t(&ped),c,2));
         pieces.ptr[2]=1234;assert(!model_mesh::whole(uintptr_t(&ped),c,2));
         pieces.ptr[36]=importedKit;layered=true;
+        Node groups[3]{},shaders[3]{},params[3]{},storageTable[3]{};
+        for(int k=0;k<3;k++){
+            second.ptr[11+3*k]=uintptr_t(&groups[k]);groups[k].ptr[3]=1;
+            groups[k].ptr[2]=uintptr_t(&storageTable[k]);storageTable[k].ptr[0]=uintptr_t(&shaders[k]);
+            shaders[k].ptr[2]=uintptr_t(&params[k]);params[k].ptr[4]=uintptr_t(&list);
+        }
+        model_mesh::Textures views{};
+        assert(model_mesh::read_textures(uintptr_t(&ped),2,views)&&views[0]==uintptr_t(&list));
+        params[2].ptr[4]=uintptr_t(&pieces);
+        assert(!model_mesh::read_textures(uintptr_t(&ped),2,views));
         assert(model_mesh::preview(body,4)&&bytes!=original);
         reset_model_mesh();assert(bytes==original);writes=0;layered=false;
         app={};layout();

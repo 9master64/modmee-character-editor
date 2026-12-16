@@ -8,6 +8,7 @@ enum Phase { Idle,Queued,Streaming,Confirm };
 struct State {
     Phase phase=Idle;
     Layers current,next;
+    model_mesh::Textures views{};
     uint32_t collection=0xffffffffu;
     StreamId request{};
     uint64_t expires=0,poll=0;
@@ -74,6 +75,15 @@ bool tick(uint64_t now){
     if(s.phase==Confirm){
         const auto live=capture(v.copy);
         if(wd_exact_same(live,items(s.next))){
+            model_mesh::Textures after{};
+            if(!model_mesh::read_textures(v.model,live.size(),after)||after!=s.views){
+                if(now>=s.expires){
+                    logf("MODEL wardrobe private texture or mesh was lost");
+                    return false;
+                }
+                v.audit=s.poll;
+                return true;
+            }
             s.current=std::move(s.next);
             finish("Outfit confirmed on the model.");
         }else if(!matches(live))return false;
@@ -104,6 +114,9 @@ bool tick(uint64_t now){
         finish("Model or clothing changed. Retry.");return true;
     }
     // The old geometry can retire immediately. Return any edits first.
+    if(!model_mesh::read_textures(v.model,s.current.size()+1,s.views)){
+        finish("Waiting for the model textures. Retry.");return true;
+    }
     model_mesh::reset();s.refit=true;
     vise::NativeCall n{};n.push_handle(v.copy);n.push_u64(s.request.first);n.push_u64(s.request.second);n.push_bool(false);
     GtOwn owned;
@@ -148,7 +161,8 @@ bool act(int action,int k,std::string& hint,int& selection){
         const bool remove=selected(it->item);
         for(auto x:s.current){
             if(x.item.h==it->item.h)continue;
-            if(!remove&&(x.kind==it->kind||(wd_alternatives(it->kind)&wd_bit(x.kind))))continue;
+            if(!remove&&(x.kind==it->kind||(wd_alternatives(it->kind)&wd_bit(x.kind))||
+               wd_share_place(wd_places(x.item.h),wd_places(it->item.h))))continue;
             next.push_back(x);
         }
         if(!remove)next.push_back(*it);

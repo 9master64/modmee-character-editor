@@ -1,5 +1,6 @@
 #include <cstdint>
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <vector>
@@ -207,7 +208,11 @@ int main(){
     press(RemoveAll);sample();sample();sample();assert(current.size()==1&&matches(current));
     press(Try,0);sample();int releasesBefore=freed;leave("switch");end();
     assert(!busy()&&state.current.empty()&&freed==releasesBefore+1);
-    current.clear();
+    current.clear();start();press(Browse,0);model_mesh::tex=0;
+    auto prior=dresses;wear(0,0);assert(prior==dresses&&!busy());
+    model_mesh::tex=5;press(Try,0);sample();sample();
+    assert(state.phase==Confirm);model_mesh::tex=8;sample();assert(busy());
+    state.expires=ms;ms+=130;tick();end();assert(!busy());current.clear();
     printf("PASS wardrobe preview, accessory stacking, category conflicts, stale, save, timeout, decline, removal and switch.\n");
  }
  printf("PASS held object visibility, stale handles, detached, pre-hidden and vehicle exclusions.\n");
