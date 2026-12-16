@@ -269,6 +269,9 @@ std::string st_hook_install()
 
 void st_hook_attach();
 #include "editor_pose.inc"
+#ifndef MODMEE_CHARACTER
+namespace model_pose {void afterFit(uintptr_t);}
+#endif
 void fs_pose(uintptr_t skel);
 void fs_fault();
 void jg_pose(uintptr_t skel);
@@ -287,6 +290,9 @@ void st_pose_cb(uintptr_t skel)
         fs_pose(skel);
         jg_pose(skel);
         cf_pose(skel);
+#ifndef MODMEE_CHARACTER
+        model_pose::afterFit(skel);
+#endif
         rig::pose(skel);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         editor_pose::stop();

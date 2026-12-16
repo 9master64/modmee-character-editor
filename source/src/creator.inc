@@ -11626,6 +11626,9 @@ void cc_publish()
         g_sul.ready_at = 0;
     su_load_fill(v);  // ui1: a character coming into the editor - the curtain's steps
     su_open_on_worn(v);
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(!g_pe.on && !g_cc.cmp && !g_wear_cross)iu_select(v);
+#endif
     if(g_ink_groups.focus){
         g_ink_groups.focus=false;
         if(g_cc.page==P_WD-2){
@@ -12476,45 +12479,90 @@ void cc_press_do(const CcRow& r, int chip);
 bool ix_press(const CcRow& r, int chip);  // impex.inc: an import / export press (true: done)
 // a press on a row; a wardrobe press that changed what Lucia or Jason wear (a piece kept or put on, None, "own again", a
 // page's reset) becomes one Undo step - a try-on (only looking) does not
-// Only direct clothing picks can opt into a garment-only visual copy.
-// Never turn a tattoo, linked kit, unknown slot or NPC into a visual actor.
-void wd_offer_outer(int kind)
-{
-    auto& f=g_wd_fitting;
-    if(!f.current() || !g_stack_clothes || g_pe.on || g_wear_cross || !g_wd_slots_done ||
-       !g_wear.has(kind) || g_wear.kinds.at(kind).size()!=1 || !wd_additive(kind))return;
-    const auto eligible=[](Item x){
+// One policy for a new pick, a restored outfit and either click order.
+bool wd_outer_eligible(Item x){
         auto* p=wd_find(x.h);
         if(!p || !wd_usable(*p) || !wd_additive(p->cat) || !wd_slot(x.h) ||
            in(zt::CHILD_ITEMS,x.h) || story_body::essential(story_body::place(x.h)))return false;
         const auto idx=size_t(p-wd::PIECES);
         return idx<g_wd_kits.size() && g_wd_kits[idx].items.size()==1 && g_wd_kits[idx].items[0]==x.h;
-    };
-    const Item add=g_wear.kinds.at(kind).front();
-    if(!eligible(add))return;
-    auto candidates=f.before.items;
-    if(f.previousOuter.selected(f.before.set)){
-        if(kind!=f.previousOuter.inner && kind!=f.previousOuter.outer)return;
-        if(kind==f.previousOuter.inner)candidates.insert(candidates.begin(),f.previousOuter.extra);
     }
-    for(auto current:candidates){
-        const int other=wd_kind_of(current.h);
-        if(other==kind || !wd_additive(other) || wd_slot(current.h)!=wd_slot(add.h) || !eligible(current))continue;
-        if(g_wear.has(other)){
-            const auto& old=g_wear.kinds.at(other);
-            if(old.size()!=1 || old.front().h!=current.h)return;
-            current=old.front();
-        }else{
-            g_wear.kinds[other]={current};
-            f.selected=g_wear;
+int wd_depth(int kind){
+    switch(kind){
+        case 6: case 13: case 16:return 0; // underwear, socks
+        case 7: case 14:return 1;
+        case 0: case 10: case 11:return 2;
+        case 1: case 12:return 3;
+        case 2: case 3:return 4;
+        case 5:return 5;
+        case 4:return 6;
+        case 28:return 7;
+        default:return 8;
+    }
+}
+// Native one-pieces carry the waist and legs. An upper garment may
+// evict them even though its primary slot differs. Partition the whole
+// confirmed outfit, never just the last two things clicked.
+void wd_plan_outer(){
+    if(!g_stack_clothes || g_pe.on || g_wear_cross || !g_wd_slots_done ||
+       g_cc_who!=g_who_played || !g_cc_who)return;
+    struct Choice {Item item;int kind;};
+    std::vector<Choice> picks,native;
+    for(const auto& [k,p]:g_wear.kinds)
+        if(wd_additive(k) && p.size()==1 && wd_kind_of(p.front().h)==k && wd_slot(p.front().h) &&
+           wd_find(p.front().h) && wd_usable(*wd_find(p.front().h)))picks.push_back({p.front(),k});
+    const auto rank=[](int k){return k==8 || k==9 || k==29 ? -1:wd_depth(k);};
+    std::stable_sort(picks.begin(),picks.end(),[&](Choice x,Choice y){return rank(x.kind)<rank(y.kind);});
+    WdOuter next{};
+    next.who=g_cc_who;next.load=g_load_over_gen;
+    for(auto p:picks){
+        const auto anchor=std::find_if(native.begin(),native.end(),[&](Choice a){
+            return wd_slot(a.item.h)==wd_slot(p.item.h) ||
+                   (rank(a.kind)<0 && (p.kind<=7 || (p.kind>=10 && p.kind<=14)));
+        });
+        if(anchor==native.end() || !wd_outer_eligible(p.item) || next.count==WdOuter::limit){
+            native.push_back(p);
+            continue;
         }
-        if(kind==f.previousOuter.inner && current==f.previousOuter.extra)
-            g_wd_outer={add,current,kind,other,g_cc_who,g_load_over_gen,0,g_now+5.0};
-        else g_wd_outer={current,add,other,kind,g_cc_who,g_load_over_gen,0,g_now+5.0};
-        g_cc_note="Fitting one extra layer. This may lower FPS.";
+        int depth=1;
+        for(int j=0;j<next.count;j++){
+            const auto& earlier=next.rows[j];
+            if(earlier.base==anchor->item && (earlier.outer<=7)==(p.kind<=7))++depth;
+        }
+        next.rows[next.count++]={anchor->item,p.item,anchor->kind,p.kind,depth};
+    }
+    bool same=next.count==g_wd_outer.count && next.who==g_wd_outer.who && next.load==g_wd_outer.load;
+    for(int i=0;i<next.count && same;i++){
+        const auto& a=next.rows[i];const auto& b=g_wd_outer.rows[i];
+        same=a.base==b.base && a.extra==b.extra && a.depth==b.depth;
+    }
+    if(same)return;
+    next.until=next.count?g_now+5.+(next.count-1)*1.5:0;
+    g_wd_outer=next;
+    for(int i=0;i<next.count;i++){
+        const auto& p=next.rows[i];
+        logf("fabric: requested %08x over %08x depth=%d layer=%d/%d",p.extra.h,p.base.h,p.depth,i+1,next.count);
+    }
+}
+void wd_resume_outer(){
+    if(!g_wd_fitting.current())wd_plan_outer();
+}
+void wd_offer_outer(int kind){
+    auto& f=g_wd_fitting;
+    if(!f.current() || !g_stack_clothes || g_pe.on || g_wear_cross || !g_wd_slots_done ||
+        !g_wear.has(kind) || g_wear.kinds.at(kind).size()!=1 || !wd_additive(kind))return;
+    const auto add=g_wear.kinds.at(kind).front();
+    for(auto current:f.before.items){
+        const int other=wd_kind_of(current.h);
+        if(other==kind || !wd_additive(other) || g_wear.has(other) || !wd_outer_eligible(current))continue;
+        if(wd_slot(current.h)!=wd_slot(add.h) && !((other==8||other==9||other==29)&&kind<=7))continue;
+        g_wear.kinds[other]={current};
+        f.selected=g_wear;
+    }
+    wd_plan_outer();
+    if(g_wd_outer.count){
+        g_cc_note="Fitting layers. More layers can lower FPS.";
         g_wd_copy_next=0;
-        logf("fabric: requested %08x over %08x at %08x",add.h,current.h,wd_slot(add.h));
-        return;
     }
 }
 void cc_press(const CcRow& r, int chip)
@@ -12602,6 +12650,9 @@ void cc_press_do(const CcRow& r, int chip)
         g_cc_note="Locked for Surprise me. Change locks on Saved.";
         return;
     }
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(g_cc.page==P_WD-3 && !g_pe.on && !g_wear_cross && iu_press(r,chip))return;
+#endif
     tb_on_press(r.act);  // ui2 B2: a click or Enter on a row pauses the pictures (they go on after g_tbt.resume s); the rack's go on under a page change
     const auto& original = !g_pe.on && g_sup.committed(su_owner())
                            ? g_sup.cover_base : g_wd_seen;
@@ -12697,6 +12748,7 @@ void cc_press_do(const CcRow& r, int chip)
     case A_PREVIEW_LAYERS:
         if (chip<0) chip=g_stack_clothes ? 1 : g_solo_preview ? 0 : 2;
         g_stack_clothes = chip==0;
+        if(!g_stack_clothes)g_wd_outer={};else wd_resume_outer();
         g_solo_preview = chip==2;
         ++g_cc.top;
         g_cc_note = g_stack_clothes ? "One per category. An extra layer may lower FPS." : g_solo_preview ? "Solo preview hides outer layers while browsing." :
@@ -12718,6 +12770,14 @@ void cc_press_do(const CcRow& r, int chip)
             g_wd_favorites_only ? "Showing favorites. Choose All to see every item." : "Showing all items.";
         break;
     }
+#ifdef MODMEE_LOCAL_GARMENTS
+    case A_AI_MINE:
+        if(!g_pe.on && g_cc.page==P_WD-r.arg/100){
+            g_cc.search="(import)";
+            wd_press(A_WD_JUMP,r.arg,0);
+        }
+        return;
+#endif
     case A_WD_KIND:
     case A_WD_PIECE:
     case A_WD_NONE:
@@ -13638,6 +13698,16 @@ void cc_tick()
         if (g_wd_slots_done) wd_kits_tick(g_cc.open ? 150 : 48, g_cc.open ? 2.0 : 0.75);
         wd_places_build();
         wd_extra_build();  // people's own pieces, offered besides the catalog (wear_ui.inc)
+    }
+    // Resolve once on outfit/lead changes, after the catalogue is complete.
+    if(g_cc.loaded && g_stack_clothes && (g_cc.open==g_subj.on) && !g_cc.cmp && !g_pe.on && !g_wear_cross &&
+       !importedBody && !g_load_screen && !g_npc_browse && g_wd_slots_done && wd_kits_ready() &&
+       !g_wd_refresh && g_cc_who && g_cc_who==g_who_played && !su_tryon_on() && !g_wd_bake_saved){
+        static uint32_t lead=0,load=0,gen=0;
+        if(lead!=g_cc_who || load!=g_load_over_gen || gen!=g_wd_gen){
+            lead=g_cc_who;load=g_load_over_gen;gen=g_wd_gen;
+            wd_resume_outer();
+        }
     }
     tk_lap("wardrobe reads");
     npc_world_tick();

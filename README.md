@@ -27,13 +27,17 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.0-rc.7 · Clothing categories, tattoo layers and walk styles
+## 0.38.0-rc.8 · Layered outfits, AutoFit and Tattoo Studio
 
-- When two categories share one native slot, **Layered** can try a single extra visual garment on the current story character. **This may lower FPS.** Use **Classic** to disable it. The extra garment follows the character for this session only. It requires a standalone piece, a verified outfit and a matching pose. Linked outfits, custom model mirrors and extra simultaneous collisions are excluded. Clipping is possible.
+- **Layered** keeps a dress on the regular lead and fits supported separate pieces over it. Try a tee and a jersey in either order. The outer layer adjusts to the body. A pause, save or focus change no longer uses up the fitting timeout while the editor cannot work. Up to four extra garments can follow the character. Each can lower FPS. Choose **Classic** to turn them off. Linked outfits, imported character mirrors and unsupported combinations can still fail or clip.
+- **Tattoos** can try a pair of compatible single designs in the same placement on a regular lead. Select the second design in F5 and close the editor to apply. The editor checks the preview before reusing the pair. Opaque designs can still hide each other. Saved selections stay separate.
+- **[AutoFit](tools/clothing/README.md)** is an optional local converter for **Clothes → Import clothing**. Set it up separately with Python and your own game data. Imported pieces use the game's fabric. Standard clothing choices now work with the import controls enabled.
+- **[Tattoo Studio](tools/TattooStudio.html)** opens locally in your browser from the extracted ZIP. Layer transparent PNGs on a texture or an embedded GLB material. Export a copy or save just the ink. Import the edited GLB as a custom character. The tool cannot draw directly on a stock character.
+
 - Preview the selected walking style on the F5 model under **Preview motion** beside Walking style or in **Face → Preview studio**. Walk and Run request six seconds of motion. Stop, leaving the page or closing F5 ends the preview. The game may keep a frozen model still.
 - A cancelled import or failed check before setup can be retried when the slot is still clean. The updated character module applies to new or reloaded modules.
 
-**[Download RC7 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.7)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
+**[Download RC8 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.8)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
 - **Clothes → Clothing fit → Layered** is the default. Choose a top, then a shirt. Choosing a different shirt replaces the shirt and keeps the top. Press the selected card again to remove it. The same rule applies across Clothes categories. Old profiles with multiple catalogue picks in one clothing category use the last pick.
 - **Close F5 to apply.** If your last choice is still loading, give the fit check up to three seconds. Closing again skips the wait. The editor checks the player separately and tries to equip missing pieces individually when the game drops a shared layer. The game can still reject pieces or hide one mesh behind another.
@@ -42,7 +46,7 @@
 - **Tattoos** uses the same category bar as Clothes. With a card selected, use LB/RB, Left/Right or the arrows on the bar to browse body areas. The bar shows counts and marks areas with selected designs. Search across areas with terms such as `upper back` or `torso front`. Clear the search to return to your area.
 - Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character. **Not confirmed** means the editor has no matching item in the preview. If the game drops a design during a fit check on a regular lead, the editor requests the previous look again. Some placements only accept one design.
 
-RC7 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
+RC8 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
 
 In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for same-session retries and Jason.
 

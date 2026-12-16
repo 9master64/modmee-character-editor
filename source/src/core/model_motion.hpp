@@ -8,7 +8,7 @@
 
 namespace modmee::motion {
 inline constexpr int capacity=160;
-struct Joint { int source=-1, target=-1; bool position=false; int scale=-1; };
+struct Joint { int source=-1, target=-1; bool position=false; int scale=-1; float clearance=0, ease=0; };
 // Use the same macro ranges as F5 Body. The imported mesh carries skin
 // weights, not the game's fat and muscle morph streams.
 inline constexpr float macroLow[]={-1.f,-.4f},macroHigh[]={1.2f,1.2f};
@@ -90,19 +90,21 @@ struct Baseline {
 struct Mapping {
     uintptr_t src=0,dst=0,sourcePart=0,part=0;
     int sc=0,dc=0,count=0;
+    bool garment=false;
     Joint joint[capacity];
 };
 struct Sample {
     int bone=0, width=0, scale=-1;
-    float data[7]{};
+    float data[7]{},span[2]{};
 };
 struct Motion {
     uintptr_t dst=0,part=0;
     int dc=0,count=0;
+    bool garment=false;
     Sample values[capacity];
     bool sample(const Mapping& link,const int16_t* map,int n,const float* data){
         if(n<=0||n>2048||!map||!data||!link.dst||link.src==link.dst||link.count>capacity||link.count<=0)return false;
-        *this=Motion{};dst=link.dst;part=link.part;dc=link.dc;
+        *this=Motion{};dst=link.dst;part=link.part;dc=link.dc;garment=link.garment;
         for(int i=0;i<link.count;i++){
             const auto& j=link.joint[i];
             if(j.source<0||j.source>=link.sc||j.target<0||j.target>=dc)return false;
@@ -116,13 +118,25 @@ struct Motion {
             if(!ok||q<.8f||q>1.2f)continue;
             auto& out=values[count++];out.bone=j.target;out.width=w;out.scale=j.scale;
             memcpy(out.data,p,sizeof(float)*w);
+            // Start from the current source pose every time. GM local X is
+            // along the parent. Expand only across it, tapering at the seams.
+            if(garment && j.clearance>0 && w==7){
+                const float r=std::hypot(p[5],p[6]);
+                if(r>=.01f && r<=.50f){
+                    const float k=1.f+std::min(.22f,j.clearance/r);
+                    out.data[5]*=k;out.data[6]*=k;
+                }
+            }
+            if(garment && j.ease>0 && p[9]>=.4f && p[9]<=2.5f && p[10]>=.4f && p[10]<=2.5f){
+                for(int axis=0;axis<2;axis++)out.span[axis]=p[9+axis]*(1.f+std::min(.12f,j.ease));
+            }
         }
         return count>=12;
     }
     // Shortest-arc normalized quaternion midpoint. Translation is linear.
     // Only interpolate two samples with the same skeleton and joint mapping.
     bool between(const Motion& first,const Motion& last){
-        if(first.dst!=last.dst || first.part!=last.part || first.dc!=last.dc ||
+        if(first.garment!=last.garment || first.dst!=last.dst || first.part!=last.part || first.dc!=last.dc ||
            first.count!=last.count || first.count<12 || first.count>capacity)return false;
         *this=last;
         for(int i=0;i<count;i++){
@@ -162,18 +176,33 @@ struct Motion {
     bool apply(float* dstLocal,const int16_t* map,int n,int bones)const{
         if(!dstLocal||!map||n<1||n>2048||dc!=bones||count<12||count>capacity)return false;
         int slots[capacity]{},available=0;
+        // A reduced LOD can collapse several helpers to the same transform.
+        // Do not apply an ambiguous garment mapping.
+        uint64_t used[32]{};
         for(int i=0;i<count;i++){
             const auto& v=values[i];
             if(v.bone<0||v.bone>=bones||(v.width!=4&&v.width!=7))return false;
             const int slot=map[v.bone];
             if(slot>=n)return false;
             slots[i]=slot;
-            if(slot>=0)++available;
+            if(slot>=0){
+                if(garment){
+                    auto& bits=used[slot/64];
+                    const auto bit=uint64_t(1)<<(slot%64);
+                    if(bits&bit)return false;
+                    bits|=bit;
+                }
+                ++available;
+            }
         }
         if(available<12)return false;
         for(int i=0;i<count;i++)if(slots[i]>=0){
             const auto& v=values[i];
-            memcpy(dstLocal+12*slots[i],v.data,v.width*sizeof(float));
+            auto* dest=dstLocal+12*slots[i];
+            memcpy(dest,v.data,v.width*sizeof(float));
+            if(garment && v.span[0]>0 && v.span[1]>0){
+                dest[9]=v.span[0];dest[10]=v.span[1];
+            }
         }
         return true;
     }

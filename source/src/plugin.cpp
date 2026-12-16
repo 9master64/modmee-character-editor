@@ -16,6 +16,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <thread>
+#include "import_ui_rows.h"
+#pragma comment(lib, "shell32.lib")
+#ifndef MODMEE_CHARACTER
+#define MODMEE_LOCAL_GARMENTS
+#endif
 #include <tlhelp32.h>
 #include <immintrin.h>
 #include <psapi.h>
@@ -60,6 +66,7 @@
 #include "core/wardrobe.hpp"
 #include "core/layer_repair.hpp"
 #include "core/tattoo.hpp"
+#include "core/ink_composition.hpp"
 #include "core/favorites.hpp"
 #include "core/editor_options.hpp"
 #include "core/body_finish.hpp"
@@ -87,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0-rc.7"
+#define CORE_VERSION "0.38.0-rc.8"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1464,6 +1471,10 @@ struct Config {
 #ifdef MODMEE_CHARACTER
     bool additem=true, additem_host=true, additem_host_joaat=true;
     std::string import_kit;
+#else
+    bool additem=true,additem_host=true,additem_host_joaat=true;
+    bool import_ui=true,import_add_open=false;
+    std::string import_kit;
 #endif
     bool picked = false;       // a person was picked at least once (the look switch needs one)
     bool picked_seen = false;  // the ini has the key
@@ -2187,6 +2198,9 @@ void wd_extra_refused(uint32_t h);
 #ifdef MODMEE_ANATOMY
 void bn_insert_guard(const std::vector<Item>& items);  // bare.inc: a women's lower layer in the list switches its content tag on
 #endif
+#ifdef MODMEE_LOCAL_GARMENTS
+bool ai_skip(uint32_t);
+#endif
 int insert_items(uint32_t c, const std::vector<Item>& items, int* refused_all, std::string* ref, std::vector<uint32_t>* bad_h = nullptr)
 {
 #ifdef MODMEE_ANATOMY
@@ -2194,6 +2208,10 @@ int insert_items(uint32_t c, const std::vector<Item>& items, int* refused_all, s
 #endif
     int refused = 0, all = 0;
     for (const auto& i : items)
+#ifdef MODMEE_LOCAL_GARMENTS
+        if(ai_skip(i.h))continue;
+        else
+#endif
         if (!coll_insert(c, i.h, i.v)) {
             ++all;
             if (bad_h)
@@ -2276,6 +2294,13 @@ void load_shape()
         logf("loaded %zu body-control values of the person from %ls", g_src_dofs.size(), shape_file().c_str());
 }
 
+#ifdef MODMEE_LOCAL_GARMENTS
+namespace inkpair {
+void observed(std::vector<Item>&,vise::NativeHandle);
+void expand(std::vector<Item>&,bool);
+std::vector<Item> request(const std::vector<Item>&,const void*);
+}
+#endif
 std::vector<Item> capture(vise::NativeHandle ped)
 {
     const uint32_t c = coll_new();
@@ -2285,6 +2310,9 @@ std::vector<Item> capture(vise::NativeHandle ped)
     if (coll_capture(c, ped))
         v = coll_items(c);
     coll_release(c);
+#ifdef MODMEE_LOCAL_GARMENTS
+    inkpair::observed(v,ped);
+#endif
     return v;
 }
 
@@ -4966,6 +4994,12 @@ bool sync_story_actor()
 #include "characters/model_pose.inc"
 #include "imported.inc"
 #include "garment_visual.inc"
+#ifdef MODMEE_LOCAL_GARMENTS
+#include "characters/trial_stream.inc"
+#include "local_garment.inc"
+#include "import_ui.inc"
+#include "ink_pair.inc"
+#endif
 #endif
 bool clothing_rgb::busy()
 {
@@ -5152,7 +5186,7 @@ void VISE_CALL on_tick(void*, double dt)
     // bodyswap.inc: the other body for a look of the other sex. It runs before the loading check below: the controls go
     // back to the story body as a fade begins (nothing is touched once the screen is black or the loading screen is up).
     tk_lap("start checks");
-    if(garment_visual::layer.phase!=garment_visual::Idle &&
+    if(garment_visual::active() &&
        (in_load() || imported::visual::live() || importSwitch.busy() || g_bs.st!=BodySwap::Off))
         garment_visual::release("actor transition");
     if (imported::visual::live()) {
@@ -5205,8 +5239,15 @@ void VISE_CALL on_tick(void*, double dt)
     }
     become_tick();
     tk_lap("become");
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(!in_load() && !g_bs_sv && !g_bs_sq && !g_game_cut && !importSwitch.busy() && !imported::visual::live()){
+        ai_tick();
+        iu_tick();
+    }
+#endif
+    garment_visual::clock.advance();
     cc_tick();
-    if(g_wd_outer.extra.h || garment_visual::layer.phase!=garment_visual::Idle){
+    if(g_wd_outer.count || garment_visual::active()){
         tk_lap("editor: before garment");
         garment_visual::tick();
         tk_lap("garment layer");
@@ -6162,6 +6203,9 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
+#ifdef MODMEE_LOCAL_GARMENTS
+    iu_shutdown();
+#endif
     garment_visual::release("shutdown");
     imported::studio::end();
     imported::visual::leave("editor shutdown");

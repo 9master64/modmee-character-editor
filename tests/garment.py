@@ -339,7 +339,7 @@ struct CcView {int sel;std::vector<CcRow> rows;};
 struct {double used=0,kb=0;}g_cpad;
 bool g_su_preview=true,g_su_reselect=false;
 bool simulateSlot=false;
-uint32_t wd_slot(uint32_t x){return !simulateSlot?0:(x==0xc2896a70||x==0x1d93b99c?0xb7174333:x);}
+uint32_t wd_slot(uint32_t x){return !simulateSlot?0:(x==0xedb94a31?0x3f50f104:x==0x2bccc7b5?0xe067789f:x==0xc2896a70||x==0x4c5414fe||x==0x1d93b99c?0xb7174333:x);}
 """ + section('wear.inc','struct WdPage {','static_assert(std::size(WD_SHORT)') + section(
     'creator.inc','enum CcPage {','constexpr int A_WHO_CARD') + section(
     'creator.inc','bool cc_is_wd(int pg)','enum CcAct {') + section(
@@ -4531,6 +4531,22 @@ void apply_layers(){
         assert(!wd_repair_layers(job,d.h,d.ptr,whole,partial));
         g_wd_exact={};g_wd_keep_kick=0;
     }
+    forcedOverlap=false;
+    for(bool reverse:{false,true}){
+        Outfit expected={{11,7},{0xcdf66351,WD_BASE},{0x02a95f3b,WD_BASE},{0x76e451a0,WD_BASE},
+                         {0x27aeeb44,WD_BASE},{0x67071aa5,WD_BASE}};
+        if(reverse)std::swap(expected[3],expected[4]);
+        worn=expected;worn.erase(worn.begin()+4);
+        worn.insert(worn.end(),{{2,11},{3,22},{4,33}});
+        modmee::wardrobe::LayerRepair job;
+        auto changed=worn;changed[0].v++;
+        assert(!wd_repair_layers(job,{},2,expected,changed));
+        assert(wd_repair_layers(job,{},2,expected,worn));
+        assert(wd_repair_layers(job,{},2,expected,worn));
+        assert(!wd_repair_layers(job,{},2,expected,worn));
+        assert(worn.size()==9 && contains(worn,expected[4].h));
+    }
+    puts("PASS five reported designs with three extra game components, both omissions");
     layer1021::enabled=forcedOverlap=false;
     wd_copy_reset();g_wear={};g_wd_seen.clear();g_subj={};g_cc={};worn.clear();g_gt_game.clear();
     puts("PASS top and shirt in both orders, five tattoos, preview through player apply, changed and expired requests");
@@ -4627,20 +4643,20 @@ void layered_picks(){
 }
 bool g_wd_slots_done=true;
 template<size_t N> bool in(const uint32_t (&keys)[N],uint32_t h){return std::find(keys,keys+N,h)!=keys+N;}
-""" + section('creator.inc','void wd_offer_outer(int kind)','void cc_press(') + r"""
+""" + section('creator.inc','bool wd_outer_eligible(Item x)','void cc_press(') + r"""
 void shared_slot(){
     simulateSlot=true;
     unsigned cases=0;
     g_wd_kits.resize(std::size(wd::PIECES));
     for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
-    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(bool reverse:{false,true})for(int outcome=0;outcome<4;outcome++){
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(auto tee:{0xc2896a70u,0x4c5414feu})for(bool reverse:{false,true})for(int outcome=0;outcome<4;outcome++){
         wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
         g_wd_outer={};g_wd_fitting={};
         gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
         sex=who==PERSCHAR_LUCIA?1:2;g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
         response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
-        Item base=wd_catalog_item(0xc2896a70),extra=wd_catalog_item(0x1d93b99c);
+        Item base=wd_catalog_item(tee),extra=wd_catalog_item(0x1d93b99c);
         if(!wd_fits(*wd_find(base.h),sex)||!wd_fits(*wd_find(extra.h),sex))continue;
         if(reverse)std::swap(base,extra);
         int a=wd_kind_of(base.h), b=wd_kind_of(extra.h);assert(a!=b);
@@ -4653,21 +4669,62 @@ void shared_slot(){
         assert(g_wd_outer.selected(g_wear));
         auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
         tick(.02);tick(.04);tick(.55);
-        assert(contains(worn,base.h)&&!contains(worn,extra.h));
+        assert(g_wd_outer.rows[0].base.h==tee && g_wd_outer.rows[0].extra.h==0x1d93b99c);
+        assert(contains(worn,tee)&&!contains(worn,0x1d93b99c));
         assert(g_wd_fitting.current());
-        if(outcome==0)g_wd_outer.shown=d.ptr;
-        if(outcome==1)g_wd_outer.shown=d.ptr+1;
+        if(outcome==0)g_wd_outer.rows[0].shown=d.ptr;
+        if(outcome==1)g_wd_outer.rows[0].shown=d.ptr+1;
         if(outcome==2)g_wd_outer.failed=true;
         for(int i=0;i<65&&g_wd_fitting.current();i++)tick(.11);
         assert(!g_wd_fitting.current());
         if(!outcome){
            assert(g_wd_outer.selected(g_wear));
-           auto out=wd_close_outfit(d,worn);assert(contains(out,base.h)&&!contains(out,extra.h));
+           auto out=wd_close_outfit(d,worn);assert(contains(out,tee)&&!contains(out,0x1d93b99c));
            assert(g_wd_outer.selected(su_wear_for_file()));
+           g_wd_outer={};wd_resume_outer();
+           assert(g_wd_outer.rows[0].base.h==tee && g_wd_outer.rows[0].extra.h==0x1d93b99c);
+           g_wd_outer.failed=true;wd_resume_outer();assert(g_wd_outer.failed);
+           g_wear.kinds.erase(1);g_wd_outer={};wd_resume_outer();assert(!g_wd_outer.rows[0].extra.h);
         }else assert(wd_set_same(old,g_wear));
         ++cases;
     }
-    assert(cases>=8);
+    for(auto tee:{0xc2896a70u,0xedb94a31u,0x4c5414feu}){
+        std::vector<uint32_t> ids={0x2bccc7b5,0x1d93b99c,tee};
+        std::sort(ids.begin(),ids.end());
+        do{
+            wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+            g_wd_outer={};g_wd_fitting={};
+            CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;
+            sex=1;g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+            response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+            g_wd_seen=worn={{d.who,7},{0xb594d9a6,WD_BASE},{0xdd11a726,WD_BASE}};
+            for(auto id:ids){
+                ++g_wd_gen;
+                g_wd_copy_settled={d.who,worn,g_wear,g_now};
+                const auto old=g_wear;
+                wd_press(A_WD_PIECE,int(wd_find(id)-wd::PIECES),-1);
+                wd_track_pick(wd_kind_of(id),old);wd_offer_outer(wd_kind_of(id));
+                for(int t=0;t<45 && g_wd_fitting.current();++t){
+                    g_now+=.10;
+                    if(t>=3)for(int i=0;i<g_wd_outer.count;++i)g_wd_outer.rows[i].shown=d.ptr;
+                    wd_copy_tick(d);
+                }
+                assert(!g_wd_fitting.current());
+                assert(g_wear.has(wd_kind_of(id))&&contains(g_wear.kinds.at(wd_kind_of(id)),id));
+            }
+            auto close=wd_close_outfit(d,worn);
+            assert(contains(close,0x2bccc7b5)&&!contains(close,tee)&&!contains(close,0x1d93b99c));
+            assert(g_wd_outer.count==2&&g_wd_outer.selected(su_wear_for_file()));
+            g_wd_outer={};wd_resume_outer();
+            assert(g_wd_outer.rows[0].extra.h==tee && g_wd_outer.rows[1].extra.h==0x1d93b99c);
+            assert(g_wd_outer.rows[1].depth==2);
+            g_wear.kinds.erase(0);wd_resume_outer();
+            assert(g_wd_outer.count==1&&g_wd_outer.rows[0].extra.h==0x1d93b99c);
+            g_wear.kinds.erase(8);wd_resume_outer();assert(!g_wd_outer.count);
+        }while(std::next_permutation(ids.begin(),ids.end()));
+    }
+    puts("PASS 18 dress, tee and jersey apply orders, native dress, save, restore and removal");
+    assert(cases>=16);
     printf("PASS %u actual reported garment pairs, reversed, wrong actor, failure, timeout and close\n",cases);
 }
 int main(int argc,char**){

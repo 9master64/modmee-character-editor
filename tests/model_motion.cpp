@@ -47,6 +47,31 @@ int main(){
     }
     puts("PASS seven rig controls, three mesh controls isolated, macro limits, unchanged limb length axis, 3000 stable poses, reset and missing bones");
  }
+ {
+    // Common GM ring and sleeve scale on two differently sized skeletons.
+    Link l;l.src=1;l.dst=2;l.dc=l.sc=l.count=16;l.garment=true;
+    std::array<int16_t,16> src{},dst{};
+    std::array<float,192> in{},out{};
+    for(int i=0;i<16;i++){
+        src[i]=i;dst[i]=15-i;l.joint[i]={i,i,true,-1,.022f,0};
+        in[i*12+3]=1;in[i*12+4]=.007f;in[i*12+5]=.12f;
+    }
+    l.joint[1]={1,1,false,-1,0,.10f};
+    out[14*12+8]=1;
+    for(int i=0;i<3000;i++){
+        in[12+9]=.7f+.01f*(i%80);in[12+10]=.9f;
+        auto before=in;
+        Motion m;assert(m.sample(l,src.data(),16,in.data()));
+        assert(m.apply(out.data(),dst.data(),16,16));
+        assert(out[15*12+4]==.007f && std::abs(out[15*12+5]-.142f)<.00001f);
+        assert(out[14*12+8]==1 && std::abs(out[14*12+9]-in[12+9]*1.1f)<.00001f);
+        assert(in==before);
+        const auto held=out;
+        auto alias=dst;alias[0]=alias[1];
+        assert(!m.apply(out.data(),alias.data(),16,16) && held==out);
+    }
+    puts("PASS 3000 garment poses, stable regional clearance, adaptive sleeve width, alias refusal and immutable source");
+ }
  int health=0;
  assert(bs_return_hp(110,130,110,154,110)==110);
  assert(bs_return_hp(110,130,110,154,-1)==93);

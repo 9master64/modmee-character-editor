@@ -1,10 +1,12 @@
-# Rebuilding Modmee 0.38.0-rc.7
+# Rebuilding Modmee 0.38.0-rc.8
 
 The VISE entry point requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
 
-## RC7 verification
+## RC8 verification
+
+Try a dress with a tee and a jersey, change order, switch focus while fitting and resume. Check that removing the jersey leaves the other pieces. Try two single tattoos on the same area and remove one again. Check both the F5 preview and the player. See [AutoFit](tools/clothing/README.md) for the optional setup. Test a local garment for both leads in separate output folders. For Tattoo Studio check that an exported GLB keeps the original mesh, rig and animations and that an ink PNG retains its transparent background.
 
 Run the garment and walkstyle replays. In free roam, try Tops and Shirts in both orders, change just the shirt, then close F5 immediately. Check the player after closing and reopening. Test several overlapping tattoos, removal, Undo and a save reload. Compare the preview and player inventory messages in the log with the visible layers. Repeat on both leads and on an imported visual model. Try single and repeated melee inputs on keyboard and controller before, during and after changing walks. Check that the normal walk returns. The simulated host cannot validate visual results or native input timing.
 

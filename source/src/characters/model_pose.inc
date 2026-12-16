@@ -6,12 +6,34 @@ using modmee::motion::Mapping;
 using modmee::motion::Motion;
 using modmee::motion::capacity;
 struct Link : Mapping {
-    bool add(const StSkel& a,const StSkel& b,const char* name,bool pos=false){
+    int layerKind=-1,depth=1;
+    bool add(const StSkel& a,const StSkel& b,const char* name,bool pos=false,float clearance=0,float ease=0){
         const auto id=st_bone_id(name);
         int i=un_bone_idx(a.obj,id),j=un_bone_idx(b.obj,id);
         if(i<0||i>=sc||j<0||j>=dc||count==capacity)return false;
         for(int k=0;k<count;k++)if(joint[k].target==j)return true;
-        joint[count++]={i,j,pos,modmee::motion::scale_group(name)};return true;
+        const int group=modmee::motion::scale_group(name);
+        if(layerKind>=0 && layerKind<=5){
+            namespace motion=modmee::motion;
+            if(group==motion::Arm)ease=.10f;
+            if(group==motion::Forearm)ease=.05f;
+            if(group==motion::Chest)ease=.06f;
+            if(group==motion::Middle)ease=.035f;
+            if(!strncmp(name,"skel_",5) && (strstr(name,"spine") || strstr(name,"clavicle") ||
+               strstr(name,"upperarm") || strstr(name,"forearm")))pos=true;
+        }
+        if(garment && ((layerKind>=10 && layerKind<=14) || layerKind==8 || layerKind==9)){
+            namespace motion=modmee::motion;
+            if(group==motion::Leg || group==motion::Middle)ease=.04f;
+            if(group==motion::Calf)ease=.03f;
+        }
+        if(garment){
+            // A tee between a dress and an open shirt uses half the regular
+            // clearance. Expand successive shells from the source, never cumulatively.
+            float factor=(layerKind==0 && depth==1)?.50f:1.f+.24f*(depth-1);
+            clearance*=factor;ease*=factor;
+        }
+        joint[count++]={i,j,pos,group,clearance,ease};return true;
     }
     bool bind(const StSkel& a,const StSkel& b){
         if(!a.obj||!b.obj||a.obj==b.obj||!a.n||!b.n||a.count>4096||b.count>4096)return false;
@@ -35,9 +57,23 @@ struct Link : Mapping {
                 add(a,b,name);
             }
         }
+        if(layerKind>=0 && layerKind<=5){
+            const int original=count;
+            // Fit the outer garment to the lead's own moving torso, including
+            // body edits. No shared vertex buffers or player scales are edited.
+            for(const auto& bone:CF_BONES){
+                if(!strncmp(bone.name,"gm_u01_",7) && bone.grp!=3){
+                    const float gap=bone.grp==0?.022f:bone.grp==4?.014f:bone.grp==1?.012f:.008f;
+                    add(a,b,bone.name,true,gap);
+                }else if(!strncmp(bone.name,"bm_stomach",10) || !strcmp(bone.name,"bm_l_breast") || !strcmp(bone.name,"bm_r_breast"))
+                    add(a,b,bone.name,true,0,.055f);
+            }
+            logf("fabric: upper fit %d matched helpers for category %d",count-original,layerKind);
+        }
         return count>=16;
     }
 };
+struct Channel {
 // A source callback only reads its own skeleton. Publish a complete pose,
 // then release the mailbox before updating the copy. The game can dispatch
 // source and copy concurrently. Never wait for another animation job.
@@ -51,7 +87,8 @@ std::atomic<unsigned> interpolated{0};
 Motion published;               // accessed only under lock
 Link links,callbackLinks;        // script thread, mailbox respectively
 unsigned frameGen=0,serial=0,lastSerial=0;
-void stop(){watch.store(0);active.store(0);++generation;}
+std::atomic<uintptr_t> fittedSource{0};
+void stop(){fittedSource.store(0);watch.store(0);active.store(0);++generation;}
 bool captureSource(uintptr_t obj){
     if(!obj||watch.load()!=obj||callbackLinks.src!=obj||active.load()!=callbackLinks.dst||
        *reinterpret_cast<uintptr_t*>(obj+0x18)!=callbackLinks.sourcePart)return false;
@@ -94,6 +131,8 @@ bool consume(uintptr_t obj){
     }
     return frameGen==gen&&frame.dst==obj&&gen==generation.load()&&active.load()==obj;
 }
+modmee::motion::Baseline state[4096]{};
+unsigned appliedGen=~0u;
 bool run(uintptr_t obj){
     if(!obj||obj!=active.load()||obj!=frame.dst||*reinterpret_cast<uintptr_t*>(obj+0x18)!=frame.part)return false;
     auto buf=*reinterpret_cast<uintptr_t*>(obj);
@@ -104,17 +143,17 @@ bool run(uintptr_t obj){
     if(!frame.apply(reinterpret_cast<float*>(buf),map,n,bones))return false;
     // Only the visual model receives adjustments, after the verified pose.
     // The script thread publishes the rig values as one atomic snapshot.
-    static modmee::motion::Baseline state[4096];
-    static unsigned appliedGen=~0u;
     if(appliedGen!=frameGen){
         for(auto& s:state)s.slot=-1;
         appliedGen=frameGen;
     }
-    if(bones<=4096)frame.shape(reinterpret_cast<float*>(buf),map,n,state,modmee::motion::adjustment.load());
+    if(!frame.garment && bones<=4096)frame.shape(reinterpret_cast<float*>(buf),map,n,state,modmee::motion::adjustment.load());
     reinterpret_cast<void (*)(uintptr_t)>(g_base+S_SKEL_UPDATE.rva)(obj);
     return true;
 }
-void pose(uintptr_t obj){
+// The garment source is sampled after the usual body and clothing
+// adjustments. Imported models keep the original capture order.
+void transfer(uintptr_t obj){
     if(!obj)return;
     if(obj==watch.load()){
         if(lock.test_and_set())return;
@@ -130,7 +169,12 @@ void pose(uintptr_t obj){
         __except(EXCEPTION_EXECUTE_HANDLER) {stop();++faults;}
     } __finally {rendering.clear();}
 }
-bool sample(uintptr_t source,uintptr_t model,bool wardrobe=false){
+void pose(uintptr_t obj){if(obj!=fittedSource.load())transfer(obj);}
+void afterFit(uintptr_t obj){if(obj==fittedSource.load())transfer(obj);}
+unsigned seen=0;
+uint64_t lastCapture=0;
+bool sample(uintptr_t source,uintptr_t model,int layerKind=-1,int depth=1){
+    const bool wardrobe=layerKind>=0;
     StSkel a{},b{};
     const bool preview=wardrobe && g_cc.open && g_subj.on && !g_subj.cross && !g_pe.on &&
                        source==g_subj.ptr && g_editor_peds.count(source) && g_editor_peds.count(model);
@@ -138,18 +182,18 @@ bool sample(uintptr_t source,uintptr_t model,bool wardrobe=false){
        !st_open(source,a)||!st_open(model,b)||a.obj==b.obj||a.buf==b.buf)return false;
     uintptr_t s=0,d=0,buf=0;
     if(!rd(a.obj+0x18,s)||!rd(b.obj+0x18,d))return false;
-    if(links.src!=a.obj||links.dst!=b.obj||links.sourcePart!=s||links.part!=d||
+
+    if(links.garment!=wardrobe || links.layerKind!=layerKind || links.depth!=depth || links.src!=a.obj||links.dst!=b.obj||links.sourcePart!=s||links.part!=d||
        links.sc!=int(a.count)||links.dc!=int(b.count)){
         stop();
         Link next;
+        next.garment=wardrobe;next.layerKind=layerKind;next.depth=depth;
         if(!next.bind(a,b))return false;
         links=next;
         logf("MODEL joints=%d player=%u model=%u",links.count,a.count,b.count);
     }
     // Seed once or if the game suppresses callbacks on a hidden player.
     // Never replace a new animation sample with an older script-tick copy.
-    static unsigned seen=0;
-    static uint64_t lastCapture=0;
     const auto now=GetTickCount64();
     const unsigned before=captures.load();
     const bool bound=active.load()==b.obj&&watch.load()==a.obj;
@@ -169,9 +213,26 @@ bool sample(uintptr_t source,uintptr_t model,bool wardrobe=false){
         if(!bound){callbackLinks=links;lastCapture=now;seen=before;}
         else ++fallbacks;
         published=next;++serial;
-        active.store(b.obj);watch.store(a.obj);
+        fittedSource.store(wardrobe?a.obj:0);active.store(b.obj);watch.store(a.obj);
     }
     lock.clear();
     return true;
+}
+};
+Channel body,clothes[WdOuter::limit];
+auto& count=body.count;
+auto& faults=body.faults;
+auto& interpolated=body.interpolated;
+auto& captures=body.captures;
+auto& repeats=body.repeats;
+auto& fallbacks=body.fallbacks;
+void stop(){body.stop();}
+bool sample(uintptr_t source,uintptr_t model){return body.sample(source,model);}
+void pose(uintptr_t obj){
+    body.pose(obj);
+    for(auto& c:clothes)if(c.active.load(std::memory_order_relaxed)==obj)c.pose(obj);
+}
+void afterFit(uintptr_t obj){
+    for(auto& c:clothes)if(c.fittedSource.load(std::memory_order_relaxed)==obj)c.afterFit(obj);
 }
 }

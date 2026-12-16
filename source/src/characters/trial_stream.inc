@@ -164,7 +164,11 @@ int g_gen = 0;
 
 std::filesystem::path kit_dir()
 {
+#ifdef MODMEE_LOCAL_GARMENTS
+    return g_dir / L"modmee_conv" / L"kit";
+#else
     return std::filesystem::path(g_cfg.import_kit);
+#endif
 }
 std::filesystem::path step_dir(const std::string& a)
 {

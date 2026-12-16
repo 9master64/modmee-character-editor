@@ -17,7 +17,7 @@ def harness(name):
     text = (tests / f"model_{name}.cpp").read_text()
     if name == "stream":
         pose = (chars / "model_pose.inc").read_text()
-        return text.replace("// MODEL_STREAM", section(pose, "// A source callback", "void pose("))
+        return text.replace("// MODEL_STREAM", section(pose, "// A source callback", "// The garment source"))
     if name == "preview":
         trial = (chars / "single.inc").read_text()
         module = (chars / "module.inc").read_text()
