@@ -192,11 +192,13 @@ int main(){
     auto press=[&](int action,int arg=0){assert(act(action,arg,msg,sel));};
     auto wear=[&](int k,int arg){press(Browse,k);press(Try,arg);assert(busy());sample();sample();sample();};
     CcView viewBefore;rows(viewBefore);assert(viewBefore.n>0);
-    press(Browse,0);assert(camera==1&&state.catalog.size()==20);press(More,16);assert(state.offset==16);
+    press(Browse,0);assert(camera==1&&state.catalog.size()==19);press(More,16);assert(state.offset==16);
     press(Source,2);assert(state.catalog.size()==1&&state.catalog[0].item.h==201);
-    press(Source,1);assert(state.catalog.size()==19);press(Variants,0);
+    press(Source,1);assert(state.catalog.size()==18);
+    press(Variants,5);assert(state.catalog.size()==2&&label(state.catalog[0],true)=="Jacket");
+    assert(label(state.catalog[1],false)=="Green"&&family(105)!=family(107));press(Back);press(Variants,0);
     assert(state.catalog.size()==2&&state.catalog[1].item.v==88);
-    press(Back);assert(state.catalog.size()==19);
+    press(Back);assert(state.catalog.size()==18);
     press(Browse,17);assert(camera==0);remember(2);press(Browse,0);assert(camera==1);
     press(Browse,17);assert(camera==2);press(Browse,0);press(More,16);
     CcView viewAfter;rows(viewAfter);assert(viewAfter.n>3);

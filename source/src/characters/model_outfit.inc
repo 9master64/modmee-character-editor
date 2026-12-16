@@ -17,7 +17,7 @@ struct State {
     std::string message;
     int category=-1,offset=0,source=0,expanded=-1,returnOffset=0;
     Layers catalog;
-    std::map<uint32_t,Layers> variants;
+    std::map<uint64_t,Layers> variants;
     std::map<int,int> cameras;
 } state;
 bool busy(){return state.phase!=Idle;}
@@ -161,6 +161,24 @@ int framing(int k){
 void remember(int camera){
     if(state.category>=0&&camera>=0&&camera<=4)state.cameras[state.category]=camera;
 }
+// A named shop garment can have several item IDs, one for each colour.
+// Preserve cuts on different bodies and keep unnamed NPC items independent.
+uint64_t family(uint32_t h){
+    auto p=wd_find(h);
+    if(!p||!p->name||p->name>=std::size(wd::STR)||!wd::STR[p->name][0])return h;
+    return (1ull<<63)|(uint64_t(p->cat)<<32)|(uint64_t(p->sex)<<16)|p->name;
+}
+std::string label(const Choice& x,bool heading){
+    auto p=wd_find(x.item.h);
+    if(!p||family(x.item.h)==x.item.h)return wd_arg_label(x.arg);
+    if(heading)return wd::STR[p->name];
+    if(wd_arg_extra(x.arg)){
+        const auto& e=g_wd_extra[size_t(x.arg-WD_XARG)];
+        if(e.stock)return wd_arg_label(x.arg);
+    }
+    if(p->var&&p->var<std::size(wd::STR)&&wd::STR[p->var][0])return wd::STR[p->var];
+    return wd_arg_label(x.arg);
+}
 constexpr int limit=16;
 void browse(int k){
     auto& s=state;s.category=-1;s.offset=0;s.catalog.clear();
@@ -175,7 +193,7 @@ void browse(int k){
         const auto* row=extra?&g_wd_extra[size_t(arg-WD_XARG)]:nullptr;
         const int source=!row||(row->stock&&row->stock->shop)?1:row->model?2:3;
         if(s.source&&s.source!=source)return;
-        auto& group=s.variants[pick.item.h];
+        auto& group=s.variants[family(pick.item.h)];
         if(group.empty())s.catalog.push_back(pick);
         if(std::none_of(group.begin(),group.end(),[&](auto x){return x.item==pick.item;}))group.push_back(pick);
     };
@@ -204,7 +222,7 @@ bool act(int action,int k,std::string& hint,int& selection){
         if(s.expanded!=-1)return true;
         auto it=std::find_if(s.catalog.begin(),s.catalog.end(),[&](auto x){return x.arg==k;});
         if(it==s.catalog.end()||!available(*it))return true;
-        const auto& variants=s.variants.at(it->item.h);
+        const auto& variants=s.variants.at(family(it->item.h));
         if(variants.size()<2)return true;
         s.returnOffset=s.offset;s.offset=0;s.expanded=k;s.catalog=variants;selection=0;
         return true;
@@ -247,7 +265,10 @@ void rows(CcView& v){
         }
         return;
     }
-    if(s.expanded!=-1)cc_row(v,0,"Back to items",Back);
+    if(s.expanded!=-1){
+        cc_row(v,0,"Back to items",Back);
+        if(!s.catalog.empty()&&wd_arg_ok(s.catalog.front().arg))cc_row(v,2,label(s.catalog.front(),true));
+    }
     else{
         cc_row(v,0,"All categories",Browse,-1);
         static const char* labels[]={"All items","Shop","NPC","Other styles"};
@@ -259,11 +280,11 @@ void rows(CcView& v){
     for(int i=s.offset;i<end;i++){
         auto& x=s.catalog[i];const bool on=selected(x.item);
         if(!wd_arg_ok(x.arg)||!(wd_arg_item(x.arg)==x.item))continue;
-        const auto& group=s.variants.at(x.item.h);
+        const auto& group=s.variants.at(family(x.item.h));
         if(s.expanded==-1&&group.size()>1){
             const bool worn=std::any_of(group.begin(),group.end(),[](auto y){return selected(y.item);});
-            cc_row(v,0,wd_arg_label(x.arg),Variants,x.arg,std::to_string(group.size())+" styles",worn);
-        }else cc_row(v,0,wd_arg_label(x.arg),Try,x.arg,on?"Remove":"Try on",on);
+            cc_row(v,0,label(x,true),Variants,x.arg,std::to_string(group.size())+" styles",worn);
+        }else cc_row(v,0,s.expanded<0?wd_arg_label(x.arg):label(x,false),Try,x.arg,on?"Remove":"Try on",on);
     }
     if(end<n)cc_row(v,0,"Next",More,end);
 }

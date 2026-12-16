@@ -12,7 +12,15 @@ struct Page {vector<int> kinds;} WD_PAGES[]={{},{},{},{{0,1}},{{17}}};
 string WD_SHORT[18];
 unsigned kit32[]={119,1000};
 constexpr int WD_XARG=10000;
-namespace wd {int PIECES[22];}
+namespace wd {
+int PIECES[22];
+const char* STR[]={"","Jacket","Grey","Green"};
+struct Piece{int cat;unsigned name,var,sex;};
+}
+const wd::Piece* wd_find(uint32_t h){
+ static const wd::Piece grey{0,1,2,1},green{0,1,3,1},other{0,1,3,2};
+ return h==105?&grey:h==106?&green:h==107?&other:nullptr;
+}
 struct Kit{vector<unsigned> items;};vector<Kit> g_wd_kits(22);
 int camera=-1;
 void cc_cam_view(int k){camera=k;}

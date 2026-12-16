@@ -272,14 +272,14 @@ int main(int argc,char** argv) {
                 if(image&&!su_save_png(image))return 40;
             }
             namespace closet=imported::outfits;
-            size_t candidates=0,listed=0,kinds=0;
+            size_t candidates=0,listed=0,kinds=0,groups=0;
             for(int page:{3,4})for(int k:WD_PAGES[page].kinds){
-                ++kinds;closet::browse(k);
+                ++kinds;closet::browse(k);groups+=closet::state.catalog.size();
                 for(int arg:wd_kind_list(k)){
                     const auto item=wd_arg_item(arg);
                     if(!closet::available({arg,k,item}))continue;
                     ++candidates;
-                    const auto& group=closet::state.variants.at(item.h);
+                    const auto& group=closet::state.variants.at(closet::family(item.h));
                     listed+=std::count_if(group.begin(),group.end(),[&](auto x){return x.arg==arg&&x.item==item;});
                 }
                 for(int offset=0;offset<int(closet::state.catalog.size());offset+=closet::limit){
@@ -293,7 +293,8 @@ int main(int argc,char** argv) {
                     if(count!=std::min(size_t(closet::limit),closet::state.catalog.size()-offset))return 43;
                 }
             }
-            if(candidates!=listed||listed<1000||kinds!=34)return 44;
+            if(candidates!=listed||listed<1000||kinds!=34||groups>=listed)return 44;
+            printf("PASS %zu grouped styles with all color choices preserved\n",groups);
             printf("PASS imported wardrobe %zu catalog choices across %zu categories and all pages\n",listed,kinds);
             closet::browse(4);studio::page=studio::ClothingPage;v=CcView{};
             studio::rows(v,"Astronaut + jacket",true,1023);v.ver=++ver;
