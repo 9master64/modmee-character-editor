@@ -43,21 +43,14 @@ void show(const std::string& message,bool busy=true){
     if(v.tabs.empty())v.tabs={"Character","Face","Body"};
     v.tab_changed.resize(v.tabs.size());
     v.who=g_who_played==PERSCHAR_JASON?2:1;
-    int action=-1;
-    for(int i=0;i<int(v.rows.size());++i){
-        auto& r=v.rows[i];
-        if(r.act==981 || r.act==983)action=i;
-        r.act=0;r.transaction=0;
-    }
-    if(action<0){
-        v.rows.clear();cc_row(v,2,"IMPORTED MODEL");cc_row(v,4,message);
-        cc_row(v,0,"",983);action=2;
-    }
-    auto& row=v.rows[action];
-    row.act=983;row.text=busy?"Cancel loading":"Back to character";row.value=name;row.on=true;
-    v.sel=action;
+    v.rows.clear();v.kinds.clear();
+    cc_row(v,2,busy?"PREPARING CHARACTER":"PREVIEW PAUSED");
+    cc_row(v,4,message);
+    cc_row(v,0,busy?"Cancel":"Back to characters",983,0,busy?"Esc":"");
+    v.rows.back().pic=83;
+    v.sel=2;
     v.base=name;
-    v.note=message;
+    v.note.clear();
     v.busy=busy?1+int((now/120)%8):0;
     v.desc.clear();
     v.keys=busy?"Esc to cancel   /   "+std::to_string((now-started)/1000)+" s":"Returning to Character";

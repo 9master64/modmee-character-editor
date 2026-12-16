@@ -134,7 +134,7 @@ void rows(CcView& v){
     const bool importPending=importSwitch.pending();
     if(!row::lead() || g_subj.cross || g_pe.on)return;
     static uint64_t due=0;
-    static int last=-1, display=-1, alternative=-1;
+    static int last=-1, display=-1;
     static int count=0;
     static bool installed=false;
     const auto now=GetTickCount64();
@@ -162,35 +162,51 @@ void rows(CcView& v){
             slot.name=*buf?buf:"Unnamed model";
             for(auto& ch:slot.name)if(ch<32||ch>126||ch=='|')ch=' ';
         }
-        alternative=choice>=0?locate(choice+1):-1;
+        // A recovery copy uses its own verified slot. Hide the older entry
+        // only while its matching replacement is available in the picker.
+        for(int k=0;k<8;k++){
+            if(!library[k].installed||!library[k].ready)continue;
+            int old=-1;unsigned original=0;
+            std::ifstream link(folder()/std::to_wstring(k)/L"retry-for.txt");
+            if(!(link>>old>>original)||old<0||old>=8||k==old||kit32[old]!=original||
+               !library[old].installed||library[old].name!=library[k].name)continue;
+            if(choice==old)choice=k;
+            library[old].installed=library[old].ready=false;--count;
+        }
+        display=choice;
     }
     if((installed||count) && !modmee::compat::models(g_host.get())){
         cc_row(v,4,"Imported models need VISE 0.5.2 or newer with hooks.");
         return;
     }
     if(count && !importPending){
-        cc_row(v,0,"Imported models",985,0,picker?"Close":std::to_string(count)+" installed",picker);
+        cc_row(v,0,"Custom characters",985,0,picker?"Hide list":std::to_string(count)+" installed",picker);
+        v.rows.back().pic=80;
         if(picker || choice<0){
             for(int i=0;i<8;++i){
                 const auto& slot=library[i];
                 if(!slot.installed)continue;
-                cc_row(v,0,std::to_string(i)+"   "+slot.name,986,i,slot.status(choice==i),choice==i);
+                bool duplicate=false;
+                for(int k=0;k<8;++k)if(k!=i&&library[k].installed&&library[k].name==slot.name)duplicate=true;
+                const auto title=slot.name+(duplicate?"  #"+std::to_string(i):"");
+                cc_row(v,8,title,986,i,slot.status(choice==i),choice==i);
+                v.rows.back().pic=81;
             }
-            if(choice<0)cc_row(v,4,"Select a model to check its installation.");
+            if(choice<0)cc_row(v,4,"Select a character to see its status.");
         }
     }
     if(choice<0 || blocked32[choice]){
-        if(installed||count)cc_row(v,4,note.empty()?"Check the slot files or restart the game.":note);
+        if(installed||count)cc_row(v,4,note.empty()?"Choose an available character.":note);
         return;
     }
     const auto& name=library[choice].name;
-    cc_row(v,0,importPending?"Cancel character switch":"Load in F5",importPending?983:981,choice,
-           std::to_string(choice)+"   "+name);
+    const auto& chosen=library[choice];
+    const bool again=chosen.retry&&!chosen.reason.empty();
+    cc_row(v,0,importPending?"Cancel":(again?"Retry ":"Play as ")+name,importPending?983:981,choice,
+           importPending?name:"Keep inventory");
+    v.rows.back().pic=importPending?83:82;
     if(importPending)v.rows.back().transaction=importSwitch.sequence();
-    else cc_row(v,0,"Play as separate body",984,choice,"No story inventory");
-
-    if(!importPending && alternative>=0 && alternative!=choice)
-        cc_row(v,0,"Next imported character",982,choice);
+    else cc_row(v,0,"Switch bodies",984,choice,"No story inventory");
     if(!note.empty())cc_row(v,4,note);
 }
 void press(int action,int i){
@@ -203,11 +219,11 @@ void press(int action,int i){
         if(action==985){picker=!picker;return;}
         if(i<0||i>=8||!library[i].installed)return;
         if(!present(i)){
-            fail("Slot "+std::to_string(i)+"   "+(library[i].reason.empty()?
-                "Check the module and files with the game closed.":library[i].reason));
+            fail(library[i].name+"   "+(library[i].reason.empty()?
+                "Check the character files.":library[i].reason));
             return;
         }
-        choice=i;picker=false;note.clear();return;
+        choice=i;picker=true;note=library[i].reason;return;
     }
     if(action!=981 && action!=982 && action!=984 && action!=987)return;
     if(!modmee::compat::models(g_host.get()))return fail("Imported models need VISE hooks.");
@@ -223,7 +239,7 @@ void press(int action,int i){
     bank=choice;
     if(!attach()){
         picker=true;
-        library[bank].reason="Module unavailable. Check installation and restart.";
+        library[bank].reason="Waiting for the character plugin. Try again shortly.";
         library[bank].retry=true;
         return fail(library[bank].reason);
     }
@@ -305,7 +321,7 @@ bool playtick(double dt){
         // Retire the stock doll before starting on a visible player.
         if(g_cc.open){
             // Keep the existing page published through the release ticks.
-            panel::show("Loading the model in F5...");
+            panel::show("Opening character...");
             cc_toggle();
             if(g_cc.open)return false;
         }
@@ -383,7 +399,7 @@ bool playtick(double dt){
         if(visual::live() && editAfterLoad)panel::handedOff();
         else panel::hide();
         library[bank].worked=true;library[bank].reason.clear();library[bank].retry=true;
-        fail("F5 opens the editor for the active character.");
+        fail("Press F5 to edit your character.");
     }else{
         if(result==-1)fail(saved?"Save interrupted loading. Retry after it finishes.":stopped?"Switch cancelled.":"Import paused. Try again.");
         else{

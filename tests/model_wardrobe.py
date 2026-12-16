@@ -56,6 +56,28 @@ int main(){
     auto scan=[&](){return exclusive(x,Match{},101);};
     auto check=[&](bool ok){assert(survey(x.player)==ok);assert(scan()==ok);};
     check(true);
+    uintptr_t meshes[]{4001,4002,4003};
+    RetiredKit retired{121,meshes,42};
+    auto clean=[&](){return survey(x.player,&retired);};
+    assert(clean());
+    retired.handler=peds[219][5];assert(!clean());retired.handler=42;
+    for(auto obj:{&a,&b,&player}){
+        for(unsigned i=0;i<obj->h.componentSize;i++){
+            auto& kit=obj->pieces[34*i+2];
+            kit=121;assert(!clean());kit=0;
+            for(int j=0;j<3;j++){
+                auto& m=obj->primary[10*i+3*j];
+                m=meshes[j];assert(!clean());m=0;
+                if(obj==&player){
+                    auto& second=obj->secondary[12*i+3*j];
+                    second=meshes[j];assert(!clean());second=0;
+                }
+            }
+        }
+    }
+    trigger=uintptr_t(&a.primary[0]);mutate=&a.h.w60;assert(!clean()&&!mutate);--a.h.w60;
+    assert(clean());
+    puts("PASS retired handler, private kit, mesh collisions and list mutation across both views");
     assert(a.h.problem()&&b.h.problem()&&!pendingSide(peds[219][5],0x150,a.h));
     assert(!survey(uintptr_t(peds[219])));
     auto orig=x.player;x.player=uintptr_t(peds[219]);assert(!scan());x.player=orig;

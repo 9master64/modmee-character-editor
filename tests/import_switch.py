@@ -19,7 +19,8 @@ modmee::SaveWindow g_save_window;
 #include "core/model_list.hpp"
 int choice=3;int locate(int i){return i;}
 modmee::models::Slot library[8];
-void stageLibrary(){} int progress(){return 0;}bool picker=false;
+int stageCode=0;
+void stageLibrary(){} int progress(){return stageCode;}bool picker=false;
 using DWORD=uint32_t;
 struct LASTINPUTINFO { unsigned size; DWORD dwTime; };
 bool GetLastInputInfo(LASTINPUTINFO* p){p->dwTime=1;return true;}
@@ -161,6 +162,17 @@ int main(){
     g_bs_sv=false;assert(!playtick(.1));ms+=400;result=2;assert(playtick(.1)&&!importSwitch.busy());
     start();panel::stop=true;g_bs_sv=true;result=-1;assert(playtick(.1)&&!importSwitch.busy());
     panel::stop=g_bs_sv=false;
+    for(int why:{int(Save),int(SceneChanged),int(CheckingReturn)}){
+        start();stageCode=why;g_bs_sv=why==Save;result=-3;
+        auto original=importSwitch.sequence();
+        assert(playtick(.1)&&importSwitch.pending()&&importSwitch.sequence()==original);
+        if(g_bs_sv){ms+=600;assert(!playtick(.1)&&importSwitch.pending());}
+        g_bs_sv=false;assert(!playtick(.1));ms+=400;
+        assert(playtick(.1)&&!importSwitch.busy()&&!blocked32[bank]&&library[bank].retry);
+        assert(note==problem(-3,why)&&note.find("Retry")!=std::string::npos);
+        start();result=2;assert(playtick(.1)&&!importSwitch.busy()&&library[bank].reason.empty());
+    }
+    stageCode=0;
     start();result=2;assert(playtick(.1)&&library[3].reason.empty());
     start();result=-4;assert(playtick(.1)&&blocked32[bank]&&!library[3].retry);
     assert(note.find("Retry")==std::string::npos);

@@ -782,6 +782,8 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
             add("Enter|Click", "A", "Keep", 4, v.sel, -1.f);
         else if (r->kind == 0 && r->value == "press again")  // a reset: the second press does it
             add("Enter|Click", "A", "Confirm", 4, v.sel, -1.f);
+        else if (r->pic==81||r->pic==82||r->pic==83)
+            add("Enter|Click", "A", r->pic==81?"Select":r->pic==82?"Play":v.busy?"Cancel":"Back",4,v.sel,-1.f);
         else if (r->kind == 8)  // ui1: a card of the Character page
             add("Enter|Click", "A", r->on ? "Editing" : r->pic == 2 ? "Choose" : r->pic == 3 ? "Put on" : "Switch", 4, v.sel, -1.f);
         else if (r->kind == 0 || r->kind == 6)
@@ -1742,7 +1744,38 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     SuDraw d(rt);
     g_suh.boxes.clear();
-    if (v.import_id && !v.model_edit && !v.inline_load) {
+    if (v.import_id && !v.model_edit && v.inline_load && v.rows.size()==3) {
+        // Preserve the viewer and request ticket, with just one input target.
+        g_sua.busy=false;
+        const float width=std::min(528.f*s,float(W)-24*s);
+        const SuCol accent=v.busy?SU_TEAL:SU_GOLD;
+        d.round(12*s,12*s,width,234*s,14*s,su_a(SU_INK,.98f));
+        d.dot(65*s,66*s,31*s,su_name_col(v.base));
+        d.text(SF_TAB,su_upper(v.base.substr(0,1)),34*s,35*s,62*s,62*s,SU_INK,1);
+        d.ring(65*s,66*s,35*s,accent,1.5f*s);
+        d.text(SF_EYEBROW,v.rows[0].text,116*s,29*s,width-128*s,24*s,accent);
+        d.text(SF_TITLE,su_keep_tail(SF_TITLE,su_upper(v.base),width-128*s),115*s,48*s,width-128*s,48*s,SU_WHITE);
+        d.rect(28*s,114*s,width-32*s,1*s,SU_LINE);
+        if(v.busy)su_spin(d,50*s,149*s,11*s,su_spin_phase(),s,accent);
+        auto msg=v.rows[1].text;
+        const float left=v.busy?76*s:31*s,room=width-left-6*s;
+        size_t split=msg.size();
+        while(split>0&&su_width(SF_SUB,msg.substr(0,split))>room){
+            auto pos=msg.rfind(' ',split-1);
+            if(pos==std::string::npos)break;
+            split=pos;
+        }
+        const bool wrap=split<msg.size();
+        d.text(SF_SUB,msg.substr(0,split),left,(wrap?121:132)*s,room,30*s,SU_WHITE);
+        if(wrap)d.text(SF_SUB,msg.substr(split+1),left,147*s,room,30*s,SU_WHITE);
+        const auto b=modmee::panel::import_button(s);
+        d.round(b.x,b.y,b.w,b.h,8*s,su_a(SU_WHITE,.11f));
+        d.text(SF_SUBTAB,v.rows[2].text,b.x,b.y,b.w,b.h,SU_WHITE,1);
+        d.text(SF_SUB,v.keys,198*s,b.y,width-204*s,b.h,SU_DIM,2);
+        if(FAILED(rt->EndDraw())){su_free();w.dirty=true;return false;}
+        return true;
+    }
+    if (v.import_id && !v.model_edit) {
         // Keep the world and both live previews visible to the right of the F5 card.
         g_sua.busy = false;
         const float width=std::min(452.f*s,0.46f*float(W));
@@ -1804,10 +1837,14 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         d.round(X0 - 10 * s, cy0, PW - X0 - 24 * s, chh, 14 * s, su_a(SU_WHITE, 0.045f));
         const float ar = 34 * s, acx = X0 + 8 * s + ar, acy = cy0 + chh / 2;
         const int ap = v.who == 1 ? 0 : v.who == 2 ? 1 : v.who == 3 ? (v.npc.empty() ? 2 : 4) : 2;
-        su_avatar(d, ap, title.empty() ? "?" : title, acx, acy, ar, s, false, v.who_key);
-        d.ring(acx, acy, ar + 4 * s, SU_PINK, 2 * s);
+        const bool custom=v.model_edit;
+        if(custom){
+            d.dot(acx,acy,ar,su_name_col(title));
+            d.text(SF_TAB,su_upper(title.substr(0,1)),acx-ar,acy-ar,2*ar,2*ar,SU_INK,1);
+        }else su_avatar(d, ap, title.empty() ? "?" : title, acx, acy, ar, s, false, v.who_key);
+        d.ring(acx, acy, ar + 4 * s, custom?SU_TEAL:SU_PINK, 2 * s);
         const float tx = acx + ar + 20 * s, tw = PW - tx - 44 * s;
-        d.text(SF_EYEBROW, "MODMEE  \xC2\xB7  CHARACTER", tx, cy0 + 12 * s, tw, 18 * s, SU_PINK);
+        d.text(SF_EYEBROW, custom?"CUSTOM CHARACTER":"MODMEE  \xC2\xB7  CHARACTER", tx, cy0 + 12 * s, tw, 18 * s, custom?SU_TEAL:SU_PINK);
         d.text(SF_TITLE, su_upper(title.empty() ? "Character" : title), tx - 2 * s, cy0 + 26 * s, tw, 46 * s, SU_WHITE);
         d.text(SF_SUB, sub, tx, cy0 + 68 * s, tw, 22 * s, SU_DIM);
     }
@@ -1989,8 +2026,15 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     ID2D1Layer* fade_layer = nullptr;
     if (ease < 1.f && SUCCEEDED(rt->CreateLayer(&fade_layer)))
         rt->PushLayer(D2D1::LayerParameters(D2D1::InfiniteRect(), nullptr, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 0.15f + 0.85f * ease), fade_layer);
-    if (g_sua.bar_y >= 0)  // the chosen row's white bar (the rows draw on it)
-        d.rect(LX0, L.top + g_sua.bar_y - dsc, LW, g_sua.bar_h, su_a(SU_WHITE, 0.97f));
+    if (g_sua.bar_y >= 0) {
+        const auto* selected=v.sel>=0&&v.sel<int(v.rows.size())?&v.rows[v.sel]:nullptr;
+        const float top=L.top+g_sua.bar_y-dsc;
+        if(selected && selected->kind==8 && selected->pic==81)
+            d.round(LX0,top+3*s,LW,g_sua.bar_h-6*s,10*s,su_a(SU_WHITE,.97f));
+        else if(selected && selected->kind==0 && selected->pic==82)
+            d.round(LX0,top,LW,g_sua.bar_h,9*s,SU_WHITE);
+        else d.rect(LX0,top,LW,g_sua.bar_h,su_a(SU_WHITE,.97f));
+    }
     int x0i = 0, x1i = 0;
     cc_track(L, x0i, x1i);
     const float tx0 = static_cast<float>(x0i), tx1 = static_cast<float>(x1i);
@@ -2076,7 +2120,31 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             if (!sel)
                 d.rect(LX0, y + rh - 1 * s, LW, 1 * s, SU_LINE);
         };
-        if (r.kind == 1) {  // a slider: its name, its value, a thin bar
+        if(r.kind==8 && r.pic==81){
+            const float mid=y+rh/2,rad=23*s,x=LX0+40*s;
+            const bool warn=r.value=="Retry"||r.value=="Check files"||r.value=="Unavailable";
+            const SuCol accent=warn?SU_GOLD:SU_TEAL;
+            if(!sel)d.round(LX0,y+3*s,LW,rh-6*s,10*s,su_a(r.on?accent:SU_WHITE,hov?.14f:r.on?.10f:.05f));
+            if(r.on&&!sel)d.frame(LX0,y+3*s,LW,rh-6*s,10*s,su_a(accent,.7f),1.5f*s);
+            d.dot(x,mid,rad,su_name_col(r.text));
+            d.text(SF_TAB,su_upper(r.text.substr(0,1)),x-rad,mid-rad,rad*2,rad*2,SU_INK,1);
+            const auto badge=su_upper(r.value);
+            const float bw=su_width(SF_SUBTAB,badge)+26*s,bx=LX1-16*s-bw,tx=x+rad+16*s;
+            d.round(bx,mid-14*s,bw,28*s,14*s,sel?SU_INK:su_a(accent,.12f));
+            d.text(SF_SUBTAB,badge,bx,mid-14*s,bw,28*s,accent,1);
+            d.text(SF_ROW_B,su_keep_tail(SF_ROW_B,r.text,bx-tx-10*s),tx,y,bx-tx-10*s,rh,fg);
+            fits(i==v.sel,r.text,bx-tx-10*s);
+        }else if(r.kind==0 && (r.pic==82||r.pic==80||r.pic==83)){
+            const bool play=r.pic==82,heading=r.pic==80;
+            if(play)d.round(LX0,y+2*s,LW,rh-4*s,8*s,hov?SU_WHITE:SU_TEAL);
+            else bar();
+            const SuCol ink=play?SU_INK:fg;
+            const float vw=su_width(SF_VALUE,r.value)+8*s,tw=LW-vw-73*s;
+            d.wtext(SF_ICON,play?L"\xE768":heading?(r.on?L"\xE70E":L"\xE70D"):L"\xE76B",LX0+12*s,y,28*s,rh,ink,1);
+            d.text(SF_ROW_B,su_keep_tail(SF_ROW_B,r.text,tw),LX0+48*s,y,tw,rh,ink);
+            d.text(SF_VALUE,r.value,LX1-16*s-vw,y,vw,rh,play?su_a(SU_INK,.78f):fgd,2);
+            fits(i==v.sel,r.text,tw);
+        }else if (r.kind == 1) {  // a slider: its name, its value, a thin bar
             bar();
             float nx = LX0 + 18 * s;
             if (r.changed) {

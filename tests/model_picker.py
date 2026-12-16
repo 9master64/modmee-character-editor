@@ -37,7 +37,7 @@ namespace panel {void hide(){}}
 void logf(const char*,...){}
 uint64_t ms=10000;
 uint64_t GetTickCount64(){return ms;}
-struct Row{int act,arg;std::string text,value;int transaction=0;};
+struct Row{int act,arg;std::string text,value;int transaction=0,pic=-1;};
 struct CcView{std::vector<Row> rows;};
 void cc_row(CcView& v,int,const std::string& t,int act=0,int arg=0,const std::string& value={},bool=false){
     v.rows.push_back({act,arg,t,value});
@@ -58,15 +58,22 @@ int main(){
         if(i!=5)std::ofstream(g_dir/("modmee_character_"+std::to_string(i)+".asi"))<<"fixture";
     }
     std::ofstream(folder()/"selected.txt")<<"2 "<<kit32[2];
-    ms+=501;assert(has(981,2,"2   Local model"));
-    press(985,0);assert(has(986,0,"Available")&&has(986,2,"Selected")&&has(986,5,"Check files"));
+    ms+=501;assert(has(981,2,"Keep inventory"));
+    press(985,0);assert(has(986,0,"Ready")&&has(986,2,"Selected")&&has(986,5,"Check files"));
+    auto link=folder()/"0/retry-for.txt";
+    std::ofstream(link)<<"2 "<<kit32[2];ms+=501;
+    assert(has(986,0,"Selected")&&!has(986,2)&&has(981,0));
+    assert(!library[2].ready); // Never try to pre-stage the hidden original.
+    std::ofstream(link)<<"2 "<<kit32[3];ms+=501;
+    assert(has(986,2)&&library[2].ready);
+    fs::remove(link);ms+=501;assert(has(986,2));press(986,2);
     press(986,5);assert(choice==2 && !note.empty());
-    press(986,0);ms+=501;assert(choice==0&&has(981,0)&&!picker&&note.empty());
+    press(986,0);ms+=501;assert(choice==0&&has(981,0)&&picker&&note.empty());
     importSwitch.waiting=true;
     press(986,2);assert(choice==0&&has(983,0)&&!has(985,0));
     importSwitch.waiting=false;
     blocked32[0]=true;library[0].reason="Previous model still in use";
-    ms+=501;assert(!has(981,2)&&choice==0);press(985,0);assert(has(986,0,"Restart"));
+    ms+=501;assert(!has(981,2)&&choice==0);assert(has(986,0,"Unavailable"));
     press(986,0);assert(choice==0 && note.find("Previous model")!=std::string::npos);
     blocked32[2]=true;ms+=501;assert(has(986,5,"Check files")&&choice==0);
     assert(!has(981,2));g_cc_who=2;assert(!has(985,0));g_who_played=2;assert(!has(985,0));

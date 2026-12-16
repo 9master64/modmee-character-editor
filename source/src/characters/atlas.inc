@@ -196,7 +196,33 @@ struct PrimaryPair {
             rd(dh+0x150,first)&&first==a&&rd(dh+0x158,second)&&second==b;
     }
 };
-bool survey(uintptr_t player){
+// After a preview has been deleted, its meshes must be absent on both
+// sides of every remaining outfit, including the player and new arrivals.
+struct RetiredKit {
+    uint32_t kit;
+    const uintptr_t* meshes;
+    uintptr_t handler;
+    bool absent(const Lists& h,uintptr_t data)const{
+        if(!kit||!handler||!meshes||!meshes[0]||!meshes[1]||!meshes[2])return false;
+        for(unsigned i=0;i<h.componentSize;i++){
+            uint32_t item=0;
+            if(!rd(h.pieces+272ull*i+16,item)||item==kit)return false;
+        }
+        for(unsigned offset:{48u,72u}){
+            auto list=offset==48?h.first:h.second;
+            for(unsigned i=0;i<h.sizeAt(offset);++i){
+                uintptr_t entries[9]{};
+                if(!safe_read(list+i*(offset==48?80:96),entries,sizeof entries))return false;
+                for(unsigned j=0;j<3;++j){
+                    auto mesh=entries[3*j];
+                    if((!mesh&&entries[3*j+1])||mesh==meshes[0]||mesh==meshes[1]||mesh==meshes[2])return false;
+                }
+            }
+        }
+        return !h.recheck(data);
+    }
+};
+bool survey(uintptr_t player,const RetiredKit* retired=nullptr){
     Generation g{};
     if(!g.read(player)||!g.occupied())return false;
     unsigned samples=0,blocked=0,pairs=0;
@@ -208,6 +234,7 @@ bool survey(uintptr_t player){
         uintptr_t dh=0,check=0;
         if(!rd(ped+40,dh)||(!dh&&ped==player))return false;
         if(!dh)continue;
+        if(retired&&dh==retired->handler)return false;
         PrimaryPair pair{};
         for(unsigned side:{0x150u,0x158u}){
             uintptr_t data=0;
@@ -219,7 +246,9 @@ bool survey(uintptr_t player){
                 const bool hasChange=why&&read&&strcmp(why,"header-reread");
                 if(!why)why=h.problem(ped!=player&&(pendingSide(dh,side,h)||pair.allow(dh,side,data,h)));
                 if(!why)why=h.hold();
-                if(++samples<=64||(why&&blocked<16)){
+                if(!why&&retired&&!retired->absent(h,data))return false;
+                ++samples;
+                if((!retired&&samples<=64)||(why&&blocked<(retired?1u:16u))){
                     if(read)h.log("preflight",i,tags[i],side,why?why:"present");
                     else logf("LIST preflight slot=%u tag=%08x side=%x why=header-read sizes=unknown",i,tags[i],side);
                     if(hasChange)changed.log("preflight-end",i,tags[i],side,why);

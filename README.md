@@ -27,19 +27,21 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.0-rc.5 · Imported models and wardrobe previews
+## Private preview · Custom characters
+
+The character picker and same-session retries below are in this working build. The download links point to the previous releases.
 
 **[Download RC5 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.5)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
 RC5 reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
 
-In free roam as Lucia or Jason, open **F5 → Character → Imported models**, choose your model, then select **Load in F5**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for Jason.
+In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for Jason.
 
 - Open **Face**, **Body**, the regional tabs, **Proportions**, **Fit** or **Clothes**. Drag a slider and right-click to reset it. The standard set includes 33 face controls, regional fat and muscle, proportions, height, shoulder width and arm length. Compatible models add iris, pupil, teeth and garment sliders. It changes the imported mesh from its original positions. Missing landmarks or bones limit which edits can be made. The results can differ from the original character’s morphs.
 - A new fit starts with the active lead’s body settings. **Use Lucia body** or **Use Jason body** copies those values again. **Character → Save fit** stores changes separately for this model and lead. Undo and Redo affect this session. F5 or Esc closes the controls and keeps the model in play. Press F5 to resume or choose **Character → Return to Lucia** or **Return to Jason** to end the session.
 - Models with named, separate iris, pupil or teeth geometry gain those size and position controls after conversion. Native skin effects remain unsupported on imports. Check the fit in motion and at different distances.
 - **Clothes → Game wardrobe** lets you try game clothing and accessories over an imported outfit. Pick a category, open a style and choose a colour. Use **Remove game layers** to clear the preview. **Save fit** omits these temporary items. Some combinations can clip.
-- The picker shows names, load stages and reasons for interruptions. A retry checks the same model. A verified pending request can reuse its three mesh handles. If ownership is uncertain, the loader can still require a restart.
+- The picker shows names, load stages and reasons for interruptions. After a save or a nearby outfit change interrupts the preview, the editor checks that the previous preview is gone and the model is safe to reuse. It can retry once automatically. Choose **Retry [name]** to try again. A character with unresolved ownership stays unavailable.
 - The [local importer](tools/README.md#fit-clothing-and-accessories) supports layered textures, clothing, joint attachments and experimental fitting of selected local decoded items. Clothes become part of that model during conversion. Under **Clothes**, change the overall fit or adjust each mapped garment separately. Rigid accessories keep their joint binding. Clipping, weight changes and missing materials remain possible.
 - On regular characters choose **Cards → Large** or **Styles**. Open grouped variants with the count on a card. **Failed fits → Show** brings back failed items for another try. Local picture generation saves partial progress and preserves a complete installed pack.
 - **Face → Preview studio** offers camera directions, independent model turns and an eight-choice pose wheel for the preview.
@@ -126,7 +128,7 @@ LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor 
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
 3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
 
-With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Load in F5** keeps the story player in control and mirrors the pose. **Play as separate body** switches control and has no story inventory or imported model sliders. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
+With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Play as [name]** keeps the story player in control and mirrors the pose. **Switch bodies** switches control and has no story inventory or imported model sliders. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
 
 ## Compatibility
 
@@ -315,7 +317,7 @@ Accessory Undo and Redo now keep the most recent colour when a previous change l
 - On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
 - More wardrobe pieces appear as the game checks them in an empty outfit. In the relevant category, search by name or enter the eight-digit item ID with or without `0x`. For example, **Chase Fox**, `C69879C5` and `0xC69879C5` all find the same mask. Body and outfit restrictions still apply. Belt attachments are under **Clothes → Other**.
 
-F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Load in F5** in F5.
+F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Play as [name]** in F5.
 
 ## New in 0.31.15
 

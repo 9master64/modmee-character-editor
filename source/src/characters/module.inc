@@ -238,6 +238,7 @@ extern "C" __declspec(dllexport) int modmee_character_status_v1(){
     using namespace photo;
     using namespace modmee::models;
     if(delivered)return Complete;
+    if(retryNotice)return retryNotice;
     if(trial.phase==held)return trial.problem?trial.problem:Held;
     if(trial.phase==drain)return Returning;
     if(trial.phase==upload)return Loading+trial.resident;
@@ -254,6 +255,7 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
     *actor=0;
     if(mode==0){*actor=ai::mage::current11().kit;return 0;}
     if(mode==1){
+        retryNotice=0;
         g_cfg.import_kit=(ai::mage::path32/L"kits").string();
         if(delivered){
             const bool gone=noEntity(trial.life.h),prior=trial.life.birth.live(trial.actor);
@@ -265,6 +267,10 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
             trial=Trial{};at::target={};reuse=true;delivered=false;started=false;approved=false;
         }
         if(approved||started||!idle)return -4;
+        if(trial.auditPending){
+            if(trial.phase!=drain||trial.canReplay)return -6;
+            trial.auditPending=false;
+        }
         expectedInput=idle;aborting=false;approved=true;
         logf("PLAY21 armed replay=%d",reuse);
     }
@@ -298,6 +304,11 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
         trial.finish(GetTickCount64(),false,"preflight cleanup");
     }
     if(delivered)return 2;
+    if(trial.phase==drain&&trial.auditPending){
+        approved=false;started=false;aborting=false;
+        retryNotice=modmee::models::CheckingReturn;
+        return -3;
+    }
     if(trial.phase==drain&&!trial.initial&&!trial.actor&&!trial.copy.valid()&&!trial.job.active&&!coll_valid(trial.coll)&&
        !mg::receipt.pending&&!mg::selected&&!mg::shared&&trial.noLoan()&&cameraGone()&&at::drained()&&ai::g_items.empty())
         trial.phase=held;
@@ -317,8 +328,9 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
        noEntity(trial.life.h) && !trial.life.birth.live(trial.actor)){
         // Retain the private assets as after a successful return. No change
         // to any registration, no transfer, no automatic restart.
+        retryNotice=trial.retryCandidate?trial.problem:0;
         trial=Trial{};at::target={};reuse=true;started=false;approved=false;aborting=false;
-        return -1;
+        return retryNotice?-3:-1;
     }
     if(trial.phase==held){
         if(!stream10::off() || trial.initial || trial.marked || trial.actor || trial.copy.valid() || trial.job.active ||

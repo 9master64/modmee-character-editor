@@ -239,23 +239,25 @@ int main(int argc,char** argv) {
         puts("PASS preview pose wheel, larger cards and expanded variants");
         if(height==1080){
             v.ver=++ver;v.rows.clear();v.tab=0;v.sel=2;
-            cc_row(v,0,"Imported models",985,0,"Close",true);
-            cc_row(v,0,"0   Astronaut",986,0,"Available");
-            cc_row(v,0,"1   Astronaut + jacket",986,1,"Selected",true);
-            cc_row(v,0,"2   Painter",986,2,"Retry");
-            cc_row(v,0,"Load in F5",981,1,"1   Astronaut + jacket");
-            cc_row(v,0,"Play as separate body",984,1,"No story inventory");
-            cc_row(v,0,"Next imported character",982,1);
-            cc_row(v,4,"Slot 2   0 of 3 meshes loaded. Retry this model.");
+            cc_row(v,0,"Custom characters",985,0,"Hide list",true);v.rows.back().pic=80;
+            cc_row(v,8,"Miku",986,4,"Ready");v.rows.back().pic=81;
+            cc_row(v,8,"Trevor",986,6,"Selected",true);v.rows.back().pic=81;
+            cc_row(v,8,"Firefighter",986,5,"Played");v.rows.back().pic=81;
+            cc_row(v,0,"Play as Trevor",981,6,"Keep inventory");v.rows.back().pic=82;
+            cc_row(v,0,"Switch bodies",984,6,"No story inventory");
             if(!su_render(v,w,width,height)||!su_save_png(L"models.png"))return 38;
             auto previous=v;
             g_ccui.view=v;
             imported::panel::begin(L"fixture/none",7,true);
-            imported::panel::name="Astronaut + jacket";
-            imported::panel::show("Checking materials...");
+            imported::panel::name="Trevor";
+            imported::panel::show("Checking textures...");
             v=g_ccui.view;v.ver=++ver;
-            if(!v.inline_load||v.rows[4].act!=983||v.tabs!=previous.tabs||
-               !su_render(v,w,width,height)||!su_save_png(L"viewer-load.png"))return 41;
+            if(!v.inline_load||v.rows.size()!=3||v.rows[2].act!=983||v.tabs!=previous.tabs||
+               !su_render(v,w,width,height)||!g_suh.boxes.empty()||!su_save_png(L"viewer-load.png"))return 41;
+            imported::panel::report("Nearby outfits changed. Retry this model.");
+            v=g_ccui.view;v.ver=++ver;
+            if(v.busy||v.rows.size()!=3||v.rows[2].text!="Back to characters"||
+               !su_render(v,w,width,height)||!g_suh.boxes.empty()||!su_save_png(L"viewer-retry.png"))return 42;
             imported::panel::hide();
             v=previous;v.ver=++ver;
             namespace studio=imported::studio;

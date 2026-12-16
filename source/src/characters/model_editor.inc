@@ -67,7 +67,7 @@ enum { Character,FacePage,BodyPage,ChestPage,BellyPage,HipsPage,ArmsPage,
 enum { Adjust=2100,UseLead,Return,SaveFit,ResetFit,UndoFit,RedoFit };
 void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
     v.open=v.model_edit=true;v.import_id=v.view_session=session;
-    v.who=jason?2:1;v.base=name+(jason?": Jason":": Lucia");
+    v.who=jason?2:1;v.base=name+(jason?": Jason's fit":": Lucia's fit");
     v.tabs={"Character","Face","Body"," Chest"," Belly and waist"," Hips and butt",
             " Arms and shoulders"," Legs"," Back"," Neck and head"," Proportions","Fit","Clothes"};
     v.tab_changed.resize(v.tabs.size());v.tab=page;v.note=hint;
@@ -94,13 +94,13 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
     };
     const unsigned mapped=model_mesh::regions.mask;
     if(page==Character){
-        cc_row(v,2,"IMPORTED MODEL");
+        cc_row(v,2,"CUSTOM CHARACTER");
         cc_row(v,0,jason?"Use Jason body":"Use Lucia body",UseLead);
         cc_row(v,0,"Save fit",SaveFit);
         cc_row(v,0,"Reset fit",ResetFit);
         cc_row(v,0,"Undo",UndoFit);cc_row(v,0,"Redo",RedoFit);
         cc_row(v,0,jason?"Return to Jason":"Return to Lucia",Return);
-        cc_row(v,4,"F5 closes the editor and keeps this model in play.");
+        cc_row(v,4,"Press F5 to play. Open it again to keep editing.");
     }else if(page==BodyPage){
         cc_row(v,2,"The whole body");
         slider("Height and build",fit::Height);
