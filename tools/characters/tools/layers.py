@@ -226,30 +226,76 @@ class Crossings:
         self.lo=body.min(1)
         self.hi=body.max(1)
         mid=(self.lo+self.hi)/2
-        self.tree=cKDTree(mid)
-        self.radius=(self.hi-mid).max(0)
+        # Keep large outliers (hair, fabric strips) out of short-range queries.
+        spans=(self.hi-mid).max(1)
+        bins=np.floor(np.log2(np.maximum(1e-6,spans)))
+        self.groups=[]
+        for group in np.unique(bins):
+            ids=np.flatnonzero(bins==group)
+            self.groups.append((cKDTree(mid[ids]),ids,spans[ids].max()))
 
-    def count(self,tri):
+    def pairs(self,tri):
         lo,hi=tri.min(1),tri.max(1)
         mid=(lo+hi)/2
-        r=(hi-mid+self.radius).max(1)
-        total=0
-        step=max(1,min(256,400000//len(self.tri)))
-        for start in range(0,len(tri),step):
+        radius=(hi-mid).max(1)
+        for tree,ids,bound in self.groups:
+            for i,j in self._candidates(tree,ids,mid,radius+bound):
+                good=np.all((hi[i]>=self.lo[j])&(lo[i]<=self.hi[j]),axis=1)
+                i,j=i[good],j[good]
+                for k in range(0,len(i),8192):
+                    a,b=tri[i[k:k+8192]],self.tri[j[k:k+8192]]
+                    overlap=bodyfit._face_hit(a,b)|bodyfit._face_hit(b,a)
+                    if overlap.any():
+                        yield i[k:k+8192][overlap],j[k:k+8192][overlap]
+
+    @staticmethod
+    def _candidates(tree,ids,mid,r):
+        step=max(1,min(256,400000//len(ids)))
+        for start in range(0,len(mid),step):
             rows=slice(start,start+step)
-            found=self.tree.query_ball_point(mid[rows],r[rows]+1e-8,p=np.inf)
-            i=np.repeat(np.arange(start,min(start+step,len(tri))),list(map(len,found)))
-            if not len(i):continue
-            j=np.concatenate(found).astype(int)
-            good=np.all((hi[i]>=self.lo[j])&(lo[i]<=self.hi[j]),axis=1)
-            i,j=i[good],j[good]
-            for k in range(0,len(i),8192):
-                a,b=tri[i[k:k+8192]],self.tri[j[k:k+8192]]
-                total+=int((bodyfit._face_hit(a,b)|bodyfit._face_hit(b,a)).sum())
-        return total
+            found=tree.query_ball_point(mid[rows],r[rows]+1e-8,p=np.inf)
+            i=np.repeat(np.arange(start,min(start+step,len(mid))),list(map(len,found)))
+            if len(i):yield i,ids[np.concatenate(found).astype(int)]
+
+    def count(self,tri):
+        return sum(len(i) for i,_ in self.pairs(tri))
 
 
-def settle(obj,p):
+def refine_fit(test,body,tri,v,height,best,chosen):
+    """Improve contact with a bounded transform of the garment alone.
+    Reject proposals that reduce intersections by burying more vertices.
+    Positive axis scales preserve winding, seams and attachment topology.
+    """
+    start=chosen
+    center=(start.max(0)+start.min(0))/2
+    def inside(q):
+        distance=body.all.closest(q)[2]
+        return (int((distance<-.00001).sum()),float(np.minimum(distance,0).sum()))
+    minimum,depth=inside(chosen)
+    spec=np.array([1.,1.,1.,0.,0.,0.])
+    for level in range(3):
+        for axis in (1,0,2,4,5,3):
+            if not best:return best,chosen
+            delta=(.06 if axis<3 else height*.004)/(2**level)
+            origin=spec[axis]
+            for amount in (-3,-2,-1,1,2,3,4):
+                proposal=spec.copy()
+                proposal[axis]=origin+amount*delta
+                if min(proposal[:3])<.95 or max(proposal[:3])>1.25:continue
+                if np.linalg.norm(proposal[3:])>.02*height:continue
+                q=(start-center)*proposal[:3]+center+proposal[3:]
+                if np.max(np.linalg.norm(q-v,axis=1))>.045*height:continue
+                n=test.count(q[tri])
+                if n>=best:continue
+                count,total=inside(q)
+                if count>minimum or total<depth:continue
+                spec=proposal
+                best,chosen=n,q
+                minimum,depth=count,total
+    return best,chosen
+
+
+def settle(obj,p,*,refine=False):
     # Evaluate the actual fitted skeleton. Never move the model to fit a garment.
     faces=obj.inv[obj.faces]
     group=obj.layer[faces[:,0]]
@@ -281,6 +327,8 @@ def settle(obj,p):
                     proposal=clear_body(chosen,tri,body,height)
                     n=test.count(proposal[tri])
                     if n<best:best,chosen=n,proposal
+            if refine and best:
+                best,chosen=refine_fit(test,body,tri,v,height,best,chosen)
             p[ids]=chosen
             item.update(crossings_before=before,crossings_after=best)
             print('Layer',i,'triangle pair crossings after retarget',before,'to',best)

@@ -99,7 +99,11 @@ def write_bank(records, out):
 def build(source, reference, out, clothes=()):
     require(__debug__, 'run with assertions enabled')
     parts, records = [], {}
-    stem = 'mm_surface_'+wc.sha(source)[:16]
+    # Distinct garments and their texture overrides must never alias a bare bank.
+    inputs = [[wc.sha(c.path), c.mode, c.joint, c.virtual, c.geometry,
+               wc.sha(c.texture) if c.texture else None] for c in clothes]
+    identity = json.dumps([wc.sha(source),inputs],separators=(',',':')).encode()
+    stem = 'mm_surface_'+hashlib.sha256(identity).hexdigest()[:16]
     def split(obj, doc, raw, attrs, used):
         uv = np.vstack([a[2] for a in attrs])[used].astype(float)
         ids = np.repeat([a[-1] for a in attrs], [len(a[0]) for a in attrs])[used]
@@ -110,6 +114,7 @@ def build(source, reference, out, clothes=()):
         for number in sorted(set(obj.surface.tolist())):
             mask = ids==number
             mat = doc['materials'][number]
+            require(mat.get('alphaMode','OPAQUE')=='OPAQUE','Transparent material needs an alpha-capable shader')
             p = mat['pbrMetallicRoughness']
             key = name64(stem+'_base_'+str(number))
             require(key and key not in records,'texture key collision')
@@ -147,7 +152,7 @@ def build(source, reference, out, clothes=()):
     rig=wc.A.load_rig(reference.resolve(),'fr1')
     points,_=wc.retarget(obj,rig)
     if clothes:
-        layers.settle(obj,points)
+        layers.settle(obj,points,refine=True)
     obj.w,stats=skinning.check(points,obj.inv[obj.faces],obj.w,False)
     skin=wc.weights(obj,rig)
     box=np.stack([points.min(0)-1e-5,points.max(0)+1e-5])
