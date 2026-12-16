@@ -105,7 +105,9 @@ check("wiring: the measurement is real again (no 'This build cannot measure' stu
       "This build cannot measure" not in creator and "cc_meas_tick();" in creator and "bool cc_locals(uintptr_t ped" in creator)
 check("wiring: a saved value of 0b8484e2 (the old 'Hand and fingers (left)' = uncapped head size) is not applied: character file, Lucia's copies, people",
       "if (id == 0x0b8484e2u)  // sliders 12-15" in creator and "ctl.size() < 2000 && id != 0x0b8484e2u" in creator
-      and "m.size() < 2000 && id != 0x0b8484e2u" in plugin)
+      and '#include "profile_mirror.inc"' in creator and "foreign ? lucia_over()" in plugin
+      and re.search(r"values\.size\(\)\s*<\s*2000\s*&&\s*id\s*!=\s*0x0b8484e2u",
+                    (SRC/"profile_mirror.inc").read_text()) is not None)
 
 # ---- Part 2: the stub game, the old and the new measurement, the shipped lists --------------------------------------
 STUB = r'''
