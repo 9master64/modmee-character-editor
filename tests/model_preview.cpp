@@ -20,7 +20,8 @@ bool unequipped();
 int actor=9,arm=1;
 Life life; Trial trial;
 namespace ai{struct List{bool empty(){return true;}}g_items;}
-namespace stream10 {bool mapping=false,watching=false;}
+namespace stream10 {bool mapping=false,watching=false,installed=false;}
+namespace labtrial::row {enum {R_IDLE,R_STUCK};int st=R_IDLE;}
 bool aborting=true,reuse=true,waitingAssets=false;
 bool resume(){return (/*RESUME*/;}
 bool park(){
@@ -28,6 +29,11 @@ bool park(){
  auto noLoan=[](){return trial.noLoan();};
  return (/*PARK*/;}
 bool early(){return (/*EARLY*/;}
+bool pausedAtStart=false;
+void pauseStart(int phase,bool success,bool initial,bool uncertain,const char* why){
+    pausedAtStart=false;
+    /*PAUSE*/
+}
 bool keep(){return (/*KEEP*/;}
 bool unequipped(){return (/*UNEQUIPPED*/;}
 bool retry(){return (/*RETRY*/;}
@@ -67,8 +73,18 @@ int main(){
  }
  {auto original=trial;
   trial.phase=start;trial.actor=0;assert(early());
+  for(auto why:{"session","save guard"}){
+    aborting=false;
+    pauseStart(start,false,false,false,why);assert(pausedAtStart&&early());
+    pauseStart(start,false,true,false,why);assert(!pausedAtStart);
+    pauseStart(start,false,false,true,why);assert(!pausedAtStart);
+    pauseStart(showing,false,false,false,why);assert(!pausedAtStart);
+  }
+  pauseStart(start,false,false,false,"preflight");assert(!pausedAtStart);
+  labtrial::row::st=labtrial::row::R_STUCK;assert(!early());
+  labtrial::row::st=labtrial::row::R_IDLE;
   for(auto b:{&trial.initial,&trial.uncertain,&trial.marked,&trial.copy.on,&trial.job.active,
-              &stream10::mapping,&stream10::watching,&stream10::active.b}){
+              &stream10::mapping,&stream10::watching,&stream10::active.b,&stream10::installed,&at::installed,&mg::shared}){
       *b=true;assert(!early());*b=false;
   }
   for(auto b:{&aborting,&trial.returned,&camera,&drain,&valid,&reuse}){

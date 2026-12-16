@@ -273,19 +273,30 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
     // The editor may cancel when a save starts while the module is still
     // checking the scene. Re-arm only before any side effect of this trial.
     // A previously delivered slot keeps its existing replay requirements.
-    if(aborting && trial.phase==start && !trial.initial && !trial.uncertain &&
+    auto cleanPause=[](){
+        return aborting && trial.phase==start && !trial.initial && !trial.uncertain &&
        !trial.actor && !trial.marked && !trial.copy.valid() && !trial.job.active &&
        !coll_valid(trial.coll) && trial.noLoan() && cameraGone() && at::drained() &&
        !stream10::active.load() && !stream10::mapping && !stream10::watching &&
-       (reuse || waitingAssets || (!mg::receipt.pending && !mg::selected && ai::g_items.empty()))){
-        logf("Import cancelled during preflight, slot ready for another request");
+       !stream10::installed && !at::installed && !mg::shared &&
+       labtrial::row::st==labtrial::row::R_IDLE &&
+       (reuse || waitingAssets || (!mg::receipt.pending && !mg::selected && ai::g_items.empty()));
+    };
+    auto resetPause=[](){
+        logf("Import paused during preflight, slot ready for another request");
         trial=Trial{};aborted12=false;started=false;approved=false;aborting=false;
         return -1;
-    }
+    };
+    if(cleanPause())return resetPause();
     if(!started&&(aborting||!ticket(2)||!identity())){approved=false;return -1;}
     receive=cb;
     on_tick(nullptr,dt);
     receive=nullptr;
+    if(trial.pausedAtStart){
+        if(cleanPause())return resetPause();
+        trial.pausedAtStart=false;
+        trial.finish(GetTickCount64(),false,"preflight cleanup");
+    }
     if(delivered)return 2;
     if(trial.phase==drain&&!trial.initial&&!trial.actor&&!trial.copy.valid()&&!trial.job.active&&!coll_valid(trial.coll)&&
        !mg::receipt.pending&&!mg::selected&&!mg::shared&&trial.noLoan()&&cameraGone()&&at::drained()&&ai::g_items.empty())

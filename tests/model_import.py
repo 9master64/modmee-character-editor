@@ -24,7 +24,8 @@ def harness(name):
         for tag, value in {
             "PARK": section(trial,"waitingAssets && initial && !actor","{"),
             "RESUME": section(module,"trial.phase==held && trial.parked","{"),
-            "EARLY": section(module,"aborting && trial.phase==start","{"),
+            "EARLY": section(module,"aborting && trial.phase==start",";") + ")",
+            "PAUSE": section(trial,"if(!success && phase==start","if(!success){"),
             "KEEP": section(trial, "interrupted && !aborted12", "{"),
             "UNEQUIPPED": section(trial, "beforeEquip && !uncertain", "{"),
             "RETRY": section(module, "trial.phase==held && trial.canReplay", "{"),

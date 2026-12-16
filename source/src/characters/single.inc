@@ -748,8 +748,18 @@ struct Trial {
         auto p=ai::cat_find(c,mg::donor);
         return first?(original.read(p)&&mg::validate(original.item.data(),original.state.data())):original.same(p);
     }
+    bool pausedAtStart=false;
     void finish(uint64_t ms,bool success,const char* why){
         if(phase>=drain)return;
+        // A timeout or focus loss before the survey passed has no new
+        // resources to retire. Preserve an existing replay or parked batch.
+        if(!success && phase==start && !initial && !uncertain &&
+           (!strcmp(why,"session")||!strcmp(why,"save guard")) &&
+           labtrial::row::st==labtrial::row::R_IDLE && !mg::shared){
+            pausedAtStart=true;
+            aborting=true;
+            return;
+        }
         if(!success){
             using namespace modmee::models;
             if(!strcmp(why,"residency")) problem=Timeout+resident;
