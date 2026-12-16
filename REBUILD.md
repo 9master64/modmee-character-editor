@@ -1,4 +1,25 @@
-# Modmee private rebuild 4
+# Modmee experimental rebuild
+
+The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
+
+Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## Build and verify
+
+Use the build instructions in README with the VISE 0.6.2 SDK for the editor. Use the 0.5.2 SDK for `CHARACTER_SDK` to retain ABI 1.6 compatibility. Set `VISE_TEST_SDK` to the 0.6.2 headers and `MODMEE_PANEL_TEST=ON`. Build `vise_test`, `file_contracts` and `panel_test` in Release. Run them in a new disposable directory. Pass `--soak` to the panel test. The optional argument to `vise_test` is a verified slot 2 data folder. It uses only the newly built plugin binaries.
+
+Run `python -B tools/check_editor.py --all -j 5` for offline replays. To package a Windows build for a fresh LMB folder, use Python 3.11 or newer.
+
+```text
+python tools/package_lmb.py out/Release Modmee-LMB.zip
+python tools/package_lmb.py out/Release Modmee-LMB-full.zip --vise VISE-Runner-Bundle-0.6.2-windows-x64.zip
+```
+
+The second command verifies the official archive and includes selected runtime files with their licenses. It omits the standalone input proxy, settings, scripts and mouse plugin. Both packages exclude personal slots and game files.
+
+The SDK offline host lacks game natives. Check for successful registration with the simulated hosts, then test in game. Verify F4, F5, both import modes, preview cancellation, return, player visibility, movement, inventory, vehicle entry, appearance after loading and repeated switches. Test a salon purchase and NPC switching separately. Offline checks cannot establish these outcomes.
+
+## Earlier private rebuild 4
 
 This private candidate builds on a5957d9 and keeps the 0.36.4 plugin interface. The Windows archive has the plugin folder layout and matching Python tools. It contains no game, profiles, third-party loader, SDK or imported models. It has not been tested inside the game.
 

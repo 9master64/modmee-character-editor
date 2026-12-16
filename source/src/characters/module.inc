@@ -189,7 +189,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     photo::stream10::names=v.mesh;photo::stream10::atlasKey=v.combined;
 
     if(core_init(host,dir.c_str())||!g_log)return VISE_ERR_NOT_FOUND;
-    people_load();
+    people_load(true); // A new load may immediately follow a repaired installation.
     if(g_people.empty()){
         logf("Character import: missing or empty modmee_people.txt in slot %u",i);
         core_shutdown();

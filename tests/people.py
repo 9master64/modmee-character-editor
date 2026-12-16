@@ -42,7 +42,7 @@ uint64_t refused=0;
 bool not_offered(uint64_t h){return h==refused;}
 #define _wfopen(path, mode) fopen("modmee_people.txt","rb")
 ''' + part(plugin, "std::string trim(", "uint64_t parse_hex(") + part(
-    plugin, "void people_load()\n{", "void become_menu_shutdown();"
+    plugin, "void people_load(", "void become_menu_shutdown();"
 ) + part(editor, "std::string cc_lower(", "std::string cc_upper(") + part(
     editor, '#include "people_tags.inc"', '// the person whose look is worn now:'
 ) + r'''

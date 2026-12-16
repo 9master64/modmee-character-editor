@@ -1,0 +1,40 @@
+"""Generate an editor-only LMB package from a synthetic Release directory."""
+from pathlib import Path
+import hashlib
+import sys
+import tempfile
+import zipfile
+
+root = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(root / "tools"))
+import package_lmb as lmb
+
+with tempfile.TemporaryDirectory() as tmp:
+    build = Path(tmp)
+    for name in lmb.BINARIES:
+        (build/name).write_bytes(b"MZ" + name.encode())
+    (build/"modmee_character_2.asi").write_bytes(b"private")
+    (build/"modmee.ini").write_bytes(b"user settings")
+    output = build/"lmb.zip"
+    lmb.package(build, output)
+    with zipfile.ZipFile(output) as z:
+        members = {name for name in z.namelist() if not name.startswith("Modmee-docs/")}
+        expected = set(lmb.BINARIES.values()) | {p.name for p in (root/"plugins").iterdir()
+                                                if p.name.startswith("modmee_") and p.suffix in (".txt", ".tsv")
+                                                and p.name.startswith(("modmee_controls_default", "modmee_people",
+                                                                       "modmee_language", "modmee_src_shape"))}
+        assert members == {"bin/vise/plugins/"+name for name in expected}
+        for line in z.read("Modmee-docs/SHA256SUMS.txt").decode().splitlines():
+            digest, name = line.split("  ")
+            assert hashlib.sha256(z.read(name)).hexdigest() == digest
+            members.remove(name)
+        assert not members
+    for name in lmb.RUNTIME:
+        assert not name.endswith((".ini", ".ps1", "xinput1_4.dll", "vise-mnk.asi"))
+    try:
+        lmb.package(build, build/"bad.zip", output)
+    except ValueError:
+        assert not (build/"bad.zip").exists()
+    else:
+        raise AssertionError("Unexpected VISE bundle accepted")
+print("PASS LMB root layout, checksums, private slot exclusion, settings preservation and VISE package validation")

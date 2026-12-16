@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 BUILD = "1.0.2.1"
-VERSION = "0.36.4"
+VERSION = "0.37.0-experimental.1"
 
 
 def require(ok, why):

@@ -59,6 +59,7 @@
 #include "core/wardrobe.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
+#include "vise_compat.hpp"
 #include "core/model_motion.hpp"
 #include "core/return_health.hpp"
 #include "core/stream.hpp"
@@ -76,7 +77,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.36.4"
+#define CORE_VERSION "0.37.0-experimental.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4508,11 +4509,11 @@ std::atomic<int> g_bc_want{-1};     // >= 0: g_people index, -2: the nearest per
 std::atomic<int> g_bc_clothes{-1};
 void VISE_CALL bc_on_action(void* user) { g_bc_want.store(static_cast<int>(reinterpret_cast<intptr_t>(user))); }
 void VISE_CALL bc_on_clothes(void*, int32_t on) { g_bc_clothes.store(on ? 1 : 0); }
-void people_load()
+void people_load(bool initializing = false)
 {
     // Several UI paths can request the list in the same frame.
     static auto retry = std::chrono::steady_clock::time_point{};
-    if (g_people.empty() && std::chrono::steady_clock::now() < retry) return;
+    if (!initializing && g_people.empty() && std::chrono::steady_clock::now() < retry) return;
     g_people.clear();
     if (FILE* f = _wfopen((g_dir / MM_BASE L"_people.txt").c_str(), L"rb")) {
         char line[512];

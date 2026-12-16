@@ -132,6 +132,10 @@ void rows(CcView& v){
             for(auto& c:name)if(c<32||c>126||c=='|')c=' ';
         }
     }
+    if((installed||choice>=0) && !modmee::compat::models(g_host.get())){
+        cc_row(v,4,"Imported models need VISE 0.5.2 or newer with hooks.");
+        return;
+    }
     if(choice<0){
         if(installed)cc_row(v,4,note.empty()?"Character unavailable. Check the import module and log.":note);
         return;
@@ -150,6 +154,7 @@ void press(int action,int i){
         return;
     }
     if(action!=981 && action!=982 && action!=984)return;
+    if(!modmee::compat::models(g_host.get()))return fail("Imported models need VISE hooks.");
     if(importSwitch.busy()||!present(i)||i!=choice||g_subj.cross||g_cc_who!=PERSCHAR_LUCIA)return;
     if(action==982){choice=locate(i+1);note.clear();return;}
     if(!row::lucia()||g_bs_on||!allowed())return fail("Wait until Lucia is free and saving has finished.");

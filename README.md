@@ -27,6 +27,20 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## Experimental 0.37.0-experimental.1
+
+This branch contains the complete editor rework and the custom character importer. The latest stable download above is a different build. Use a separate test installation and back up saves before testing. See [build and test notes](REBUILD.md).
+
+### Larp More Better (LMB)
+
+LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The full test package uses [VISE 0.6.2](https://github.com/letilav0/VISE/releases/tag/v0.6.2).
+
+1. Close the game. Use a fresh LMB test folder. Extract the LMB package beside `launcher.cmd`. The full package replaces the test copy's VISE runtime and bundled plugins. The editor-only package leaves VISE unchanged.
+2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
+3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
+
+With a verified custom slot installed, open **F5 → Character** as Lucia. **Play imported character** keeps Lucia in control and mirrors her pose. **Play as separate body** switches control and has no story inventory. Use Esc during preview to cancel or F5 after handoff to return. Existing numbered modules retain their old code. Install into a fresh test copy with this build's matching `character.bin`.
+
 ## Compatibility
 
 Modmee tries each feature on the running game. There is no list of allowed builds.

@@ -10,6 +10,7 @@
 #include <windows.h>
 
 #include <vise.hpp>
+#include "vise_compat.hpp"
 
 #include <cstdarg>
 #include <cstdio>
@@ -116,8 +117,9 @@ std::string vise_text(const vise_host_api_v1* host)
         ver = "version unknown (vise_core.dll not loaded under that name)";
     char b[512];
     snprintf(b, sizeof b, "VISE %s, host ABI %u.%u (table %u bytes) - this build needs ABI %d.%d+ (%u bytes); vise_core.dll: %ls",
-             ver.c_str(), host ? host->abi_major : 0u, host ? host->abi_minor : 0u, host ? host->size : 0u, VISE_ABI_MAJOR, VISE_ABI_MINOR,
-             static_cast<unsigned>(sizeof(vise_host_api_v1)), core.empty() ? L"?" : core.c_str());
+             ver.c_str(), host && host->size>=8 ? host->abi_major : 0u, host && host->size>=8 ? host->abi_minor : 0u,
+             host ? host->size : 0u, VISE_ABI_MAJOR, int(modmee::compat::editor_minor),
+             modmee::compat::editor_bytes, core.empty() ? L"?" : core.c_str());
     return b;
 }
 
@@ -296,22 +298,23 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     GetModuleFileNameW(self, path, MAX_PATH);
     set_paths(std::filesystem::path(path));
     const vise::Host api(host);
-    if (const auto st = api.check(); st != VISE_OK) {
-        logf("NOT STARTED: this VISE does not fit (check failed, status %d) - %s. Update VISE to 0.4.0 or newer.", int(st), vise_text(host).c_str());
+    if (const auto st = modmee::compat::editor(host); st != VISE_OK) {
+        logf("NOT STARTED: incompatible or incomplete VISE host (status %d) - %s.", int(st), vise_text(host).c_str());
         return st;
     }
     const bool tick = api.has_capability("script_tick"), natives = api.has_natives();
     if (!tick || !natives) {
-        logf("NOT STARTED: this VISE has no %s%s%s - %s. Update VISE to 0.4.0 or newer.", tick ? "" : "script_tick",
+        logf("NOT STARTED: this VISE has no %s%s%s - %s. Check VISE in game. The offline host lacks game natives.", tick ? "" : "script_tick",
              !tick && !natives ? " and no " : "", natives ? "" : "natives", vise_text(host).c_str());
         api.log(VISE_LOG_WARN, tick ? "[modmee] not started: VISE has no natives" : "[modmee] not started: VISE has no script_tick");
         return VISE_ERR_NOT_SUPPORTED;
     }
-    if (const auto st = vise::fill_info(info, "Modmee Character Editor", "0.4.2", "Modmee (built on KLVS and Z-ROX research)"); st != VISE_OK) {
+    if (const auto st = vise::fill_info(info, "Modmee Character Editor", "0.4.3", "Modmee (built on KLVS and Z-ROX research)"); st != VISE_OK) {
         logf("NOT STARTED: VISE refused the plugin's name (status %d) - %s", int(st), vise_text(host).c_str());
         return st;
     }
     std::error_code ec;
+    info->abi_minor = modmee::compat::editor_minor;
     // the log of a version before 0.20.0 goes on under the new name
     if (g_base != L"lucia_mandy" && !std::filesystem::exists(g_dir / (g_base + L".log"), ec))
         std::filesystem::rename(g_dir / L"lucia_mandy.log", g_dir / (g_base + L".log"), ec);
@@ -321,7 +324,9 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
         if (e.path().filename().wstring().rfind(L"live_", 0) == 0)
             std::filesystem::remove(e.path(), ec);
     g_api = host;
-    logf("---- loader 0.4.2 started; core at %ls%s", g_core_src.c_str(), g_hot ? " (VISE runs this .asi from its plugins\\.vise-hot copy: the files stay here)" : "");
+    logf("---- loader 0.4.3 started; core at %ls%s", g_core_src.c_str(), g_hot ? " (VISE runs this .asi from its plugins\\.vise-hot copy: the files stay here)" : "");
+    if (!modmee::compat::models(host))
+        logf("Editor available. Imported characters require a VISE host with ABI 1.6 and hooks.");
     logf("%s; this .asi: %ls", vise_text(host).c_str(), path);
     retire_old();
     if (const auto st = api.register_tick(on_tick, nullptr, &g_tick); st != VISE_OK) {
