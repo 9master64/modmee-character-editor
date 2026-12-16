@@ -1,4 +1,7 @@
 #pragma once
+#include <algorithm>
+#include <cstdint>
+#include <vector>
 // Repair only the exact omission left by a confirmed full outfit request.
 // No swapping back and forth when the game evicts one piece for another.
 namespace modmee::wardrobe {

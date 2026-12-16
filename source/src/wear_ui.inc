@@ -1798,7 +1798,6 @@ std::string wd_names(const std::vector<uint32_t>& hs)
 
 // ---- The editor's copy: what is picked goes on at once (in the copy's own script)
 #include "wardrobe_delivery.hpp"
-#include "core/layer_repair.hpp"
 namespace layer1021 { int equip(vise::NativeHandle,uintptr_t,Item,bool); }
 bool wd_repair_layers(modmee::wardrobe::LayerRepair& job, vise::NativeHandle h, uintptr_t actor,
                       const std::vector<Item>& expected, const std::vector<Item>& live)

@@ -24,6 +24,7 @@ code=r"""
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include "core/layer_repair.hpp"
 """ + section('plugin.cpp','struct Item {','bool g_pool_ok') + section(
     'wear.inc','#include "wardrobe.inc"','struct WdKit {') + section(
     'wear.inc','struct WdExtra {','// The game takes a put-on') + section(
@@ -156,7 +157,7 @@ struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
 const WearSet* wd_confirmed_for_save(const WearSet*);
-struct {bool enabled=true;uint64_t src_model=0;}g_cfg;
+struct {bool enabled=true;uint64_t src_model=0;unsigned source_kit=0;bool source_clothes=false;}g_cfg;
 struct {bool open=false,cmp=false;int page=0;}g_cc;
 struct {bool on=false,look=false,dirty=false;int look_apply=0,model=0;uint32_t who=0;WearSet wear;std::vector<Item> look_items;std::string label;void changed(){assert(false);}}g_pe;
 struct {bool on=false,cross=false;uint32_t real_who=0;uintptr_t ptr=0;Handle h;}g_subj;
@@ -174,7 +175,7 @@ Stage g_stage=Stage::Ready;
 uint32_t g_pending=0,PERSCHAR_LUCIA=11;
 using Outfit=std::vector<Item>;
 Outfit worn,queue,g_wd_seen;
-Outfit capture(Handle){return worn;}
+Outfit playerList; Outfit capture(Handle h){return h.lo==1&&!playerList.empty()?playerList:worn;}
 namespace layer1021 {
 bool enabled=false;
 int calls=0;
@@ -247,7 +248,7 @@ bool accessory(const Item&){return false;}
 // decides whether it accepts a request and when the outfit becomes visible.
 struct CcDoll {
     enum { On=1 }; int st=On,mir=0; Handle h; uintptr_t ptr=456; uint32_t who=0;
-    bool look=false,look_put=false,mir_ok=false; Outfit look_items,mirror; double at=0,dressed_at=0;
+    bool crossed=false;bool look=false,look_put=false,mir_ok=false; Outfit look_items,mirror; double at=0,dressed_at=0;
 };
 Outfit g_src_items;
 uint32_t g_src_head=0;
@@ -4450,6 +4451,16 @@ void lucia_cosmetics(){
     assert(wd_exact_same(companion.companion({head},{before,shop}),{head}));
     puts("PASS Lucia shop preview, cancellation, load and actor boundaries, companion profile, native tattoos and explicit removals");
 }
+
+struct {
+    unsigned kit=0,load=0;
+    uintptr_t actor=0;
+    bool clothes=false,tracked=false;
+    std::map<int,Outfit> picks;
+    bool same_appearance() const {return true;}
+} g_cc_opening_outfit;
+namespace body_preset {Outfit closing(Outfit v,bool){return v;}}
+""" + section('creator.inc','void wd_close_player(const CcDoll& d)\n{','#include "ui1.inc"') + r"""
 void apply_layers(){
     const Item top{0xc2896a70,WD_BASE},shirt{0x1d93b99c,WD_BASE};
     assert(wd_kind_of(top.h)==0 && wd_kind_of(shirt.h)==1);
@@ -4490,9 +4501,17 @@ void apply_layers(){
         assert(wd_set_same(g_wear,su_wear_for_file()));
         auto target=wd_close_outfit(d,worn);
         assert(wd_exact_same(target,whole));
-        g_cc.open=g_subj.on=false;
-        worn=base;
-        wd_exact_note(d.who,target);
+        g_cc.open=false;
+        d.h.lo=456;
+        playerList=base;
+        g_cc_opening_outfit.load=g_load_over_gen;
+        g_cc_opening_outfit.actor=real_player_ptr();
+        g_cc_opening_outfit.tracked=true;
+        g_cc_opening_outfit.picks=old.kinds;
+        wd_close_player(d);
+        assert(wd_exact_same(g_wd_exact.items,whole)&&g_wd_exact.before==base);
+        g_subj.on=false;
+        worn=base;playerList.clear();
         auto player=[](double dt){g_now+=dt;wd_keep_tick();};
         player(.3);player(.3);
         assert(wd_exact_same(worn,whole) && g_wd_exact.verify_at);
