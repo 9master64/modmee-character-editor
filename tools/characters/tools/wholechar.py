@@ -211,7 +211,7 @@ def edit_regions(obj,positions,triangles,original_faces):
     return tags
 
 
-def emit(obj,b,p,skin,box,out,stem,selection,frames):
+def encode_part(obj,b,p,skin,box,selection,frames):
     used,tri=np.unique(obj.faces[selection],return_inverse=True)
     local,inv=np.unique(obj.inv[used],return_inverse=True)
     mesh=SimpleNamespace(P=p[local],U=obj.uv[used],F=tri.reshape(-1,3),ids=inv.ravel())
@@ -232,6 +232,11 @@ def emit(obj,b,p,skin,box,out,stem,selection,frames):
     subset=(ids,indices_local,normals[selected],tangents[selected])
     rows={k:(j[local],w[local]) for k,(j,w) in skin[1].items()}
     blobs,ind,tri,table,rows=K.encode(mesh,b,rig=(skin[0],rows),atlas=True,box=box,frames=subset)
+    return blobs,ind,tri,table,rows,mesh,local,order
+
+
+def emit(obj,b,p,skin,box,out,stem,selection,frames):
+    blobs,ind,tri,table,rows,mesh,local,order=encode_part(obj,b,p,skin,box,selection,frames)
     if stem.endswith('_whole') and getattr(obj,'custom',False):
         faces=np.flatnonzero(selection)
         obj.edit_regions=edit_regions(obj,local[ind],tri,faces if order is None else faces[order])

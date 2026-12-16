@@ -435,7 +435,7 @@ def smoothing_groups(inv,n):
     return groups
 
 
-def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,clothes=(),reference=None,legacy_layout=False):
+def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,clothes=(),reference=None,legacy_layout=False,*,surfaces=None):
     from tools import wholechar as W
     from tools import vertex_colour
     digest=W.sha(path) if path.stat().st_size<=128<<20 else None
@@ -449,7 +449,10 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
     materials=sorted(set(a[-1] for a in attrs))
     labels=[j['materials'][i]['name'] for i in materials]
     colours=None
-    if len(materials)>16 or any(c is not None and not np.all(c==1.) for c in paint):
+    if surfaces is not None:
+        require(not legacy_layout,'separate surfaces do not use the legacy layout')
+        require(not any(c is not None and not np.all(c==1.) for c in paint),'vertex tint requires the atlas path')
+    elif len(materials)>16 or any(c is not None and not np.all(c==1.) for c in paint):
         j['materials'],slots,colours=vertex_colour.layouts(j,attrs,paint)
     else:
         # Identical colour sources can share a tile. Keep material IDs in
@@ -495,7 +498,10 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
     require(large or len(obj.v)<=65535,'more than 65535 distinct positions')
     obj.segmented=large
     obj.normal_groups=smoothing_groups(obj.inv,np.vstack(normals)[used])
-    vertex_colour.render(obj,j,data,attrs,slots,paint,colours,used,legacy_layout)
+    if surfaces is None:
+        vertex_colour.render(obj,j,data,attrs,slots,paint,colours,used,legacy_layout)
+    else:
+        surfaces(obj,j,data,attrs,used)
     obj.custom=True
     if len(j.get('scenes',[]))>1:obj.credit['scene']=j.get('scene',0)
     obj.credit.update(changes)
