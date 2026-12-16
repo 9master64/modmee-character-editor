@@ -150,6 +150,9 @@ void lc_cancel(){}
 void cc_head_pick_end(){}
 void wd_sex_sync(){}  // (both looks have the body of the character: the set stays in place)
 int wd_body_sex(){return g_cc_who==PERSCHAR_JASON ? 2 : 1;}
+#include "core/editor_options.hpp"
+namespace saved_part=modmee::editor;
+saved_part::Options& cc_options(){static saved_part::Options byCharacter[2];return byCharacter[g_cc_who==PERSCHAR_JASON];}
 uint32_t surprise_mask=0;  // what this Surprise picks for the masks (0: none)
 bool su_surprise_page(int page){
     if(page==4) wd_cur().kinds[19]=surprise_mask ? std::vector<Item>{{surprise_mask,WD_BASE}} : std::vector<Item>{};
@@ -253,6 +256,23 @@ int main(){
         g_wd_mask_ids.insert(h);
     }
     M60=ids[0], M59=ids[1], M58=ids[2];
+    for (uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) {
+        fresh(who,1); surprise_mask=M59; pick=1;
+        auto& opt=cc_options(); assert(!opt.locks);
+        opt.toggle(6); opt.toggle(1);
+        g_cc_size=1.125f; g_cc_skin=30; g_full_model=191;
+        frame(SURPRISE); run(2);
+        assert(look_now==0 && look_pending==-1 && mask(g_wear)==M60 && saved()==M60);
+        assert(g_cc_size==1.125f && g_cc_skin==30 && g_full_model==191);
+        opt.toggle(6);
+        frame(SURPRISE); run(2);
+        assert(look_now==0 && mask(g_wear)==M59 && saved()==M59);
+        opt.locks=127;
+        surprise_mask=M58; frame(SURPRISE);
+        assert(!g_su_surp.on && mask(g_wear)==M59);
+        opt.locks=0;
+    }
+    puts("PASS locked base, body and accessories, unlocked re-roll, all locked for both profiles");
     int stale=0, hidden=0, cases=0, control=0;
     for(uint32_t who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(int start:{0,1,2}) for(bool newlook:{false,true}) for(uint32_t pickm:{0u,M59}){
         fresh(who,start);

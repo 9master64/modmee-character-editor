@@ -39,7 +39,64 @@ static bool favorite_test() {
     return true;
 }
 
+static bool editor_tools_test() {
+    using namespace modmee::editor;
+    const Part groups[]={Hair,Cosmetics,Cosmetics,Clothes,Accessories};
+    for (int page=0;page<WD_NPAGES;++page)
+        for (int k:WD_PAGES[page].kinds)
+            if (kindPart(k)!=groups[page]) return false;
+    g_cc_who=PERSCHAR_LUCIA;
+    cc_options().toggle(0);
+    cc_entry().state.wowner=g_cc_who;
+    cc_entry().state.entire=true;
+    cc_entry().generation=g_load_over_gen;
+    if (!cc_entry().ready()) return false;
+    g_cc_who=PERSCHAR_JASON;
+    if (cc_options().keepLook() || cc_entry().ready()) return false;
+    g_cc_who=PERSCHAR_LUCIA;
+    if (!cc_options().locked(0)) return false;
+    ++g_load_over_gen;
+    if (cc_entry().ready()) return false;
+    --g_load_over_gen;
+    cc_entry()={};
+    cc_options()={};
+    modmee::Document doc;
+    if (!doc.parse("size 1.0\nwear 23 12121212\nwear 31 13131313\nwear 38 14141414\nxwear 23 15151515\nwearwas 23 16161616\n",WD_N)) return false;
+    for (auto pair:{std::pair{Accessories,23},std::pair{Hair,31},std::pair{Cosmetics,38}}) {
+        WearSet out;
+        if (!cc_prepare_items(doc,pair.first,out) || out.kinds.size()!=1 || !out.was.empty() ||
+            !out.has(pair.second) || out.kinds.at(pair.second).size()!=1) return false;
+    }
+    tk_reset();
+    g_tkp.part[0]={"editor camera",300,300};
+    g_tkp.n=1;
+    g_tkp.ticks=1;
+    tk_reset();
+    g_tkp.part[0]={"wardrobe reads",4,3};
+    g_tkp.n=1;
+    g_tkp.ticks=2;
+    g_tkp.tick_sum=4;
+    tk_game_sample();
+    g_dir=std::filesystem::temp_directory_path() / L"diagnostics-test";
+    if (!std::filesystem::create_directory(g_dir)) return false;
+    cc_local_report();
+    const auto path=g_dir / L"modmee_diagnostics.txt";
+    std::ifstream stream(path);
+    std::string data((std::istreambuf_iterator<char>(stream)),{});
+    stream.close();
+    if (data.find("Outfit layout mismatch")==data.npos || data.find("editor camera")!=data.npos ||
+        data.find("wardrobe reads")==data.npos || data.find("diagnostics-test")!=data.npos) return false;
+    std::filesystem::remove(path);
+    std::filesystem::remove(g_dir);
+    g_dir.clear();
+    tk_reset();
+    g_cc_who=0;
+    puts("PASS partial wardrobes, category map, locks, recovery ownership, load invalidation, local diagnostics and gameplay isolation");
+    return true;
+}
+
 int main(int argc,char** argv) {
+    if (!editor_tools_test()) return 24;
     if(!favorite_test())return 23;
     const HRESULT co=CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     g_su_still=true;

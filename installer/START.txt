@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.0-rc.1
+Modmee Character Editor 0.38.0-rc.2
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -16,6 +16,17 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    to resume. A previous stock.msc is backed up before replacement.
 5. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
    close the VISE menu, then press F5 in free roam.
+
+New in this build
+
+Under F5 > Saved characters, choose which section to load before selecting
+a slot, set Surprise me locks, restore the appearance from a checked F5
+opening or save a local diagnostic report. The checkpoint expires on load.
+Show > Recent lists recent wardrobe picks for this session.
+
+If a tool download fails, check the named host, system clock, Windows
+updates and proxy settings. Run Build pictures again to resume. Never
+disable certificate checks.
 
 Finding items
 

@@ -59,6 +59,7 @@
 #endif
 #include "core/wardrobe.hpp"
 #include "core/favorites.hpp"
+#include "core/editor_options.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
 #include "vise_compat.hpp"
@@ -79,7 +80,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0-rc.1"
+#define CORE_VERSION "0.38.0-rc.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -251,11 +252,26 @@ void tk_end()
     ++g_tkp.ticks;
     g_tkp.in = false;
 }
+std::string tk_game_summary;
+void tk_game_sample()
+{
+    if (!g_tkp.ticks || !g_tkp.n) return;
+    const auto &peak=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
+        [](const TkPart& a,const TkPart& b){return a.max<b.max;});
+    const auto &total=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
+        [](const TkPart& a,const TkPart& b){return a.sum<b.sum;});
+    char line[512]{};
+    snprintf(line,sizeof line,"gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms highest total %s %.3f ms/tick",
+        g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
+        g_tkp.wait_max,peak.name,peak.max,total.name,total.sum/g_tkp.ticks);
+    tk_game_summary=line;
+}
 void tk_reset()
 {
     const int n = g_tkp.n;
     for (int i = 0; i < n; ++i)
         g_tkp.part[i].sum = g_tkp.part[i].max = 0;
+    g_tkp.n=0;
     g_tkp.ticks = g_tkp.long_ticks = g_tkp.long_gaps = 0;
     g_tkp.tick_sum = g_tkp.tick_max = g_tkp.gap_sum = g_tkp.gap_max = g_tkp.wait_max = g_tkp.wait_sum = 0;
 }
@@ -4975,6 +4991,15 @@ void VISE_CALL on_tick(void*, double dt)
             gt_tick_leave();
         }
     } tick_lock;
+    // Drop the previous mode's partial interval including the transition tick.
+    static bool editing=false;
+    const bool busy=g_cc.open || g_subj.on || ch_hold() || g_load_screen || g_load_now || importSwitch.running();
+    if (editing!=busy) {
+        tk_reset();
+        g_tkp.t_prev_start=0;
+        g_tkp.since=-1;
+        editing=busy;
+    }
     tk_begin(tk_asked);
     if (dt > 0 && dt < 5)
         g_now += dt;
@@ -4988,12 +5013,9 @@ void VISE_CALL on_tick(void*, double dt)
                  g_subj.on ? "open" : "closed");
             // Script callbacks are not rendered frames. Report the most expensive
             // measured section and lock waits separately, including during gameplay.
-            if (!g_cc.open && g_tkp.ticks && g_tkp.n) {
-                const auto &peak=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
-                    [](const TkPart& a,const TkPart& b){return a.max<b.max;});
-                logf("gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms",
-                    g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
-                    g_tkp.wait_max,peak.name,peak.max);
+            if (!editing && g_tkp.ticks && g_tkp.n) {
+                tk_game_sample();
+                logf("%s",tk_game_summary.c_str());
                 tk_reset();
             }
             wc_at = g_now;
@@ -5052,6 +5074,12 @@ void VISE_CALL on_tick(void*, double dt)
         g_cfg_check = g_now;
         load_cfg(false);
     }
+    // A layout mismatch cannot be fixed by changing donors. Do not run
+    // the ordinary model reset with an unreadable outfit pool.
+    if (g_stage==Stage::Broken && !g_pool_ok) {
+        hh_clear_targets();
+        return;
+    }
     if (g_base && g_stage != Stage::Init && !(g_stage != Stage::Broken && in_load()))
         choice_tick();  // every tick, also when the look part is stopped
     tk_lap("hotkeys, commands");
@@ -5063,6 +5091,7 @@ void VISE_CALL on_tick(void*, double dt)
             source_reset();
     }
     if (g_stage == Stage::Broken) {
+        cc_failed_look();
         hh_clear_targets();
         return;
     }
@@ -5096,6 +5125,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
         if (!g_pool_ok) {
             logf("outfit pool code differs from 1.0.2.1 - stopping");
+            cc_local_report();
             g_stage = Stage::Broken;
             return;
         }

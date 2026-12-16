@@ -40,6 +40,7 @@ fixture = fixture.replace('void cc_pick_person(int)', 'void unused_pick(int)')
 code = fixture[:fixture.index('struct WdPut {')] + r"""
 #include <filesystem>
 #include "core/document.hpp"
+#include "core/editor_options.hpp"
 namespace trialwear {void keepBoth(){} void keep(){}}
 namespace inktest { bool active(){return false;} }
 bool lab_close_hold(const List&){return false;}
@@ -468,6 +469,23 @@ int main(){
         cc_save();
         assert(!g_cc_dirty && g_character_revision[j]==generation+1 && !cc_pending_files.count("live.txt"));
         std::ofstream("slot.txt")<<"# Modmee profile 2\nsize 1.0\nskin 1\n";
+        const auto beforeChoice=body_preset::saved;
+        modmee::Document section;
+        assert(section.parse("size 1.03\nskin -7\nface shape 0.7\nc 000003e7 0.4\nwalkstyle 17\nfull_look 8888\n",WD_N));
+        std::string unused;
+        const auto beforeWalk=g_walk_pick;
+        const auto fullBefore=g_full_model;
+        const auto priorSnapshot=cc_snap_take();
+        cc_apply_profile(section,&unused,saved_part::Face);
+        assert(g_fs_v[0]==.7f && g_cc_skin==22 && g_cc_size==priorSnapshot.size && g_cc_over==priorSnapshot.over);
+        assert(g_walk_pick==beforeWalk && body_preset::saved==beforeChoice && g_full_model==fullBefore);
+        cc_apply_profile(section,&unused,saved_part::Hair);
+        assert(g_fs_v[0]==.7f && g_cc_skin==22 && g_cc_over==priorSnapshot.over && body_preset::saved==beforeChoice);
+        cc_apply_profile(section,&unused,saved_part::Body);
+        assert(g_fs_v[0]==.7f && g_cc_skin==-7 && g_cc_size==1.03f && g_cc_over.at(999)==.4f);
+        assert(g_walk_pick==beforeWalk && g_full_model==fullBefore);
+        cc_snap_put(priorSnapshot,true);
+        assert(g_cc_skin==22 && body_preset::saved==beforeChoice);
         const auto undoBefore=g_cc_undo.size();
         cc_slot_load(1);
         assert(g_cc_skin==22 && g_cc_undo.size()==undoBefore && g_cc_note.find("Incomplete")!=std::string::npos);

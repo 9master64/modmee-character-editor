@@ -122,6 +122,9 @@ void su_wd_cards(View&,int,const std::vector<uint16_t>&,const std::vector<uint32
 ''' + part('wear_ui.inc','bool hc_wheel_only(', '\n') + r'''
 using WdFavorites=modmee::wardrobe::Favorites;
 WdFavorites g_wd_favorites;
+#include "core/editor_options.hpp"
+modmee::editor::Recent g_wd_recent;
+bool g_wd_recent_only=false;
 bool g_wd_favorites_only=false;
 ''' + part('wardrobe_favorites.inc','uint64_t wd_favorite_key(', 'void wd_toggle_favorite(') + r'''
 std::vector<uint32_t> search(int page,int k,int sex,const std::string& text,View& v){
@@ -206,6 +209,12 @@ int main(){
         f.items.insert(wd_favorite_key(WD_XARG+int(x-g_wd_extra.data())));
         assert(search(4,19,1,"",v)==std::vector<uint32_t>{feature[0]});
         f.items.clear(); g_wd_favorites_only=false;
+        g_wd_recent_only=true;
+        assert(search(3,1,1,"",v).empty());
+        g_wd_recent.add(wd_favorite_key(int(p-wd::PIECES)));
+        assert(search(3,1,1,"landscape",v)==std::vector<uint32_t>{p->h});
+        assert(search(3,0,1,"",v).empty() && v.rows.back().arg>=0);
+        g_wd_recent_only=false;
         puts("PASS filtered favorites, cross-category jumps, reversed words and donor pieces");
     }
     v.rows.clear();

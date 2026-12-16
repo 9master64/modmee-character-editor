@@ -127,6 +127,13 @@ class InstallerTests
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
         Expect(files.Verify()==21,"payload count");
+        var channel=System.Net.WebExceptionStatus.SecureChannelFailure;
+        var trust=System.Net.WebExceptionStatus.TrustFailure;
+        Expect(Pictures.RetryTls(channel,0),"fallback to TLS 1.2");
+        Expect(!Pictures.RetryTls(channel,1),"bounded retries");
+        Expect(!Pictures.RetryTls(trust,0),"reject untrusted certificate");
+        var msg=Pictures.DownloadError("python.zip",new Uri("https://example.org/private?redact"),trust);
+        Expect(msg.Contains("example.org") && msg.Contains("python.zip") && !msg.Contains("private") && !msg.Contains("redact"),"local download diagnostics");
         Pictures.Verify(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"previews"));
         checks++;
         string a=Fresh("old","stock031");

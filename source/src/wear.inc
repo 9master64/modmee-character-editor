@@ -112,7 +112,7 @@ double wd_ms()
     QueryPerformanceCounter(&c);
     return 1000.0 * static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
 }
-void wd_kits_tick(int budget)
+void wd_kits_tick(int budget, double budget_ms=2.0)
 {
     if (wd_kits_ready())
         return;
@@ -133,6 +133,8 @@ void wd_kits_tick(int budget)
         coll_release(c);
         for (uint32_t h : k.items)
             g_wd_item_piece.emplace(h, static_cast<uint16_t>(i));
+        // Yield between complete kits, after the game's collection is released.
+        if (wd_ms()-t0 >= budget_ms) break;
     }
     static double spent = 0;
     spent += wd_ms() - t0;

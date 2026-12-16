@@ -1,8 +1,14 @@
-# Rebuilding Modmee 0.38.0-rc.1
+# Rebuilding Modmee 0.38.0-rc.2
 
 The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## RC2 verification
+
+Run `python -B tools/check_editor.py editor_options body_presets surprise bodyback jason_wardrobe library`. The panel test also checks the real item decoder, profile ownership, diagnostic output and timing reset.
+
+In free roam, pan with the mouse for a minute without opening the editor. Repeat with the right stick. Save a diagnostic report from Saved characters after each trial and compare the two copies. Measure frame times independently. Repeat after closing F5 and after a mission change. Confirm that a checked restore, a single-section slot load and Undo preserve unrelated settings for both leads. Try locked and unlocked random rolls, then switch characters. A late outfit read may establish missing parts but cannot prove that skin rendered or explain NPC reactions.
 
 ## Appearance persistence checks
 

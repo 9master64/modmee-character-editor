@@ -944,7 +944,7 @@ void wd_build(CcView& v, int page)
         return;
     if (!wheel) {
         wd_load_favorites();
-        cc_row(v,7,"Show\x1f" "All|Favorites",A_WD_FAVORITES,0,g_wd_favorites_only ? "01" : "10");
+        cc_row(v,7,"Show\x1f" "All|Favorites|Recent",A_WD_FAVORITES,0,g_wd_recent_only ? "001" : g_wd_favorites_only ? "010" : "100");
         const auto settings=su_settings();
         for (size_t i=0;i<settings.size();++i) {
             const auto& s=settings[i];
@@ -965,12 +965,13 @@ void wd_build(CcView& v, int page)
                decided ? "" : "on now", !decided);
     }
     const WdSearch q(g_cc.search);
-    const bool favorites = !wheel && g_wd_favorites_only;
+    const bool recent = !wheel && g_wd_recent_only;
+    const bool favorites = !wheel && (g_wd_favorites_only || recent);
     const int fit_body = favorites && !g_pe.on ? wd_clothing_body() : 0;
     auto listed = [&](int arg) {
         if (!favorites) return true;
         if (!g_pe.on && wd_garment(wd_arg_kind(arg))) arg=wd_garment_arg(arg,fit_body);
-        return g_wd_favorites.has(wd_favorite_key(arg));
+        return recent ? g_wd_recent.has(wd_favorite_key(arg)) : g_wd_favorites.has(wd_favorite_key(arg));
     };
     // people's own pieces of this kind (wear.inc), after the catalog's - Lucia's own hair first of all
     std::vector<uint32_t> xrows;
@@ -1020,7 +1021,7 @@ void wd_build(CcView& v, int page)
             preset(WD_XARG + static_cast<int>(xi));
         }
     } else {
-        cc_row(v, 2, std::string(b) + (favorites ? "   /   FAVORITES" : "   /   STAR OR INSERT TO FAVORITE"));
+        cc_row(v, 2, std::string(b) + (recent ? "   /   RECENT" : favorites ? "   /   FAVORITES" : "   /   STAR OR INSERT TO FAVORITE"));
         // ui2 (12-11): None and Default, the first two cards of the category's grid (Del / Home on the keyboard; Undo / Redo)
         int col = 0;
         if (wd_can_none(k)) {
@@ -1084,12 +1085,12 @@ void wd_build(CcView& v, int page)
             if (!m)
                 continue;
             if (!shown++)
-                cc_row(v, 4, favorites ? "Favorites in other categories" : "Matches in other categories");
+                cc_row(v, 4, recent ? "Recent in other categories" : favorites ? "Favorites in other categories" : "Matches in other categories");
             cc_row(v, 6, std::string(WD_SHORT[kinds[c]]) + (q.empty() ? "" : " with '" + g_cc.search + "'"), A_WD_JUMP, page * 100 + static_cast<int>(c),
                    std::to_string(m) + (m == 1 ? " piece" : " pieces"));
         }
         if (!shown) {
-            cc_row(v, 4, favorites ? "No matching favorites. Choose All and click a star or press Insert." :
+            cc_row(v, 4, recent ? "No recent picks here. Choose All to browse." : favorites ? "No matching favorites. Choose All and click a star or press Insert." :
                                     "Nothing on this page fits the search. Clear the search box to see them all.");
             v.rows.back().pic = 40;  // ui1 snap 2: drawn as an empty list
         }

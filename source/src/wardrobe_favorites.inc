@@ -3,6 +3,8 @@
 using WdFavorites=modmee::wardrobe::Favorites;
 WdFavorites g_wd_favorites;
 bool g_wd_favorites_only=false;
+bool g_wd_recent_only=false;
+saved_part::Recent g_wd_recent;
 std::filesystem::path wd_favorites_path() { return g_dir / L"modmee_favorites.txt"; }
 bool wd_read_favorites(const std::filesystem::path& path,WdFavorites& dest)
 {

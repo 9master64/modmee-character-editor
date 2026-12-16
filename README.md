@@ -27,7 +27,18 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.0-rc.1 · Appearance persistence
+## 0.38.0-rc.2 · Saved characters, recovery and performance
+
+On **F5 → Saved characters**, choose **Load from saved character** before selecting a slot. **All** restores the whole character. **Face** uses the saved face sliders and copied face, **Body** includes skin and body controls, **Hair** includes beard and dyes, **Cosmetics** includes nails and tattoos. **Clothes** and **Accessories** are separate. These controls use the regular body. Only All switches the base look. Missing selections in the chosen section return to that section's defaults. Undo reverses the change.
+
+- Under **Surprise me locks**, choose **Keep** on any of seven sections. This also keeps the current base look so switching donors cannot replace a locked part. Settings are separate for the two protagonists for this session.
+- **Restore last checked appearance** returns to the last F5 opening where Modmee could read the played character and verify the equipped body. Each character has a separate checkpoint in memory. Loading a save or passing a loading transition invalidates it. Keep named saves for long-term recovery.
+- **Show → Recent** filters wardrobe cards to the last 64 distinct styles picked this session. The category, fit and search filters still apply.
+- A failed look can release the editor and controls. An incompatible outfit pool stops clothing operations and writes a local compatibility report. Mission recovery checks once more after a change settles in case the body disappeared late.
+- Background catalogue reads run in smaller batches. Gameplay timing excludes the editor and its camera. **Save local diagnostic report** writes build checks and timing totals to `plugins/modmee_diagnostics.txt` without names, paths or raw log contents. Nothing is sent. Script timing is different from FPS. Mouse smoothness still needs live testing.
+- **Build pictures** uses the Windows TLS defaults and can retry a failed negotiation with TLS 1.2. It checks certificates and file hashes. A failure names the host. A retry reuses previously verified downloads.
+
+### Appearance persistence
 
 This is a test build. Keep a separate save. The editor uses existing profiles and does not require a reset.
 
