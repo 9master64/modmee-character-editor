@@ -980,6 +980,10 @@ void fs_x_tick()
             x.dirty = g_fs_x_test_off, x.said_skel = 0;  // (the A/B test: bound again when switched back)
             continue;
         }
+        // With no binding or proof due, a retry is the only use of the skeleton.
+        // Keep actor lifetime and reset checks above this point on every tick.
+        if (!live && x.proof_at <= 0 && (g_now < x.next_bind || g_now - x.want_at >= 0.75))
+            continue;
         // Pose callbacks still verify the complete slot map every time.
         // Avoid opening an unchanged extra skeleton on every script tick.
         if(live && !x.dirty && g_now>=x.inspected && g_now-x.inspected<.1 &&
