@@ -325,6 +325,19 @@ int main(){
     assert(!g_hc_game_list);
     assert(tabs(4,19,1)==1 && !tabs(0,32,1) && tabs(0,32,2)==1);
     puts("PASS extra-only tabs, body filters, masks, player presets and NPCs");
+    g_wd_slot.clear(); g_wd_extra.clear(); g_wd_extra_of.clear();
+    g_wd_kits.clear();g_wd_kits.resize(std::size(wd::PIECES));
+    const auto* shirt=wd_find(0x0300020bu);
+    g_wd_kits[shirt-wd::PIECES].items={shirt->h};
+    g_wd_slot[shirt->h]=11;
+    wd_stock_build();
+    assert(g_wd_extra.size()==2);
+    auto a=wd_arg_item(WD_XARG),b=wd_arg_item(WD_XARG+1);
+    assert(a.h==shirt->h && b.h==a.h && a.v==0x3e73c25e && b.v==0xd0e9dcbf);
+    assert(wd_state_change(a,b) && wd_state_change(b,wd_catalog_item(a.h)));
+    assert(wd_marked({b},b) && !wd_marked({a},b));
+    assert(wd_favorite_key(WD_XARG)!=wd_favorite_key(WD_XARG+1));
+    puts("PASS compatible styles, absent slots skipped, precise worn state and independent stars");
 }
 '''
 

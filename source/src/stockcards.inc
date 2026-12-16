@@ -50,30 +50,41 @@ struct StockCards {
 };
 std::atomic<std::shared_ptr<StockCards>> g_stock;
 std::atomic<int> g_stock_mode{0};
-void su_stock_init(int mode)  // game thread only, one read per module session
+// The game thread requests the pack once. Only the reader touches the file.
+// Publish a complete immutable index, then invalidate the panel on the game thread.
+std::thread stock_reader;
+std::atomic<bool> stock_finished{false};
+void su_stock_stop() {
+    if (stock_reader.joinable()) stock_reader.join();
+}
+bool su_stock_poll() {
+    if (!stock_finished.exchange(false)) return false;
+    auto pack=g_stock.load();
+    if (g_su_log) {
+        char s[128];
+        snprintf(s,sizeof s,"stock_cards=%d loaded %zu pictures",g_stock_mode.load(),pack ? pack->images.size() : size_t(0));
+        g_su_log(s);
+    }
+    return true;
+}
+void su_stock_init(int mode)
 {
-    static bool tried = false, saidOff = false;
-    if (!mode && !saidOff && !tried && g_su_log) {
-        saidOff = true;
-        g_su_log("stock_cards=0 loaded 0 pictures");
-    }
-    if (mode && !tried && !g_su_thumb_dir.empty()) {
-        tried = true;
-        size_t count = 0;
-        try {
-            auto pack = std::make_shared<StockCards>();
-            if (pack->read(g_su_thumb_dir + L"stock.msc")) {
-                count = pack->images.size();
-                g_stock.store(pack);
-            }
-        } catch (...) {}
-        if (g_su_log) {
-            char s[128];
-            snprintf(s,sizeof s,"stock_cards=%d loaded %zu pictures",mode,count);
-            g_su_log(s);
-        }
-    }
+    static bool started=false;
     g_stock_mode.store(mode);
+    if (!mode || started || g_su_thumb_dir.empty()) return;
+    started=true;
+    try {
+        stock_reader=std::thread([path=g_su_thumb_dir + L"stock.msc"] {
+#ifdef _WIN32
+            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+#endif
+            try {
+                auto pack=std::make_shared<StockCards>();
+                if (pack->read(path)) g_stock.store(pack);
+            } catch (...) {}
+            stock_finished.store(true);
+        });
+    } catch (...) { stock_finished.store(true); }
 }
 bool su_stock_has(int body, uint32_t key) {
     auto pack = g_stock.load();

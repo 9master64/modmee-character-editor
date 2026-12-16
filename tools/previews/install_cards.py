@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Publish only complete, validated local item cards. Preserve the last pack."""
+from pathlib import Path
+import json
+import os
+import uuid
+
+from bundle import digest, filehash, validate, LIMIT
+from inputs import local, safe_path
+from previews import check, processes
+
+
+def install(root, plugins, fmt, snapshot=processes):
+    # The ordinary pack is a catalogue illustration, not a record of how a
+    # specific variant is worn. Never pick an arbitrary alternative for an ID.
+    name='states/44e21c90/stock.msc'
+    raw=(root/'manifest.json').read_bytes()
+    if digest(raw)!=root.name:
+        raise ValueError('Invalid local manifest')
+    entry=json.loads(raw)['files'][name]
+    path=root/name
+    if path.stat().st_size>LIMIT:
+        raise ValueError('Preview pack too large')
+    data=path.read_bytes()
+    if digest(data)!=entry['sha256'] or len(validate(data,fmt))!=entry['count']:
+        raise ValueError('Preview pack failed verification')
+    check(snapshot,set())
+    plugins=Path(plugins).absolute()
+    if local(plugins)!=plugins or plugins.name.lower()!='plugins' or not (plugins/'modmee.asi').is_file():
+        raise ValueError('Select the installed Modmee plugins folder')
+    dest=plugins/'modmee_thumbs'
+    safe_path(dest)
+    dest.mkdir(exist_ok=True)
+    target=dest/'stock.msc'
+    safe_path(target)
+    before=filehash(target) if target.exists() else None
+    if before==entry['sha256']:
+        print('Verified existing picture pack. No changes needed.')
+        return
+    tmp=dest/(uuid.uuid4().hex+'.tmp')
+    try:
+        with tmp.open('xb') as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        if filehash(tmp)!=entry['sha256']:
+            raise IOError('Incomplete picture pack')
+        if before:
+            backup=dest/('stock-'+before+'.bak')
+            safe_path(backup)
+            if not backup.exists():
+                import shutil
+                with target.open('rb') as src, backup.open('xb') as out:
+                    shutil.copyfileobj(src,out)
+            if filehash(backup)!=before:
+                raise IOError('Backup verification failed')
+        safe_path(target)
+        if (filehash(target) if target.exists() else None)!=before:
+            raise IOError('Local pictures changed. Try again.')
+        check(snapshot,set())
+        os.replace(tmp,target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    print('Installed',entry['count'],'local pictures. Open F5 on your next launch.')

@@ -1883,7 +1883,8 @@ DWORD WINAPI cc_ui_thread(void*)
     bool shown = false;
     int lw = 0, lh = 0, lx = 0, ly = 0;
     while (!g_ccui.quit.load()) {
-        MsgWaitForMultipleObjects(0, nullptr, FALSE, 15, QS_ALLINPUT);
+        // Opening posts a wake-up. A hidden panel should not poll the desktop at 67 Hz.
+        MsgWaitForMultipleObjects(0, nullptr, FALSE, (g_ccw.v.open || !g_ccw.v.ver) ? 15 : 1000, QS_ALLINPUT);
         MSG m;
         while (PeekMessageW(&m, nullptr, 0, 0, PM_REMOVE)) {
             TranslateMessage(&m);
@@ -1909,6 +1910,7 @@ DWORD WINAPI cc_ui_thread(void*)
             g_suwh.mine=false;
             if (GetCapture()==wnd) ReleaseCapture();
         }
+        if (!v.open && !shown && !g_ty_hook && !g_cgw.shown) continue;
         if (!game || !IsWindow(game)) {
             std::pair<HWND, long> best{nullptr, 0};
             EnumWindows(&cc_enum, reinterpret_cast<LPARAM>(&best));
@@ -2081,6 +2083,7 @@ void cc_ui_stop()
     if (!g_ccui.th)
         return;
     g_ccui.quit.store(true);
+    if (HWND wnd=g_cc_wnd.load()) PostMessageW(wnd,WM_NULL,0,0);
     WaitForSingleObject(g_ccui.th, INFINITE);  // its window procedure lives in this DLL: never leave before it is gone
     CloseHandle(g_ccui.th);
     g_ccui.th = nullptr;
@@ -2960,6 +2963,13 @@ void cc_pad_stop()  // before this DLL goes: the thread runs code of it
     g_cpad.th = nullptr;
 }
 // Every tick, open or not. front: a window of the game is the one in front.
+bool cc_front()
+{
+    if (g_now < g_ccfake.key_until || g_now < g_ccfake.pad_until) return true;
+    DWORD pid=0;
+    const HWND wnd=GetForegroundWindow();
+    return wnd && GetWindowThreadProcessId(wnd,&pid) && pid==GetCurrentProcessId();
+}
 CcPadHit cc_pad_tick(bool front)
 {
     CcPadHit h;
@@ -2973,7 +2983,7 @@ CcPadHit cc_pad_tick(bool front)
     }
     CcPadPage* pg = cc_pad_page();
     g_cpad.direct.store(!pg);
-    if (!g_cpad.th) {
+    if (!g_cpad.th && (g_cc.open || !pg)) {
         g_cpad.quit.store(false);
         g_cpad.th = CreateThread(nullptr, 0, &cc_pad_thread, nullptr, 0, nullptr);
     }
@@ -3008,7 +3018,7 @@ CcPadHit cc_pad_tick(bool front)
     // that order: the game's own partner switch is the other way round (D-pad Right held for its menu, then RB), and must never
     // open the editor.
     if (c && (b & c) == c && (fresh & g_cpad.combo_last)) {
-        if (front) {
+        if (front || (!g_cc.open && cc_front())) {
             h.toggle = true;
             g_cpad.used = g_now;
         }
@@ -8880,8 +8890,8 @@ std::vector<SuSet> su_settings()
     out.push_back({"Wardrobe", "Clothing filter",
                    "Fits body lists matching cuts. All clothes also allows other cuts that may clip. The outfit you are wearing stays on.",
                    2, {SU_CLOTHES_FILTER}, {"Fits body", "All clothes"}});
-    out.push_back({"Pictures", "Create preview pictures",
-                   "Off keeps saved pictures and blocks new captures. On lets the editor take pictures from the game window.",
+    out.push_back({"Pictures", "Local item pictures",
+                   "Use Build pictures in the installer with the game closed. Saved images stay on this PC.",
                    1, {3}, {"Off", "On"}});
     // The editor's own text. A pack is plugins/modmee_language.<code>.tsv (see ui_lang_*); the row is
     // left out while English is the only choice, but the button below is always there to look again.
@@ -8906,7 +8916,7 @@ int su_setting_now(const SuSet& s)
     const int i = s.rows[0];
     if (i == 4) return g_ui_language.index_of(g_ui_language.code);
     if (i == SU_CLOTHES_FILTER) return g_wd_wear_any ? 1 : 0;
-    if (i == 3) return g_cfg.f5_clean_cards ? 0 : 1;
+    if (i == 3) return g_cfg.stock_cards ? 1 : 0;
     return (i == 0 ? g_cfg.enabled : i == 1 ? g_cfg.custom_looks : un_manual_on()) ? 1 : 0;
 }
 void su_settings_rows(CcView& v)
@@ -8967,9 +8977,9 @@ void su_setting_press(int idx, int chip)
         return;
     }
     if (i == 3) {
-        lk_write("f5_clean_cards", !pick);
+        ini_set("stock_cards", pick ? "2" : "0");
         load_cfg(true);
-        if (int(!g_cfg.f5_clean_cards) != pick) {
+        if (int(g_cfg.stock_cards != 0) != pick) {
             g_cc_note = "Could not save picture settings.";
             return;
         }
@@ -11541,7 +11551,11 @@ void cc_publish()
             v.desc = all[v.rows[v.sel].arg].desc;
     }
     std::lock_guard<std::mutex> lk(g_ccui.mx);
-    if (!g_ccui.view.import_id) publish_panel(g_ccui.view,std::move(v));
+    if (!g_ccui.view.import_id) {
+        const bool opening=v.open && !g_ccui.view.open;
+        publish_panel(g_ccui.view,std::move(v));
+        if (opening) if (HWND wnd=g_cc_wnd.load()) PostMessageW(wnd,WM_NULL,0,0);
+    }
 }
 // (12-11 07:20 UTC, the owner: "seems to bug out if a pedestrian attacks me while I use the menu") While the editor is
 // open the played one stands hidden in the world, and the people taken out of the picture still live: a fight with him
@@ -13394,10 +13408,8 @@ void cc_tick()
     if (importSwitch.pending() && !g_cc.open) return; // Keep the release ticks above, yield input to the preview.
     const bool queued = g_story_open.take();
     const bool f5 = cc_key(g_cfg.editor_vk, g_story_key, false) || queued;  // F5, or the key set with editor_key= in the .ini
-    DWORD pid = 0;
-    if (HWND w = GetForegroundWindow())
-        GetWindowThreadProcessId(w, &pid);
-    const bool front = pid == GetCurrentProcessId() || g_now < g_ccfake.key_until || g_now < g_ccfake.pad_until;  // (a test key: as if in front)
+    // Closed gameplay needs a foreground query only on an actual open gesture.
+    const bool front = (g_cc.open || f5) && cc_front();
     const CcPadHit ph = cc_pad_tick(front);
     bool pad_toggle = ph.toggle;
     if (pad_toggle && g_cc.open && g_cpad.tab_btn && (g_cpad.combo & g_cpad.tab_btn) && g_cpad.tab_from >= 0) {
@@ -13912,6 +13924,7 @@ void cc_shutdown()
     g_cvl.key.store(0.f);
     cv_hook_release();
     tb_join();
+    su_stock_stop();
     tc_stop();  // ui2: the picture taker's thread ends before the code it runs goes
     cc_ui_stop();
     cc_pad_stop();

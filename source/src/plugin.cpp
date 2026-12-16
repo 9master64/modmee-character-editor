@@ -78,7 +78,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.37.0"
+#define CORE_VERSION "0.37.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1910,7 +1910,7 @@ void load_cfg(bool force)
         else if (k == "look_keep") each_token(v, [&](const std::string& t) { c.look_keep.insert(static_cast<uint32_t>(parse_hex(t))); });
         else if (k == "look_drop") each_token(v, [&](const std::string& t) { c.look_drop.insert(static_cast<uint32_t>(parse_hex(t))); });
         else if (k == "stock_cards") c.stock_cards = v == "2" ? 2 : v == "1" ? 1 : 0;
-        else if (k == "f5_clean_cards") c.f5_clean_cards = on;
+        else if (k == "f5_clean_cards") c.f5_clean_cards = true;  // legacy setting cannot enable screen capture
         else if (k == "f5_lamp_tls") c.f5_lamp_tls = on;
         else if (k == "garment_any") c.garment_any = std::clamp(atoi(v.c_str()), 0, 15);
         else if (k == "dress_v2") c.dress_v2 = on;
@@ -1952,7 +1952,7 @@ void load_cfg(bool force)
     }
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
-    mm_tc_block(g_cfg.f5_clean_cards);
+    mm_tc_block(true);
     if (g_cfg.f5_clean_cards && g_cfg.edit_twin == 2)
         g_cfg.edit_twin = 0;  // no window still and no swap to a different pose
     g_nostick.clear();
@@ -4977,6 +4977,16 @@ void VISE_CALL on_tick(void*, double dt)
             logf("writes/min: body controls %ld, size %ld, hair names %ld, outfits applied %ld, look dresses %ld (over %.0f s; editor %s)",
                  g_wc.body.exchange(0), g_wc.size.exchange(0), g_wc.hair.exchange(0), g_wc.outfit.exchange(0), g_wc.dress.exchange(0), g_now - wc_at,
                  g_subj.on ? "open" : "closed");
+            // Script callbacks are not rendered frames. Report the most expensive
+            // measured section and lock waits separately, including during gameplay.
+            if (!g_cc.open && g_tkp.ticks && g_tkp.n) {
+                const auto &peak=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
+                    [](const TkPart& a,const TkPart& b){return a.max<b.max;});
+                logf("gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms",
+                    g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
+                    g_tkp.wait_max,peak.name,peak.max);
+                tk_reset();
+            }
             wc_at = g_now;
         }
     }

@@ -2130,6 +2130,15 @@ void tb_look_tick()
 }
 void tb_tick(const CcView& v)
 {
+    if (tb_capture_blocked()) {
+        // No camera, actor scans, directory scans, capture queue or pruning.
+        if (g_stock_mode.load()!=g_cfg.stock_cards) {
+            su_stock_init(g_cfg.stock_cards);
+            ++g_tb_gen;
+        }
+        if (su_stock_poll()) ++g_tb_gen;
+        return;
+    }
     tb_poll_all();
     vc_tick();  // VIEWCOVER hold
     if (!g_cc.open) {
@@ -2320,6 +2329,12 @@ void tb_fill(CcView& v)
         }
         if (r.act != A_WD_PIECE || !r.key)
             continue;
+        if (tb_capture_blocked()) {
+            // The painter resolves only visible swatches, including old PNGs.
+            r.ps = 0;
+            missing |= g_cfg.stock_cards && !g_stock.load();
+            continue;
+        }
         if (g_cfg.stock_cards && su_stock_has(body,r.key)) {
             r.ps = 0;
             continue;
@@ -2329,7 +2344,7 @@ void tb_fill(CcView& v)
         missing|=bh!=1 && lh!=1;
     }
     if(missing && tb_capture_blocked() && cc_is_wd(g_cc.page))
-        v.keys="New pictures off   Settings > Pictures > Create preview pictures   Enter keeps a piece   Esc or F5 close";
+        v.keys="Local pictures   Run Build pictures in the installer with the game closed   Insert stars a style";
     if (g_tb.on) {
         const int left = static_cast<int>(std::count_if(g_tbq.begin(), g_tbq.end(), [](const TbItem& i) { return !i.retake; }));
         v.bake_n = std::max(1, g_tb.done + left + static_cast<int>(g_tb.pre.size()) + (g_tb.one.key ? 1 : 0));

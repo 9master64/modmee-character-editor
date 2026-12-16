@@ -15,6 +15,7 @@ keytype=queue[queue.index('struct TbQKey {'):queue.index('std::string tb_page_id
 cpp=r'''
 #include <algorithm>
 #include <atomic>
+#include <thread>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -74,7 +75,7 @@ int main(){
         StockCards pack;
         assert(!pack.read(f));
     }
-    su_stock_init(2); su_stock_init(2);
+    su_stock_init(2); su_stock_init(2); su_stock_stop(); su_stock_poll();
     assert(logs==1);
     auto pack=g_stock.load();
     assert(pack && pack->images.size()==3);

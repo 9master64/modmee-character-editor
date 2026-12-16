@@ -1,4 +1,4 @@
-Modmee Character Editor 0.37.0
+Modmee Character Editor 0.37.1
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -9,15 +9,20 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
 3. Leave the VISE checkbox clear to install only Modmee. Check it to
    update an older supported VISE installation to 0.6.2. Review the exact
    files and confirm. Keep this folder if you might want to undo changes.
-4. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
+4. Optional. Use Build pictures before launching. Select the game data
+   folder containing packs.rpf and AppxManifest.xml. Confirm to download
+   verified tools for local generation. Allow 20 GiB on the system drive
+   and tens of minutes. Keep the game and launcher closed. Run again
+   to resume. A previous stock.msc is backed up before replacement.
+5. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
    close the VISE menu, then press F5 in free roam.
 
 Finding items
 
 Use the star on a wardrobe card or press Insert to mark that style.
 Show > Favorites filters the list. Choose All to go back. You can search
-by words in any order or by the eight-digit item ID. Turn on Create item
-pictures to capture missing previews locally while idle. Some pieces
+by words in any order or by the eight-digit item ID. Local item pictures
+uses your generated pack without screen capture. Some pieces
 have labels and icons only. No picture pack is bundled.
 
 Custom models
@@ -52,5 +57,5 @@ Source
 Modmee-source.zip contains the editor, installer, importer, build scripts
 and tests. See REBUILD.md there and REVISION.txt here. License texts
 are under Licenses and payload\runtime\licenses.
-https://github.com/Modmee/modmee-character-editor/tree/v0.37.0
+https://github.com/Modmee/modmee-character-editor
 https://github.com/letilav0/VISE/tree/v0.6.2

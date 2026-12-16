@@ -1,0 +1,55 @@
+"""Use private synthetic thumbnails only, never game assets or the desktop."""
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import io
+import sys
+
+root=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(root/'tools/previews'))
+import bundle, export, install_cards, previews
+from PIL import Image
+
+catalogue=list(export.catalogue(root/'source/src'))
+assert len(catalogue)==5350
+assert ('female','0300020b',1,'Hawaiian Shirt Blue Painted Landscape') in catalogue
+assert all(any(export.slot(r[2])==s for r in catalogue) for s in ('ring','neck','bracelet','watch','ears'))
+for n in ['vodka.exe','bin.vodka.exe','larp.exe','GTA6.exe','game_scarlett_master.exe','']:
+    try: previews.check(lambda:[n],set())
+    except RuntimeError: pass
+    else: raise AssertionError(n)
+
+with TemporaryDirectory() as tmp:
+    p=Path(tmp)
+    target=p/'plugins'
+    target.mkdir()
+    (target/'modmee.asi').write_bytes(b'test')
+    pack=target/'modmee_thumbs/stock.msc'
+    pack.parent.mkdir()
+    pack.write_bytes(b'previous')
+    def create():
+        buf=io.BytesIO()
+        Image.new('RGBA',(192,192),(60,120,220,255)).save(buf,format='PNG')
+        return buf.getvalue()
+    image=create()
+    path=p/'example.png'
+    path.write_bytes(image)
+    path.with_suffix('.sha').write_text(bundle.digest(image))
+    paths={key:path for key in ('female:0300020b:44e21c90','male:00000002:44e21c90','male:00000003:abcdef01')}
+    folder=bundle.publish(p/'out','synthetic','png',{k:{'single':False} for k in paths},paths,[],lambda:None)
+    def reject(probe):
+        try:install_cards.install(folder,target,'png',probe)
+        except (RuntimeError,ValueError):return
+        raise AssertionError('Unexpected success')
+    reject(lambda:['vodka.exe'])
+    snapshots=iter([['idle'],['larp.exe']])
+    reject(lambda:next(snapshots))
+    assert pack.read_bytes()==b'previous'
+    for _ in range(2):install_cards.install(folder,target,'png',lambda:['idle'])
+    saved=pack.read_bytes()
+    assert set(bundle.validate(saved,'png'))=={(1,0x0300020b),(2,2)}
+    assert [f.read_bytes() for f in pack.parent.glob('*.bak')]==[b'previous']
+    (folder/'states/44e21c90/stock.msc').write_bytes(b'bad')
+    reject(lambda:['idle'])
+    assert pack.read_bytes()==saved
+    assert not list(pack.parent.glob('*.tmp'))
+print('PASS 5350 catalogue rows, game guard, interrupted publish, default cards, backup, cache hit, corruption')

@@ -1,4 +1,4 @@
-# Rebuilding Modmee 0.37.0
+# Rebuilding Modmee 0.37.1
 
 The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
@@ -12,7 +12,7 @@ Run `python -B tools/check_editor.py --all -j 5` for offline replays.
 
 ### Universal Windows package
 
-Build from a clean Git checkout or the extracted source archive. Use Python 3.11+ for packaging and the Windows x64 .NET Framework 4.8 compiler for the installer. The GUI and installation logic are in [installer](installer/). The installer runs offline. It needs neither Python nor an elevated terminal for a user-writable installation.
+Build from a clean Git checkout or the extracted source archive. Use Python 3.11+ for packaging and the Windows x64 .NET Framework 4.8 compiler for the installer. The GUI and installation logic are in [installer](installer/). Editor installation runs offline. The optional [local picture builder](tools/previews/README.md) fetches pinned tools on first use. It needs neither Python nor an elevated terminal for a user-writable installation.
 
 Download the official [VISE 0.6.2 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.6.2). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
 

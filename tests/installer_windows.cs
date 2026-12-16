@@ -127,6 +127,8 @@ class InstallerTests
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
         Expect(files.Verify()==21,"payload count");
+        Pictures.Verify(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"previews"));
+        checks++;
         string a=Fresh("old","stock031");
         string b=Fresh("runner bin/bin","stock052");
         string c=Fresh("lmb1","lmb051"), d=Fresh("lmb2","lmb053");

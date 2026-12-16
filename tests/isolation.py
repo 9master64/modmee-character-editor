@@ -388,7 +388,7 @@ void publish(){
 struct {int drag=0;bool mine=false;} g_suwh;
 void refresh(){
     // The panel drains input first, then copies the newest published view.
-''' + extract('            DispatchMessageW(&m);\n        }\n', '        if (!game || !IsWindow(game))').split('}\n',1)[1] + r'''
+''' + extract('            DispatchMessageW(&m);\n        }\n', '        if (!v.open && !shown').split('}\n',1)[1] + r'''
 }
 void held_sliders(){
     int queued=0,stale=0,draft=0,sel=0,world=0,disk=0,held=0,fresh=0;

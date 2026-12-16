@@ -57,6 +57,14 @@ def payload(build, vise):
     return data
 
 
+def preview_files():
+    names = ["source/src/wardrobe.inc", "source/src/hairfit.inc"]
+    names += ["tools/previews/" + f for f in (
+        "previews.py", "generate.py", "inputs.py", "install_cards.py", "bundle.py", "decals.py",
+        "export.py", "wardrobe.py", "npc.py", "npc_style.py", "tints.py", "serve.mjs", "render.mjs")]
+    return {name: (ROOT/name).read_bytes() for name in names}
+
+
 def stage(build, vise, folder):
     files = payload(build, vise)
     folder.mkdir(parents=True, exist_ok=False)
@@ -65,6 +73,12 @@ def stage(build, vise, folder):
         target.parent.mkdir(exist_ok=True, parents=True)
         target.write_bytes(data)
     (folder / MANIFEST).write_bytes(manifest(files))
+    previews = preview_files()
+    for name, data in previews.items():
+        path = folder/"previews"/name
+        path.parent.mkdir(parents=True,exist_ok=True)
+        path.write_bytes(data)
+    (folder/"previews.sha256").write_bytes(manifest(previews))
 
 
 def sources():
@@ -105,6 +119,10 @@ def finish(build, vise, folder, output):
     if exe[:2] != b"MZ" or listing not in exe:
         raise ValueError("Recompile the installer with this exact payload")
     files = {"payload/" + name: v for name, v in data.items()}
+    previews = preview_files()
+    if manifest(previews) not in exe or any(source[k] != v for k,v in previews.items()):
+        raise ValueError("Preview sources changed. Rebuild the installer")
+    files.update({"previews/" + name: v for name,v in previews.items()})
     files.update({EXE: exe, MANIFEST: listing, "START HERE.txt": source["installer/START.txt"],
                   "REVISION.txt": (rev + "\n").encode()})
     for name, raw in source.items():

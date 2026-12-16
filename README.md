@@ -27,14 +27,19 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## New in 0.37.0
+## New in 0.37.1
 
-[Download the universal Windows ZIP](https://github.com/Modmee/modmee-character-editor/releases/download/v0.37.0/ModmeeCharacterEditor-0.37.0-Universal.zip)
+* **Build pictures** in the Windows installer renders item cards locally. After installing Modmee, close the game and launcher, select the game data folder and confirm the tool downloads. Allow 20 GiB of free space and tens of minutes for the first run. Run it again to resume. [Local picture guide](tools/previews/README.md)
+* The wardrobe reads verified cards on a background thread. No new screen captures are taken, even with an older configuration. The ZIP includes no pre-generated card pack.
+* Search for an item to see available ways to wear it. Supported tops can have separate style choices. Star a particular style with **Insert**. Each choice must pass the wardrobe’s fit, slot and single-piece checks. One illustration may cover multiple styles.
+* Closing the panel reduces desktop polling. For a stutter report, include the `gameplay timing` line in `modmee.log`, whether F5 was open, and whether the camera was controlled by a mouse or gamepad. Script tick timings measure Modmee work separately from displayed FPS.
+
+### Wardrobe and installation changes from 0.37.0
 
 - The [open-source installer](installer/) finds existing VISE installations, backs up changed files and supports Undo. The optional VISE update is included for offline installation.
 - Click the star on a wardrobe card or press <kbd>Insert</kbd> to favorite the displayed style. Select **Show → Favorites** to see your picks. Stars are shared across characters and saved locally in `plugins\modmee_favorites.txt`. Selecting a star leaves the outfit alone.
 - Type words in any order, such as `gold ring`, or enter an eight-digit item ID. An empty category lists matches elsewhere on the page. Choose **All** to leave the favorites filter.
-- **Create item pictures** in the wardrobe uses the same setting as **Settings → Pictures**. Turn it on to let the editor capture missing previews locally while idle. Existing pictures still show when it is off. Some items only have a name and category icon.
+- Use **Local item pictures** to show or hide the stock pack. Missing pictures keep their category labels.
 - Surprise Me, the clothing preview and saved looks share garment defaults for clothes that require a specific style. Explicit styles from the game are preserved.
 - Trying on a shirt temporarily hides an existing jacket, even when the game and the editor both have it selected.
 - The editor checks profile data before restoring it and shares more of the preview, save and recovery code across characters.
@@ -153,7 +158,7 @@ Click a fitted clothing card or swatch once to wear it on Lucia or Jason. Keyboa
 
 Picking a separate top or bottom clears a conflicting one-piece outfit. A new dress, swimsuit, coverall or uniform replaces incompatible separates. If an older profile has both saved, choose the piece you want once to resolve the conflict.
 
-F5 reads locally generated preview packs from `plugins/modmee_thumbs/stock.msc`. Use the file from your own offline card generator. The release contains no game pictures. The default `stock_cards=2` uses the pack first and skips captures for those cards. Use `1` to prefer existing photos or `0` to ignore the pack. With **Settings → Pictures → Create preview pictures** off, missing items use placeholders until a saved image is available.
+F5 reads `plugins/modmee_thumbs/stock.msc`. See the [current local picture guide](tools/previews/README.md).
 
 ## Fixed in 0.34.1
 
@@ -341,7 +346,7 @@ The small portrait can still lag behind and a look may retry briefly when F5 clo
 
 - **Face edits** recover when the detailed head loads late or moves between memory regions. A new edit takes priority while the face is loading. A reset retries if the game is busy.
 - **Character switching** now checks the visible head before automatically repairing Jason's outfit when a selected look still has its matching torso and legs. The editor blocks face edits while another character is loading.
-- **F5 previews** tell you which character you are editing if a preview fails to load. In **Settings**, turn **Create preview pictures** off to keep existing cards without taking more pictures.
+- **F5 previews** tell you which character you are editing if a preview fails to load.
 - **Skin warmth** and **Butt height** have their own sliders. **Copy clothes** on Someone's look copies a supported outfit without replacing your character's face.
 - **Saved characters** support names in more writing systems. To translate menu labels, copy `plugins/modmee_language.example.tsv` to `plugins/modmee_language.tsv` and edit the text after each tab. Save as UTF-8.
 - **Watch previews** can be undone. Rapid changes to accessories cancel outdated requests.
@@ -382,7 +387,7 @@ If the game cannot create a separate preview, F5 can still edit your active char
 - **Closing F5** with the keyboard releases controls on the same game thread that locked them. Body sliders can still take a few seconds to settle after a switch.
 - **Invisible Lucia or Jason** gets an automatic check when you load a save or the game dresses them again. If their saved outfit is missing body parts, Modmee tries to restore their original body. You don't need to reset your character.
 
-Existing card pictures stay available. By default the camera stays on your character, so missing pictures may remain blank. Set `f5_clean_cards=0` in `modmee.ini` to use the previous picture rack.
+Existing card pictures stay available. The old picture rack was retired in 0.37.1.
 
 ## New in 0.31.1
 
@@ -432,7 +437,7 @@ The full list is in the [release notes](https://github.com/Modmee/modmee-charact
 | **Wardrobe** | Over 6,000 of the game's own pieces on five pages: hair, beards, eyebrows and chest hair; makeup and nails; tattoos; clothes; jewellery, hats, glasses and accessories. Shown as a grid of picture cards, three a line, with a piece's colours and styles as swatches on its card. Search by name, narrow by kind; every kind starts with a None card and a Default card (new in 0.30.0). Tattoos are grouped by the place they take. Tattoos, makeup, nails, jewellery and piercings stack: click a piece again to take it off. |
 | **Body sliders, properly named** | The game's own body controls: fat and muscle per body part, chest, belly, hips, butt, legs, arms, back and neck. Each one says what it does ("Butt fat: more", "Belly muscle", "Hip width"). |
 | **Skin tone and wet skin** | One slider on the page "Body" makes the skin darker or lighter, through the game's own skin shading (face, body, arms and hands together). It stays on the character in the world and is saved with the character; for a person of the world it goes onto everyone of that person. A second slider makes the skin wet. |
-| **Item pictures** | F5 reads your local card pack and cached previews in `modmee_thumbs`. In-game captures are optional. |
+| **Item pictures** | F5 reads your local card pack and cached previews in `modmee_thumbs`. Use Build pictures with the game closed. |
 | **Hair and beard colour wheel** | New in 0.30.0: any colour for hair, beard and eyebrows, with strength and brightness, on a colour wheel (mouse, keys or controller). It stays with the character and works on strand hair. |
 | **Face and head** | Head, jaw, chin, cheeks, eyes, ears, teeth and neck sliders, with a random face and a reset. Jaw, chin, cheeks, nose and lips reshape the face itself (up close: at a distance the game draws a simpler head without the change). |
 | **Whole looks** | Give Lucia the head, skin and body of another adult of the game. Her wardrobe, shops and missions keep working. |
@@ -554,7 +559,7 @@ with how many pieces it has; a gold mark shows the kinds you picked something in
 picture cards, three a line: one card per piece, with its colours or styles as swatches on it (up to 6, then
 "+N"; click a swatch for that style). ON NOW marks what is worn, TRYING ON what you rest on, and a band says which
 worn piece it replaces. Click a fitted garment or swatch once to wear it. Pictures come from the local pack
-and the cache in `modmee_thumbs`. New captures require **Create preview pictures** to be on. Every kind starts with
+and the cache in `modmee_thumbs`. Every kind starts with
 two cards: **None** (that kind off; not for Hairstyle, Hair colour, Beard colour and Eyebrows) and **Default**
 (the game's default outfit pieces of that kind for Lucia and Jason, the person's own piece for a person of the
 world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by the
@@ -833,7 +838,7 @@ always agree.
 | `walk_style`, `walk_motion` | Choose a walking style with `walk_style=1`. Experimental animation changes require `walk_motion=1`. Both characters start with their own walk. |
 | `wear_any` | 1 allows clothing made for a different build. 0 limits the wardrobe to matching cuts. |
 | `knee_fix` | 1 adjusts loose clothes to match taller legs. 0 restores the previous cloth motion. |
-| `f5_clean_cards` | 1 keeps the editor camera on your character and blocks window captures. 0 allows the older picture rack and still covers. |
+| `f5_clean_cards` | Retired. The editor blocks new window captures. |
 | `f5_lamp_tls`, `f5_face_hold`, `f5_reveal` | 1 keeps the lights and face steadier and gives the character time to finish loading. Each can be disabled with 0. |
 | `f5_slider_ms` | Wait 85 ms after a face slider change before refreshing the shape. 0 disables the delay. |
 | `f5_tryon_still` | 1 avoids switching between copies during try-ons when the twin and view cover are enabled. With clean pictures on, the editor uses one live character. |
@@ -846,7 +851,7 @@ always agree.
 | `pad_lock` | The default value of 1 asks the game to pause player controls while F5 is open. Set it to 0 to disable Modmee's game input lock and per-frame action requests. |
 | `close_hold` | New in 0.31.0: after the editor closes, the played character stays hidden at most this many seconds (default 1.5; up to 4 after "Back to the original") until what the close puts on is on, so they show already dressed. 0: shown at once. |
 | `look_clothes` | Set to 1 (default) to include the person's outfit when picking their look. Set to 0 to keep your wardrobe on compatible bodies. |
-| `view_cover` | With `f5_clean_cards=0`, 1 (the default; new in 0.31.0): while Surprise me or a person's look is put on, the view holds still until the whole change is on. 0: as before. |
+| `view_cover` | Legacy picture rack setting. Inactive in 0.37.1. |
 | `edit_twin` | 0 (the default). Experimental, new in 0.31.0: 1 = a second, unseen copy shows the look before while the copy changes; 2 = the still view holds during a try-on. |
 | `pad` | 1 (the default): the editor works with a controller (see [With a controller](#with-a-controller)). 0 switches that off. |
 | `pad_open` | The buttons that open and close the editor: hold the first ones, then press the last (default `RB+RIGHT`, for example `LB+RIGHT`; names: A B X Y LB RB L3 R3 UP DOWN LEFT RIGHT START VIEW; `off`: none). |

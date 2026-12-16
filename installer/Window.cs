@@ -6,8 +6,8 @@ using System.Linq;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.37.0")]
-[assembly:System.Reflection.AssemblyVersion("0.37.0.2")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.37.1")]
+[assembly:System.Reflection.AssemblyVersion("0.37.1.2")]
 
 namespace Modmee.Setup
 {
@@ -18,6 +18,7 @@ namespace Modmee.Setup
         readonly TextBox path = new TextBox();
         readonly CheckBox upgrade = new CheckBox();
         readonly Label summary = new Label(), detail = new Label(), note = new Label();
+        readonly Button pictures = new Button {Text="Build pictures"};
         readonly Button install = new Button(), undo = new Button();
         readonly Color mint = Color.FromArgb(108,238,196), ink = Color.FromArgb(19,24,33),
             card = Color.FromArgb(36,46,61), muted = Color.FromArgb(185,199,218);
@@ -38,7 +39,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="WINDOWS x64  /  0.37.0", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="WINDOWS x64  /  0.37.1", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -57,7 +58,9 @@ namespace Modmee.Setup
             Add(upgrade,34,253,610,32);
             note.ForeColor=muted; Add(note,34,297,623,93);
             Style(install,true); Style(undo,false);
-            Add(undo,34,401,221,47); Add(install,380,401,273,47);
+            Style(pictures,false); Add(pictures,258,401,151,47);
+            pictures.Click+=delegate { BuildPictures(); };
+            Add(undo,34,401,221,47); Add(install,416,401,237,47);
             browse.Click+=delegate {
                 using(var picker=new FolderBrowserDialog { Description="Select a runner folder or the folder containing vise_core.dll.",ShowNewFolderButton=false })
                     if(picker.ShowDialog(this)==DialogResult.OK) Locate(picker.SelectedPath);
@@ -112,7 +115,7 @@ namespace Modmee.Setup
         void Preview()
         {
             var selected=Selected;
-            install.Enabled=undo.Enabled=upgrade.Enabled=false;
+            pictures.Enabled=install.Enabled=undo.Enabled=upgrade.Enabled=false;
             undo.Visible=upgrade.Visible=false;
             undo.Text="Undo last install"; install.Text="Install Modmee";
             note.Text="Close the game before installing. Keep a separate backup of your saves.";
@@ -135,9 +138,28 @@ namespace Modmee.Setup
                     "Changed files are backed up in Modmee-backups.");
                 if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files.";
                 install.Enabled=!pending && count>0;
+                pictures.Enabled=!pending && File.Exists(Files.At(selected.Root,"plugins/modmee.asi"));
                 install.Text=count==0?"Already up to date":upgrade.Checked?"Install with VISE update":"Install Modmee";
             }
             catch(Exception e){ detail.Text=e.Message; }
+        }
+
+        void BuildPictures()
+        {
+            var selected=Selected;
+            if (selected==null || pending) return;
+            try {
+                string folder;
+                using(var picker=new FolderBrowserDialog {Description="Choose game data containing packs.rpf and AppxManifest.xml",ShowNewFolderButton=false}) {
+                    if(picker.ShowDialog(this)!=DialogResult.OK) return;
+                    folder=picker.SelectedPath;
+                }
+                if(MessageBox.Show(this,"Build standalone pictures from your local game files? Close the game first. Allow 20 GB free on the system drive and tens of minutes.\n\n"+
+                   "Downloads verified Python, Pillow, Node, Three.js and SixNG tools to this PC. No game data is uploaded. Existing packs are backed up.\n\n"+
+                   Path.Combine(selected.Root,@"plugins\modmee_thumbs\stock.msc"),Text,MessageBoxButtons.OKCancel,
+                   MessageBoxIcon.Information,MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
+                using(var dialog=new Pictures(folder,selected.Root,AppDomain.CurrentDomain.BaseDirectory)) dialog.ShowDialog(this);
+            } catch(Exception e) { MessageBox.Show(this,e.Message,Text); }
         }
 
         void Apply(bool restore)
@@ -158,7 +180,7 @@ namespace Modmee.Setup
                 else
                 {
                     string dir=tx.Install(upgrade.Checked);
-                    result=dir==null?"Already up to date.":"Modmee installed. Check F4, then F5 in free roam.\n\nBackup\n"+dir;
+                    result=dir==null?"Already up to date.":"Modmee installed. Use Build pictures here for local previews before launching, or open F5 in free roam.\n\nBackup\n"+dir;
                 }
                 MessageBox.Show(this,result,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
             }

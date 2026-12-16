@@ -25,7 +25,9 @@ void show(const std::string& message,bool busy=true){
     v.keys=busy?"Keep the game in focus  /  "+std::to_string((now-started)/1000)+" s":"Open the editor to try again.";
     std::lock_guard<std::mutex> lk(g_ccui.mx);
     if(g_ccui.view.import_id!=id)g_ccui.ev.clear();
+    const bool opening=v.open && !g_ccui.view.open;
     publish_panel(g_ccui.view,std::move(v));
+    if (opening) if (HWND wnd=g_cc_wnd.load()) PostMessageW(wnd,WM_NULL,0,0);
 }
 void hide(){
     std::lock_guard<std::mutex> lk(g_ccui.mx);

@@ -156,7 +156,7 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language;} g_cfg;
+struct Config {int stock_cards=2;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language;} g_cfg;
 std::string content(){
     std::ifstream f("modmee.ini",std::ios::binary);
     return {std::istreambuf_iterator<char>(f),{}};

@@ -949,7 +949,7 @@ void wd_build(CcView& v, int page)
         for (size_t i=0;i<settings.size();++i) {
             const auto& s=settings[i];
             if (s.rows.empty() || s.rows.front()!=3) continue;
-            cc_row(v,7,"Create item pictures\x1f" "Off|On",A_SETTING,int(i),cc_flags(2,su_setting_now(s)));
+            cc_row(v,7,"Local item pictures\x1f" "Off|On",A_SETTING,int(i),cc_flags(2,su_setting_now(s)));
             break;
         }
     }
