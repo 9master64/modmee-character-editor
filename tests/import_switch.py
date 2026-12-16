@@ -19,7 +19,7 @@ modmee::SaveWindow g_save_window;
 #include "core/model_list.hpp"
 int choice=3;int locate(int i){return i;}
 modmee::models::Slot library[8];
-int progress(){return 0;}bool picker=false;
+void stageLibrary(){} int progress(){return 0;}bool picker=false;
 using DWORD=uint32_t;
 struct LASTINPUTINFO { unsigned size; DWORD dwTime; };
 bool GetLastInputInfo(LASTINPUTINFO* p){p->dwTime=1;return true;}

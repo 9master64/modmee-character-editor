@@ -868,7 +868,7 @@ struct Trial {
            !coll_valid(coll) && noLoan() && !uncertain && cam && callbacks && quietWorld &&
            saves && allowed && !stream10::active.load() && !stream10::isolated &&
            !at::installed && !at::enabled.load() && mg::receipt.pending && mg::selected==arm &&
-           mg::item_ok(true) && donor(false) && worldSame() && crowd(false) && stream10::sample(false)>=0){
+           mg::check32() && donor(false) && worldSame() && crowd(false) && stream10::sample(false)>=0){
             logf("Retaining verified mesh requests for a same-model retry");
             parked=true;phase=held;return;
         }
@@ -935,7 +935,7 @@ struct Trial {
             logf("single2 profile=%d hooks=%d routine=%d target=%d",at::profile(*arm)!=nullptr,g_host.has_hooks(),at::knownSetup(),at::target.asset!=nullptr);
             if(before->size()<8||before->size()>255||contains(*before,arm->kit)||contains(*before,mg::donor)||
                !worldSame()||!(reuse ? (mg::selected==arm && mg::check32() && stream10::isolated) :
-                  waitingAssets ? (mg::selected==arm && mg::receipt.pending && mg::item_ok(true) &&
+                  waitingAssets ? (mg::selected==arm && mg::receipt.pending && mg::check32() &&
                                    !stream10::isolated && stream10::sample(false)>=0) : labtrial::row::lab_idle(why))||!imp::build_ok(why)||!mg::abi()||
                !at::available(*arm)||!donor(true)||!crowd(true)||!cameraGone()||look_body_place(0x3f50f104u)){
                 logf("preflight items=%zu world=%d abi=%d available=%d ready=%d why=%s",before->size(),worldSame(),mg::abi(),at::available(*arm),cameraGone(),why.c_str());
@@ -971,7 +971,7 @@ struct Trial {
         if(phase==upload){
             if(cur_script_key()!=ownerKey||ms<readAt)return;
             if(waitingAssets&&!stream10::submitted){
-                if(!identity()||!saveClear()||!mg::item_ok(true)||!donor(false))return;
+                if(!identity()||!saveClear()||!mg::check32()||!donor(false))return;
                 if(!stream10::submitOnce()){
                     waitingAssets=false;return finish(ms,false,"stream request declined");
                 }
@@ -985,7 +985,7 @@ struct Trial {
             if(n!=3 && ms-stable>=(n?12000:8000))return finish(ms,false,"residency");
             if(n!=3)return;
             if(!stream10::prepared12())return finish(ms,false,"preload mismatch");
-            if(!(reuse?mg::check32():mg::item_ok(true))||!donor(false)||(!reuse && !stream10::resolveTable())||!at::knownSetup()||!cameraReady())return finish(ms,false,"selection gate");
+            if(!mg::check32()||!donor(false)||(!reuse && !stream10::resolveTable())||!at::knownSetup()||!cameraReady())return finish(ms,false,"selection gate");
             waitingAssets=false;
             logf("photo world player=%llx count=%zu donor verified",player,before->size());
             auto pos=coords_of(me);

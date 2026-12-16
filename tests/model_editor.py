@@ -73,7 +73,9 @@ bool observed(CcView& dst,CcView&& src){
  return publish_panel(dst,std::move(src));
 }
 #define publish_panel observed
+void logf(const char*,...){}
 namespace model_mesh{
+const char* failure="";
 struct {unsigned mask=0;uint64_t hash=0;}regions;
 void prepare(int){regions.mask=4094;}
 bool accepted=true;

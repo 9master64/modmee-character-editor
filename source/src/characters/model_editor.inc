@@ -182,10 +182,11 @@ void show(){
     if(HWND wnd=g_cc_wnd.load())PostMessageW(wnd,WM_NULL,0,0);
 }
 bool apply(const Shape& next){
+    model_mesh::failure="Model is changing. Try again.";
     if(!visual::live()||!visual::ours(visual::view)||!visual::original(visual::view)||
        owner!=visual::view.model||index!=bank||!model_mesh::preview(next,index))return false;
     if(next[fit::Height]!=shape[fit::Height] && !frame_set(owner,next[fit::Height]*.001f)){
-        model_mesh::preview(shape,index);return false;
+        model_mesh::preview(shape,index);model_mesh::failure="Height unavailable.";return false;
     }
     shape=next;fit::adjustment.store(fit::rig(shape));return true;
 }
@@ -254,7 +255,12 @@ void update(){
         }else return;
         if(next==shape)return;
         auto before=shape;
-        if(!apply(next)){hint="Mesh or landmarks unavailable. Edit skipped.";return;}
+        if(!apply(next)){
+            const char* reason=model_mesh::failure;
+            if(!reason||!*reason)reason="Model is changing. Try again.";
+            if(hint!=reason)logf("MODEL fit skipped slot=%d control=%d reason=%s",index,k,reason);
+            hint=reason;return;
+        }
         if(action==UndoFit){undo.pop_back();redo.push_back(before);}
         else{
             if(action==RedoFit)redo.pop_back();else redo.clear();

@@ -198,6 +198,33 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     g_cfg.import_kit=(dir/L"kits").string();logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
     return VISE_OK;
 }
+// Called synchronously under the same editor gate as step. Only prepare
+// an untouched, verified module. No actor, catalogue insert or camera.
+extern "C" __declspec(dllexport) int modmee_character_prepare_v1(uint64_t magic,uint32_t kit){
+    namespace m=ai::mage;
+    if(magic!=0x4d4d434800320001ULL||!g_log||m::index32>=8||m::current11().kit!=kit||
+       m::receipt.pending||m::selected||m::shared||photo::started||photo::approved||photo::delivered||
+       !ai::g_items.empty()||ai::stagedRaw.owner)return 0;
+    try{
+        std::string why;
+        if(!find_image()||!imp::build_ok(why)||!photo::saveClear())return 0;
+        const auto dir=m::path32/L"kits/additem-arm3-f";
+        const auto& profile=m::profiles32[m::index32];
+        std::vector<ai::PItem> plan;
+        if(!ai::plan_read(dir,plan,why)||plan.size()!=1)return 0;
+        const auto& item=plan.front();
+        const std::string stem=std::string(profile.stem)+"_whole";
+        if(item.tag!="f"||item.kit!=kit||item.kit_name!=profile.stem||item.files.size()!=3||
+           item.donor!=m::donor||item.sex!=2||item.map.size()!=1||item.map.front().from!=m::source||
+           item.map.front().to!=profile.mesh[0]||item.map.front().stem!=stem)return 0;
+        for(int i=0;i<3;i++){
+            const auto k=i==0?1:i==1?0:2;
+            if(item.files[i].name!=stem+modmee::MeshManifest::suffix[k]+".zdd")return 0;
+        }
+        ai::Added files;
+        return ai::files_in(dir,"arm3",item,files,why,true)?1:0;
+    }catch(...){return 0;}
+}
 extern "C" __declspec(dllexport) unsigned modmee_character_leads_v1(){return 3;}
 extern "C" __declspec(dllexport) int modmee_character_ready_v1(){
     using namespace photo;

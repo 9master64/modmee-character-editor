@@ -676,8 +676,28 @@ bool files_host(const std::filesystem::path& dir, const PItem& it, Added& a, uin
     return true;
 }
 
+// Bind immutable raw paths in the first import window. Registration,
+// texture mounting, requests and catalogue changes wait for selection.
+// The slot owns this batch. A process or streamer change invalidates it.
+struct RawBatch {
+    std::filesystem::path dir;
+    std::string manifest;
+    uintptr_t owner=0;
+    std::map<std::string,imp::Meta> rows;
+    bool current(uintptr_t rs,const std::string& man)const{
+        return rs&&owner==rs&&rows.size()==3&&!man.empty()&&manifest==man;
+    }
+    bool read(const std::string& key,uintptr_t vt,imp::Meta& now)const{
+        auto it=rows.find(key);
+        if(it==rows.end())return false;
+        const auto& old=it->second;
+        now.raw=old.raw;
+        return imp::seh_bind(owner,vt,nullptr,&now)&&now.raw==old.raw&&now.h64==old.h64&&
+               now.h32==old.h32&&now.type==old.type&&now.rsc==old.rsc&&now.size==old.size;
+    }
+} stagedRaw;
 // the files of one item: checked, copied into a new live folder, bound, given a slot. false: refused (nothing in the list)
-bool files_in(const std::filesystem::path& dir, const std::string& name, const PItem& it, Added& a, std::string& why)
+bool files_in(const std::filesystem::path& dir, const std::string& name, const PItem& it, Added& a, std::string& why, bool stageOnly=false)
 {
     uintptr_t vt = 0;
     const uintptr_t rs = imp::raw_streamer(vt);
@@ -705,11 +725,15 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
             return false;
         }
     }
+    const bool cached=stagedRaw.current(rs,man);
+    if(stagedRaw.owner&&!cached)return false;
+    if(cached&&stageOnly)return true;
     // a new live folder (never re-used: a path is never bound again with other bytes, import_swap.inc R1)
     const auto live_root = imp::kit_dir() / L"live";
     std::filesystem::create_directories(live_root, ec);
     std::filesystem::path live;
-    for (int tries = 0; tries < 1000; ++tries) {
+    if(cached)live=stagedRaw.dir;
+    else for (int tries = 0; tries < 1000; ++tries) {
         ++g_gen;
         wchar_t nm[96];
         swprintf(nm, 96, L"a%03d-%hs-%hs", g_gen, name.c_str(), it.tag.c_str());
@@ -717,7 +741,7 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
         if (!std::filesystem::exists(live, ec))
             break;
     }
-    if (!std::filesystem::create_directory(live, ec) || ec) {
+    if (!cached && (!std::filesystem::create_directory(live, ec) || ec)) {
         why = "cannot make the live folder";
         return false;
     }
@@ -747,10 +771,23 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
             order.push_back(&f);
     for (const PFile* f : order) {
         const auto src = dir / f->name, dst = live / f->name;
-        if (!CopyFileW(src.c_str(), dst.c_str(), TRUE) || std::filesystem::file_size(dst, ec) != f->bytes) {
+        if ((!cached&&!CopyFileW(src.c_str(), dst.c_str(), TRUE)) || std::filesystem::file_size(dst, ec) != f->bytes || ec) {
             why = "the copy of " + f->name + " into the live folder failed";
             return false;
         }
+    }
+    RawBatch next;
+    if(stageOnly||cached){
+        if(!modmee::MeshManifest::verify(dir,it.kit_name+"_whole",[&](const auto& f,const auto& e){
+            return modmee::mesh_matches(live/f.filename(),e);
+        }))return false;
+        if(stageOnly){next.owner=rs;next.dir=live;next.manifest=man;}
+    }
+    // Check all three retained identities before accepting even the first.
+    std::map<std::string,imp::Meta> confirmed;
+    if(cached){
+        for(auto f:order)if(!stagedRaw.read(f->name,vt,confirmed[f->name]))return false;
+        logf("MODEL prepared files verified kit=%08x",it.kit);
     }
     int fresh = 0, repointed = 0, kept = 0;
     // Keep one immutable path per file across async streamer work, even
@@ -759,16 +796,19 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
     for (const PFile* f : order) {
         Added::F x;
         x.stem = imp::lower(std::filesystem::path(f->name).stem().string());
-        const auto u8 = (live / f->name).u8string();
-        boundPaths.push_back(std::make_unique<const std::string>(reinterpret_cast<const char*>(u8.data()),u8.size()));
-        const auto& p=*boundPaths.back();
-        if (p.size() > 250) {
-            why = "the live path is longer than 250 bytes (vise-vfs's limit): set import_kit to a shorter folder";
-            return false;
-        }
-        if (!imp::seh_bind(rs, vt, p.c_str(), &x.m) || x.m.raw == imp::BAD_RAW || x.m.type >= imp::BAD_TYPE) {
-            why = x.stem + ": RawStreamer did not take the file (R1)";
-            return false;
+        if(cached)x.m=confirmed.at(f->name);
+        else{
+            const auto u8 = (live / f->name).u8string();
+            boundPaths.push_back(std::make_unique<const std::string>(reinterpret_cast<const char*>(u8.data()),u8.size()));
+            const auto& p=*boundPaths.back();
+            if (p.size() > 250) {
+                why = "the live path is longer than 250 bytes (vise-vfs's limit): set import_kit to a shorter folder";
+                return false;
+            }
+            if (!imp::seh_bind(rs, vt, p.c_str(), &x.m) || x.m.raw == imp::BAD_RAW || x.m.type >= imp::BAD_TYPE) {
+                why = x.stem + ": RawStreamer did not take the file (R1)";
+                return false;
+            }
         }
         if (x.stem.find('+') == std::string::npos) {  // a base: its hash64 is the name64 the states get
             const auto m = std::find_if(it.map.begin(), it.map.end(), [&](const PMap& pm) { return pm.stem == x.stem; });
@@ -789,6 +829,11 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
         if(x.m.type!=4||!x.m.rsc||!x.m.h64||taken.count(x.m.h64)||local!=imp::BAD_LOCAL||str!=imp::BAD_STR){
             why="not a fresh private drawable";return false;
         }
+        if(stageOnly){
+            for(const auto& pair:next.rows)if(pair.second.raw==x.m.raw||pair.second.h64==x.m.h64)return false;
+            next.rows.emplace(f->name,x.m);
+            continue;
+        }
         if (local == imp::BAD_LOCAL) {  // a NEW name: the game's add-on route (GUESS A1)
             uint32_t out = 0;
             if (!seh_register(x.m.raw, &out) || out == BAD_REG || out == 0xFFFFFFFFu) {
@@ -808,6 +853,12 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
         logf("additem: %s raw %u type %u rsc %u h64 %016llx slot %u (%s)", x.stem.c_str(), x.m.raw, x.m.type, x.m.rsc, static_cast<unsigned long long>(x.m.h64), x.str,
              x.how.c_str());
         a.files.push_back(std::move(x));
+    }
+    if(stageOnly){
+        if(!next.current(rs,man))return false;
+        stagedRaw=std::move(next);
+        logf("MODEL prepared 3 private files kit=%08x, no stream requests",it.kit);
+        return true;
     }
     logf("additem: %s: %zu file(s) in %ls - %d new slot(s), %d re-pointed, %d kept", it.kit_name.c_str(), a.files.size(), live.c_str(), fresh, repointed, kept);
     return true;

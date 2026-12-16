@@ -29,8 +29,21 @@ bool g_bs_sv=false,g_bs_sq=false,g_load_screen=false,g_load_black=false;
 bool in_load(){return false;}
 path folder(){return current_path();}
 void logf(const char*,...){}
+// Construct the actual FR1 graph with the three streams reached via
+// separate roots and the logical size distinct from its capacity.
+struct Node {uintptr_t ptr[48]{};};
+Node ped,handler,app,list,links[3][7];
+void layout(){
+    ped.ptr[5]=uintptr_t(&handler);handler.ptr[42]=uintptr_t(&app);
+    app.ptr[5]=(1ULL<<32)|2;app.ptr[6]=uintptr_t(&list);
+    int offsets[]={10,0,0,1,0,1,3};
+    for(int k=0;k<3;k++){
+        list.ptr[k*3]=uintptr_t(&links[k][0]);
+        for(int j=0;j<7;j++)links[k][j].ptr[offsets[j]]=j==6?uintptr_t(storage[k].data()):uintptr_t(&links[k][j+1]);
+    }
+}
 namespace visual {
-struct View{uintptr_t model=99;int copy=5;}view;
+struct View{uintptr_t model=uintptr_t(&ped);int copy=5;}view;
 bool live(){return true;}bool ours(View){return true;}bool original(View){return true;}
 }
 struct Item{unsigned h,v;};
@@ -43,14 +56,6 @@ bool fm_write(uintptr_t at,const uint8_t* src,size_t n){
  assert(false);return false;
 }
 ''' +part('facemesh.inc','void fm_dec(', 'void fm_decode_all(')+part('clothmesh.inc','enum { CM_ALL','bool cm_block(')+part('clothmesh.inc','struct CmCand','bool cm_walk(')+part('clothmesh.inc','bool cm_put(','const CmVals* cm_want(')+part('creator.inc','struct CcPair {','const CcPair* cc_pair_of(')+r'''
-bool cm_walk(uintptr_t ptr,std::vector<CmCand>& found,std::string&){
-    assert(ptr==99);
-    for(auto& b:storage)found.push_back({0,0,(uintptr_t)b.data()});
-    return true;
-}
-bool cm_block(uintptr_t at,uint8_t* h,uint32_t& n){
-    n=(storage[0].size()-128)/8;return fm_copy(h,at,128);
-}
 struct FmHead {uint32_t n=0;std::vector<double> P;};
 '''+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+part('sculpt.inc','float fs_ss(','bool fs_mesh_any()')+r'''
 #include "characters/model_mesh.inc"
@@ -69,7 +74,9 @@ int main(int argc,char** argv){
         f.seekg(pos);assert(f.read((char*)bytes.data(),bytes.size()));
     }else{
         bytes.resize(128+8*4096);
-        float bounds[]={-1,-1,-1,0,1.2e-7f,1.2e-7f,3.1e-5f};memcpy(bytes.data()+96,bounds,28);
+        uint32_t fields[3]={0x4042,0,uint32_t((bytes.size()/2)<<8)|33u},mode=1;
+        memcpy(bytes.data(),fields,12);
+        float bounds[]={-1,-1,-1,0,1.2e-7f,1.2e-7f,3.1e-5f};memcpy(bytes.data()+96,bounds,28);memcpy(bytes.data()+108,&mode,4);
         uint32_t clips=0;
         for(int i=0;i<4096;i++){
             double p[]={.012*(i%64-32),i%3?.082:-.083,.023*(i/64-40)};
@@ -79,6 +86,15 @@ int main(int argc,char** argv){
         uint32_t h[8]={0x38435352,0,16};f.write((char*)h,32);f.write((char*)bytes.data(),bytes.size());
     }
     storage[1]=storage[2]=bytes;const auto original=bytes;
+    layout();
+    app.ptr[5]=2;assert(!model_mesh::preview(body,4)&&!writes);layout();
+    list.ptr[3]=list.ptr[0];assert(!model_mesh::preview(body,4)&&!writes);layout();
+    for(auto& level:links)for(auto& node:level){
+        node={};assert(!model_mesh::preview(body,4)&&!writes);layout();
+    }
+    for(int i:{0,9,96,108,112}){
+        storage[1][i]^=1;assert(!model_mesh::preview(body,4)&&writes==0);storage[1][i]^=1;
+    }
     storage[1].back()^=1;assert(!model_mesh::preview(body,4)&&writes==0);storage[1]=bytes;
     g_bs_sq=true;assert(!model_mesh::preview(body,4)&&!writes);g_bs_sq=false;
     assert(!model_mesh::preview(body,1)&&!writes);
@@ -97,7 +113,7 @@ int main(int argc,char** argv){
         int supported=0;
         for(int j=57;j<90;j++){
             Body head{};set(head,j,top(j)?100:-100);
-            if(model_mesh::preview(head,4)){assert(bytes!=original);supported++;}
+            if(model_mesh::preview(head,4)){assert(bytes!=original);supported++;}else printf("Missing %s\n",FS_CTLS[faceControl(j-57)].label);
             reset_model_mesh();assert(bytes==original);
         }
         printf("Face stream changes %d/33\n",supported);
@@ -165,9 +181,9 @@ with tempfile.TemporaryDirectory() as d:
     subprocess.run(['clang++','-std=c++20','-O1','-I',src,'-x','c++','-fsanitize=address,undefined',
                     '-fno-sanitize-recover=all','-','-o',exe],input=code.encode(),check=True)
     subprocess.run([exe],cwd=d,check=True)
-    if 'MODMEE_TEST_MESH' in os.environ:
+    for mesh in filter(None,os.getenv('MODMEE_TEST_MESH','').split(os.pathsep)):
         with tempfile.TemporaryDirectory() as local:
-            subprocess.run([exe,Path(os.environ['MODMEE_TEST_MESH']).resolve()],cwd=local,check=True)
+            subprocess.run([exe,Path(mesh).resolve()],cwd=local,check=True)
 
     if 'MODMEE_TEST_LAYER' in os.environ:
         with tempfile.TemporaryDirectory() as local:

@@ -248,6 +248,32 @@ bool gameFront(){
     DWORD pid=0;
     return GetWindowThreadProcessId(GetForegroundWindow(),&pid)&&pid==GetCurrentProcessId();
 }
+// Prepare at most one other installed model per script tick. Keep the
+// selected model, its module reference and transaction completely separate.
+void stageLibrary(){
+    static unsigned tried=0;
+    if(bank<0||bank>=8||!gameFront()||!allowed()||g_bs_sv||g_bs_sq||!row::quiet_world())return;
+    tried|=1u<<bank;
+    for(int i=0;i<8;i++){
+        if((tried&(1u<<i))||!library[i].ready||library[i].worked||!present(i))continue;
+        tried|=1u<<i;
+        const auto base=std::wstring(L"modmee_character_")+std::to_wstring(i);
+        const auto tail=L"."+std::to_wstring(GetCurrentProcessId())+L".asi";
+        auto run=[&](const std::wstring& leaf){
+            HMODULE h=nullptr;
+            if(!GetModuleHandleExW(0,leaf.c_str(),&h)||!h)return false;
+            using Prepare=int(*)(uint64_t,uint32_t);
+            auto fn=reinterpret_cast<Prepare>(GetProcAddress(h,"modmee_character_prepare_v1"));
+            int ok=fn?fn(magic,kit32[i]):0;
+            FreeLibrary(h);
+            return ok==1;
+        };
+        bool ok=run(base+L".asi");
+        for(int k=48;!ok&&k>0;--k)ok=run(base+L"."+std::to_wstring(k)+tail);
+        logf("MODEL staged bank=%d ready=%d",i,int(ok));
+        return;
+    }
+}
 bool playtick(double dt){
     static uint64_t clearSince=0,reported=0,last=0;
     static bool saved=false;
@@ -329,7 +355,11 @@ bool playtick(double dt){
     int result=hosted?viewStep(magic,dt,mode,li.dwTime,take,&actor,viewerFrames)
                      :entry(magic,dt,mode,li.dwTime,take,&actor);
     if(!marked&&actor&&!g_editor_peds.count(actor)){marked=actor;g_editor_peds[actor]=0;}
-    if(result==1&&ms<deadline+15500)return true;
+    if(result==1&&ms<deadline+15500){
+        if(hosted&&!actor&&!cancel&&!importSwitch.draining()&&progress()==modmee::models::Loading)
+            stageLibrary();
+        return true;
+    }
     if(result==1)logf("PLAY25 preparation timed out; editor resumed");
     if(marked&&!actor){g_editor_peds.erase(marked);marked=0;}
     const bool stopped=importSwitch.draining();

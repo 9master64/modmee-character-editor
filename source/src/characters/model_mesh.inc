@@ -93,8 +93,52 @@ void prepare(int index){
     if(!model.read(reinterpret_cast<char*>(words.data()),8*h[1])||!next.matches(words))return;
     regions=std::move(next);
 }
+// A converted FR1 whole has one primary piece, with three drawable roots.
+// Follow its own geometry links rather than scanning nearby clothing pointers.
+// The final vertex block must independently match the local import.
+bool whole(uintptr_t actor,std::vector<CmCand>& out){
+    auto link=[](uintptr_t ptr,size_t offset){
+        uintptr_t v=0;
+        if(ptr<65536 || ptr>=0x7ffffffff000ULL || (ptr&7) ||
+           !fm_copy(&v,ptr+offset,sizeof v) || v<65536 || v>=0x7ffffffff000ULL || (v&7))return uintptr_t(0);
+        return v;
+    };
+    auto handler=link(actor,40),app=link(handler,0x150);
+    uint32_t counts[2]{};
+    if(!app||!fm_copy(counts,app+40,sizeof counts)||counts[1]!=1||!counts[0]||counts[0]>128)return false;
+    auto list=link(app,48);
+    std::array<uintptr_t,3> roots{};
+    std::vector<CmCand> result;
+    for(unsigned i=0;i<3;i++){
+        auto x=roots[i]=link(list,i*24);
+        for(auto offset:{80,0,0,8,0,8,24})x=link(x,offset);
+        if(!x||std::any_of(result.begin(),result.end(),[&](auto& c){return c.at==x;}))return false;
+        result.push_back({0,i,x});
+    }
+    if(link(actor,40)!=handler||link(handler,0x150)!=app||link(app,48)!=list)return false;
+    for(unsigned i=0;i<3;i++)if(link(list,i*24)!=roots[i])return false;
+    out.swap(result);
+    return true;
+}
+// The typed path identifies a stream, not a guessed 64K page. Validate
+// FR1 position packing and the exact first stream boundary on disk and in use.
+bool layout(const uint8_t* h,uint32_t& count){
+    auto word=[&](int at){uint32_t x;memcpy(&x,h+at,4);return x;};
+    if(word(0)!=0x4042||word(108)!=1)return false;
+    const auto end=(word(8)>>8)*2;
+    if(end<128+64*8||(end-128)%8||end>128+65535*8)return false;
+    for(int i=4;i<92;i+=4){
+        const auto pos=(word(i)>>8)*2;
+        if(pos>128&&pos<end)return false;
+    }
+    for(int j=0;j<3;j++){
+        float a,b;memcpy(&a,h+96+j*4,4);memcpy(&b,h+112+j*4,4);
+        if(!std::isfinite(a)||std::abs(a)>5||!(b>0&&b<=.001f))return false;
+    }
+    count=(end-128)/8;return true;
+}
 bool bind_verified(const std::filesystem::path& root,const std::vector<CmCand>& found){
-    if(found.empty()||found.size()>12)return false;
+    if(found.size()!=3)return false;
     std::string stem;
     if(!kit_name(root,stem))return false;
     std::ifstream file(root/(stem+"_whole+hi.zdd"),std::ios::binary);
@@ -103,28 +147,24 @@ bool bind_verified(const std::filesystem::path& root,const std::vector<CmCand>& 
     const auto offset=h[2]&0x7ffffff0u;
     if(!offset||offset>16777216)return false;
     file.seekg(16+offset);
-    std::vector<uint8_t> original;
+    std::vector<uint8_t> original(128);
+    uint32_t count=0;
+    if(!file.read(reinterpret_cast<char*>(original.data()),128)||!layout(original.data(),count))return false;
+    original.resize(128+8*count);
+    if(!file.read(reinterpret_cast<char*>(original.data()+128),8*count))return false;
     CmPiece next{};
     for(const auto& c:found){
-        if(std::any_of(next.lods.begin(),next.lods.end(),[&](const CmLod& l){return c.at==l.at;}))continue;
         CmLod l;l.at=c.at;l.el=c.el;l.slot=c.slot;
-        if(g_cm_ours.count(c.at)||!cm_block(l.at,l.hdr,l.n)||l.n>65535)continue;
-        l.orig.resize(l.n);
-        if(original.empty()){
-            original.resize(128+8*l.n);
-            if(!file.read(reinterpret_cast<char*>(original.data()),original.size()))return false;
-        }
-        if(!fm_copy(l.orig.data(),l.at+128,8*l.n)||!matches(l,original))continue;
+        if(g_cm_ours.count(c.at)||!fm_copy(l.hdr,l.at,128)||!layout(l.hdr,l.n)||l.n!=count)return false;
+        l.orig.resize(count);
+        if(!fm_copy(l.orig.data(),l.at+128,8*count)||!matches(l,original))return false;
         next.lods.push_back(std::move(l));
     }
-    std::unordered_set<uintptr_t> all;
-    for(const auto& c:found)all.insert(c.at);
-    if(next.lods.empty()||next.lods.size()!=all.size())return false;
-    for(const auto& l:next.lods)if(l.orig!=next.lods.front().orig)return false;
     if(regions.mask){
         if(!regions.matches(next.lods.front().orig))return false;
         regions.locate(next.lods.front());
     }
+    logf("MODEL fit verified vertices=%u levels=%zu",next.lods.front().n,next.lods.size());
     piece=std::move(next);
     return true;
 }
@@ -132,14 +172,26 @@ void reset(){
     cm_give_back(piece,"imported body closed");
     piece={};applied={};
 }
-// Use the same landmark check and displacement functions as the stock
-// head. Isolate the head first because an import is a single whole mesh.
+// Whole-character heads can extend below the nominal neck line. Restrict
+// nose candidates to the central facial profile and ignore projecting kit.
+// Keep the same distance and sample checks as a regular head.
 bool face_points(const CmLod& base,FsLm& marks){
     FmHead head{};
     for(auto word:base.orig){
         double p[3];cm_dec(base,word,p);
-        if(std::abs(p[0])>.125||p[2]<.50||p[2]>.79||p[1]>.14||p[1]<-.225)continue;
+        if(std::abs(p[0])>.125||p[2]<.43||p[2]>.79||p[1]>.14||p[1]<-.15)continue;
+        if((p[2]>.62||p[2]<.515||std::abs(p[0])>.025)&&p[1]<-.07)continue;
         head.P.insert(head.P.end(),p,p+3);++head.n;
+    }
+    if(fs_landmarks(head,marks))return true;
+    if(head.n<1000)return false;
+    // The chin can be below the lower edge of the first window.
+    for(auto word:base.orig){
+        double p[3];cm_dec(base,word,p);
+        if(std::abs(p[0])<.006&&p[2]>=.43&&p[2]<marks.tipZ-.05&&
+           p[2]>marks.tipZ-.129&&p[1]>=marks.tipY&&p[1]<marks.tipY+.035){
+            head.P.insert(head.P.end(),p,p+3);++head.n;
+        }
     }
     return fs_landmarks(head,marks);
 }
@@ -168,7 +220,9 @@ void detail(int k,float amount,const float* p,const FsLm& marks,float* d){
     else if(k==37)d[1]-=amount*fall(x,.035f)*fall(z+.095f,.049f)*fall(y-.065f,.055f);
     else if(k==38)d[0]+=amount*side*fall(x-.052f,.036f)*fall(z+.097f,.053f);
 }
+const char* failure="";
 bool preview(const Body& value,int index){
+    failure="Model changed or saving. Retry when ready.";
     for(int k=modmee::motion::Iris;k<int(value.size());k++)
         if(value[k]&&!modmee::motion::supported(k,regions.mask))return false;
     if(sameBody(applied,value))return true;
@@ -179,8 +233,9 @@ bool preview(const Body& value,int index){
     const auto worn=capture(visual::view.copy);
     if(worn.size()!=1||worn[0].h!=importedKit||worn[0].v!=WD_BASE)return false;
     std::vector<CmCand> found;
-    std::string why;
-    if(!cm_walk(visual::view.model,found,why))return false;
+    failure="Waiting for all three model details.";
+    if(!whole(visual::view.model,found))return false;
+    failure="Model vertices differ from the installed files.";
     if(piece.lods.empty()&&!bind_verified(folder()/std::to_wstring(index)/"kits/additem-arm3-f",found))return false;
     for(auto& c:found)if(std::none_of(piece.lods.begin(),piece.lods.end(),[&](const CmLod& l){return l.at==c.at;}))return false;
     for(auto& l:piece.lods){
@@ -193,6 +248,7 @@ bool preview(const Body& value,int index){
     constexpr int face=modmee::motion::Face;
     const bool sculpt=std::any_of(value.begin()+face+3,value.begin()+modmee::motion::Iris,[](int x){return x!=0;});
     FsLm marks{};
+    failure="Face landmarks missing on this model.";
     if(sculpt&&!face_points(base,marks))return false;
     auto words=base.orig;
     uint32_t clamped=0;
@@ -200,21 +256,22 @@ bool preview(const Body& value,int index){
         double p[3];cm_dec(base,base.orig[i],p);
         double initial[]={p[0],p[1],p[2]};
         unsigned tag=regions.mask?regions.tags[i]:0;
-        if(p[2]>.47 && std::abs(p[0])<.17){
-            const double w=fs_ss(.47f,.55f,float(p[2]))*(1-fs_ss(.11f,.17f,float(std::abs(p[0]))));
+        if(p[2]>.43 && std::abs(p[0])<.17){
+            const double w=fs_ss(.43f,.50f,float(p[2]))*(1-fs_ss(.11f,.17f,float(std::abs(p[0]))));
             const float point[]={float(p[0]),float(p[1]),float(p[2])};
-            float d[3]{};
+            float d[3]{},size[3]{};
             for(int k=0;k<modmee::motion::Iris-face;++k){
                 const int x=value[face+k];if(!x)continue;
                 const auto& ctl=FS_CTLS[modmee::motion::faceControl(k)];
                 const float delta=x*.01f*(x>0?ctl.hi:-ctl.lo);
                 if(k<3){
                     int axis=k==0?0:k==1?2:1;
-                    d[axis]+=delta*(point[axis]-(axis==2?.59f:0.f));
+                    size[axis]+=delta*(point[axis]-(axis==2?.59f:0.f));
                 }else if(ctl.mesh>=0)fs_field(ctl.mesh,delta,point,marks,d);
                 else detail(modmee::motion::faceControl(k),delta,point,marks,d);
             }
-            for(int j=0;j<3;j++)p[j]+=w*std::clamp(d[j],-.025f,.025f);
+            const double front=sculpt?fs_ss(marks.tipY-.03f,marks.tipY-.004f,point[1]):1.;
+            for(int j=0;j<3;j++)p[j]+=w*std::clamp(size[j]+float(front)*d[j],-.025f,.025f);
         }
         regions.detail(value,tag,initial,p);
         modmee::motion::deform(value,p);
@@ -225,10 +282,14 @@ bool preview(const Body& value,int index){
         modmee::motion::garment(value,tag,initial,p);
         if(!std::equal(initial,initial+3,p))words[i]=cm_enc(base.hdr,p,clamped);
     }
-    if(words==base.orig)return false;
+    failure="No vertices in this region.";
+    if(words==base.orig&&piece.lods.front().cur.empty())return false;
+    if(words==piece.lods.front().cur)return false;
+    failure="Model changed during the edit.";
     for(auto& l:piece.lods)if(!cm_put(l,words,l.hdr,"imported body")){
         reset();return false;
     }
+    if(!hasBody(applied))logf("MODEL fit readback OK vertices=%u levels=%zu clipped=%u",base.n,piece.lods.size(),clamped);
     applied=value;
     return true;
 }
