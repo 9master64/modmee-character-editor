@@ -25,7 +25,8 @@ uint64_t fingerprint(){
         if(++n>16384)return 0;
         h=(h^static_cast<unsigned char>(ch))*1099511628211ULL;
     }
-    return n && in.eof()?h:0;
+    if(!n||!in.eof())return 0;
+    return h^model_mesh::regions.hash;
 }
 bool read(Shape& value){
     if(!identity)return false;
@@ -33,7 +34,11 @@ bool read(Shape& value){
     Shape next{};
     uint64_t key=0;
     if(!(in>>key)||key!=identity)return false;
-    for(int j=0;j<int(next.size());j++)if(!(in>>next[j])||next[j]<fit::bottom(j)||next[j]>fit::top(j))return false;
+    for(int j=0;j<int(next.size());j++){
+        if(j==fit::Iris&&(in>>std::ws).eof())break; // earlier 90-value fit
+        if(!(in>>next[j])||next[j]<fit::bottom(j)||next[j]>fit::top(j)||
+           (next[j]&&!fit::supported(j,model_mesh::regions.mask)))return false;
+    }
     if(!(in>>std::ws).eof())return false;
     value=next;return true;
 }
@@ -58,13 +63,13 @@ bool save(){
 // F5's regular page renderer and event queue, with private values. Only
 // controls with an imported-mesh target enter this dispatch table.
 enum { Character,FacePage,BodyPage,ChestPage,BellyPage,HipsPage,ArmsPage,
-       LegsPage,BackPage,NeckPage,Proportions,RigPage,PageCount };
+       LegsPage,BackPage,NeckPage,Proportions,RigPage,ClothingPage,PageCount };
 enum { Adjust=2100,UseLead,Return,SaveFit,ResetFit,UndoFit,RedoFit };
 void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
     v.open=v.model_edit=true;v.import_id=v.view_session=session;
     v.who=jason?2:1;v.base=name+(jason?": Jason":": Lucia");
     v.tabs={"Character","Face","Body"," Chest"," Belly and waist"," Hips and butt",
-            " Arms and shoulders"," Legs"," Back"," Neck and head"," Proportions","Fit"};
+            " Arms and shoulders"," Legs"," Back"," Neck and head"," Proportions","Fit","Clothes"};
     v.tab_changed.resize(v.tabs.size());v.tab=page;v.note=hint;
     v.sel=selected;v.can_undo=!undo.empty();v.can_redo=!redo.empty();
     v.can_save=v.can_reset=true;v.can_cmp=false;v.cam=g_ccam.view;
@@ -73,6 +78,9 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
         const int n=shape[k],lo=fit::bottom(k),hi=fit::top(k);
         char shown[32]{};
         if(k==fit::Height)snprintf(shown,sizeof shown,"%.3f",1+n*.001);
+        else if(k>=fit::Layer)snprintf(shown,sizeof shown,"%+d mm",n);
+        else if(k==fit::Follow)snprintf(shown,sizeof shown,"%d %%",n+100);
+        else if(k>=fit::ShoulderWidth)snprintf(shown,sizeof shown,"%+.1f cm",n*.1);
         else if(k>=fit::Face){
             const auto& c=FS_CTLS[fit::faceControl(k-fit::Face)];
             double value=n*.01*(n>0?c.hi:-c.lo);
@@ -84,6 +92,7 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
         auto& r=v.rows.back();r.key=uint32_t(k+1);
         if(k>=fit::Torso&&k<10&&!(mask&(1u<<k))){r.rest=true;r.value="Bone missing";}
     };
+    const unsigned mapped=model_mesh::regions.mask;
     if(page==Character){
         cc_row(v,2,"IMPORTED MODEL");
         cc_row(v,0,jason?"Use Jason body":"Use Lucia body",UseLead);
@@ -97,18 +106,32 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
         slider("Height and build",fit::Height);
         slider("Body weight",0);slider("Body fat (all parts together)",1);slider("Muscle (all parts together)",2);
         cc_row(v,0,jason?"Use Jason body":"Use Lucia body",UseLead);
-        cc_row(v,4,"Skin layers need compatible materials. Clothing is fitted at import.");
+        cc_row(v,4,"Use Clothes to adjust mapped layers. Skin effects need separate materials.");
     }else if(page==FacePage){
         const char* section="";
-        for(int i=0;i<int(shape.size())-fit::Face;i++){
+        for(int i=0;i<fit::ShoulderWidth-fit::Face;i++){
+            if(!fit::supported(i+fit::Face,mapped))continue;
             const auto& c=FS_CTLS[fit::faceControl(i)];
             if(strcmp(section,c.sect)){section=c.sect;cc_row(v,2,section);}
             slider(c.label,fit::Face+i);
         }
-        cc_row(v,4,"Face shapes require matching landmarks. Iris, pupil and teeth need separate geometry.");
+        if((mapped&0xe00u)!=0xe00u)cc_row(v,4,"Separate iris, pupil and teeth surfaces unlock more sliders on import.");
     }else if(page==RigPage){
         for(int k=3;k<10;k++)slider(fit::labels[k],k);
         slider("Torso depth",39);
+        slider(CF_CTLS[6].label,fit::ShoulderWidth);
+        slider(CF_CTLS[7].label,fit::ArmLength);
+    }else if(page==ClothingPage){
+        if(!(mapped&0x1feu))cc_row(v,4,"Import a garment as a layer to adjust its fit separately.");
+        else{
+            cc_row(v,2,"Fit across layers");
+            slider(modmee::finish::labels[modmee::finish::Fit],fit::Follow);
+            for(int i=0;i<6;i++)slider(CF_CTLS[i].label,fit::Clothes+i);
+            for(int i=0;i<fit::MaxLayers;i++)if(mapped&(2u<<i)){
+                cc_row(v,2,"Layer "+std::to_string(i+1));
+                for(int j=0;j<6;j++)slider(CM_CTLS[j].label,fit::Layer+i*6+j);
+            }
+        }
     }else if(page==Proportions){
         for(int k=0;k<modmee::finish::Fit;k++)slider(modmee::finish::labels[k],30+k);
     }else{
@@ -170,7 +193,7 @@ void update(){
     if(owner!=visual::view.model || index!=bank){
         end();
         if(bank<0||bank>=8)return;
-        index=bank;owner=visual::view.model;identity=fingerprint();
+        index=bank;owner=visual::view.model;model_mesh::prepare(index);identity=fingerprint();
         if(!read(shape))shape=leadBody;
         deferred=model_mesh::hasBody(shape)||shape[fit::Height];
         fit::adjustment.store(fit::rig(shape));
@@ -180,7 +203,7 @@ void update(){
     if(deferred && visual::view.hidden && !g_bs_sv && !g_bs_sq){
         deferred=false;auto next=shape;shape={};
         if(!apply(next)){
-            std::fill(next.begin()+fit::Face,next.end(),0);
+            std::fill(next.begin()+fit::Face,next.begin()+fit::ShoulderWidth,0);
             if(!apply(next)){
                 fit::adjustment.store(0);
                 hint="Mesh not verified. Retry from Character.";
@@ -225,7 +248,7 @@ void update(){
         }else if(action==Adjust){
             if(k<0||k>=int(next.size())||!std::isfinite(frac)||frac<0||frac>1)return;
             int lo=fit::bottom(k),hi=fit::top(k);
-            fit::set(next,k,reset?0:step?shape[k]+step*(k>=fit::Height?5:1):lo+int(std::lround(frac*(hi-lo))));
+            fit::set(next,k,reset?0:step?shape[k]+step*(k>=fit::Height&&k<fit::ShoulderWidth?5:1):lo+int(std::lround(frac*(hi-lo))));
         }else return;
         if(next==shape)return;
         auto before=shape;

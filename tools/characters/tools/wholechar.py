@@ -189,6 +189,28 @@ def corner_digest(rows):
     return hashlib.sha256(np.sort(rows)).hexdigest()
 
 
+def edit_regions(obj,positions,triangles,original_faces):
+    """Map split, reordered render vertices to isolated editable surfaces."""
+    tags=np.zeros(len(positions),dtype='u1')
+    labels={'iris':9,'irises':9,'pupil':10,'pupils':10,'teeth':11,'tooth':11}
+    if obj.layer is not None:
+        for i,layer in enumerate(obj.credit['clothes'],1):
+            if layer['joint']<0:
+                tags[obj.layer[positions]==i]=i
+    # Do not guess from colour, coordinates or a texture atlas. Require
+    # separate materials and disjoint corners, including across UV seams.
+    for label in np.unique(obj.mat):
+        words=label.lower().replace('_',' ').replace('.',' ').replace('-',' ').split()
+        words=[w for w in words if w not in ('left','right','l','r','upper','lower','modmee') and not w.isdecimal()]
+        code=labels.get(' '.join(words))
+        if not code:continue
+        faces=obj.mat[original_faces]==label
+        used=np.unique(triangles[faces])
+        if obj.layer is not None:used=used[obj.layer[positions[used]]==0]
+        if len(used) and not np.isin(used,triangles[~faces]).any():tags[used]=code
+    return tags
+
+
 def emit(obj,b,p,skin,box,out,stem,selection,frames):
     used,tri=np.unique(obj.faces[selection],return_inverse=True)
     local,inv=np.unique(obj.inv[used],return_inverse=True)
@@ -210,6 +232,9 @@ def emit(obj,b,p,skin,box,out,stem,selection,frames):
     subset=(ids,indices_local,normals[selected],tangents[selected])
     rows={k:(j[local],w[local]) for k,(j,w) in skin[1].items()}
     blobs,ind,tri,table,rows=K.encode(mesh,b,rig=(skin[0],rows),atlas=True,box=box,frames=subset)
+    if stem.endswith('_whole') and getattr(obj,'custom',False):
+        faces=np.flatnonzero(selection)
+        obj.edit_regions=edit_regions(obj,local[ind],tri,faces if order is None else faces[order])
     blocks=(out/'diffuse.bc1.s4k').read_bytes()
     files={}; lods=0
     for suffix,(raw,v) in blobs.items():

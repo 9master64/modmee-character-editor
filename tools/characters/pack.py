@@ -129,6 +129,22 @@ def kit(src,here,b):
  (dst/'additem.txt').write_bytes(('\n'.join(lines)).encode())
  (dst/'manifest.txt').write_text(json.dumps(checks,indent=1))
 
+def region_map(stage,profile,tags):
+    if tags is None or not np.any(tags):return
+    root=stage/'kits/additem-arm3-f'
+    data=(root/(profile['stem']+'_whole+hi.zdd')).read_bytes()
+    off=16+(W.u32(data,8)&0x7ffffff0)
+    n=len(tags)
+    require(0<n<=65535 and (W.u32(data,off+8)>>8)*2==128+8*n,'Unexpected edit map size')
+    payload=data[off+128:off+128+8*n]
+    codes=bytes(tags)
+    require(len(codes)==n and max(codes)<=11 and len(payload)==8*n,'Invalid editor regions')
+    h=14695981039346656037
+    for x in payload+codes:h=((h^x)*1099511628211)&0xffffffffffffffff
+    (root/'regions.bin').write_bytes(struct.pack('<4sIQ',b'MMR1',n,h)+codes)
+    print('F5 edit map verified for',n,'vertices, regions',sorted(set(codes)-{0}))
+
+
 def slots():
     return slot_contract.load()
 
@@ -169,6 +185,7 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
         src=wholechar.build(source,slot_contract.RIG,rig,output,prepared=obj)
         verify_wholechar.read_one(src,source)
         kit(src,stage,profile)
+        region_map(stage,profile,getattr(obj,"edit_regions",None))
         atlas(png or src/'diffuse.png',stage,profile)
         print('Verified',len(obj.faces),'triangles, three model files and five texture mip chains.')
     (stage/'asked.txt').write_text('CUSTOM MODEL ATLAS')

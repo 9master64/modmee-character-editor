@@ -73,11 +73,13 @@ bool observed(CcView& dst,CcView&& src){
 }
 #define publish_panel observed
 namespace model_mesh{
+struct {unsigned mask=0;uint64_t hash=0;}regions;
+void prepare(int){regions.mask=4094;}
 bool accepted=true;
 bool hasBody(const modmee::motion::Body& b){return b[1]||b[2]||b[0];}
 bool preview(const modmee::motion::Body&,int){return accepted;}
 }
-""" +part('creator.inc','struct CcName {','bool g_cc_ctl_v2')+part('creator.inc','struct CcPair {','const CcPair* cc_pair_of(')+part('creator.inc','void cc_row_slider(','// the skin tone slider')+part('creator.inc','void cc_row(CcView& v, int kind,','// clothmesh.inc: no shape')+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+r"""
+""" +part('creator.inc','struct CcName {','bool g_cc_ctl_v2')+part('creator.inc','struct CcPair {','const CcPair* cc_pair_of(')+part('creator.inc','void cc_row_slider(','// the skin tone slider')+part('creator.inc','void cc_row(CcView& v, int kind,','// clothmesh.inc: no shape')+part('fit.inc','struct CfCtl {','constexpr int CF_AXIAL')+part('clothmesh.inc','enum { CM_ALL','constexpr float CM_LO')+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+r"""
 #include "characters/import_panel.inc"
 #include "characters/model_editor.inc"
 #undef publish_panel
@@ -109,22 +111,40 @@ int main(){
  continuous=false;
  fit::available=1016;update();
  auto first=session;
- int seen[90]{};
+ int seen[152]{};
  for(int pg=0;pg<PageCount;pg++){
     event(editor_input::Tab,pg);assert(page==pg&&!g_ccui.view.rows.empty());
     for(int i=0;i<int(g_ccui.view.rows.size());i++){
         auto r=g_ccui.view.rows[i];
         if(r.kind!=1)continue;
-        assert(!r.rest&&r.arg>=0&&r.arg<90);seen[r.arg]++;
+        assert(!r.rest&&r.arg>=0&&r.arg<152);seen[r.arg]++;
         int end=fit::top(r.arg)?fit::top(r.arg):fit::bottom(r.arg);event(editor_input::Slider,i,end>0?1:0);assert(shape[r.arg]==end);
         event(editor_input::Undo);assert(shape[r.arg]==0);
         event(editor_input::Redo);assert(shape[r.arg]==end);
         event(editor_input::Reset,i);assert(shape[r.arg]==0);
     }
  }
- for(int i=0;i<90;i++){if(!seen[i])fprintf(stderr,"missing %d\n",i);assert(seen[i]==1);}
+ for(int i=0;i<152;i++){if(!seen[i])fprintf(stderr,"missing %d\n",i);assert(seen[i]==1);}
+ model_mesh::regions.mask=0;
+ event(editor_input::Tab,ClothingPage);
+ for(auto& r:g_ccui.view.rows)assert(r.kind!=1);
+ event(editor_input::Tab,FacePage);
+ int faces=0;for(auto& r:g_ccui.view.rows)if(r.kind==1)++faces;
+ assert(faces==33);
+ model_mesh::regions.mask=4094;
  event(editor_input::Tab,BodyPage);event(editor_input::Slider,3,1);
  event(editor_input::Save);assert(shape[1]==24&&read(shape));
+ for(int k:fit::fatSlots)assert(shape[k]==24);
+ event(editor_input::Tab,ClothingPage);
+ auto layer=std::find_if(g_ccui.view.rows.begin(),g_ccui.view.rows.end(),[](const CcRow& row){
+    return row.kind==1&&row.arg==fit::Layer+6;
+ });
+ assert(layer!=g_ccui.view.rows.end());
+ event(editor_input::Slider,int(layer-g_ccui.view.rows.begin()),1);
+ event(editor_input::Save);
+ Shape reload{};assert(read(reload)&&reload[fit::Layer+6]==20&&!reload[fit::Layer]);
+ model_mesh::regions.mask=0;assert(!read(reload));model_mesh::regions.mask=4094;
+ event(editor_input::Tab,BodyPage);
  for(int i=0;i<300;i++){
     key=7;update();assert(!session&&visual::live()&&!g_ccui.view.open&&!g_import_panel);
     key=7;update();assert(session&&visual::live()&&g_ccui.view.model_edit);
@@ -141,7 +161,7 @@ int main(){
  event(editor_input::Character,1);assert(!visual::live()&&visual::exits==1&&!session&&!g_ccui.view.open&&g_story_open.who==1);
  visual::view.model=77;visual::view.lead=2;editAfterLoad=true;update();
  event(editor_input::Character,2);assert(g_story_open.who==2);
- puts("PASS continuous F5 handoff, cancel, stale click, normal events, 90 unique sliders, reset, Undo/Redo, 300 cycles, both lead profiles and returns");
+ puts("PASS continuous F5 handoff, cancel, stale click, normal events, 152 unique slider bindings, reset, Undo/Redo, 300 cycles, both lead profiles and returns");
 }
 """
 with tempfile.TemporaryDirectory() as d:

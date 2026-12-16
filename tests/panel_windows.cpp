@@ -250,7 +250,7 @@ int main(int argc,char** argv) {
             if(!su_render(v,w,width,height)||!su_save_png(L"models.png"))return 38;
             auto previous=v;
             namespace studio=imported::studio;
-            studio::session=8;
+            studio::session=8;imported::model_mesh::regions.mask=0xe06u;
             studio::shape[1]=10;studio::shape[2]=6;studio::shape[4]=-8;
             studio::hint="Live preview   /   Save fit to keep";
             for(int pg=0;pg<studio::PageCount;pg++){
@@ -259,10 +259,10 @@ int main(int argc,char** argv) {
                 v.ver=++ver;
                 if(v.rows.empty()||!su_render(v,w,width,height))return 39;
                 const wchar_t* image=pg==studio::FacePage?L"regional.png":pg==studio::ArmsPage?L"muscle.png":
-                    pg==studio::Proportions?L"sides.png":pg==studio::BodyPage?L"model-edit.png":nullptr;
+                    pg==studio::Proportions?L"sides.png":pg==studio::BodyPage?L"model-edit.png":pg==studio::ClothingPage?L"layer-fit.png":nullptr;
                 if(image&&!su_save_png(image))return 40;
             }
-            studio::session=0;studio::shape={};v=previous;v.ver=++ver;
+            studio::session=0;studio::shape={};imported::model_mesh::regions={};v=previous;v.ver=++ver;
             puts("PASS F5 imported model normal rows on all pages");
         }
         for(int busy:{1,0}) {

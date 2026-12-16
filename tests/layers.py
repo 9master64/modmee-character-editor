@@ -41,3 +41,18 @@ settle(obj,v)
 assert np.array_equal(before[:3],v[:3]) and np.array_equal(before[6:],v[6:])
 assert layers[0]['crossings_after']<=layers[0]['crossings_before']
 print('PASS layers, planar retarget, native and rigid attachment options, geometry separation and contact counts')
+
+# Match tags after triangle and vertex reordering. Do not infer a pupil
+# from a generic material, or treat a rigid attachment as a garment.
+from tools.wholechar import edit_regions
+obj.mat=np.array(['Iris.L','Pupil_R','Teeth upper','Body','cloth','Iris'])
+obj.layer=np.repeat([0,0,0,0,1,2],3)
+order=np.array([1,4,2,0,3,5])
+tags=edit_regions(obj,np.arange(18).reshape(-1,3)[order].ravel(),np.arange(18).reshape(-1,3),order)
+assert np.array_equal(tags,np.repeat([10,1,11,9,0,0],3))
+obj.layer=None
+tri=np.arange(18).reshape(-1,3)
+tri[3,2]=0
+tags=edit_regions(obj,np.arange(18),tri,np.arange(6))
+assert not tags[:3].any() and list(tags[3:6])==[10]*3
+print('PASS isolated iris, pupil, teeth and cloth regions, shared corner rejection, rigid attachment exclusion')

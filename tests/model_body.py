@@ -102,6 +102,58 @@ int main(int argc,char** argv){
         }
         printf("Face stream changes %d/33\n",supported);
     }
+
+    for(int k:{ShoulderWidth,ArmLength}){
+        Body next{};set(next,k,30);
+        assert(model_mesh::preview(next,4)&&bytes!=original);
+        reset_model_mesh();assert(bytes==original);
+    }
+    // Feed both an actual converter map, when supplied, and labelled synthetic
+    // surfaces. Validate every position word, including those not targeted.
+    if(argc>2)copy_file(argv[2],dir/"regions.bin");
+    else{
+        const size_t n=(original.size()-128)/8;
+        uint64_t h=14695981039346656037ULL;
+        for(size_t i=128;i<original.size();i++)h=(h^original[i])*1099511628211ULL;
+        std::vector<uint8_t> codes(n);
+        for(size_t i=0;i<n;i++){
+            codes[i]=uint8_t(i%12);h=(h^codes[i])*1099511628211ULL;
+        }
+        std::ofstream f(dir/"regions.bin",std::ios::binary);
+        uint32_t hdr[2]={0x31524d4d,uint32_t(n)};
+        f.write((char*)hdr,8);f.write((char*)&h,8);f.write((char*)codes.data(),n);
+    }
+    model_mesh::prepare(4);
+    auto& map=model_mesh::regions;
+    assert(map.mask==(argc>2?6:4094));
+    auto changed=[&](size_t i){return memcmp(original.data()+128+8*i,bytes.data()+128+8*i,8)!=0;};
+    auto isolation=[&](int slot,int tag){
+        Body test{};set(test,slot,top(slot));
+        assert(model_mesh::preview(test,4));
+        int count=0;
+        for(size_t i=0;i<map.tags.size();++i)if(changed(i)){
+            assert(tag?map.tags[i]==tag:map.tags[i]>0&&map.tags[i]<=8);++count;
+        }
+        assert(count&&storage[1]==bytes&&storage[2]==bytes);
+        assert(model_mesh::preview({},4)&&bytes==original);
+    };
+    if(argc>2){isolation(Layer,1);isolation(Layer+6,2);}
+    else{
+        for(int j=0;j<MaxLayers;j++)for(int k=0;k<6;k++)isolation(Layer+6*j+k,j+1);
+        for(int j=0;j<6;j++)isolation(Clothes+j,0);
+        for(int k=Iris;k<=TeethSize;k++)isolation(k,k==Iris?9:k==Pupil?10:11);
+    }
+    Body fit{};set(fit,Fat,20);set(fit,Follow,-100);
+    assert(model_mesh::preview(fit,4));
+    for(size_t i=0;i<map.tags.size();++i)if(map.tags[i]&&map.tags[i]<=8)assert(!changed(i));
+    reset_model_mesh();assert(bytes==original);
+    {std::fstream f(dir/"regions.bin",std::ios::in|std::ios::out|std::ios::binary);
+     f.seekg(8);int value=f.get();f.seekp(8);f.put(char(value^1));}
+    model_mesh::prepare(4);assert(!map.mask);
+    Body unavailable{};set(unavailable,Layer,5);
+    assert(!model_mesh::preview(unavailable,4)&&bytes==original);
+    puts(argc>2?"PASS converted layers 1 and 2 isolated, follow off, invalid map rejected":
+        "PASS 48 layer fits, 6 garment regions, 5 labelled face sliders, follow off, mismatched map rejected");
     assert(model_mesh::preview(body,4));storage[1].back()^=1;auto foreign=storage[1];
     auto next=body;set(next,1,20);assert(!model_mesh::preview(next,4));
     reset_model_mesh();assert(storage[1]==foreign&&bytes==original&&storage[2]==bytes);
@@ -116,3 +168,8 @@ with tempfile.TemporaryDirectory() as d:
     if 'MODMEE_TEST_MESH' in os.environ:
         with tempfile.TemporaryDirectory() as local:
             subprocess.run([exe,Path(os.environ['MODMEE_TEST_MESH']).resolve()],cwd=local,check=True)
+
+    if 'MODMEE_TEST_LAYER' in os.environ:
+        with tempfile.TemporaryDirectory() as local:
+            folder=Path(os.environ['MODMEE_TEST_LAYER']).resolve()
+            subprocess.run([exe,next(folder.glob('*+hi.zdd')),folder/'regions.bin'],cwd=local,check=True)
