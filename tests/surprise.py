@@ -42,6 +42,7 @@ const WearSet* wd_confirmed_for_save(const WearSet* w){return w;}
 #include <vector>
 struct Item;
 bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
+void gt_note_pick(WearSet&,int,uint32_t){assert(false && "mask has no covering layer");}
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
     'wear.inc', '#include "wardrobe.inc"', 'struct WdKit {'
 ) + part('wear.inc', 'struct WdExtra {', '// The game takes a put-on') + part(

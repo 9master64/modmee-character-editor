@@ -7,6 +7,7 @@
 #include "core/profile.hpp"
 #include "core/preview.hpp"
 #include "core/wardrobe.hpp"
+#include "core/favorites.hpp"
 
 struct Part {
     unsigned h,v;
@@ -15,6 +16,23 @@ struct Part {
 using Row=std::vector<Part>;
 using namespace modmee;
 int main() {
+    {
+        wardrobe::Favorites fav;
+        const auto a=fav.key(0x0300020b,0x312b3086), b=fav.key(0x0300020b,0x3e73c25e);
+        std::string disk;
+        auto save=[&](const std::string& s){disk=s;return true;};
+        assert(!fav.toggle(0,save) && fav.toggle(a,save) && !fav.has(b));
+        assert(fav.toggle(b,save) && fav.has(a) && fav.has(b));
+        wardrobe::Favorites restored;
+        assert(restored.read(disk) && restored.items==fav.items);
+        for (size_t n=0;n<disk.size();++n)
+            assert(!restored.read(disk.substr(0,n)) && restored.items==fav.items);
+        assert(!restored.read("Modmee favorites 1\n0300zzzz:00000001\nend\n"));
+        assert(!restored.toggle(a,[](const auto&){return false;}) && restored.has(a));
+        assert(restored.toggle(a,save) && fav.read(disk) && !fav.has(a) && fav.has(b));
+        assert(restored.toggle(b,save) && fav.read(disk) && fav.items.empty());
+        puts("PASS favorite style identity, reload, failed save, truncation and removal");
+    }
     using Editor=Preview<Row,Part>;
     Editor session;
     Row changes{{10,2}};

@@ -1705,6 +1705,10 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
             return 0;
         int idx = -1;
         const int kind = su_hit_box(x, y, &idx);
+        if (kind == 19) {
+            if (m == WM_LBUTTONDOWN) cc_ev(editor_input::Favorite, idx);
+            return 0;
+        }
         const uint32_t hoverKey = (kind == 18 || kind == 10 || kind == 11 || kind == 12) &&
             idx >= 0 && idx < static_cast<int>(w.v.rows.size()) ? w.v.rows[idx].dye_item : 0;
         if (kind == 18 || (g_custom_hover && g_custom_hover != hoverKey)) {
@@ -2550,7 +2554,7 @@ enum CcAct {
     A_SKIN_MATCH,  // bodysteal: the People page's Skin match row (chip 0 body to head, 1 head to body, 2 off; skin_match)
     A_MORE_ALL  // sliders: More's "Show all controls" (the ones that move nothing visible listed too; this session)
     , A_SKIN_GAIN  // bodyback: the People page's Match strength row under Skin match (chip 0..3: 70, 100, 140, 180 %; skin_match_gain)
-    , A_WD_CLOTHES_FILTER
+    , A_WD_CLOTHES_FILTER, A_WD_FAVORITES
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -8983,6 +8987,7 @@ std::string cc_flags(int n, int on)
         s[on] = '1';
     return s;
 }
+#include "wardrobe_favorites.inc"
 #include "wear_ui.inc"
 #include "garment_rgb.inc"
 #include "garment_live.inc"
@@ -10768,6 +10773,11 @@ void cc_build(CcView& v)
     } else if (cc_is_wd(g_cc.page)) {
         if (!clothing_rgb::clothesPanel(v)) {
             wd_build(v, cc_wd_index(g_cc.page));
+            for (auto& row : v.rows) {
+                if (row.kind != 6 || row.act != A_WD_PIECE || row.pic < 50 || row.pic > 52) continue;
+                row.favorite_key = wd_favorite_key(row.arg);
+                row.favorite = g_wd_favorites.has(row.favorite_key);
+            }
             if (material_rgb::clothes() && !g_pe.on && !g_cc.cmp) {
                 for (auto& row : v.rows)
                     if (row.kind == 6 && row.act == A_WD_PIECE && wd_arg_ok(row.arg))
@@ -11255,6 +11265,11 @@ bool su_prev_press(const CcRow& r)
                     w.kinds[c] = it->second;
                 else
                     w.kinds.erase(c);
+                // The temporary removal is over. A later shop choice
+                // must still win against the original clothing history.
+                const auto prior = g_sup.saved.base.find(c);
+                if (prior != g_sup.saved.base.end()) w.base[c] = prior->second;
+                else w.base.erase(c);
             }
             su_uncover_dyed(r.arg, g_sup.cover_base);
             g_sup.uncovered.clear();
@@ -11349,6 +11364,10 @@ void su_prev_tick(const CcView& v)
                                        : (!wd_worn_in(g_wd_seen, c).empty() || (c >= 0 && c < 64 && (g_sup.cover_worn >> c) & 1));
             if (!worn || !wd_can_none(c))
                 continue;
+            // A layer can be both the editor pick and the game's last
+            // sample. Once hidden, it would look like a new shop choice.
+            // Use the same baseline as None for the life of this preview.
+            if (!g_pe.on) gt_note_pick(w, c, g_cc_who);
             w.kinds[c].clear();
             g_sup.uncovered.push_back(c);
             off += std::string(off.empty() ? "" : ", ") + wd_lower(WD_SHORT[c]);
@@ -11364,7 +11383,8 @@ void su_prev_tick(const CcView& v)
         std::string all;
         for (const auto& [kk, nn] : per)
             all += std::string(" ") + (kk >= 0 ? WD_SHORT[kk] : "-") + "=" + std::to_string(nn);
-        logf("creator: try-on %s (%s): over it%s; taken off: %s | worn by kind:%s", wd_arg_label(r->arg).c_str(), WD_SHORT[kind],
+        const auto choice = wd_arg_item(r->arg);
+        logf("creator: try-on %s (%s) %08x:%08x: over it%s; taken off: %s | worn by kind:%s", wd_arg_label(r->arg).c_str(), WD_SHORT[kind], choice.h, choice.v,
              seen.empty() ? " nothing" : seen.c_str(), off.empty() ? "nothing" : off.c_str(), all.c_str());
     }
     g_cc_note = "Trying on " + wd_arg_label(r->arg) + (off.empty() ? "" : " (" + off + " off to show it)") + " - " +
@@ -12425,6 +12445,11 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     case A_WD_CLOTHES_FILTER:
         wd_clothes_filter_press(chip);
+        break;
+    case A_WD_FAVORITES:
+        g_wd_favorites_only = chip < 0 ? !g_wd_favorites_only : chip == 1;
+        ++g_cc.top;
+        g_cc_note = g_wd_favorites_only ? "Showing favorites. Choose All to see every item." : "Showing all items.";
         break;
     case A_WD_KIND:
     case A_WD_PIECE:
@@ -13521,6 +13546,8 @@ void cc_tick()
             else if (!g_npc_browse)
                 cc_reset_all();
             logf("ui1: top bar RESET (%s)", g_pe.on ? "the person" : main ? "back to the original defaults" : "everything to the base look");
+        } else if (e.type == editor_input::Favorite) {
+            wd_toggle_favorite(now.rows[e.a]);
         } else if (e.type == 31) {
             const auto& card = now.rows[e.a];
             if (card.dye_rgb >= 0 && card.on) {
@@ -13595,6 +13622,8 @@ void cc_tick()
     // (last) page. Not while Alt is down (Alt+Tab is Windows').
     const bool tab = cc_key(VK_TAB, ktab, true) && GetAsyncKeyState(VK_MENU) >= 0;
     static CcKey renameKey, copyKey, pasteKey, faceKey;
+    static CcKey favoriteKey;
+    const bool star = cc_key(VK_INSERT,favoriteKey,false);
     const bool f2 = cc_key(VK_F2,renameKey,false);
     const bool copyFace = (cc_key('F',faceKey,false) && GetAsyncKeyState(VK_CONTROL)<0) || ph.x;  // Copy face: Ctrl+F, the pad's X
     const bool copy = cc_key('C',copyKey,false) && GetAsyncKeyState(VK_CONTROL)<0;
@@ -13608,6 +13637,11 @@ void cc_tick()
         // The selected strand, preset or character can change before key-up. Never repaint it.
         su_hc_recent_push(g_hc_keys.t, g_hc_keys.h, g_hc_keys.s, g_hc_keys.v);
         g_hc_keys.dirty = false;
+    }
+    if (front && !g_ccm.st && !g_cc.cmp && star && row_ok(g_cc.sel) && now.rows[g_cc.sel].favorite_key) {
+        wd_toggle_favorite(now.rows[g_cc.sel]);
+        cc_publish();
+        return;
     }
     if (front && !g_ccm.st && !g_cc.cmp && copy && row_ok(g_cc.sel) && now.rows[g_cc.sel].copyClothes) {
         cc_press(now.rows[g_cc.sel],103);

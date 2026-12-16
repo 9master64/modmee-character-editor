@@ -1,8 +1,8 @@
-Modmee Experimental Release 0.37.0-experimental.1
+Modmee Character Editor 0.37.0
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
-1. Close the game and back up your saves. Use a separate test installation
-   with VISE already installed. Extract this whole ZIP to its own folder.
+1. Close the game and back up your saves. Check that VISE is already
+   installed. Extract this whole ZIP to its own folder.
 2. Run Install Modmee.exe. It is unsigned, works offline and requires no
    Python. Check the destination. If your runner is elsewhere, drop its
    folder into the window or click Browse. Select one result if prompted.
@@ -11,6 +11,14 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    files and confirm. Keep this folder if you might want to undo changes.
 4. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
    close the VISE menu, then press F5 in free roam.
+
+Finding items
+
+Use the star on a wardrobe card or press Insert to mark that style.
+Show > Favorites filters the list. Choose All to go back. You can search
+by words in any order or by the eight-digit item ID. Turn on Create item
+pictures to capture missing previews locally while idle. Some pieces
+have labels and icons only. No picture pack is bundled.
 
 Custom models
 
@@ -44,5 +52,5 @@ Source
 Modmee-source.zip contains the editor, installer, importer, build scripts
 and tests. See REBUILD.md there and REVISION.txt here. License texts
 are under Licenses and payload\runtime\licenses.
-https://github.com/Modmee/modmee-character-editor/tree/experimental
+https://github.com/Modmee/modmee-character-editor/tree/v0.37.0
 https://github.com/letilav0/VISE/tree/v0.6.2

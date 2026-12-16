@@ -40,13 +40,14 @@ constexpr uint64_t wd_alternatives(int k)
 inline bool wd_cloth(int k) { return k >= 0 && k < WD_N && wd::CATS[k].group == 0 && !(k >= 22 && k <= 25); }
 const wd::Piece* wd_find(uint32_t h)
 {
-    static std::vector<std::pair<uint32_t, uint16_t>> idx;
-    if (idx.empty()) {
+    static const auto idx = [] {
+        std::vector<std::pair<uint32_t, uint16_t>> idx;
         idx.reserve(std::size(wd::PIECES));
         for (size_t i = 0; i < std::size(wd::PIECES); ++i)
             idx.emplace_back(wd::PIECES[i].h, static_cast<uint16_t>(i));
         std::sort(idx.begin(), idx.end());
-    }
+        return idx;
+    }();
     const auto it = std::lower_bound(idx.begin(), idx.end(), std::make_pair(h, uint16_t(0)));
     return it != idx.end() && it->first == h ? &wd::PIECES[it->second] : nullptr;
 }
@@ -78,29 +79,23 @@ const std::string& wd_label(const wd::Piece& p)
 // Each catalog piece is put once into an empty outfit that nobody wears and read back (a few hundred a tick).
 constexpr uint32_t WD_BASE = 0x44E21C90u;
 #include "stock_states.inc"
-// Character kit 028f536d (shirtcrop_fr1_008) defines 4d27f6a9 and
-// 823a5278, but no base state. A base request is accepted and hides the
-// midriff. Resolve only the six catalogue colours of this kit. Preserve
-// explicit states, including the game's second valid version.
-inline bool wd_needs_state(Item i)
-{
-    if(i.v && i.v!=WD_BASE)return false;
-    switch(i.h){
-    case 0xe044705eu: case 0x051239f9u: case 0xcf6e4eb2u:
-    case 0xfb4e2551u: case 0x250779e3u: case 0x16d3dd7cu: return true;
-    default: return false;
-    }
-}
+// A successful insert with a generic state can still hide exposed skin.
+// Resolve at selection, load and merge time, including before slot streaming.
+// Preserve explicit shop and outfit variants exactly as selected.
 inline Item wd_catalog_item(uint32_t h,uint32_t state=WD_BASE)
 {
-    return Item{h,wd_needs_state({h,state}) ? 0x4d27f6a9u : state};
+    if (!state || state == WD_BASE) {
+        if (const auto* p = wd_find(h); p && p->style) state = p->style;
+    }
+    return Item{h,state};
 }
+inline bool wd_needs_state(Item i) { return wd_catalog_item(i.h,i.v).v != i.v; }
 bool wd_repair_present(std::vector<Item>& outfit,Item selected)
 {
     auto it=std::find_if(outfit.begin(),outfit.end(),[&](Item i){return i.h==selected.h;});
     if(it==outfit.end() || !wd_needs_state(*it) ||
        std::count_if(outfit.begin(),outfit.end(),[&](Item i){return i.h==selected.h;})!=1)return false;
-    it->v=selected.v==0x823a5278u ? selected.v : wd_catalog_item(it->h).v;
+    it->v=wd_catalog_item(it->h,selected.v).v;
     return true;
 }
 struct WdKit {

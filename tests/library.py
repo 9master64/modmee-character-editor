@@ -24,6 +24,7 @@ code = r'''
 #include <unordered_set>
 #include <vector>
 #include "zrox_tables.hpp"
+#include "core/favorites.hpp"
 extern bool g_wd_wear_any;  // wear.inc (wear_any)
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
     'plugin.cpp', 'template <size_t N>\nbool in(', 'bool is_known_identity('
@@ -119,6 +120,10 @@ constexpr int SU_GRID_COLS=3;
 int g_su_col0=0;
 void su_wd_cards(View&,int,const std::vector<uint16_t>&,const std::vector<uint32_t>&,size_t,const std::vector<Item>*){}
 ''' + part('wear_ui.inc','bool hc_wheel_only(', '\n') + r'''
+using WdFavorites=modmee::wardrobe::Favorites;
+WdFavorites g_wd_favorites;
+bool g_wd_favorites_only=false;
+''' + part('wardrobe_favorites.inc','uint64_t wd_favorite_key(', 'void wd_toggle_favorite(') + r'''
 std::vector<uint32_t> search(int page,int k,int sex,const std::string& text,View& v){
     const auto kinds=wd_page_kinds(page,sex);
     const std::string kn=WD_SHORT[k];
@@ -187,6 +192,22 @@ int main(){
     }
     printf("PASS %zu discovered IDs and selection arguments\n",g_wd_extra.size());
     g_pe.on=false;
+    {
+        auto& f=g_wd_favorites;
+        const auto* p=wd_find(0x0300020b);
+        f.items.insert(wd_favorite_key(int(p-wd::PIECES)));
+        g_wd_favorites_only=true;
+        assert(search(3,1,1,"",v)==std::vector<uint32_t>{p->h});
+        assert(search(3,1,1,"landscape hawaiian",v)==std::vector<uint32_t>{p->h});
+        assert(search(3,1,1,"red hawaiian",v).empty());
+        assert(search(3,0,1,"",v).empty() && v.rows.back().arg>=0);
+        const auto* x=wd_extra(feature[0]);
+        assert(x);
+        f.items.insert(wd_favorite_key(WD_XARG+int(x-g_wd_extra.data())));
+        assert(search(4,19,1,"",v)==std::vector<uint32_t>{feature[0]});
+        f.items.clear(); g_wd_favorites_only=false;
+        puts("PASS filtered favorites, cross-category jumps, reversed words and donor pieces");
+    }
     v.rows.clear();
     assert(search(4,17,1,"0xC69879C5",v).empty());
     assert(v.rows.back().arg>=0 && v.rows.back().count=="1 piece");

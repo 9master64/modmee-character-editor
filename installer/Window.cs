@@ -5,9 +5,9 @@ using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
-[assembly:System.Reflection.AssemblyProduct("Modmee Experimental Release")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.37.0-experimental.1")]
-[assembly:System.Reflection.AssemblyVersion("0.37.0.1")]
+[assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.37.0")]
+[assembly:System.Reflection.AssemblyVersion("0.37.0.2")]
 
 namespace Modmee.Setup
 {
@@ -28,7 +28,7 @@ namespace Modmee.Setup
         public Window(Payload files, string folder)
         {
             package=files;
-            Text="Modmee  /  Experimental Release";
+            Text="Modmee Character Editor  /  Install";
             Font=new Font("Segoe UI",10);
             BackColor=ink; ForeColor=Color.White;
             StartPosition=FormStartPosition.CenterScreen;
@@ -38,7 +38,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="EXPERIMENTAL  /  0.37.0-exp.1", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="WINDOWS x64  /  0.37.0", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;

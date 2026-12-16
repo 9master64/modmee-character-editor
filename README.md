@@ -1,7 +1,7 @@
 <p align="center">
   <img src="assets/banner.png" alt="Modmee Character Editor" width="860">
 </p>
-<p align="center">***EXPERIMENTAL*** Please backup any saves before using Modmee
+<p align="center">Back up your saves before using Modmee.</p>
 
   <p align="center"><a href="https://github.com/Modmee/modmee-character-editor/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/Modmee/modmee-character-editor?style=for-the-badge&color=8df3d6&labelColor=0b0c0e"></a>
   <a href="https://github.com/Modmee/modmee-character-editor/releases"><img alt="Downloads" src="https://img.shields.io/github/downloads/Modmee/modmee-character-editor/total?style=for-the-badge&color=ff96d6&labelColor=0b0c0e"></a>
@@ -27,9 +27,18 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## Experimental 0.37.0-experimental.1
+## New in 0.37.0
 
-This branch contains the editor rework, character importer and [open-source Windows installer](installer/). The stable badge links to a separate version. Back up saves and use a test copy. See [build and test notes](REBUILD.md).
+[Download the universal Windows ZIP](https://github.com/Modmee/modmee-character-editor/releases/download/v0.37.0/ModmeeCharacterEditor-0.37.0-Universal.zip)
+
+- The [open-source installer](installer/) finds existing VISE installations, backs up changed files and supports Undo. The optional VISE update is included for offline installation.
+- Click the star on a wardrobe card or press <kbd>Insert</kbd> to favorite the displayed style. Select **Show → Favorites** to see your picks. Stars are shared across characters and saved locally in `plugins\modmee_favorites.txt`. Selecting a star leaves the outfit alone.
+- Type words in any order, such as `gold ring`, or enter an eight-digit item ID. An empty category lists matches elsewhere on the page. Choose **All** to leave the favorites filter.
+- **Create item pictures** in the wardrobe uses the same setting as **Settings → Pictures**. Turn it on to let the editor capture missing previews locally while idle. Existing pictures still show when it is off. Some items only have a name and category icon.
+- Surprise Me, the clothing preview and saved looks share garment defaults for clothes that require a specific style. Explicit styles from the game are preserved.
+- Trying on a shirt temporarily hides an existing jacket, even when the game and the editor both have it selected.
+- The editor checks profile data before restoring it and shares more of the preview, save and recovery code across characters.
+- The importer supports two ways to play a custom character on compatible VISE builds. See [import instructions](tools/README.md) and [build and test notes](REBUILD.md).
 
 ### Universal Windows download
 
@@ -42,13 +51,13 @@ To undo, close the game and reopen the same installer. Choose the same folder an
 
 ### Larp More Better (LMB)
 
-LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The full test package uses [VISE 0.6.2](https://github.com/letilav0/VISE/releases/tag/v0.6.2).
+LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The optional upgrade uses [VISE 0.6.2](https://github.com/letilav0/VISE/releases/tag/v0.6.2).
 
-1. Select the LMB test folder containing `launcher.cmd` in the universal installer. For custom characters on stock LMB, select the VISE upgrade.
+1. Select the LMB folder containing `launcher.cmd` in the universal installer. For custom characters on stock LMB, select the VISE upgrade.
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
 3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
 
-With a verified custom slot installed, open **F5 → Character** as Lucia. **Play imported character** keeps Lucia in control and mirrors her pose. **Play as separate body** switches control and has no story inventory. Use Esc during preview to cancel or F5 after handoff to return. Existing numbered modules retain their old code. Install into a fresh test copy with this build's matching `character.bin`.
+With a verified custom slot installed, open **F5 → Character** as Lucia. **Play imported character** keeps Lucia in control and mirrors her pose. **Play as separate body** switches control and has no story inventory. Use Esc during preview to cancel or F5 after handoff to return. Existing numbered modules retain their old code. Install into a fresh slot with this build's matching `character.bin`.
 
 ## Compatibility
 
@@ -471,27 +480,11 @@ it, as long as VISE runs there.
 
 ## Install
 
-First install VISE itself, the way [its own page](https://github.com/letilav0/VISE#install-30-seconds)
-says (its bundle comes with an installer, `Install-VISE.cmd`). Start the game once and check that
-<kbd>F4</kbd> opens the VISE menu. Then:
+If VISE is already installed, follow the [universal installer instructions](#universal-windows-download). Otherwise, [install VISE first](https://github.com/letilav0/VISE#install-30-seconds) and confirm that <kbd>F4</kbd> opens its menu. Close the game before installing Modmee.
 
-1. Download `ModmeeCharacterEditor-<version>.zip` from the
-   [latest release](https://github.com/Modmee/modmee-character-editor/releases/latest) and unpack it.
-2. Find your VISE folder: the one that holds `vise_core.dll` (the VISE installer shows it as "Target
-   folder"). In it is a folder called `plugins`, with `vise-menu.asi` inside. On Vodka and other forks VISE
-   may be installed in the runner's `bin` folder (e.g. `vodka\bin`): use the `plugins` folder next to
-   `vise_core.dll`, wherever that is.
-3. Copy the zip's `plugins` folder into the VISE folder (the one with `vise_core.dll`) and let Windows
-   merge it. Only `plugins` goes in: the zip's `assets` (the pictures of this page) and `source` (the code,
-   for building the mod yourself) are not needed to play and go nowhere. Do not copy the whole zip into the
-   game's or the runner's main folder.
-4. Check: `modmee.asi` must sit directly in `plugins`, next to `vise-menu.asi`, not in `plugins\plugins`.
-   The folder `modmee_core` (with `modmee_core.dll` inside) sits next to it.
-5. Copy, don't symlink: VISE 0.4.0 and newer skip plugin files that are symbolic links.
-6. Start the game and press <kbd>F5</kbd>, or on a controller hold <kbd>RB</kbd> and press D-pad <kbd>Right</kbd>.
+For a manual install, back up the destination first. Extract the ZIP and merge only `payload\editor\plugins` into the folder containing `vise_core.dll`. That folder can be the runner root, `bin` or `bin\vise`. Use real files, as VISE 0.4.0 and newer skip symlinked plugins. Check that `plugins\modmee.asi` is beside `vise-menu.asi` and `plugins\modmee_core\modmee_core.dll` is present. Leave the runtime payload alone.
 
-Not sure where your VISE folder is? Search your PC for `vise_core.dll`: the `plugins` folder next to it
-is the one you need.
+Start the game and press <kbd>F5</kbd>, or hold <kbd>RB</kbd> and press D-pad <kbd>Right</kbd> on a controller.
 
 The settings file `modmee.ini` and the log `modmee.log` are written into that `plugins` folder on the
 first start. If nothing happens on F5:

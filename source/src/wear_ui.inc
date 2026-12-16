@@ -104,10 +104,19 @@ struct WdSearch {
     }
     bool empty() const { return text.empty(); }
     bool matches(uint32_t h, const std::string& label) const {
-        return exact ? h == id : label.find(text) != std::string::npos;
+        if (exact) return h == id;
+        // Names and colours often appear in a different order on the card.
+        for (size_t pos=0;pos<text.size();) {
+            const size_t end=text.find(' ',pos);
+            const auto part=std::string_view(text).substr(pos,end-pos);
+            if (!part.empty() && label.find(part)==std::string::npos) return false;
+            if (end==std::string::npos) break;
+            pos=end+1;
+        }
+        return true;
     }
     bool shop(size_t i) const {
-        return empty() || (exact ? wd::PIECES[i].h == id : wd_label_lower(i).find(text) != std::string::npos);
+        return empty() || matches(wd::PIECES[i].h,wd_label_lower(i));
     }
 };
 // ---- People's own pieces (wear.inc): the list, made once the places of the game's pieces are known.
@@ -933,6 +942,17 @@ void wd_build(CcView& v, int page)
     hc_rows(v, k);  // any colour (hair colour, beard colour, eyebrows)
     if (wheel && (k != 32 || !g_hc_game_list))
         return;
+    if (!wheel) {
+        wd_load_favorites();
+        cc_row(v,7,"Show\x1f" "All|Favorites",A_WD_FAVORITES,0,g_wd_favorites_only ? "01" : "10");
+        const auto settings=su_settings();
+        for (size_t i=0;i<settings.size();++i) {
+            const auto& s=settings[i];
+            if (s.rows.empty() || s.rows.front()!=3) continue;
+            cc_row(v,7,"Create item pictures\x1f" "Off|On",A_SETTING,int(i),cc_flags(2,su_setting_now(s)));
+            break;
+        }
+    }
     cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search " + kn + " by name, colour or item ID");
     if (wd_stock_view(v, k, w))
         return;
@@ -945,17 +965,25 @@ void wd_build(CcView& v, int page)
                decided ? "" : "on now", !decided);
     }
     const WdSearch q(g_cc.search);
+    const bool favorites = !wheel && g_wd_favorites_only;
+    const int fit_body = favorites && !g_pe.on ? wd_clothing_body() : 0;
+    auto listed = [&](int arg) {
+        if (!favorites) return true;
+        if (!g_pe.on && wd_garment(wd_arg_kind(arg))) arg=wd_garment_arg(arg,fit_body);
+        return g_wd_favorites.has(wd_favorite_key(arg));
+    };
     // people's own pieces of this kind (wear.inc), after the catalog's - Lucia's own hair first of all
     std::vector<uint32_t> xrows;
     size_t xn = 0;
     const WdExtra* lucia_hair = k == 31 ? wd_extra(WD_LUCIA_HAIR) : nullptr;
-    if (lucia_hair && (!wd_extra_visible(*lucia_hair, sex) || !q.matches(lucia_hair->h, lucia_hair->low)))
+    if (lucia_hair && (!wd_extra_visible(*lucia_hair, sex) || !q.matches(lucia_hair->h, lucia_hair->low) ||
+                       !listed(WD_XARG+int(lucia_hair-g_wd_extra.data()))))
         lucia_hair = nullptr;
     std::vector<uint16_t> rows;
     size_t n = 0;
     for (uint16_t i : wd_kind_list(k)) {
         const wd::Piece& p = wd::PIECES[i];
-        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || !q.shop(i))
+        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || !q.shop(i) || !listed(i))
             continue;
         ++n;
         rows.push_back(i);
@@ -964,7 +992,7 @@ void wd_build(CcView& v, int page)
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
             const WdExtra& x = g_wd_extra[xi];
             // Hair pigments have no body mesh. Do not filter them by the donor's body.
-            if (&x == lucia_hair || !wd_extra_visible(x, sex) || !q.matches(x.h, x.low))
+            if (&x == lucia_hair || !wd_extra_visible(x, sex) || !q.matches(x.h, x.low) || !listed(WD_XARG+int(xi)))
                 continue;
             ++n, ++xn;
             xrows.push_back(xi);
@@ -992,7 +1020,7 @@ void wd_build(CcView& v, int page)
             preset(WD_XARG + static_cast<int>(xi));
         }
     } else {
-        cc_row(v, 2, b);
+        cc_row(v, 2, std::string(b) + (favorites ? "   /   FAVORITES" : "   /   STAR OR INSERT TO FAVORITE"));
         // ui2 (12-11): None and Default, the first two cards of the category's grid (Del / Home on the keyboard; Undo / Redo)
         int col = 0;
         if (wd_can_none(k)) {
@@ -1036,32 +1064,33 @@ void wd_build(CcView& v, int page)
         g_su_col0 = 0;
     }
     // An empty preset list can still have matches in another category on this page.
-    if (n == 0 && !q.empty()) {  // shop-ui: the search is not only this kind's - where else on the page it finds something
+    if (n == 0 && (favorites || !q.empty())) {
         int shown = 0;
-        for (size_t c = 0; c < kinds.size() && shown < 4; ++c) {
+        for (size_t c = 0; c < kinds.size(); ++c) {
             if (kinds[c] == k || (hc_wheel_only(kinds[c]) && kinds[c] != 32))
                 continue;
             size_t m = 0;
             for (uint16_t i : wd_kind_list(kinds[c])) {
                 const wd::Piece& p = wd::PIECES[i];
-                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && q.shop(i))
+                if ((kinds[c] == 19 || wd_fits(p, sex)) && wd_usable(p) && q.shop(i) && listed(i))
                     ++m;
             }
             if (static_cast<size_t>(kinds[c]) < g_wd_extra_kind.size())
                 for (uint32_t xi : g_wd_extra_kind[kinds[c]]) {
                     const WdExtra& x = g_wd_extra[xi];
-                    if (wd_extra_visible(x, sex) && q.matches(x.h, x.low))
+                    if (wd_extra_visible(x, sex) && q.matches(x.h, x.low) && listed(WD_XARG+int(xi)))
                         ++m;
                 }
             if (!m)
                 continue;
             if (!shown++)
-                cc_row(v, 4, "None of the " + kn + " fit '" + g_cc.search + "', but these do:");
-            cc_row(v, 6, std::string(WD_SHORT[kinds[c]]) + " with '" + g_cc.search + "'", A_WD_JUMP, page * 100 + static_cast<int>(c),
+                cc_row(v, 4, favorites ? "Favorites in other categories" : "Matches in other categories");
+            cc_row(v, 6, std::string(WD_SHORT[kinds[c]]) + (q.empty() ? "" : " with '" + g_cc.search + "'"), A_WD_JUMP, page * 100 + static_cast<int>(c),
                    std::to_string(m) + (m == 1 ? " piece" : " pieces"));
         }
         if (!shown) {
-            cc_row(v, 4, "Nothing on this page fits the search. Clear the search box to see them all.");
+            cc_row(v, 4, favorites ? "No matching favorites. Choose All and click a star or press Insert." :
+                                    "Nothing on this page fits the search. Clear the search box to see them all.");
             v.rows.back().pic = 40;  // ui1 snap 2: drawn as an empty list
         }
     } else if (n == 0 && wheel) {

@@ -28,6 +28,8 @@ struct CcRow {
     uint64_t transaction = 0;  // stamped on actions bound to a particular draft
     uint32_t outfitFp = 0;
     bool garment_pick = false;  // a fitted, selectable clothing card on a story character
+    uint64_t favorite_key = 0;
+    bool favorite = false;
     uint32_t dye_item = 0; // actual item ID, independent of the thumbnail and its cache key
     int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };

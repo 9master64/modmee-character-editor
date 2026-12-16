@@ -1693,6 +1693,17 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
         if (std::min(y0+h0,lb) > std::max(y0,lt))
             g_suh.boxes.push_back({x0,std::max(y0,lt),x0+w0,std::min(y0+h0,lb),18,shown});
     }
+    if (sr.favorite_key && !(g_suwh.drag && g_custom_drag)) {
+        // The star belongs to the displayed swatch, not the first row of the card.
+        const float size=31*s, sx=px+ps-size-4*s;
+        const bool badge=trying>=0 || worn>=0;
+        const float sy=py+((badge && ps<148*s) ? 36 : 4)*s;
+        const float top=std::max(sy,lt), bottom=std::min(sy+size,lb);
+        d.round(sx,sy,size,size,size/2,su_a(SU_INK,.90f));
+        d.wtext(SF_ICON,sr.favorite ? L"\xE735" : L"\xE734",sx,sy,size,size,
+                sr.favorite ? SU_GOLD : SU_WHITE,1);
+        if (bottom>top) g_suh.boxes.push_back({sx,top,sx+size,bottom,19,shown});
+    }
     box(x, y, x + cw, y + ch, shown);  // (after the swatches: the first box under the mouse wins)
 }
 // an empty list: a big quiet picture and its line of words (never a blank page)

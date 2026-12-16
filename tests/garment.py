@@ -81,13 +81,18 @@ std::vector<Item> wd_head_guard(const std::vector<Item>& c){return c;}
 bool wd_face_place(uint32_t){return false;}  // Copy face: no face copied here
 """ + section('wear.inc','struct WearSet {','WearSet g_wear;') + r"""
 int wardrobe_test(){
-    constexpr uint32_t first=0x4d27f6a9u,second=0x823a5278u;
-    unsigned count=0;
+    unsigned count=0, casual=0;
     for(const auto& p:wd::PIECES){
         const uint32_t h=p.h;
         const Item picked=wd_arg_item(int(&p-wd::PIECES));
-        const bool shirt=p.cat==1 && !strcmp(wd::STR[p.name],"Worn Casual Shirt");
-        assert(picked.h==h && picked.v==(shirt?first:WD_BASE));
+        const bool open=p.cat==1 && p.sex==2 &&
+            (!strcmp(wd::STR[p.name],"Hawaiian Shirt") || !strcmp(wd::STR[p.name],"Cuban Shirt"));
+        const bool shirt=open || (p.cat==1 && !strcmp(wd::STR[p.name],"Worn Casual Shirt"));
+        const uint32_t first=open?0x312b3086u:0x4d27f6a9u,second=open?0xd0e9dcbfu:0x823a5278u;
+        casual+=open;
+        assert(picked.h==h && picked.v==(p.style?p.style:WD_BASE));
+        assert(wd_catalog_item(h,0x12345678).v==0x12345678);
+        if(shirt)assert(picked.v==first);
         if(!shirt)continue;
         ++count;
         char line[96];
@@ -103,6 +108,11 @@ int wardrobe_test(){
         assert(!wd_repair_present(live,{h,WD_BASE}) && live==good);
         live=before;
         assert(wd_repair_present(live,{h,second}) && live==other);
+        if(open){
+            live=before;
+            assert(wd_repair_present(live,{h,0x3e73c25eu}) && live[1].v==0x3e73c25eu);
+            assert(wd_merge(live,saved,false)==live);
+        }
         live=before;live.push_back(before[1]);
         assert(!wd_repair_present(live,{h,WD_BASE}) && live[1]==before[1]);
         assert(wd_merge(before,saved,false)==good);
@@ -117,8 +127,18 @@ int wardrobe_test(){
         assert(wd_merge(before,saved,false)==good);
         assert(wd_merge({},saved,true).empty());
     }
-    assert(count==6);
-    printf("PASS six shirt colours, native states, keeper convergence, untouched outfits and %zu catalogue pieces\n",std::size(wd::PIECES));
+    assert(count==25 && casual==19);
+    // Burger Shot Staff AA woman 00, Surprise Me > Clothes, 16 Dec.
+    WearSet reported;
+    for(auto line:{"wear 1 0300020b:44e21c90","wear 10 4a035119:44e21c90","wear 15 c58c715f:44e21c90"})
+        assert(wd_read_line(line,reported));
+    std::vector<Item> live{{0x806b7d17,WD_BASE},{0x2d338191,WD_BASE},{0x0300020b,WD_BASE},
+                           {0x4a035119,WD_BASE},{0xc58c715f,WD_BASE}};
+    auto fixed=live;
+    fixed[2].v=0x312b3086;
+    assert(wd_merge(live,reported,false)==fixed && wd_merge(fixed,reported,false)==fixed);
+    assert(!wd_satisfied(live,reported,false) && wd_satisfied(fixed,reported,false));
+    printf("PASS 25 shirt colours, native states, keeper convergence, untouched outfits and %zu catalogue pieces\n",std::size(wd::PIECES));
     return 0;
 }
 """
@@ -4085,6 +4105,37 @@ void compound_dye(){
 
 // The rack displayed a tee, then Keep covered it with the blue hoodie.
 // Use the two catalogue entries and the hoodie state from that sequence.
+void shirt_over_live_jacket(){
+    for(bool commit:{false,true}) {
+        CcDoll d; d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;
+        g_subj.ptr=d.ptr; g_subj.on=g_cc.open=true; g_cc.page=P_WD-4; sex=1;
+        wd_copy_reset(); g_wear={}; g_sup={}; g_tb={}; ++g_wd_gen;
+        g_wd_copy_skip.clear(); g_wd_copy_skip_who=0;
+        response=Response::OK; requests=0; gate=true; keep=g_wear_cross=mirrorNative=false;
+        auto frames=[&](int n){while(n--){g_now+=1./60;wd_copy_tick(d);}};
+        const auto* shirt=wd_find(0x0300020b);
+        const auto* jacket=std::find_if(std::begin(wd::PIECES),std::end(wd::PIECES),
+            [](const auto& p){return p.cat==4 && wd_fits(p,1);});
+        const Item layer=wd_catalog_item(jacket->h);
+        g_wear.kinds[4]={layer};
+        g_wear.base[4]={{0x98765432,WD_BASE}};
+        const auto opening=g_wear.base;
+        worn={{d.who,7},layer,{0x5d8591e7,WD_BASE}};
+        g_gt_game[d.who].pieces=worn;
+        frames(80);
+        CcView view{}; view.rows={{A_WD_PIECE,int(shirt-wd::PIECES)}};
+        su_prev_tick(view); g_now+=.33; su_prev_tick(view); frames(80);
+        assert(g_sup.active() && !contains(worn,layer.h) && contains(worn,shirt->h));
+        assert(su_wear_for_file().base==opening);
+        if(commit)assert(su_prev_press(view.rows.front()));
+        else su_prev_back("cancel shirt");
+        frames(80);
+        assert(g_wear.base.at(4)==opening.at(4) && contains(worn,layer.h));
+        assert(contains(worn,shirt->h)==commit);
+        gate=false; g_gt_game.clear();
+    }
+    puts("PASS saved jacket in live game sample hides only during shirt preview, cancel and keep restore it");
+}
 void dyed_layers(){
     const Item hoodie{0x1be2fd88,0x9ed83011},pants{0x5d8591e7,0xca9532a};
     unsigned cases=0,wrong=0,close=0;
@@ -4385,6 +4436,7 @@ int main(){
     clothing_layers();
     panel::garment_clicks();
     dress_to_top();
+    shirt_over_live_jacket();
     dyed_layers();
     preview_save_then_keep();
     panel::haircut_clicks();

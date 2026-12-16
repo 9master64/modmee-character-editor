@@ -2,7 +2,45 @@
 // No core initialization, plugin registration, game calls or window.
 #include "plugin.cpp"
 
+// Exercise a real card, event binding and atomic file save in an isolated
+// directory. No game, active profile, thumbnail pack or player is required.
+static bool favorite_test() {
+    g_dir=std::filesystem::temp_directory_path() /
+        (L"modmee-stars-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+    if (!std::filesystem::create_directory(g_dir)) return false;
+    const auto before=g_wear;
+    g_cc.page=P_WD-3;
+    CcView v;
+    v.who=1; v.sel=1;
+    for (const auto hash:{0x9406a31eu,0x0300020bu}) {
+        CcRow row;
+        row.kind=6; row.act=A_WD_PIECE; row.key=hash;
+        row.arg=int(wd_find(hash)-wd::PIECES);
+        row.favorite_key=wd_favorite_key(row.arg);
+        v.rows.push_back(row);
+    }
+    CcEv click{editor_input::Favorite,su_card_shown(v,0,1)};
+    if (click.a!=1 || !click.bind(v) || !click.matches_row(v)) return false;
+    auto changed=v;
+    std::swap(changed.rows[0],changed.rows[1]);
+    if (click.matches_row(changed)) return false;
+    auto& selected=v.rows[click.a];
+    wd_toggle_favorite(selected);
+    WdFavorites from_disk;
+    if (!wd_read_favorites(wd_favorites_path(),from_disk) || from_disk.items.size()!=1 ||
+        !from_disk.has(selected.favorite_key) || !wd_set_same(before,g_wear)) return false;
+    wd_toggle_favorite(selected);
+    if (!wd_read_favorites(wd_favorites_path(),from_disk) || !from_disk.items.empty() ||
+        !wd_set_same(before,g_wear)) return false;
+    std::filesystem::remove(wd_favorites_path());
+    std::filesystem::remove(g_dir);
+    g_dir.clear();
+    puts("PASS star selects the visible style, refuses a reordered card and persists without changing clothes");
+    return true;
+}
+
 int main(int argc,char** argv) {
+    if(!favorite_test())return 23;
     const HRESULT co=CoInitializeEx(nullptr, COINIT_MULTITHREADED);
     g_su_still=true;
     unsigned ver=0;
@@ -34,10 +72,23 @@ int main(int argc,char** argv) {
                 r.value=grid ? "" : "50";
                 r.frac=.5f;
                 r.wk=0;
+                if(grid) {
+                    r.favorite_key=uint64_t(i+1)<<32;
+                    r.favorite=(i%2)==0;
+                }
                 v.rows.push_back(r);
             }
             v.sel=grid ? 550 : 2;
             if (!su_render(v,w,width,height)) return 1;
+            if(grid) {
+                unsigned stars=0;
+                for(const auto& box:g_suh.boxes) if(box.kind==19) {
+                    int hit=-1;
+                    if(su_hit_box(int((box.x0+box.x1)/2),int((box.y0+box.y1)/2),&hit)!=19 || hit!=box.i) return 21;
+                    ++stars;
+                }
+                if(!stars) return 22;
+            }
             const auto area=su_lay();
             if (area.bot<=area.top || cc_row_y(int(v.rows.size()))<=0) return 2;
             if (!grid && su_row_at(area,area.list_x0+4,area.top+1)!=0) return 3;

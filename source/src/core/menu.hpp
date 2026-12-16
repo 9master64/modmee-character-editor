@@ -5,11 +5,11 @@ namespace editor_input {
 enum Action {
     Tab=1, Slider, Reset, Press, Close, Select, ToggleDrag, X, Y, ResetDot, AltX, AltY,
     Text, Undo, Redo, Compare, Release, Character, Camera, Rotate, Tilt, Zoom, Remove,
-    Category, Surprise, Chip, ResetAll, Save, Colour=29, ClearColour, OpenDye, Dye
+    Category, Surprise, Chip, ResetAll, Save, Colour=29, ClearColour, OpenDye, Dye, Favorite
 };
 inline bool row_event(int action) {
     switch (action) {
-    case Slider: case Reset: case Press: case Select: case Remove: case OpenDye: case Dye: return true;
+    case Slider: case Reset: case Press: case Select: case Remove: case OpenDye: case Dye: case Favorite: return true;
     default: return false;
     }
 }
