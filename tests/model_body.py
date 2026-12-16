@@ -47,7 +47,12 @@ struct View{uintptr_t model=uintptr_t(&ped);int copy=5;}view;
 bool live(){return true;}bool ours(View){return true;}bool original(View){return true;}
 }
 struct Item{unsigned h,v;};
-std::vector<Item> capture(int id){assert(id==5);return {{kit32[4],WD_BASE}};}
+bool layered=false;
+std::vector<Item> capture(int id){assert(id==5);std::vector<Item> r={{kit32[4],WD_BASE}};if(layered)r.push_back({5,6});return r;}
+namespace outfits{
+bool busy(){return false;}
+bool matches(const std::vector<Item>& items){return items.size()==(layered?2:1)&&items.front().h==importedKit;}
+}
 bool fm_copy(void* dst,uintptr_t at,size_t n){memcpy(dst,(void*)at,n);return true;}
 bool fm_write(uintptr_t at,const uint8_t* src,size_t n){
  for(auto& b:storage)if(at==(uintptr_t)b.data()+128 && n+128==b.size()){
@@ -88,6 +93,21 @@ int main(int argc,char** argv){
     storage[1]=storage[2]=bytes;const auto original=bytes;
     layout();
     app.ptr[5]=2;assert(!model_mesh::preview(body,4)&&!writes);layout();
+    {
+        std::vector<CmCand> c;
+        Node pieces{},second{};
+        app.ptr[3]=app.ptr[5]=(2ULL<<32)|2;app.ptr[4]=uintptr_t(&pieces);app.ptr[6]=uintptr_t(&second);
+        pieces.ptr[2]=1234;pieces.ptr[36]=importedKit;
+        for(int k=0;k<3;k++)second.ptr[10+k*3]=list.ptr[k*3];
+        assert(model_mesh::whole(uintptr_t(&ped),c,2)&&c.size()==3&&c.front().at==uintptr_t(bytes.data()));
+        pieces.ptr[2]=importedKit;assert(!model_mesh::whole(uintptr_t(&ped),c,2));
+        pieces.ptr[36]=1234;assert(!model_mesh::whole(uintptr_t(&ped),c,2));
+        pieces.ptr[2]=1234;assert(!model_mesh::whole(uintptr_t(&ped),c,2));
+        pieces.ptr[36]=importedKit;layered=true;
+        assert(model_mesh::preview(body,4)&&bytes!=original);
+        reset_model_mesh();assert(bytes==original);writes=0;layered=false;
+        app={};layout();
+    }
     list.ptr[3]=list.ptr[0];assert(!model_mesh::preview(body,4)&&!writes);layout();
     for(auto& level:links)for(auto& node:level){
         node={};assert(!model_mesh::preview(body,4)&&!writes);layout();

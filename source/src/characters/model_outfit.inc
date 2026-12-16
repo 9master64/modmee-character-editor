@@ -1,0 +1,181 @@
+// One transient outfit on the verified preview actor. No story wardrobe,
+// twin dispatch, persistent selection or change to content flags.
+namespace outfits {
+using Items=std::vector<Item>;
+struct Choice { int arg,kind; Item item; };
+using Layers=std::vector<Choice>;
+enum Phase { Idle,Queued,Streaming,Confirm };
+struct State {
+    Phase phase=Idle;
+    Layers current,next;
+    uint32_t collection=0xffffffffu;
+    StreamId request{};
+    uint64_t expires=0,poll=0;
+    bool refit=false;
+    std::string message;
+    int category=-1,offset=0;
+    Layers catalog;
+} state;
+bool busy(){return state.phase!=Idle;}
+Items items(const Layers& layers){
+    Items result={{importedKit,WD_BASE}};
+    for(const auto& entry:layers)result.push_back(entry.item);
+    return result;
+}
+bool matches(const Items& live){
+    if(state.current.empty())return live.size()==1&&live[0].h==importedKit&&live[0].v==WD_BASE;
+    return wd_exact_same(live,items(state.current));
+}
+bool permitted(int k){
+    for(int page:{3,4}){
+        const auto& kinds=WD_PAGES[page].kinds;
+        if(std::find(kinds.begin(),kinds.end(),k)!=kinds.end())return true;
+    }
+    return false;
+}
+bool available(const Choice& x){
+    if(!wd_arg_ok(x.arg)||wd_arg_kind(x.arg)!=x.kind||!permitted(x.kind)||
+       !x.item.h||!(wd_arg_item(x.arg)==x.item))return false;
+    for(auto k:kit32)if(x.item.h==k)return false;
+    if(!wd_arg_extra(x.arg))return wd_usable(wd::PIECES[x.arg]);
+    const auto& extra=g_wd_extra[size_t(x.arg-WD_XARG)];
+    return wd_extra_usable(x.item.h)&&wd_stock_ready(extra);
+}
+void release(){
+    auto& s=state;
+    if(coll_valid(s.collection)&&!g_load_black&&!g_load_screen&&
+       visual::view.load==g_load_over_gen&&bs_in_maker(visual::view.owner,visual::view.ownerKey)&&
+       (!(s.request.first||s.request.second)||stream_current(s.collection,s.request)))
+        coll_release(s.collection);
+    s.collection=0xffffffffu;s.request={};
+}
+void clear(){release();state=State{};}
+void finish(const char* reason){
+    auto& s=state;
+    logf("MODEL wardrobe %s phase=%d count=%zu",reason,int(s.phase),s.current.size());
+    release();s.phase=Idle;s.next.clear();s.message=reason;
+}
+bool collectionMatches(){
+    bool full=false;
+    auto live=coll_items(state.collection,&full);
+    return full&&wd_exact_same(live,items(state.next));
+}
+bool insertOne(Item item){
+    vise::NativeCall n{};
+    n.push_u32(state.collection);n.push_u64((uint64_t(item.v)<<32)|item.h);
+    return call(nat::INSERT_OUTFIT_COLLECTION_ITEM,n)&&n.return_bool();
+}
+bool tick(uint64_t now){
+    auto& s=state;auto& v=visual::view;
+    if(!busy()||now<s.poll)return true;
+    s.poll=now+50;
+    if(!v.hidden||!visual::ours(v)||!visual::original(v)||!g_editor_peds.count(v.model)||
+       !bs_in_maker(v.owner,v.ownerKey)||v.load!=g_load_over_gen)return false;
+    if(s.phase==Confirm){
+        const auto live=capture(v.copy);
+        if(wd_exact_same(live,items(s.next))){
+            s.current=std::move(s.next);
+            finish("Outfit confirmed on the model.");
+        }else if(!matches(live))return false;
+        else if(now>=s.expires)finish("Game kept the previous outfit.");
+        return true;
+    }
+    if(g_bs_sv||g_bs_sq||!allowed()||!gameFront()||now>=s.expires){
+        finish("Try-on paused. Select the item again.");return true;
+    }
+    if(s.phase==Queued){
+        if(!matches(capture(v.copy)))return false;
+        s.collection=coll_new();
+        bool ready=coll_valid(s.collection);
+        for(const Item i:items(s.next))if(ready)ready=insertOne(i);
+        if(!ready||!collectionMatches()||!stream_start(s.collection,s.request)){
+            finish("Game declined this combination.");return true;
+        }
+        s.phase=Streaming;return true;
+    }
+    if(!stream_current(s.collection,s.request)){
+        finish("Outfit request expired.");return true;
+    }
+    if(!request_loaded(s.request))return true;
+    if(!matches(capture(v.copy)))return false;
+    if(!collectionMatches()||!std::all_of(s.next.begin(),s.next.end(),available)||
+       !stream_current(s.collection,s.request)||!visual::ours(v)||!visual::original(v)||
+       !bs_in_maker(v.owner,v.ownerKey)||!allowed()||g_bs_sv||g_bs_sq){
+        finish("Model or clothing changed. Retry.");return true;
+    }
+    // The old geometry can retire immediately. Return any edits first.
+    model_mesh::reset();s.refit=true;
+    vise::NativeCall n{};n.push_handle(v.copy);n.push_u64(s.request.first);n.push_u64(s.request.second);n.push_bool(false);
+    GtOwn owned;
+    if(!call(nat::APPLY_INVENTORY_ITEM_TO_PED,n)||!n.return_bool()){
+        finish("Game refused the item.");return matches(capture(v.copy));
+    }
+    s.phase=Confirm;s.expires=now+1800;s.poll=now+30;
+    v.audit=s.poll;return true;
+}
+enum Action { Browse=2170,More,Try,RemoveAll };
+constexpr int limit=16;
+void browse(int k){
+    auto& s=state;s.category=-1;s.offset=0;s.catalog.clear();
+    if(!permitted(k))return;
+    s.category=k;
+    auto add=[&](int arg){
+        if(!wd_arg_ok(arg))return;
+        Choice pick{arg,k,wd_arg_item(arg)};
+        if(available(pick))s.catalog.push_back(pick);
+    };
+    for(int i:wd_kind_list(k))add(i);
+    if(size_t(k)<g_wd_extra_kind.size())
+        for(auto i:g_wd_extra_kind[size_t(k)])add(WD_XARG+int(i));
+}
+bool selected(Item item){
+    for(const auto& row:state.current)if(row.item==item)return true;
+    return false;
+}
+bool act(int action,int k,std::string& hint,int& selection){
+    if(action<Browse||action>RemoveAll)return false;
+    auto& s=state;
+    if(busy()||!visual::view.hidden){hint="Waiting for the model.";return true;}
+    if(action==Browse){browse(k);selection=0;return true;}
+    if(action==More){
+        if(k>=0&&k<int(s.catalog.size())&&k%limit==0)s.offset=k;
+        selection=0;return true;
+    }
+    Layers next;
+    if(action==Try){
+        auto it=std::find_if(s.catalog.begin(),s.catalog.end(),[&](const Choice& c){return c.arg==k;});
+        if(it==s.catalog.end()||!available(*it)){hint="Clothing changed. Reopen this category.";return true;}
+        const bool remove=selected(it->item);
+        for(auto x:s.current){
+            if(x.item.h==it->item.h)continue;
+            if(!remove&&(x.kind==it->kind||(wd_alternatives(it->kind)&wd_bit(x.kind))))continue;
+            next.push_back(x);
+        }
+        if(!remove)next.push_back(*it);
+    }else if(s.current.empty())return true;
+    s.next=std::move(next);s.phase=Queued;s.expires=GetTickCount64()+10000;s.poll=0;
+    hint="Trying on clothing...";return true;
+}
+void rows(CcView& v){
+    const auto& s=state;
+    cc_row(v,2,"GAME WARDROBE");
+    cc_row(v,4,"Try on over the imported outfit. Some shapes may clip.");
+    if(!s.current.empty())cc_row(v,0,"Remove game layers",RemoveAll,0,std::to_string(s.current.size()));
+    if(s.category<0){
+        for(int p:{3,4}){
+            cc_row(v,2,p==3?"Clothing":"Accessories");
+            for(int k:WD_PAGES[p].kinds)cc_row(v,0,WD_SHORT[k],Browse,k);
+        }
+        return;
+    }
+    cc_row(v,0,"All categories",Browse,-1);
+    const int n=int(s.catalog.size()),end=std::min(n,s.offset+limit);
+    cc_row(v,2,std::string(WD_SHORT[s.category])+"   "+(n?std::to_string(s.offset+1)+"-"+std::to_string(end)+" / "+std::to_string(n):"No compatible items"));
+    if(s.offset)cc_row(v,0,"Previous",More,s.offset-limit);
+    for(int i=s.offset;i<end;i++){
+        auto& x=s.catalog[i];const bool on=selected(x.item);
+        if(wd_arg_ok(x.arg)&&wd_arg_item(x.arg)==x.item)cc_row(v,0,wd_arg_label(x.arg),Try,x.arg,on?"Remove":"Try on",on);
+    }
+    if(end<n)cc_row(v,0,"Next",More,end);
+}
+}

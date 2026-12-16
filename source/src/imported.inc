@@ -24,6 +24,12 @@ uint32_t viewerFrames(){return g_cv.frames.load();}
 constexpr uint64_t magic=0x4d4d434800320001ULL;
 bool gameFront();
 void reset_model_mesh();
+namespace outfits {
+    bool matches(const std::vector<Item>&);
+    bool tick(uint64_t);
+    bool busy();
+    void clear();
+}
 #include "characters/model_view.inc"
 #include "characters/import_panel.inc"
 int bank=-1;
@@ -395,5 +401,6 @@ bool playtick(double dt){
 }
 
 #include "characters/model_mesh.inc"
+#include "characters/model_outfit.inc"
 #include "characters/model_editor.inc"
 }

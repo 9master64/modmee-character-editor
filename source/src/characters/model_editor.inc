@@ -122,6 +122,7 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
         slider(CF_CTLS[6].label,fit::ShoulderWidth);
         slider(CF_CTLS[7].label,fit::ArmLength);
     }else if(page==ClothingPage){
+        outfits::rows(v);
         if(!(mapped&0x1feu))cc_row(v,4,"Import a garment as a layer to adjust its fit separately.");
         else{
             cc_row(v,2,"Fit across layers");
@@ -203,6 +204,13 @@ void update(){
         if(editAfterLoad)show();
         editAfterLoad=false;
     }
+    if(!outfits::state.message.empty()){
+        hint=outfits::state.message;outfits::state.message.clear();
+    }
+    if(outfits::state.refit&&!outfits::busy()&&!g_bs_sv&&!g_bs_sq){
+        outfits::state.refit=false;
+        if(!model_mesh::preview(shape,index))hint="Outfit changed. Recheck the body fit.";
+    }
     if(deferred && visual::view.hidden && !g_bs_sv && !g_bs_sq){
         deferred=false;auto next=shape;shape={};
         if(!apply(next)){
@@ -237,7 +245,8 @@ void update(){
             hide();visual::leave("Return to player");end();
             g_story_open={g_now+2.,g_load_over_gen,lead,g_cfg.editor_vk};return;
         }
-        if(deferred||g_bs_sv||g_bs_sq){hint="Waiting for the model or save.";return;}
+        if(deferred||g_bs_sv||g_bs_sq||outfits::busy()){hint="Waiting for the model or save.";return;}
+        if(page==ClothingPage&&outfits::act(action,k,hint,selected))return;
         if(action==SaveFit){hint=save()?"Fit saved for this model.":"Could not verify fit file.";return;}
         Shape next=shape;
         if(action==UndoFit){if(undo.empty())return;next=undo.back();}
@@ -293,7 +302,7 @@ void update(){
         }else if(e.a>=0&&e.a<int(v.rows.size())&&editor_input::row_event(e.type)){
             const auto& r=v.rows[e.a];selected=e.a;
             if(!r.rest && r.kind==1&&(e.type==Slider||e.type==Reset))act(Adjust,r.arg,e.f,0,e.type==Reset);
-            if(r.kind==0&&e.type==Press)act(r.act);
+            if(r.kind==0&&e.type==Press)act(r.act,r.arg);
         }
         if(!session)return;
         v=build();
@@ -315,7 +324,7 @@ void update(){
             int step=(pad.rt||cc_key(VK_RIGHT,right,true))-(pad.lf||cc_key(VK_LEFT,left,true));
             const bool reset=cc_key(VK_DELETE,del,false);
             if(!r.rest&&r.kind==1&&(step||reset))act(Adjust,r.arg,0,step,reset);
-            if(r.kind==0&&(pad.a||cc_key(VK_RETURN,enter,false)))act(r.act);
+            if(r.kind==0&&(pad.a||cc_key(VK_RETURN,enter,false)))act(r.act,r.arg);
         }
     }
     if(!session)return;

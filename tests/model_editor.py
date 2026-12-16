@@ -84,6 +84,12 @@ bool preview(const modmee::motion::Body&,int){return accepted;}
 }
 """ +part('creator.inc','struct CcName {','bool g_cc_ctl_v2')+part('creator.inc','struct CcPair {','const CcPair* cc_pair_of(')+part('creator.inc','void cc_row_slider(','// the skin tone slider')+part('creator.inc','void cc_row(CcView& v, int kind,','// clothmesh.inc: no shape')+part('fit.inc','struct CfCtl {','constexpr int CF_AXIAL')+part('clothmesh.inc','enum { CM_ALL','constexpr float CM_LO')+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+r"""
 #include "characters/import_panel.inc"
+namespace outfits{
+struct {std::string message;bool refit=false;}state;int rowArg=-1;
+bool busy(){return false;}
+bool act(int action,int k,std::string&,int&){if(action!=2170)return false;rowArg=k;return true;}
+void rows(CcView& v){cc_row(v,0,"Shirts",2170,7);}
+}
 #include "characters/model_editor.inc"
 #undef publish_panel
 void event(int type,int a=0,float f=0,uint64_t stale=0){
@@ -138,6 +144,7 @@ int main(){
  model_mesh::regions.mask=0;
  event(editor_input::Tab,ClothingPage);
  for(auto& r:g_ccui.view.rows)assert(r.kind!=1);
+ event(editor_input::Press,0);assert(outfits::rowArg==7);
  event(editor_input::Tab,FacePage);
  int faces=0;for(auto& r:g_ccui.view.rows)if(r.kind==1)++faces;
  assert(faces==33);

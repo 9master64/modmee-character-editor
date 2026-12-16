@@ -10,6 +10,9 @@ struct View {
     uint64_t start=0,seen=0,refresh=0,audit=0,poseAt=0,hideAt=0;
     unsigned frames=0;
     uint64_t revealUntil=0;
+    H held{},priorHidden{};
+    uint64_t propAt=0;
+    unsigned propShows=0;
 } view;
 bool live(){return view.model!=0;}
 int inventoryOf(H h){
@@ -41,6 +44,35 @@ constexpr uint8_t hiddenBit=1u<<3;
 bool visibility(H h,bool visible){
     vise::NativeCall n{};n.push_handle(h);n.push_bool(visible);
     return call(bsn::SET_ENTITY_VISIBLE,n);
+}
+// A visibility change on the parent can hide an existing attached draw object.
+// Only restore the current visual. Never spawn a duplicate or change loadout.
+H heldObject(const View& v){
+    if(bs_q(bsn::IS_PED_IN_ANY_VEHICLE,v.player)!=0||!bs_armed(v.player))return {};
+    vise::NativeCall q{};q.push_handle(v.player);q.push_i32(0);
+    if(!call(0x650F4A03C4C6F56CULL,q))return {};
+    auto prop=q.return_handle();
+    if(!prop.valid()||bs_same(prop,v.copy)||bs_same(prop,v.player)||!exists(prop)||
+       bs_q(0x5C8A0210F5D85AB9ULL,prop)!=1)return {};
+    vise::NativeCall parent{};parent.push_handle(prop);parent.push_handle(v.player);
+    return call(0x6B68FAC1EAB5C3ADULL,parent)&&parent.return_bool()?prop:H{};
+}
+void showHeld(View& v,uint64_t now){
+    if(!v.hidden||now<v.propAt||!gameFront())return;
+    v.propAt=now+125;
+    auto prop=heldObject(v);
+    if(!prop.valid()){v.held={};v.propShows=0;return;}
+    if(!v.held.valid()||!bs_same(prop,v.held)){
+        v.held=prop;v.propShows=0;
+        logf("MODEL held object attached visible=%d",bs_q(bsn::IS_ENTITY_VISIBLE,prop));
+    }
+    if((v.priorHidden.valid()&&bs_same(v.priorHidden,prop))||v.propShows>=2||
+       bs_q(bsn::IS_ENTITY_VISIBLE,prop)!=0||bs_q(bsn::IS_ENTITY_VISIBLE,v.player)!=0||
+       bs_q(bsn::IS_ENTITY_VISIBLE,v.copy)!=1||!g_editor_peds.count(v.model)||
+       !(bs_lists_of(v.player,v.ownerKey)&hiddenBit)||!bs_same(prop,heldObject(v)))return;
+    ++v.propShows;
+    const bool sent=visibility(prop,true);
+    logf("MODEL held object reveal=%d visible=%d",int(sent),bs_q(bsn::IS_ENTITY_VISIBLE,prop));
 }
 void restore(const View& v){
     if(!v.hidden||!original(v))return;
@@ -77,6 +109,7 @@ void leave(const char* why){
     if(!live())return;
     model_pose::stop();
     reset_model_mesh();
+    outfits::clear();
     auto v=view;view={};
     if(!g_load_black && !g_load_screen){
         restore(v);
@@ -184,13 +217,17 @@ bool tick(bool managed=false){
            !v.ownerKey||!vis_part(v.source)||(bs_lists_of(v.player,v.ownerKey)&hiddenBit)){
             leave("visibility unavailable");return true;
         }
+        const H prior=heldObject(v);
+        if(prior.valid()&&bs_q(bsn::IS_ENTITY_VISIBLE,prior)!=1)v.priorHidden=prior;
         v.hidden=true;v.hideAt=now;
         if(!visibility(v.player,false)){leave("hide unavailable");return true;}
         v.audit=now;
     }
+    if(!outfits::tick(now)){leave("model outfit changed");return true;}
     if(now>=v.audit){
         v.audit=now+700;
         const auto worn=capture(v.copy);
+        const bool dressed=outfits::matches(worn);
         int inv=inventoryOf(v.player),a=story_alpha(v.player),driver=seat(v.player);
         int vis=bs_q(bsn::IS_ENTITY_VISIBLE,v.player),shown=bs_q(bsn::IS_ENTITY_VISIBLE,v.copy);
         const auto p=coords_of(v.player),q=coords_of(v.copy);
@@ -203,8 +240,7 @@ bool tick(bool managed=false){
         // In some builds hiding the parent also hides the child. Give the
         // owned child one chance to stay attached for render-rate movement.
         if(paired && !v.triedLinkedShow && shown==0 && vis==0 && v.hidden &&
-           drift<=1.5f && g_editor_peds.count(v.model) && worn.size()==1 &&
-           worn[0].h==importedKit && worn[0].v==WD_BASE && ours(v)){
+           drift<=1.5f && g_editor_peds.count(v.model) && dressed && ours(v)){
             v.triedLinkedShow=true;
             bs_vis(v.copy,true);
             v.audit=now+48;
@@ -217,7 +253,7 @@ bool tick(bool managed=false){
             // Some hosts propagate the hidden parent to the attached copy.
             // Request visibility once on our detached, verified model only.
             if(shown==0 && v.hidden && vis==0 && g_editor_peds.count(v.model) &&
-               worn.size()==1 && worn[0].h==importedKit && worn[0].v==WD_BASE &&
+               dressed &&
                !attached(v) && ours(v)) {
                 bs_vis(v.copy,true);
                 v.revealUntil=now+320;
@@ -229,7 +265,7 @@ bool tick(bool managed=false){
             drift=std::abs(at.x-p.x)+std::abs(at.y-p.y)+std::abs(at.z-p.z);
         }
         const bool settling=shown==0 && v.revealUntil && now<v.revealUntil;
-        if(!g_editor_peds.count(v.model)||worn.size()!=1||worn[0].h!=importedKit||worn[0].v!=WD_BASE||
+        if(!g_editor_peds.count(v.model)||!dressed||
            !std::isfinite(drift)||drift>1.5f||(!settling && shown!=1)||
            (v.hidden&&now-v.hideAt>650&&vis!=0)){
             leave("model check failed");return true;
@@ -237,6 +273,7 @@ bool tick(bool managed=false){
         if(settling)v.audit=now+25;
         else v.revealUntil=0;
     }
+    showHeld(v,now);
     return true;
 }
 }

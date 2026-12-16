@@ -1,0 +1,33 @@
+using StreamId=pair<uint64_t,uint64_t>;
+bool coll_valid(unsigned c){return c==333;}
+unsigned coll_new(){queued.clear();return 333;}
+void coll_release(unsigned c){assert(c==333&&!stale);++freed;}
+bool stream_current(unsigned c,StreamId id){return !stale&&coll_valid(c)&&id==StreamId{111,222};}
+bool stream_start(unsigned c,StreamId& id){id={111,222};return coll_valid(c);}
+bool request_loaded(StreamId){return ready;}
+vector<Item> coll_items(unsigned,bool* complete){*complete=full;return queued;}
+struct GtOwn{};
+bool wd_exact_same(const vector<Item>& a,const vector<Item>& b){return is_permutation(a.begin(),a.end(),b.begin(),b.end());}
+struct Page {vector<int> kinds;} WD_PAGES[]={{},{},{},{{0,1}},{{17}}};
+string WD_SHORT[18];
+unsigned kit32[]={119,1000};
+constexpr int WD_XARG=10000;
+namespace wd {int PIECES[22];}
+bool wd_arg_ok(int i){return i>=0&&i<22;}
+int wd_arg_kind(int i){return i<20?0:i==20?1:17;}
+Item wd_arg_item(int i){return {unsigned(100+i),7};}
+bool wd_arg_extra(int){return false;}
+bool wd_usable(int){return true;}
+vector<int> g_wd_extra;
+vector<vector<unsigned>> g_wd_extra_kind;
+bool wd_extra_usable(unsigned){return true;}
+bool wd_stock_ready(int){return true;}
+bool g_bs_sv=false,g_bs_sq=false;
+bool allowed(){return true;}
+namespace model_mesh{void reset(){}}
+vector<int> wd_kind_list(int k){vector<int> q;for(int i=0;i<22;i++)if(wd_arg_kind(i)==k)q.push_back(i);return q;}
+uint64_t wd_bit(int i){return 1ULL<<i;}
+uint64_t wd_alternatives(int k){return k==1?wd_bit(0):k==0?wd_bit(1):0;}
+struct CcView{int n=0;};
+void cc_row(CcView& v,int,string,int=0,int=0,string="",bool=false){++v.n;}
+string wd_arg_label(int i){return to_string(i);}

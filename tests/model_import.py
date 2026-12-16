@@ -39,7 +39,7 @@ def harness(name):
 with tempfile.TemporaryDirectory() as d:
     for test in ("preview", "motion", "stream", "visual"):
         exe = Path(d) / test
-        subprocess.run(["clang++", "-std=c++20", "-O1", "-I", src, "-x", "c++",
+        subprocess.run(["clang++", "-std=c++20", "-O1", "-I", src, "-I", tests, "-x", "c++",
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
                         "-pthread", "-", "-o", exe], input=harness(test).encode(), check=True)
         subprocess.run([exe], check=True)

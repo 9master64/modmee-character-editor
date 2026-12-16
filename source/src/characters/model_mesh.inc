@@ -96,7 +96,7 @@ void prepare(int index){
 // A converted FR1 whole has one primary piece, with three drawable roots.
 // Follow its own geometry links rather than scanning nearby clothing pointers.
 // The final vertex block must independently match the local import.
-bool whole(uintptr_t actor,std::vector<CmCand>& out){
+bool whole(uintptr_t actor,std::vector<CmCand>& out,size_t expected){
     auto link=[](uintptr_t ptr,size_t offset){
         uintptr_t v=0;
         if(ptr<65536 || ptr>=0x7ffffffff000ULL || (ptr&7) ||
@@ -105,18 +105,42 @@ bool whole(uintptr_t actor,std::vector<CmCand>& out){
     };
     auto handler=link(actor,40),app=link(handler,0x150);
     uint32_t counts[2]{};
-    if(!app||!fm_copy(counts,app+40,sizeof counts)||counts[1]!=1||!counts[0]||counts[0]>128)return false;
-    auto list=link(app,48);
+    if(!app||!expected||!fm_copy(counts,app+40,sizeof counts)||counts[1]!=expected||
+       counts[1]>counts[0]||counts[0]>128)return false;
+    // Outfit order can change on apply. Locate the one imported kit in the
+    // component table, then recheck that mapping after reading all LODs.
+    const auto list=link(app,48),components=link(app,32);
+    auto locate=[&](){
+        if(expected==1)return 0;
+        uint32_t info[2]{};
+        if(!components||!fm_copy(info,app+24,sizeof info)||info[1]!=expected||
+           info[0]<expected||info[0]>224||link(app,32)!=components)return -1;
+        int index=-1;
+        for(unsigned i=0;i<expected;i++){
+            uint32_t key=0;
+            if(!fm_copy(&key,components+272ull*i+16,sizeof key))return -1;
+            if(key==importedKit){
+                if(index!=-1)return -1;
+                index=int(i);
+            }
+        }
+        return index;
+    };
+    const int index=locate();
+    if(!list||index<0)return false;
+    const auto base=list+80ull*index;
     std::array<uintptr_t,3> roots{};
     std::vector<CmCand> result;
     for(unsigned i=0;i<3;i++){
-        auto x=roots[i]=link(list,i*24);
+        auto x=roots[i]=link(base,i*24);
         for(auto offset:{80,0,0,8,0,8,24})x=link(x,offset);
         if(!x||std::any_of(result.begin(),result.end(),[&](auto& c){return c.at==x;}))return false;
         result.push_back({0,i,x});
     }
     if(link(actor,40)!=handler||link(handler,0x150)!=app||link(app,48)!=list)return false;
-    for(unsigned i=0;i<3;i++)if(link(list,i*24)!=roots[i])return false;
+    uint32_t after[2]{};
+    if(!fm_copy(after,app+40,sizeof after)||memcmp(counts,after,sizeof after)||locate()!=index)return false;
+    for(unsigned i=0;i<3;i++)if(link(base,i*24)!=roots[i])return false;
     out.swap(result);
     return true;
 }
@@ -231,10 +255,10 @@ bool preview(const Body& value,int index){
        !visual::live()||!visual::ours(visual::view)||!visual::original(visual::view)||
        g_bs_sv||g_bs_sq||in_load()||g_load_screen||g_load_black)return false;
     const auto worn=capture(visual::view.copy);
-    if(worn.size()!=1||worn[0].h!=importedKit||worn[0].v!=WD_BASE)return false;
+    if(outfits::busy()||!outfits::matches(worn))return false;
     std::vector<CmCand> found;
     failure="Waiting for all three model details.";
-    if(!whole(visual::view.model,found))return false;
+    if(!whole(visual::view.model,found,worn.size()))return false;
     failure="Model vertices differ from the installed files.";
     if(piece.lods.empty()&&!bind_verified(folder()/std::to_wstring(index)/"kits/additem-arm3-f",found))return false;
     for(auto& c:found)if(std::none_of(piece.lods.begin(),piece.lods.end(),[&](const CmLod& l){return l.at==c.at;}))return false;
