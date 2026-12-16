@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.0-rc.3
+Modmee Character Editor 0.38.0-rc.4
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -19,10 +19,16 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 New in this build
 
+F5 > Body > Proportions and skin opens the new controls on either regular
+lead. Native definition, stretch marks, cellulite and tan lines depend on
+the worn body pieces. The game may need an outfit change to show them.
+Reimport older JSON presets to pick up compatible bone and skin settings.
+This is a private test build. Live performance and appearance need checking.
+
 After installing, Import shapes accepts local VICBBE version 1 JSON files.
 Use F5 > Body > Load shape library on the matching regular body. Pick a
 strength, then select a preset. Undo reverses one blend. Missing sliders
-stay as they were. Bones and textures are skipped. Imported presets stay
+stay as they were. Compatible bone and skin controls are included. Imported presets stay
 in plugins/modmee_shapes as user files when undoing an installation.
 
 Under F5 > Saved characters, choose which section to load before selecting

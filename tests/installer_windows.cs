@@ -142,6 +142,23 @@ class InstallerTests
             Reject(()=>ShapeFiles.Import(root,src),"invalid shape");
         }
         Expect(Directory.GetFiles(root,"*",SearchOption.AllDirectories).Length==2,"no partial imports");
+        string rich=good.Replace(@"""bones"":{""test"":1}",
+            @"""normal_tier"":""ripped"",""bones"":{""waist_bone_scale"":0.23,""butt_bone_scale"":1.1,""thigh_bone_scale"":2,""calf_bone_scale"":1.04,""breast_bone_scale"":1.03},""details"":{""stretchmarks"":0.4,""cellulite"":0.6,""tanlines"":0.7}");
+        File.WriteAllText(src,rich);
+        var full=File.ReadAllText(ShapeFiles.Import(root,src));
+        Expect(full.Contains("@10 6\n@0 75\n@1 110\n@2 110\n@3 135\n@4 135\n@5 104\n@6 104\n@7 103\n@8 103\n"),"tier, all bone pairs and clamps");
+        Expect(full.Contains("@11 40\n@12 60\n@13 70\nend\n"),"skin details");
+        File.WriteAllText(src,rich.Replace("female","male"));
+        var jason=File.ReadAllText(ShapeFiles.Import(root,src));
+        Expect(jason.Contains("@10 4\n") && !jason.Contains("@7 ") && !jason.Contains("@8 "),"Jason definition and bone limits");
+        File.WriteAllText(src,rich.Replace("0.23","true"));
+        Reject(()=>ShapeFiles.Import(root,src),"invalid bone type");
+        File.WriteAllText(src,rich.Replace("0.6","false"));
+        Reject(()=>ShapeFiles.Import(root,src),"invalid detail type");
+        File.WriteAllText(src,rich.Replace("0.7","2"));
+        Expect(File.ReadAllText(ShapeFiles.Import(root,src)).Contains("@13 100\n"),"bounded detail");
+        File.WriteAllText(src,rich.Replace(@"""tanlines"":0.7",@"""tanlines"":0.7,""tanlines_style"":""off"""));
+        Expect(File.ReadAllText(ShapeFiles.Import(root,src)).Contains("@13 0\n"),"disabled tan style");
         Console.WriteLine("PASS shape schema, gender, deduplication, partial data, limits, malformed input and existing files");
     }
 

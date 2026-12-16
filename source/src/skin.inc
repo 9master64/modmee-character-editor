@@ -86,7 +86,6 @@ struct SkHook {
     uint8_t stub[0x60];
     uint8_t tramp_code[0x40];
 };
-constexpr size_t SK_PATCH_LEN = 19;  // 8 pushes + sub rsp,0x778: whole instructions, nothing position-dependent
 SkHook* g_skh = nullptr;
 
 // ---- the tone per model (written by the script thread, read on the game's build threads in the stub) ----------------
@@ -442,17 +441,17 @@ void sk_rel(uint8_t*& p, const volatile void* target)  // rel32 that ends its in
     memcpy(p, &rel, 4);
     p += 4;
 }
-void sk_hook_build(SkHook* h, uintptr_t target)
+void sk_hook_build(SkHook* h, uintptr_t target, size_t length, uint64_t magic)
 {
     memset(h, 0, sizeof *h);
-    h->magic = SK_HOOK_MAGIC;
+    h->magic = magic;
     h->target = target;
-    memcpy(h->saved, reinterpret_cast<const void*>(target), SK_PATCH_LEN);
+    memcpy(h->saved, reinterpret_cast<const void*>(target), length);
     uint8_t* t = h->tramp_code;  // the routine's own first instructions, then on into the routine
-    memcpy(t, h->saved, SK_PATCH_LEN);
-    t += SK_PATCH_LEN;
+    memcpy(t, h->saved, length);
+    t += length;
     sk_emit(t, {0xFF, 0x25, 0, 0, 0, 0});
-    const uint64_t back = target + SK_PATCH_LEN;
+    const uint64_t back = target + length;
     memcpy(t, &back, 8);
     h->tramp = reinterpret_cast<uint64_t>(h->tramp_code);
     uint8_t* p = h->stub;
@@ -478,66 +477,74 @@ void sk_hook_build(SkHook* h, uintptr_t target)
     h->rf.EndAddress = static_cast<DWORD>(reinterpret_cast<uintptr_t>(p) - base);
     h->rf.UnwindData = static_cast<DWORD>(reinterpret_cast<uintptr_t>(h->unwind) - base);
 }
-SkHook* sk_hook_find()
+SkHook* sk_hook_find(const char* key="MODMEE_SKIN_HOOK",uint64_t magic=SK_HOOK_MAGIC,const Site& site=S_SK_SORT)
 {
     char v[40] = {};
-    if (!GetEnvironmentVariableA("MODMEE_SKIN_HOOK", v, sizeof v))
+    if (!GetEnvironmentVariableA(key, v, sizeof v))
         return nullptr;
     const auto a = static_cast<uintptr_t>(_strtoui64(v, nullptr, 16));
     SkHook probe{};
-    if (a < 0x10000 || !readable(a, sizeof(SkHook)) || !safe_read(a, &probe, sizeof probe) || probe.magic != SK_HOOK_MAGIC ||
-        probe.target != g_base + S_SK_SORT.rva)
+    if (a < 0x10000 || !readable(a, sizeof(SkHook)) || !safe_read(a, &probe, sizeof probe) || probe.magic != magic ||
+        probe.target != g_base + site.rva)
         return nullptr;
     return reinterpret_cast<SkHook*>(a);
 }
-std::string sk_hook_install()
+std::string sk_install_skin_site(SkHook*& activeHook,const Site& site,const char* key,uint64_t magic,void (*callback)(uint64_t*))
 {
-    if (!g_skh)
-        g_skh = sk_hook_find();
-    if (g_skh && g_skh->installed) {
-        InterlockedExchangePointer(&g_skh->cb, reinterpret_cast<void*>(&sk_sort_cb));
+    const auto length=site.bytes.size();
+    if (length<14 || length>24) return "unsupported skin routine";
+    if (!activeHook)
+        activeHook = sk_hook_find(key,magic,site);
+    if (activeHook && activeHook->installed) {
+        InterlockedExchangePointer(&activeHook->cb, reinterpret_cast<void*>(callback));
         return "";
     }
-    if (!site_ok(S_SK_SORT))
-        return "the sorter is not what this build expects";
-    const uintptr_t target = g_base + S_SK_SORT.rva;
-    if (!g_skh) {
+    if (!site_ok(site))
+        return "the skin routine is not what this build expects";
+    const uintptr_t target = g_base + site.rva;
+    if (!activeHook) {
         auto* h = static_cast<SkHook*>(VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
         if (!h)
             return "no memory for the stub";
-        sk_hook_build(h, target);
+        sk_hook_build(h,target,length,magic);
         FlushInstructionCache(GetCurrentProcess(), h, 0x1000);
         if (!RtlAddFunctionTable(&h->rf, 1, reinterpret_cast<DWORD64>(h)))
             logf("skin: could not register the stub's unwind data (continuing)");
         char v[40];
         snprintf(v, sizeof v, "%llx", static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(h)));
-        SetEnvironmentVariableA("MODMEE_SKIN_HOOK", v);
-        g_skh = h;
+        SetEnvironmentVariableA(key, v);
+        activeHook = h;
     }
-    InterlockedExchangePointer(&g_skh->cb, reinterpret_cast<void*>(&sk_sort_cb));
-    uint8_t jmp[SK_PATCH_LEN];
+    InterlockedExchangePointer(&activeHook->cb, reinterpret_cast<void*>(callback));
+    uint8_t jmp[24];
     memset(jmp, 0x90, sizeof jmp);
     jmp[0] = 0xFF;
     jmp[1] = 0x25;
     jmp[2] = jmp[3] = jmp[4] = jmp[5] = 0;
-    const uint64_t to = reinterpret_cast<uint64_t>(g_skh->stub);
+    const uint64_t to = reinterpret_cast<uint64_t>(activeHook->stub);
     memcpy(jmp + 6, &to, 8);
     int res = -2;
     for (int tries = 0; tries < 20 && res == -2; ++tries)
-        res = st_patch_code(target, jmp, sizeof jmp, SK_PATCH_LEN);
+        res = st_patch_code(target, jmp, length, length);
     if (res < 0) {
-        InterlockedExchangePointer(&g_skh->cb, nullptr);
-        return res == -1 ? "could not list the threads" : res == -2 ? "a thread stayed inside the sorter's first bytes" : "could not make the code writable";
+        InterlockedExchangePointer(&activeHook->cb, nullptr);
+        return res == -1 ? "could not list the threads" : res == -2 ? "a thread stayed inside the skin routine" : "could not make the code writable";
     }
-    g_skh->installed = 1;
-    logf("skin: sorter stub in place at %p (stub %p, %d threads held for the write)", reinterpret_cast<void*>(target),
-         static_cast<void*>(g_skh->stub), res);
+    activeHook->installed = 1;
+    logf("skin: %s in place at %p (stub %p, %d threads held for the write)", key, reinterpret_cast<void*>(target),
+         static_cast<void*>(activeHook->stub), res);
     return "";
 }
+std::string sk_hook_install()
+{
+    return sk_install_skin_site(g_skh,S_SK_SORT,"MODMEE_SKIN_HOOK",SK_HOOK_MAGIC,sk_sort_cb);
+}
+#include "skin_definition.inc"
 // Before this DLL is replaced: clear the callback and wait until no thread is inside it. The stub stays (it runs the
 // sorter as before when there is no callback).
 void sk_shutdown()
 {
+    surface::detach();
     if (!g_skh)
         g_skh = sk_hook_find();
     if (!g_skh)
@@ -784,6 +791,7 @@ bool sk_is_ours(uint32_t h, int& idx)
 // count at +0x1D0, at most 29 (0x10D5320).
 constexpr int SK_GAME_MAX = 150;
 struct SkAppRead {
+    int counts[SK_ZONES]={};
     uintptr_t stacks[SK_ZONES] = {};
     uint32_t pre[SK_GAME_MAX] = {}, op[SK_GAME_MAX] = {};
     int n = 0;           // the game's own entries
@@ -834,6 +842,7 @@ bool sk_read_app(uintptr_t app, SkAppRead& a, int want, int shift, int zones = 0
         int32_t cnt = 0;
         if (s < 0x10000 || !rd(s + 0x1D0, cnt) || cnt < 0 || cnt > 29)
             return false;
+        a.counts[z]=cnt;
         int taken = 0;  // tint places of this zone filled so far, in the order the game fills them (three in all)
         for (int i = 0; i < cnt; ++i) {
             uintptr_t p = 0;
@@ -940,7 +949,56 @@ enum SkRes { SK_OK, SK_DONE, SK_NOAPP, SK_BUSY, SK_UNREAD, SK_NOTEX, SK_WAIT, SK
 // The person's appearance as they show it now gets the tone 'want' (0: the game's own): built again from what it holds,
 // with ours added, and the new stacks put in - each only if the game did not put another there meanwhile. The old stacks
 // are not freed (the renderer may still hold them this frame): a few KB per change.
-int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0, int zones = 0)
+// Track only layers actually added to our own actor's stack. An identical
+// stock layer on a different stack must survive Reset and character changes.
+struct DetailReceipt {
+    uintptr_t actor=0,app=0,stack=0;
+    unsigned mask=0;
+};
+DetailReceipt detailReceipts[2][3];
+struct DetailPlan {
+    unsigned owned[3]={};
+    uint32_t key=0;
+    bool active=false,unavailable=false;
+    void merge(SkAppRead& a,uintptr_t ent,uintptr_t app,DetailReceipt* prior,const finish::Settings& cfg){
+        for(int i=0;i<int(std::size(finish::details));++i) {
+            const auto& d=finish::details[i];
+            const int z=d.zone;
+            const unsigned bit=1u<<i;
+            const auto& old=prior[z];
+            const bool ours=old.actor==ent && old.app==app && old.stack==a.stacks[z] && (old.mask&bit);
+            const int x=cfg.v[d.field];
+            if (!ours && !x) continue;
+            int slot=0;
+            while(slot<a.n && a.pre[slot]!=d.id) ++slot;
+            if (slot<a.n && !ours) continue;
+            if (!x) {
+                if(slot<a.n){
+                    for(int k=slot;k+1<a.n;++k) {a.pre[k]=a.pre[k+1]; a.op[k]=a.op[k+1];}
+                    --a.n;
+                    a.dirty|=1<<z;
+                }
+                continue;
+            }
+            if(slot==a.n){
+                if (!(surface::requested.load()&(1u<<z))) { unavailable=true;continue; }
+                const auto record=sk_find(d.id);
+                if(!record || sk_zone_of(record)!=z || a.n>=SK_GAME_MAX || a.counts[z]>=27) { unavailable=true;continue; }
+                a.pre[a.n]=d.id;
+                a.op[a.n++]=0;
+                ++a.counts[z];
+            }
+            owned[z]|=bit;
+            active=true;
+            key|=uint32_t(x)<<(7*(d.field-finish::Stretch));
+            if (a.op[slot]!=unsigned(x)) {
+                a.op[slot]=unsigned(x);
+                a.dirty|=1<<z;
+            }
+        }
+    }
+};
+int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0, int zones = 0, bool localActor=false)
 {
     uintptr_t h = 0, app = 0;
     if (!rd(ent + 0x28, h) || h < 0x10000 || !rd(h + 0x150, app) || app < 0x10000)
@@ -951,6 +1009,12 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0, int zones =
     static SkAppRead a;  // script thread only
     if (!sk_read_app(app, a, want, shift, zones))
         return SK_UNREAD;
+    DetailPlan plan;
+    auto* prior=detailReceipts[g_subj.on?1:0];
+    if(localActor) {
+        plan.merge(a,ent,app,prior,g_finish_allowed ? g_finish : finish::Settings{});
+        surface::waiting=plan.unavailable;
+    }
     const bool left_out = a.left_out && g_sk_first.load(std::memory_order_relaxed);
     if (left_out) a.dirty |= a.left_out;
     if (!a.dirty)
@@ -958,11 +1022,13 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0, int zones =
     uint64_t tex = 0;
     if (a.n) {  // the game's own layers have masks: the list they were built with
         tex = sk_tex_of(ent, h, app);
-        if (!tex)
+        if (!tex) {
+            if(plan.active) surface::waiting=true;
             return SK_NOTEX;
+        }
     } else
         tex = reinterpret_cast<uint64_t>(&g_sk_notex);
-    if (const int l = sk_limit(app, want, shift ^ (zones << 7)))
+    if (const int l = sk_limit(app, want, int(unsigned(shift) ^ (unsigned(zones)<<7) ^ plan.key)))
         return l == 1 ? SK_WAIT : SK_GAVEUP;
     static uint32_t pre[SK_GAME_MAX + 16], op[SK_GAME_MAX + 16], grp[4], gp[4];
     memcpy(pre, a.pre, size_t(a.n) * 4);
@@ -986,9 +1052,15 @@ int sk_apply(uintptr_t ent, uint64_t model, int want, int shift = 0, int zones =
     int put = 0;
     for (int z = 0; z < SK_ZONES; ++z) {
         if (!(a.dirty & (1 << z))) { ++put; continue; }
+        if(localActor && (z==1 || z==2) && plan.owned[z] && !out[z]) {
+            surface::waiting=true;
+            continue;
+        }
         auto* slot = reinterpret_cast<void* volatile*>(app + 0x220 + size_t(z) * 8);
         void* const was = reinterpret_cast<void*>(a.stacks[z]);
         if (InterlockedCompareExchangePointer(slot, reinterpret_cast<void*>(out[z]), was) == was) {
+            if(localActor && (z==1 || z==2))
+                prior[z]={ent,app,out[z],plan.owned[z]};
             ++put;
             if (was)
                 g_sk_old.fetch_add(1);
@@ -1353,7 +1425,23 @@ SkLocal sk_local()
     if (seq != g_story_dresses.load() || ped_ptr_by_handle(ped) != actor || sk_model_of(actor) != local.model) return {};
     if (complete && (!verifyCopy || (preset.worn(who,items) &&
         std::is_permutation(items.begin(),items.end(),proof.items.begin(),proof.items.end()))))
+    {
         local.shift = sk_neck(who,items);
+        if (g_finish_allowed && g_finish.v[finish::Seam] && story_ok(who,items) &&
+            !story_body::foreign_anatomy(who,items)) {
+            const auto parts=story_body::inspect(items);
+            const auto* top=sk_sample(parts.u,1);
+            const auto* leg=sk_sample(parts.l,0);
+            const bool native=parts.h.h==(j?0x1ffa54dcu:0x144e6ee3u);
+            const auto* head=native ? sk_sample({j?0xb9bab173u:0x492eee75u,story_body::base},1) : sk_sample(parts.h,2);
+            if (head && top && leg && !story_body::own(who,parts)) {
+                const int strength=g_finish.v[finish::Seam];
+                int offsets[3]={0,finish::match(*head,*top,strength),finish::match(*head,*leg,strength)};
+                local.zones=sk_zpack(offsets);
+                local.shift=0;
+            }
+        }
+    }
     return local;
 }
 double g_sk_ready_at = 0, g_sk_check_at = 0, g_sk_pass_at = 0;
@@ -1372,7 +1460,7 @@ void sk_tick()
     SkLocal local;
     if (due || g_sk_busy) local = sk_local();
     if (due) g_sk_pass_at = g_now + 0.5;
-    if ((!w.empty() || local.pct || local.shift || local.zones || (g_pe.on && g_pe.skin) || (g_skb && g_skb->placed)) && !g_sk_on.load() && g_now >= g_sk_ready_at) {
+    if (((g_finish_allowed && g_finish.overlays()) || !w.empty() || local.pct || local.shift || local.zones || (g_pe.on && g_pe.skin) || (g_skb && g_skb->placed)) && !g_sk_on.load() && g_now >= g_sk_ready_at) {
         // first: our presets in the game's table and the stub in place
         g_sk_ready_at = g_now + 2.0;
         std::string why = sk_register();
@@ -1402,7 +1490,7 @@ void sk_tick()
         if (!due && !g_sk_busy) local = sk_local();
         g_sk_busy = sk_pass(local.actor, (g_cc.open || g_subj.on) && !g_pe.on ? real_player_ptr() : 0);
         if (local.actor && sk_model_of(local.actor) == local.model &&
-            sk_apply(local.actor, local.model, local.pct, local.shift, local.zones) == SK_WAIT) g_sk_busy = true;
+            sk_apply(local.actor, local.model, local.pct, local.shift, local.zones,true) == SK_WAIT) g_sk_busy = true;
     }
 }
 

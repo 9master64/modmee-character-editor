@@ -1,8 +1,19 @@
-# Rebuilding Modmee 0.38.0-rc.3
+# Rebuilding Modmee 0.38.0-rc.4
 
 The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## RC4 verification
+
+Run `python -B tools/check_editor.py appearance body_presets skin_definition finish_panel shape_library isolation`. The synthetic tests cover held and partially animated poses, stale bone mappings, independent sides, garment response, unloaded masks, stock layers, catalogue fallback, profile sections and snapshots. They do not exercise live game rendering.
+
+For each lead, compare with RC3 on the same save and outfit. Record frame times during idle gameplay, F5 scrolling, a slider drag and gameplay after closing. Repeat using these checks.
+
+1. Change the left calf and right thigh, walk, crouch, then hold the preview pose. Verify limb length, clothing fit at 0% and 100%, and reset. Repeat with tight and loose clothing.
+2. Try every available definition, including Auto at different muscle levels. Check the preview and played character after the next wardrobe change. Compare a copy wearing the same native body pieces.
+3. Set three different detail strengths. Check both zones after changing outfits. Confirm Undo removes only the added layers and preserves the original skin tone, warmth and marks. Compare known and unknown skin samples at the neck and waist.
+4. Import a local JSON preset with both numeric scales and a definition. Check the half blend and one Undo. Save, switch leads, reload just Body and try a pre-RC4 profile. Confirm that hair, outfit and face remain independent.
 
 ## RC3 verification
 

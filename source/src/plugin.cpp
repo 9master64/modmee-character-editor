@@ -60,6 +60,7 @@
 #include "core/wardrobe.hpp"
 #include "core/favorites.hpp"
 #include "core/editor_options.hpp"
+#include "core/body_finish.hpp"
 #include "core/shape_library.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
@@ -81,7 +82,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0-rc.3"
+#define CORE_VERSION "0.38.0-rc.4"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -5144,7 +5145,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("start checks");
     if (imported::visual::live()) {
         if (!in_load()) bs_save_watch();
-        if (imported::visual::tick()) { rig::stop(); hh_clear_targets(); return; }
+        if (imported::visual::tick()) { surface::pause(); rig::stop(); hh_clear_targets(); return; }
     }
     const bool bs_hold = bs_tick(!in_load() ? 0 : g_load_black ? 2 : 1);
     tk_lap("body swap");
@@ -5152,7 +5153,7 @@ void VISE_CALL on_tick(void*, double dt)
     // 12-07/08: two of three loads that never ended had a body-shape write as the mod's last act.
     if (in_load()) {
         g_story_open.until = 0;
-        rig::stop();
+        surface::pause(); rig::stop();
         hh_clear_targets();  // A recycled ped must not inherit the outgoing character's collision size.
         static double next_req = 0;
         if (g_stage == Stage::WaitModel && g_now >= next_req) {  // requests only, no ped is touched
@@ -5163,7 +5164,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     if (!bs_hold && !g_bs_on && !g_subj.on && !sync_story_actor()) {
-        rig::stop();
+        surface::pause(); rig::stop();
         hh_clear_targets();
         return;
     }
@@ -5171,12 +5172,12 @@ void VISE_CALL on_tick(void*, double dt)
     gt_tick();       // the dress gate: the game's own outfits for the played one get the look and the set first
     tk_lap("dress gate");
     if (!bs_hold && imported::playtick(dt)) {
-        rig::stop();
+        surface::pause(); rig::stop();
         hh_clear_targets();
         return;
     }
     if (bs_hold) {
-        rig::stop();
+        surface::pause(); rig::stop();
         cc_tick();  // the editor's keys (the story body takes the controls back first) and the people of the world; its parts for the played one hold still
         if (g_subj.on || g_pe.on) hh_tick();
         else hh_clear_targets();
@@ -5197,6 +5198,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("hair hit");
     if (!activity_holds_target(g_who_played)) ol_tick();  // Jason: a person's whole look
     tk_lap("whole look");
+    surface::tick();
     sk_tick();  // skin tone: the played character's and the saved people's
     tk_lap("skin");
     hc_tick();  // any colour for hair, beard and eyebrows (haircol_game.inc)

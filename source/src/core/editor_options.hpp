@@ -20,7 +20,7 @@ constexpr Part kindPart(int k) {
 constexpr Part scalar(std::string_view line) {
     const auto key=line.substr(0,line.find(' '));
     if (key=="face" || key=="copyface") return Face;
-    if (key=="bodypreset" || key=="size" || key=="c" || key=="skin" || key=="skinzone" ||
+    if (key=="finish1" || key=="bodypreset" || key=="size" || key=="c" || key=="skin" || key=="skinzone" ||
         key=="warmth" || key=="wet" || key=="marks" || key=="jiggle" || key=="gen") return Body;
     if (key=="haircol" || line.starts_with("copyfrom hair ")) return Hair;
     if (key=="fit" || key=="cloth" || line.starts_with("copyfrom clothes ")) return Clothes;

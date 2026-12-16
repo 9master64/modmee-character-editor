@@ -6,8 +6,8 @@ using System.Linq;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.38.0-rc.3")]
-[assembly:System.Reflection.AssemblyVersion("0.38.0.3")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.38.0-rc.4")]
+[assembly:System.Reflection.AssemblyVersion("0.38.0.4")]
 
 namespace Modmee.Setup
 {
@@ -40,7 +40,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="WINDOWS x64  /  0.38.0-rc.3", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="WINDOWS x64  /  0.38.0-rc.4", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -61,7 +61,7 @@ namespace Modmee.Setup
             Style(install,true); Style(undo,false);
             Style(pictures,false); Add(pictures,258,401,151,47);
             Style(shapes,false); Add(shapes,34,462,180,40);
-            Add(new Label {Text="VICBBE JSON presets   /   shared body sliders only", ForeColor=muted,
+            Add(new Label {Text="VICBBE JSON presets   /   body, bones and skin", ForeColor=muted,
                 TextAlign=ContentAlignment.MiddleLeft},230,462,424,40);
             shapes.Click+=delegate { ImportShapes(); };
             pictures.Click+=delegate { BuildPictures(); };
@@ -167,7 +167,7 @@ namespace Modmee.Setup
                 }
                 MessageBox.Show(this,ready+" files ready, "+failed+" skipped."+errors+
                     "\n\nUse F5 > Body > Load shape library or Refresh on the matching character."+
-                    "\nModmee applies supported sliders within its limits. Bones, textures and other settings are skipped.",
+                    "\nModmee applies supported sliders within its limits. Includes compatible bone scales and skin settings.",
                     Text,MessageBoxButtons.OK,failed>0?MessageBoxIcon.Warning:MessageBoxIcon.Information);
             }
         }

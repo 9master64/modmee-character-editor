@@ -2,6 +2,7 @@
 // Interoperability with VICBBE schema 1. IDs come from Modmee CC_NAMES.
 // Paired targets use Modmee's existing slider directions and limits.
 #pragma once
+#include "body_finish.hpp"
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -53,6 +54,16 @@ struct Value { const Channel* channel; float value; };
 struct Shape {
     std::string name;
     std::vector<Value> values;
+    std::array<int,finish::Count> extra{};
+    Shape(){ extra.fill(-1); }
+    size_t size() const {
+        return values.size()+std::count_if(extra.begin(),extra.end(),[](int v){return v>=0;});
+    }
+    finish::Settings mix(finish::Settings base,int step) const {
+        for (int i=0;i<finish::Count;++i) if (extra[i]>=0)
+            base.v[i]=i==finish::Tier ? extra[i] : base.v[i]+int(std::round((extra[i]-base.v[i])*std::clamp(step,1,4)*.25f));
+        return base;
+    }
     bool read(std::string_view data,bool male) {
         if (data.empty() || data.size()>8192 || data.find('\0')!=data.npos) return false;
         auto line=[&]() {
@@ -69,12 +80,24 @@ struct Shape {
             std::any_of(staged.name.begin(),staged.name.end(),[](unsigned char c){return c<32 || c==127;})) return false;
         while (!data.empty()) {
             auto row=line();
-            if (row=="end" && data.empty() && !staged.values.empty()) {
+            if (row=="end" && data.empty() && staged.size()!=0) {
                 *this=std::move(staged);
                 return true;
             }
             auto sep=row.find(' ');
             if (sep==row.npos || sep==0 || sep+1>=row.size()) return false;
+            if (row[0]=='@') {
+                int i=-1,x=-1;
+                auto p=row.data(),end=p+row.size();
+                auto a=std::from_chars(p+1,p+sep,i);
+                auto b=std::from_chars(p+sep+1,end,x);
+                if (a.ec!=std::errc{} || a.ptr!=p+sep || b.ec!=std::errc{} || b.ptr!=end ||
+                    i<0 || i>finish::Tan || i==finish::Fit || staged.extra[i]>=0 ||
+                    (male && (i==finish::ChestL || i==finish::ChestR)) ||
+                    x<finish::low(i) || x>finish::high(i)) return false;
+                staged.extra[i]=i==finish::Tier ? finish::limitTier(x,male) : x;
+                continue;
+            }
             const Channel* c=nullptr;
             for (auto& ch:channels) if (row.substr(0,sep)==ch.name) { c=&ch; break; }
             if (!c || (male && !c->male) || std::any_of(staged.values.begin(),staged.values.end(),

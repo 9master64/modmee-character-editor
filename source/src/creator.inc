@@ -314,6 +314,11 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
             fprintf(f, "skin %d\n", g_cc_skin);
         if (g_cc_zone[0] || g_cc_zone[1] || g_cc_zone[2])  // bodysteal skin match (older builds skip the line)
             fprintf(f, "skinzone %d %d %d\n", g_cc_zone[0], g_cc_zone[1], g_cc_zone[2]);
+        if (g_finish!=finish::Settings{}) {
+            fputs("finish1",f);
+            for (int value:g_finish.v) fprintf(f," %d",value);
+            fputc('\n',f);
+        }
         if (g_cc_wet)
             fprintf(f, "wet %d\n", g_cc_wet);
         if (g_cc_marks)
@@ -388,6 +393,8 @@ void cc_apply_profile(const modmee::Document& document, std::string* look, int p
         g_cc_skin = 0;
         g_cc_zone[0] = g_cc_zone[1] = g_cc_zone[2] = 0;
         g_cc_warmth = g_cc_wet = g_cc_marks = 0;
+        g_finish={};
+        g_cf_dirty=true;
         for (int c = 0; c < JG_N; ++c)
             g_jg_v[c] = JG_CTLS[c].def;
 #ifdef MODMEE_ANATOMY
@@ -418,7 +425,9 @@ void cc_apply_profile(const modmee::Document& document, std::string* look, int p
         float v = 0;
         char key[40] = {};
         unsigned long long full = 0;
-        if (!strncmp(line,"bodypreset ",11)) {
+        if (row.starts_with("finish1 ")) {
+            g_finish.parse(std::string_view(row).substr(8),g_cc_who==PERSCHAR_JASON);
+        } else if (!strncmp(line,"bodypreset ",11)) {
             const auto choice = body_preset::parse(line);
             if (choice.who == g_cc_who) body_preset::select(choice);
         } else if (sscanf(line, "full_look %llx", &full) == 1) {
@@ -2571,7 +2580,7 @@ enum CcAct {
     , A_SKIN_GAIN  // bodyback: the People page's Match strength row under Skin match (chip 0..3: 70, 100, 140, 180 %; skin_match_gain)
     , A_WD_CLOTHES_FILTER, A_WD_FAVORITES
     , A_SAVED_PART, A_KEEP_PART, A_RESTORE_ENTRY, A_LOCAL_REPORT
-    , A_SHAPES_REFRESH, A_SHAPES_HIDE, A_SHAPES_BLEND, A_SHAPES_APPLY
+    , A_SHAPES_REFRESH, A_SHAPES_HIDE, A_SHAPES_BLEND, A_SHAPES_APPLY, A_FINISH, A_FINISH_OPEN
 };
 struct CcState {
     bool open = false, loaded = false, cmp = false;
@@ -3289,6 +3298,7 @@ struct CutHistory {
     }
 };
 struct CcSnap {
+    finish::Settings finishValues;
     CutHistory cut;
     body_preset::Choice preset;
     float size = 0;
@@ -3365,6 +3375,7 @@ CcSnap cc_snap_take()
     s.over = g_cc_over;
     s.fs.assign(g_fs_v, g_fs_v + FS_N);
     s.jg.assign(g_jg_v, g_jg_v + JG_N);
+    s.finishValues=g_finish;
     s.cf.assign(g_cf_v, g_cf_v + CF_N);
 #ifdef MODMEE_ANATOMY
     s.gn.assign(g_gn_v, g_gn_v + GN_N);
@@ -3406,6 +3417,7 @@ void cc_snap_put(const CcSnap& s, bool save)
                 if (!s.over.count(id))
                     controls->manual.erase(id);
     }
+    g_finish=s.finishValues;
     g_cc_over = s.over;
     g_cc_size = s.size;
     g_cc_skin = s.skin;
@@ -10442,6 +10454,7 @@ void cc_defaults(int arg)
             if (g_gn_v[c] != 0)
                 g_gn_v[c] = 0, gn_put(c), ++n;
 #endif
+        if (g_finish!=finish::Settings{}) { g_finish={}; g_cf_dirty=true; ++n; }
         cc_marks_set(0, "the Body page reset");
     } else if (pg == P_EXTRA) {
         bool cf = false, jg = false;
@@ -10490,6 +10503,31 @@ void cc_defaults(int arg)
 }
 #include "editor_tools.inc"
 #include "shape_library.inc"
+bool g_finish_open=false;
+std::string finish_status();
+namespace surface { int automatic(); }
+void finish_rows(CcView& v) {
+    if (!shape_library::regular()) return;
+    cc_row(v,0,"Proportions and skin",A_FINISH_OPEN,0,g_finish_open?"Collapse":"Expand");
+    if (!g_finish_open) return;
+    const bool male=g_cc_who==PERSCHAR_JASON;
+    for (int i=0;i<finish::Count;++i) {
+        if (male && (i==finish::ChestL || i==finish::ChestR)) continue;
+        if (i==finish::Waist) cc_row(v,2,"Bone proportions");
+        if (i==finish::Tier) cc_row(v,2,"Skin surface");
+        const int x=g_finish.v[i];
+        std::string shown=std::to_string(x)+"%";
+        if (i==finish::Tier) {
+            shown=finish::names[x];
+            if (x==finish::Auto) shown+=std::string(" / ")+finish::names[surface::automatic()];
+        }
+        cc_row_slider(v,finish::labels[i],shown,float(x),float(finish::low(i)),float(finish::high(i,male)),
+            float(finish::normal(i)),x!=finish::normal(i),A_FINISH,i);
+        v.rows.back().transaction=g_cc_who;
+    }
+    const auto status=finish_status();
+    if (!status.empty()) cc_row(v,4,status);
+}
 void cc_build(CcView& v)
 {
     {
@@ -10779,6 +10817,7 @@ void cc_build(CcView& v)
     } else if (g_cc.page == P_BODY) {
         if (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON)
             cc_row(v,0,"Body presets",A_BP_OPEN,0,"Keep my head and outfit");
+        finish_rows(v);
         shape_library::rows(v);
         cc_defaults_row(v);
         cc_row(v, 2, "The whole body");
@@ -12082,6 +12121,7 @@ void cc_reset_body()
     g_cc_skin = 0;
     g_cc_warmth = 0;
     g_cc_wet = 0;
+    g_finish={}; g_cf_dirty=true;
     cc_marks_set(0, "the body reset");
     cc_touch();
     logf("creator: the body is reset to the base look - %zu of %zu sliders put back, size %.3f -> 0, skin tone %d %% -> 0 (Undo brings them back)", had - g_cc_over.size(), had,
@@ -12120,6 +12160,9 @@ bool cc_face_wait()
 }
 void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset)
 {
+    if (r.act==A_FINISH && (!shape_library::regular() || r.transaction!=g_cc_who ||
+        g_cc.page!=P_BODY || g_load_screen || g_load_now || !g_subj.on || g_subj.who!=g_cc_who ||
+        g_doll.st!=CcDoll::On || g_doll.veiled || g_doll.model || cc_face_wait())) return;
     if (r.act == A_FS && cc_face_wait()) return;
     if (r.kind != 1 || g_cc.cmp)
         return;
@@ -12197,6 +12240,16 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
         const float nv = reset ? k.def : have_frac ? k.lo + frac * (k.hi - k.lo) : g_jg_v[c] + step * 0.05f;
         g_jg_v[c] = std::clamp(std::round(nv * 20.f) / 20.f, k.lo, k.hi);
         g_jg_dirty = true;
+        break;
+    }
+    case A_FINISH: {
+        if (c<0 || c>=finish::Count || (have_frac && !std::isfinite(frac))) return;
+        const int lo=finish::low(c),hi=finish::high(c,g_cc_who==PERSCHAR_JASON);
+        int& x=g_finish.v[c];
+        const int nv=reset ? finish::normal(c) : have_frac ?
+            lo+int(std::lround(std::clamp(frac,0.f,1.f)*(hi-lo))) : x+step;
+        x=std::clamp(nv,lo,hi);
+        if (c<=finish::Fit) g_cf_dirty=true;
         break;
     }
     case A_CF: {
@@ -12783,6 +12836,7 @@ void cc_press_do(const CcRow& r, int chip)
     case A_SLOT_NEW:
         cc_slot_new();
         break;
+    case A_FINISH_OPEN: g_finish_open=!g_finish_open; break;
     case A_SHAPES_REFRESH: case A_SHAPES_HIDE: case A_SHAPES_BLEND: case A_SHAPES_APPLY:
         shape_library::press(r,chip);
         break;
@@ -13484,6 +13538,13 @@ void cc_tick()
     cc_wet_tick();
     jg_tick();
     tk_lap("wet, jiggle");
+    const bool allowFinish=shape_library::regular() && g_cc.loaded && !g_cc.cmp && !g_load_screen &&
+        !g_load_now && (g_subj.on ? g_cc.open && g_subj.tick && g_subj.who==g_cc_who && g_subj.ptr && g_subj.ptr==cc_doll_ptr() :
+                        !g_cc.open && g_who_played==g_cc_who);
+    if (allowFinish!=g_finish_allowed) {
+        if (g_finish.scaled()) g_cf_dirty=true;
+        g_finish_allowed=allowFinish;
+    }
     cf_tick();
     tk_lap("fit");
 #ifdef MODMEE_ANATOMY

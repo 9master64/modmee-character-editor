@@ -51,6 +51,25 @@ int main(){
         assert(blend(0.f,1.5f,step,-1,.5f)==.5f*step*.25f);
         assert(blend(0.f,-.5f,step,0,1)==0);
     }
+    namespace f=modmee::finish;
+    f::Settings cfg;
+    assert(s.read(prefix+"@1 134\n@2 134\n@10 7\n@13 56\nend\n",false));
+    auto x=s.mix(cfg,2);
+    assert(x.v[f::HipL]==117 && x.v[f::HipR]==117 && x.v[f::Tier]==7 && x.v[f::Tan]==28);
+    assert(s.read("Modmee shape 1 male\nRunner\n@10 7\nend\n",true) && s.mix(cfg,4).v[f::Tier]==f::Abs);
+    assert(!s.read("Modmee shape 1 male\nRunner\n@7 120\nend\n",true));
+    for(auto bad:{"@2 74\n","@10 -1\n","@10 8\n","@11 101\n","@0 120\n@0 130\n","@-1 10\n","@7 1e5\n"})
+        assert(!s.read(prefix+bad+"end\n",false));
+    assert(!cfg.parse("100 99 101",false));
+    cfg.v[f::Tier]=f::Auto;
+    assert(cfg.resolved(true,1.5f,0)==f::Abs && cfg.resolved(false,1.5f,0)==f::Builder);
+    assert(cfg.resolved(false,.4f,.9f)==f::Heavy && cfg.resolved(false,.4f,0)==f::Athletic);
+    assert(f::selectTag(f::Builder,88,[](auto tag){return tag==f::tags[f::Abs];})==f::tags[f::Abs]);
+    assert(f::selectTag(f::Builder,88,[](auto){return false;})==88);
+    struct C{int r,g,b;};
+    assert(f::match(C{80,80,80},C{150,150,150},50)==6);
+    assert(f::match(C{80,80,80},C{60,100,140},100)==0);
+    puts("PASS body definition, tier fallback, partial and malformed imports, blend and seam limits");
     puts("PASS 35 shared channels, paired directions, reader bounds, malformed data, actor selection and four blend levels");
 }
 '''

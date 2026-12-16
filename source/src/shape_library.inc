@@ -66,7 +66,7 @@ void rows(CcView& v) {
     cc_row(v,7,"Blend from current shape\x1f" "25%|50%|75%|100%",A_SHAPES_BLEND,0,cc_flags(4,lib.strength));
     for (int i=0;i<int(lib.entries.size());++i) {
         const auto& entry=lib.entries[i];
-        cc_row(v,0,entry.name,A_SHAPES_APPLY,i,std::to_string(entry.values.size())+" controls");
+        cc_row(v,0,entry.name,A_SHAPES_APPLY,i,std::to_string(entry.size())+" controls");
         v.rows.back().transaction=stamp();
     }
 }
@@ -85,6 +85,16 @@ void press(const CcRow& row,int chip) {
     }
     const auto& preset=lib.entries[row.arg];
     int changed=0,skipped=0;
+    const auto nextFinish=preset.mix(g_finish,lib.strength+1);
+    if (nextFinish!=g_finish) {
+        g_cc_undo_key=0;
+        cc_mark(-83);
+        g_cc_undo.back().what="shape "+preset.name;
+        for (int i=0;i<finish::Count;++i) changed+=nextFinish.v[i]!=g_finish.v[i];
+        g_finish=nextFinish;
+        g_cf_dirty=true;
+        cc_touch();
+    }
     for (auto [channel,target]:preset.values) {
         auto m=channel->more,l=channel->less;
         if (!cg_has(m) || (l && !cg_has(l))) { ++skipped; continue; }

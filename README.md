@@ -27,13 +27,27 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.0-rc.3 · Blend imported body presets
+## 0.38.0-rc.4 · Proportions and skin
+
+Open **F5 → Body → Proportions and skin** on Lucia’s or Jason’s regular body. Expand the row to preview changes. Use Undo to roll back a drag, or reset an individual slider to its original value. Character profiles and the Body section of saved looks keep these settings. Older profiles start with game defaults.
+
+- **Bone proportions** adjusts waist size and each hip, thigh and calf separately. Lucia also has separate left and right chest controls. The range is 75–135%. The animation still controls limb length.
+- **Clothes follow shape** adjusts available garment supports as you change proportions. Set it to 0% to use only the existing manual fit adjustments. Clothes without matching supports may still clip.
+- **Muscle definition** selects the game’s own surface shading independently of shape. Game follows the original selection. Auto uses the muscle and body fat sliders. Both leads can select Smooth, Athletic, Six-Pack and Heavy. Lucia can also select Ripped and Bodybuilder. If the stronger definition is unavailable the editor tries Six-Pack, then keeps the original texture.
+- **Stretch marks**, **Cellulite** and **Tan lines** adjust the opacity of built-in skin layers. Tan lines use the tank and shorts pattern. Matching stock layers are preserved. The editor waits for the game to request the masks.
+- **Match head, torso and legs** uses measured colours to bring the upper and lower body closer to the head. It skips uncertain matches and respects a saved skin match from a copied body. The existing neck correction remains available with the slider at zero.
+
+These controls are experimental on 1.0.2.1. Definition uses the IDs of native body pieces. Copies wearing the same pieces can share the shading, and a copied body may lack the required textures. The preview refreshes once after a choice settles. After leaving F5, the played character may need an outfit change before new textures appear. RC4 does not edit game archives or ship skin textures. In-game appearance and frame times still need verification.
+
+### Blend imported body presets
 
 1. After installing Modmee, select **Import shapes** in the installer. Choose one or more local JSON presets for [VICBBE by fxceless](https://github.com/fxceless/VICBBE/tree/c31e6df47184e6727af84181ffeb3f693c222311). The original files stay unchanged.
 2. On the matching protagonist’s regular body, open **F5 → Body → Load shape library**. Use **Refresh shape library** to pick up later imports.
 3. Set **Blend from current shape** to 25%, 50%, 75% or 100%, then choose a preset. Half strength moves halfway from your current sliders to the supported targets. Each click starts from the current shape. Use **Undo** once before comparing another strength. Save the result as usual.
 
-The importer understands version 1 JSON with a name, gender and morph map. It translates 35 shared controls, including paired positive and negative values. Female-only sliders are excluded for male presets. Sliders missing from the file stay as they were. Values are limited to ±1.5 on import and to the available slider range on application. Bone scaling, textures, other settings and unavailable sliders are skipped. Only the selected body controls change. Existing Modmee presets, full saves and alternate-body editing keep their own controls.
+The importer understands version 1 JSON with a name, gender and morph map. It translates 35 shared controls, including paired positive and negative values. Female-only sliders are excluded for male presets. Sliders missing from the file stay as they were. Values are limited to ±1.5 on import and to the available slider range on application. The importer also reads waist, butt, thigh, calf and compatible chest bone scales, the normal tier and the three supported detail strengths. It maps each paired scale to both sides. Numeric inputs blend with the existing settings. The definition is a discrete choice and switches at any blend strength. Jason uses Six-Pack for Ripped and Bodybuilder. Custom texture files, unsupported bones and unrelated settings are skipped. Reimport the original JSON to include these fields in an older shape. The old library entry stays available. Existing Modmee presets, full saves and alternate-body editing keep their own controls.
+
+The [VICBBE source by fxceless](https://github.com/fxceless/VICBBE/tree/c31e6df47184e6727af84181ffeb3f693c222311/crates/vi-body/src) documents the native body piece, texture tier, garment helper and overlay identifiers used here.
 
 The library holds up to 256 presets per character under `plugins/modmee_shapes`. Importing the same normalized preset again reuses its file. Loading the library is manual so ordinary gameplay never scans this folder. No VICBBE runtime, presets or game assets are bundled for this feature.
 

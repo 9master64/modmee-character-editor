@@ -80,7 +80,7 @@ bool npc_worn_foreign(){return false;}
 bool model_child(uint64_t){return false;}
 ''' + extract('struct CcCtl {','bool g_cc_dirty') + extract('std::string cc_lower(', '// the measured names') + extract('bool pe_offered(', 'void pe_begin()') + r'''
 struct {bool open=true,cmp=false,loaded=true; std::string search; int page,sel,top,f_sex; uint32_t ver; std::string last_sig;} g_cc;
-struct {bool on=false; uint32_t real_who;} g_subj;
+struct {bool on=false; uint32_t real_who,who;} g_subj;
 double g_now=11;
 constexpr float CC_MIN_SIZE=.5f, CC_MAX_SIZE=2.f;
 std::string g_cc_note;
@@ -127,7 +127,7 @@ struct CcDoll {
     uint64_t model=31;
     uintptr_t ptr=10;
     int up=0;
-    bool want=true;
+    bool want=true,veiled=false;
 } g_doll;
 bool npc_pick_index(int i){
     if(i<0 || i>1) return false;
@@ -292,6 +292,8 @@ struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
 struct {Grab p; bool dirty;} g_cgw;
 ''' + extract('struct CcWin {', 'std::vector<std::string> cc_chips(') + r'''
 bool cc_face_wait(){return false;}
+namespace shape_library {bool regular(){return !g_pe.on;}}
+bool g_load_now=false,g_load_screen=false;
 namespace material_rgb {
     constexpr int slider=956;
     void channel(int,bool,float,int,bool){assert(false && "NPC input reached GLB colours");}

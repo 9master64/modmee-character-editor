@@ -102,6 +102,7 @@ std::atomic<JgSet*> g_jg_live{nullptr};
 float g_jg_out[4][3]{},g_jg_v[2]{};
 bool jg_active(int){return false;}
 bool jg_any(){return false;}
+#include "core/body_finish.hpp"
 #include "fit.inc"
 int st_bone_id(const char* name){
     for(int i=0;i<int(std::size(CF_BONES));i++) if(!strcmp(CF_BONES[i].name,name))return i;
@@ -138,12 +139,15 @@ std::vector<NpcEdit> g_npc_edits;
 SkBlock cold{},warm{};
 alignas(16) unsigned char presets[2*SK_N][96]{}, stacks[1024][512]{};
 int allocated=0;
+alignas(16) unsigned char detailPresets[5][96]{};
+bool texturesReady=false;
 SkBlock simulatedTints{};
 uintptr_t sk_find(uint32_t h){
+    if(auto i=finish::detailIndex(h);i>=0) return uintptr_t(detailPresets[i]);
     if(h>=101&&h<=108)return simulatedTints.pre[h-101];
     return h>=1 && h<=2*SK_N ? uintptr_t(presets[h-1]) : 0;
 }
-uint64_t sk_tex_of(uintptr_t,uintptr_t,uintptr_t){return 0;}
+uint64_t sk_tex_of(uintptr_t,uintptr_t,uintptr_t){return texturesReady?7:0;}
 bool sk_call_sort(SkList* g,SkList*,SkList* p,SkList* o,uint64_t,uint64_t m,uintptr_t* out){
     uint64_t args[12]={uintptr_t(o),uintptr_t(p),0,uintptr_t(g)};
     args[10]=m;
@@ -167,6 +171,7 @@ SkBlock* sk_block_find(){return &cold;}
 void sk_flush_ring(){}
 std::string sk_register(){return {};}
 std::string sk_hook_install(){return {};}
+namespace surface {bool waiting=false;std::atomic<unsigned> requested{0};}
 // @apply
 void init(){
     g_skb=&cold;g_warm=&warm;
@@ -477,6 +482,63 @@ void clothing(){
     set(A_CF,0,0,true);cf_bind(false);
     printf("  fit groups=%d collar=%d stale remap writes=%d held resets=%d\n",CF_N,collar>=0,stale,resets);
 }
+void proportions(){
+    const auto obj=uintptr_t(&sk);
+    fresh();g_finish_allowed=true;
+    for(int i=0;i<256;++i)for(int a=8;a<=10;++a)buf.local[i][a]=1;
+    const int l=st_bone_id("bm_l_calf"),r=st_bone_id("bm_r_calf");
+    const int cloth=st_bone_id("gm_l01_l_calf01_cb");
+    assert(l>=0 && r>=0 && cloth>=0);
+    g_finish.v[finish::CalfL]=125;
+    g_finish.v[finish::ThighR]=80;
+    cf_bind(false);
+    for(int n=0;n<3000;++n)cf_pose(obj);
+    assert(buf.local[l][8]==1 && near(buf.local[l][9],1.25f) && buf.local[r][9]==1);
+    assert(near(buf.local[st_bone_id("bm_r_thigh")][10],.8f));
+    assert(buf.local[cloth][5]>.16f && buf.local[st_bone_id("gm_l01_r_calf01_cb")][5]==.16f);
+    buf.local[l][9]=1.2f;
+    cf_pose(obj);assert(near(buf.local[l][9],1.5f)&&near(buf.local[l][10],1.25f));
+    g_finish.v[finish::Fit]=0;cf_bind(false);cf_pose(obj);
+    assert(buf.local[cloth][5]==.16f && near(buf.local[l][9],1.5f));
+    std::swap(buf.map[r],buf.map[l]);buf.local[l][9]=.9f;
+    cf_pose(obj);assert(buf.local[l][9]==.9f && buf.local[r][9]==1);
+    std::swap(buf.map[r],buf.map[l]);
+    g_finish={};cf_bind(false);cf_pose(obj);
+    assert(!g_cf_live.load() && buf.local[l][9]==.9f && buf.local[l][10]==1);
+    g_finish_allowed=false;
+    puts("  PASS asymmetric scaling, 3000 held poses, animated axis, helper clothing, stale mapping and reset");
+}
+void surfaceCases(){
+    for (int i=0;i<5;++i) {
+        auto rec=uintptr_t(detailPresets[i]);
+        memset(detailPresets[i]+0x18,0xff,16);
+        writeAt(rec+0x48,finish::details[i].id);
+        writeAt(rec+0x50,uint8_t(finish::details[i].zone));
+    }
+    Actor preview,other;
+    g_finish_allowed=true;
+    g_finish.v[finish::Stretch]=20;g_finish.v[finish::Cellulite]=50;g_finish.v[finish::Tan]=90;
+    auto apply=[&](){g_now+=2;return sk_apply(preview.ptr(),11,0,0,0,true);};
+    assert(apply()==SK_OK && surface::waiting && !preview.stack(1));
+    surface::requested.store(6);
+    assert(apply()==SK_NOTEX && !preview.stack(1) && !preview.stack(2));
+    texturesReady=true;
+    assert(apply()==SK_DONE && preview.stack(1) && preview.stack(2));
+    int before=allocated;
+    for(int i=0;i<500;++i)assert(apply()==SK_OK);
+    assert(allocated==before && sk_apply(other.ptr(),11,0)==SK_OK && !other.stack(2));
+    auto top=preview.stack(1);
+    g_finish.v[finish::Cellulite]=80;
+    assert(apply()==SK_DONE && preview.stack(1)==top);
+    g_finish={};
+    assert(apply()==SK_DONE && !preview.stack(1) && !preview.stack(2));
+    SkAppRead a{};a.n=1;a.pre[0]=finish::details[0].id;a.op[0]=33;
+    DetailPlan plan{};g_finish.v[finish::Stretch]=77;
+    plan.merge(a,other.ptr(),uintptr_t(other.app),detailReceipts[0],g_finish);
+    assert(a.n==2 && a.op[0]==33 && !plan.owned[1] && plan.owned[2]);
+    g_finish={};g_finish_allowed=false; texturesReady=false;surface::requested.store(0);
+    puts("  PASS missing masks, layered opacity, 500 stable polls, no peer edits, stock layer preserved, reset");
+}
 void mesh(){
     for(double scale:{.95,1.,1.25}){
         CmLod L;
@@ -506,6 +568,6 @@ int main(){
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
         g_who_played=g_cc_who=who;
         puts(cc_other()?"Jason":"Lucia");
-        controls();mesh();clothing();skinCases(false);skinCases(true);waistCases();UN_SKIN.clear();
+        controls();mesh();clothing();skinCases(false);skinCases(true);waistCases();UN_SKIN.clear();proportions();surfaceCases();
     }
 }

@@ -16,6 +16,44 @@ namespace Modmee.Setup
         const string FemaleOnly="gcbreasts gcbreastheight gcbreastspacing gccleavage gcplasticbreasts";
         static readonly UTF8Encoding Utf8=new UTF8Encoding(false,true);
 
+        static int Extras(Dictionary<string,object> obj, string gender, StringBuilder output)
+        {
+            // Field order corresponds to core/body_finish.hpp. No paths or texture data.
+            int count=0;
+            Action<int,int> add=(i,value)=>{
+                output.AppendFormat(CultureInfo.InvariantCulture,"@{0} {1}\n",i,value);
+                count++;
+            };
+            object raw;
+            if (obj.TryGetValue("normal_tier",out raw)) {
+                int tier=Array.IndexOf(new[]{"auto","smooth","athletic","six_pack_abs","heavy","ripped","bodybuilder"},raw as string)+1;
+                if (tier>0) add(10,gender=="male" && tier>5 ? 4 : tier);
+            }
+            foreach (string section in new[]{"bones","details"}) {
+                if (!obj.TryGetValue(section,out raw) || raw==null) continue;
+                var fields=raw as Dictionary<string,object>;
+                if (fields==null) throw new IOException("Invalid "+section+" settings.");
+                bool bone=section=="bones";
+                string[] keys=bone ? new[]{"waist_bone_scale","butt_bone_scale","thigh_bone_scale","calf_bone_scale","breast_bone_scale"}
+                                   : new[]{"stretchmarks","cellulite","tanlines"};
+                for(int j=0;j<keys.Length;j++){
+                    string key=keys[j];
+                    if ((bone && j==4 && gender=="male") || !fields.TryGetValue(key,out raw)) continue;
+                    if (!(raw is int || raw is long || raw is decimal || raw is double))
+                        throw new IOException("Invalid number for "+key+".");
+                    double v=Convert.ToDouble(raw,CultureInfo.InvariantCulture);
+                    if (Double.IsInfinity(v) || Double.IsNaN(v)) throw new IOException("Invalid "+key+".");
+                    object style;
+                    if (!bone && fields.TryGetValue(key+"_style",out style) && "off"==style as string) v=0;
+                    int pct=(int)Math.Round(100*Math.Max(bone ? 0.75 : 0,Math.Min(bone?1.35:1,v)),MidpointRounding.AwayFromZero);
+                    int first=bone ? Math.Max(0,2*j-1) : 11+j;
+                    add(first,pct);
+                    if (bone && j!=0) add(first+1,pct);
+                }
+            }
+            return count;
+        }
+
         static string ConvertShape(string source,out string gender)
         {
             if (!String.Equals(Path.GetExtension(source),".json",StringComparison.OrdinalIgnoreCase))
@@ -52,6 +90,7 @@ namespace Modmee.Setup
                 output.Append(key+" "+value.ToString("0.######",CultureInfo.InvariantCulture)+"\n");
                 count++;
             }
+            count+=Extras(obj,gender,output);
             if (count==0) throw new IOException("This preset has no supported body sliders.");
             return output.Append("end\n").ToString();
         }
