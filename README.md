@@ -27,15 +27,17 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## Private preview · Custom characters
+## 0.38.0-rc.6 · Wardrobe layers, tattoos and custom characters
 
-The character picker and same-session retries below are in this working build. The download links point to the previous releases.
+**[Download RC6 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.6)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
-**[Download RC5 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.5)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
+- **Clothes → Preview layers → Together** keeps your jacket on when you try a shirt. Pick **Solo** for the original preview that hides outerwear. Together is the default. Choose one top or shirt, one sweatshirt or hoodie, a vest and a jacket. Some combinations can clip or be rejected by the game.
+- **Tattoos** opens with collapsible body areas once the game catalogue is ready. Select an area with a controller, mouse or keyboard, or search for words like `upper back` or `torso front`. Search opens matching groups and clearing the search restores your browsing state.
+- Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character.
 
-RC5 reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
+RC6 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
 
-In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for Jason.
+In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for same-session retries and Jason.
 
 - Open **Face**, **Body**, the regional tabs, **Proportions**, **Fit** or **Clothes**. Drag a slider and right-click to reset it. The standard set includes 33 face controls, regional fat and muscle, proportions, height, shoulder width and arm length. Compatible models add iris, pupil, teeth and garment sliders. It changes the imported mesh from its original positions. Missing landmarks or bones limit which edits can be made. The results can differ from the original character’s morphs.
 - A new fit starts with the active lead’s body settings. **Use Lucia body** or **Use Jason body** copies those values again. **Character → Save fit** stores changes separately for this model and lead. Undo and Redo affect this session. F5 or Esc closes the controls and keeps the model in play. Press F5 to resume or choose **Character → Return to Lucia** or **Return to Jason** to end the session.
@@ -107,9 +109,6 @@ This is a test build. Keep a separate save. The editor uses existing profiles an
 - Type words in any order, such as `gold ring`, or enter an eight-digit item ID. An empty category lists matches elsewhere on the page. Choose **All** to leave the favorites filter.
 - Use **Local item pictures** to show or hide the stock pack. Missing pictures keep their category labels.
 - Surprise Me, the clothing preview and saved looks share garment defaults for clothes that require a specific style. Explicit styles from the game are preserved.
-- **Clothes → Preview layers → Together** keeps your jacket on when you try a shirt. Pick **Solo** for the original preview that hides outerwear. Together is the default. Choose one top or shirt, one sweatshirt or hoodie, a vest and a jacket. Some combinations can clip or be rejected by the game.
-- **Tattoos** opens with collapsible body areas once the game catalogue is ready. Select an area with a controller, mouse or keyboard, or search for words like `upper back` or `torso front`. Search opens matching groups and clearing the search restores your browsing state.
-- Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character.
 - The editor checks profile data before restoring it and shares more of the preview, save and recovery code across characters.
 - The importer supports two ways to play a custom character on compatible VISE builds. See [import instructions](tools/README.md) and [build and test notes](REBUILD.md).
 

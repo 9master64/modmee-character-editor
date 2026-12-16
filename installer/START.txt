@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.0-rc.5
+Modmee Character Editor 0.38.0-rc.6
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -50,6 +50,10 @@ by words in any order or by the eight-digit item ID. Local item pictures
 uses your generated pack without screen capture. Some pieces
 have labels and icons only. No picture pack is bundled.
 
+Clothes > Preview layers defaults to Together. Try a shirt under a jacket,
+or choose Solo to hide outerwear while previewing. In Tattoos, open a body
+area and pick several designs. Pick one again to remove just that design.
+
 Custom models
 
 Older VISE builds such as 0.3.1 can support the editor but lack the hooks
@@ -66,7 +70,7 @@ separately named surfaces. Native skin effects do not transfer.
 F5 or Esc closes the controls and keeps the model active. Press F5 to resume.
 Use Character > Return to Lucia or Return to Jason to end the session.
 Save fit keeps a separate fit per model and lead. Older slots need a
-module refresh for Jason. Body changes on imported meshes are experimental.
+module refresh for same-session retries and Jason. Body changes on imported meshes are experimental.
 Switch bodies has no story inventory. Custom clothing and textures
 are fitted during import. Some pieces may clip or require manual adjustment.
 No models, game assets, saves or runners are included.
