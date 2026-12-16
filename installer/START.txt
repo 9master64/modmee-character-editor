@@ -1,4 +1,4 @@
-Modmee Character Editor 0.37.1
+Modmee Character Editor 0.38.0-rc.1
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already

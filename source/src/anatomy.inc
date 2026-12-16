@@ -163,6 +163,19 @@ void bn_dress(std::vector<Item>& w, const std::vector<Item>* cur, uint32_t who, 
     }
     if (!own && choice == 0 && !g_cfg.bare_copies)
         return;
+    // A fully dressed copy needs no automatic extra body layers. Do not
+    // turn on the game's lower-layer tag merely to cover it with clothes.
+    // Preserve native pieces, explicit choices and incomplete outfits.
+    if (!own && choice==0) {
+        bool top=false,bottom=false;
+        for (auto i:w) {
+            const int k=wd_kind_of(i.h);
+            if (wd_full_body(k)) { top=bottom=true; break; }
+            top=top || (k>=0 && k<=6);
+            bottom=bottom || (k>=10 && k<=14);
+        }
+        if (top && bottom) return;
+    }
     for (const auto& i : w)
         if (in(zt::CHILD_ITEMS, i.h))
             return;

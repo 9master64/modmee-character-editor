@@ -303,7 +303,17 @@ bool g_own_back_real=false;
 void orig_match_close(const WdExact&){}
 """ + section('wear_ui.inc','bool wd_exact_live(', '// orig.inc\'s match line') + section(
     'dressgate.inc','bool shower_active(uint32_t who);','bool g_game_cut =') + section(
-    'dressgate.inc','void finish_outfit(', '// Removing a look') + '\n#include "garment.inc"\n' + section(
+    'dressgate.inc','void finish_outfit(', '// Removing a look') + r'''
+struct OwnerForTest {bool in=false;};
+std::map<uint64_t,OwnerForTest> g_wd_owner;
+namespace story_body {
+    bool essential(uint32_t place){return place==999;}
+    uint32_t place(uint32_t h){return h==0xdeadbeef?999:0;}
+}
+const wd::Piece* wd_piece_of_item(uint32_t h){return wd_find(h);}
+#include "story_style.inc"
+#include "garment.inc"
+''' + section(
     'thumbs.inc','void tb_stop(const char* why)\n{','    g_cc_note = b.note;') + r"""
 }
 enum { A_WD_PIECE, A_WD_HAIR_FIT, A_WD_NONE, A_WD_OWN, A_WD_DEFAULT };
@@ -4388,23 +4398,17 @@ void checked_fittings(){
     wd_copy_reset();
     printf("PASS %d fitting checks including missing suits, rapid picks, save, close and late delivery\n",cases);
 }
-namespace story_body {
-    bool essential(uint32_t place){return place==999;}
-    uint32_t place(uint32_t h){return h==0xdeadbeef?999:0;}
-}
-const wd::Piece* wd_piece_of_item(uint32_t h){return wd_find(h);}
-#include "lucia_style.inc"
 void lucia_cosmetics(){
     const Item head{0xdeadbeef,7},before{0x1d013211,WD_BASE},saved{0x6324c736,WD_BASE},shop{0x1db87671,WD_BASE};
     const Item tint{0x1f0805bf,37},cap{0xe7cf39d5,WD_BASE};
     const Item a{0x014e455e,WD_BASE},b{0x0274b368,WD_BASE},extra{0x0366c929,0x12345678};
-    for(auto x:{before,saved,shop})assert(lucia_style::known(x,31));
-    for(auto x:{a,b,extra})assert(lucia_style::known(x,38));
+    for(auto x:{before,saved,shop})assert(story_style::known(x,31));
+    for(auto x:{a,b,extra})assert(story_style::known(x,38));
     const Outfit baseline{head,before,a},chosen{head,saved,tint,b,cap},incoming{head,shop,a,extra};
     WearSet settings;
     settings.kinds[31]={saved};settings.kinds[32]={tint};settings.kinds[38]={b};
     settings.tattoo_off={a};
-    lucia_style::Baseline start;
+    story_style::Baseline start;
     start.observe(123,1,baseline);start.observe(123,1,incoming);
     auto preview=[&](const Outfit& row){return start.preview(123,1,row,chosen,settings);};
     auto view=preview(incoming);
@@ -4418,7 +4422,7 @@ void lucia_cosmetics(){
     start.observe(123,2,incoming);assert(start.preview(123,2,incoming,chosen,settings)==chosen);
     FILE* f=tmpfile();assert(f);wd_write(f,settings);
     fprintf(f,"xwear 31 1db87671:44e21c90\nwear 1 e7cf39d5:44e21c90\n");
-    rewind(f);lucia_style::Profile companion;companion.read(f);fclose(f);
+    rewind(f);story_style::Profile companion;companion.read(f);fclose(f);
     assert(companion.picks.kinds==settings.kinds && companion.picks.tattoo_off==settings.tattoo_off);
     auto on=companion.companion({head},incoming);
     assert(wd_exact_same(on,{head,saved,tint,b,extra}));

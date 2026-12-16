@@ -1,8 +1,22 @@
-# Rebuilding Modmee 0.37.1
+# Rebuilding Modmee 0.38.0-rc.1
 
 The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## Appearance persistence checks
+
+The profile mirror supplies the saved controls for each character. The style rules in `source/src/story_style.inc` combine that character’s cosmetics with the incoming game outfit. The wardrobe repair in `garment.inc` reuses the existing transaction and checks that the live outfit still matches before applying. Companion controls take two samples, leave moving controls alone and check the result of a write once.
+
+Run `python -B tools/check_editor.py persistence lucia_style world_copy file_contracts wheel slider_yield anatomy` for focused checks. The full suite also needs NumPy, SciPy and Pillow.
+
+For live verification, use a separate save on 1.0.2.1. Record the character, look, runner, VISE version and steps for each result.
+
+1. With a copied look, preview a haircut and two makeup variants. Cancel and check the original. Purchase one in game, leave the shop, switch characters, then reload the save. Check the purchased and cancelled choices separately.
+2. Give each protagonist different hair, tattoos and body sliders. Switch in both directions, including a load while playing the other character. Check both people in the world. Repeat with a stock appearance.
+3. Change a hat, glasses and outfit. Check the sliders after the outfit settles. Try a saved NPC hairstyle before and after a load, then choose another at a barber. Check that the old cut stays off.
+4. Enter and exit a mission with a costume change and a cutscene. Check the face, arms and legs visually, and check that the mission still supplies the outfit. A list of equipped parts cannot establish that the meshes rendered.
+5. Try a top with trousers and a one-piece outfit on a copied look. Compare nearby NPC reactions with the original character in the same location. The layer check alone does not establish why NPCs reacted.
 
 ## Build and verify
 

@@ -2,6 +2,7 @@
 // open files. One immutable read supplies the unplayed character's features.
 struct ProfileMirror {
     modmee::Document document;
+    std::unordered_map<uint32_t,float> values;
     std::filesystem::file_time_type modified{};
     double next=0;
     uint32_t revision=0,load=0;
@@ -27,6 +28,14 @@ struct ProfileMirror {
         // read. Never reuse a previous load or saved revision on failure.
         if (retry && !changed) return;
         document=std::move(staged);
+        values.clear();
+        for (const auto& row:document.lines) {
+            unsigned id=0;
+            float v=0;
+            if (sscanf(row.c_str(),"c %x %f",&id,&v)==2 && std::isfinite(v) &&
+                values.size()<2000 && id!=0x0b8484e2u)
+                values[id]=std::clamp(v,CC_MIN_CTL,CC_MAX_CTL);
+        }
         modified=stamp;
         missing=absent;
         ++serial;
@@ -41,19 +50,5 @@ const ProfileMirror& cc_mirror(uint32_t who) {
 }
 
 const std::unordered_map<uint32_t,float>& lucia_over() {
-    static std::unordered_map<uint32_t,float> values;
-    static uint64_t serial=0;
-    const auto& profile=cc_mirror(PERSCHAR_LUCIA);
-    if (serial!=profile.serial) {
-        values.clear();
-        for (const auto& row:profile.document.lines) {
-            unsigned id=0;
-            float v=0;
-            if (sscanf(row.c_str(),"c %x %f",&id,&v)==2 && std::isfinite(v) &&
-                values.size()<2000 && id!=0x0b8484e2u)
-                values[id]=std::clamp(v,CC_MIN_CTL,CC_MAX_CTL);
-        }
-        serial=profile.serial;
-    }
-    return values;
+    return cc_mirror(PERSCHAR_LUCIA).values;
 }

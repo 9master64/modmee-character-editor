@@ -9,6 +9,7 @@ src = root / 'source/src'
 fixture = (root / 'tests/garment.py').read_text()
 exec(fixture[:fixture.index('# Exercise the production transaction')])
 code=code.replace('const int k=wd_kind_of(h);', 'if(h==0x014e455e || h==0x0274b368)return {222}; const int k=wd_kind_of(h);',1)
+code=code.replace('int wd_kind_of(uint32_t h){','int wd_kind_of(uint32_t h){ if(h==0x1111abcd)return 31;')
 code += r"""
 using Row=std::vector<Item>;
 constexpr uint32_t PERSCHAR_LUCIA=11, GT_MAX=255;
@@ -28,16 +29,21 @@ Seen inspect(const Row& row){return {contains(row,head.h)};}
 bool own(uint32_t,Seen s){return s.native;}
 bool stripped(uint32_t,const Row&){return false;}
 }
-#include "lucia_style.inc"
+constexpr uint32_t PERSCHAR_JASON=12;
+struct {bool in;} owner;
+std::map<uint64_t,decltype(owner)> g_wd_owner;
+int wd_hold_set(const WearSet&){return 2;}
+#include "story_style.inc"
 #include "core/delivery.hpp"
+#include "core/settle.hpp"
 #include "core/appearance.hpp"
 #include "appearance_slots.hpp"
 #include "outfit_parts.hpp"
 namespace story_body {
 """ + section('story_body.inc','struct LookProof {','bool keep_shape(').replace('case head:', 'case head_slot:') + r"""
 }
-lucia_style::Profile g_companion_style;
-lucia_style::Baseline g_lucia_shop;
+story_style::Profile g_companion_style;
+story_style::Baseline g_native_style;
 uint32_t g_who_played=11,g_cc_who=11,g_load_over_gen=1;
 bool g_game_cut,g_load_now,g_bs_on,g_wear_cross,g_gt_test,g_story_editor_hide,g_story_manual,loading;
 struct {bool on=false,open=false;} g_cc,g_subj,g_pe;
@@ -61,7 +67,7 @@ bool gt_preview_piece(Item i){return i==clothes;}
 Row companion_clothes(const Row& r){return contains(r,clothes.h)?Row{clothes}:Row{};}
 struct CopyAppearance {static bool keeps(Row,Row){return true;}};
 struct {Row bad; Row garments(Row){return {};} Row restore(Row,Row){return {};} bool from_switch=false;} entry;
-struct {Row source{donor};bool valid(const Row& row){return contains(row,donor.h);} uint64_t model=4;} choice;
+struct {Row source{donor};bool valid(const Row& row){return contains(row,donor.h);} uint64_t model=4;bool native=false;} choice;
 namespace vise {struct NativeHandle {unsigned lo,hi;};}
 bool companion_available(uint32_t,int){return true;}
 """ + section('dressgate.inc','struct RefusedPiece {','bool companion_available(') + section(
@@ -87,8 +93,26 @@ bool step(Row now){
 """ + section('dressgate.inc','    auto clothes=repair ? entry.garments(now)', 'void companion_answer(') + r"""
 int main(){
     const Row opening{head,clothes,cut},shop{head,clothes,haircut,a};
+    const Item lips{0x1b3fcbdd,WD_BASE},alt{0x5549e0bc,WD_BASE},nail{0x5010e587,WD_BASE},
+               beard{0x8806044f,WD_BASE},browDye{0x6d0dc655,WD_BASE};
+    WearSet layers;
+    layers.kinds[36]={lips};
+    layers.kinds[37]={nail};
+    layers.kinds[33]={beard};
+    layers.kinds[34]={browDye};
+    layers.kinds[1]={clothes};
+    auto *data=tmpfile(); assert(data); wd_write(data,layers); rewind(data);
+    g_companion_style.read(data); fclose(data);
+    const bool loaded=g_companion_style.picks.has(36) && g_companion_style.picks.has(37) &&
+        g_companion_style.picks.has(33) && g_companion_style.picks.has(34) && !g_companion_style.picks.has(1);
+    const bool makeup=wd_exact_same(g_companion_style.companion({donor},{clothes}),{donor,lips,nail,beard,browDye});
+    g_companion_style={};
     auto show=[](const Row& r){return gt_want(PERSCHAR_LUCIA,r);};
-    g_lucia_shop.observe(player,g_load_over_gen,opening);
+    g_native_style.observe(player,g_load_over_gen,opening,PERSCHAR_LUCIA);
+    assert(g_native_style.preview(player,g_load_over_gen,shop,baseOut,g_wear,PERSCHAR_JASON)==baseOut);
+    const bool salon=wd_exact_same(show({head,clothes,haircut,lips,nail}),{donor,clothes,haircut,lips,nail});
+    fprintf(stderr,"Profile projection %d, companion %d, salon %d\n",loaded,makeup,salon);
+    assert(loaded && makeup && salon);
     assert(wd_exact_same(show(shop),{donor,clothes,haircut,a}) && show(opening)==baseOut);
     for (auto p:{&g_game_cut,&g_load_now,&g_subj.on,&g_cc.open,&g_pe.on,&g_bs_on,&g_wear_cross,&loading}){
         *p=true;assert(show(shop)==baseOut);*p=false;
@@ -149,6 +173,59 @@ int main(){
     fputs("# Modmee profile 2\nsize 1.0\nwear 31 1db87671\n",partial);
     rewind(partial);g_companion_style.read(partial);fclose(partial);
     assert(g_companion_style.picks.kinds.empty());
+    // A private hairstyle must re-acquire its owner before reapplying.
+    const Item privateCut{0x1111abcd,WD_BASE};
+    WdExtra x{}; x.h=privateCut.h;x.model=71;x.sex=2;x.kind=31;
+    g_wd_extra_of[x.h]=static_cast<uint32_t>(g_wd_extra.size());g_wd_extra.push_back(x);
+    WearSet style;
+    style.kinds[31]={privateCut};style.base[31]={cut};
+    story_style::Recovery recovery;
+    recovery.refresh(7,11,1,2,1,style);
+    Row outfit{head,clothes,cut};
+    assert(recovery.active() && !recovery.poll(10) && !recovery.restore(outfit,style,{}));
+    g_wd_owner[71].in=true;
+    assert(recovery.poll(12) && recovery.restore(outfit,style,{}));
+    assert(wd_exact_same(outfit,{head,clothes,privateCut}));
+    assert(!recovery.restore(outfit,style,{}));
+    for(int i=0;i<1000;++i) assert(!recovery.poll(13+i*.02));
+    auto bare=Row{head,clothes};
+    assert(!recovery.restore(bare,style,{haircut}));
+    assert(recovery.restore(bare,style,{cut}) && wd_exact_same(bare,outfit));
+    for (auto conflict:{Row{head,clothes,haircut},Row{head,clothes,{privateCut.h,9}},Row{head,clothes,cut,{0xe7cf39d5,WD_BASE}}})
+        assert(!recovery.restore(conflict,style,{}));
+    g_wd_owner[71].in=false;
+    assert(recovery.poll(40) && !recovery.ready);
+    recovery.refresh(8,12,1,2,2,{});
+    assert(!recovery.active() && !recovery.ready);
+    puts("PASS private owner loss, recovery, 1000 steady polls, incompatible haircut, hat and actor change");
+    // Makeup can be cancelled or replaced without touching an unrelated nail or tattoo.
+    story_style::Baseline baseline;
+    baseline.observe(70,2,{head,lips},11);
+    WearSet prior;
+    assert(baseline.preview(70,2,{head,lips},{head,nail,a},prior,11)==Row({head,nail,a}));
+    auto picked=baseline.preview(70,2,{head,alt},{head,nail,a},prior,11);
+    assert(wd_exact_same(picked,{head,nail,a,alt}));
+    assert(baseline.preview(70,2,{head,alt},{head,nail,a},prior,12)==Row({head,nail,a}));
+    prior.kinds[36]={lips};prior.base[36]={lips};
+    baseline.observe(70,3,{head,alt},11);
+    assert(contains(baseline.preview(70,3,{head,alt},{head,nail},prior,11),alt.h));
+    assert(!contains(baseline.preview(70,3,{head,lips},{head,nail},prior,11),alt.h));
+    story_style::Profile stock;
+    stock.picks.kinds[36]={};
+    stock.picks.kinds[33]={beard};
+    stock.body=1;
+    auto clean=stock.companion({head,clothes,lips,nail,a},{head,clothes,lips,nail,a});
+    assert(wd_exact_same(clean,{head,clothes,nail,a}) && stock.removals_hold(clean));
+    assert(!stock.removals_hold({lips}));
+    stock.body=2;
+    assert(wd_exact_same(stock.companion({head,clothes},{head}),{head,clothes,beard}));
+    puts("PASS independent makeup removal, nails, beard body fit, same-address switch and native clothing");
+    stock={};
+    stock.picks.kinds[31]={saved};
+    stock.picks.base[31]={cut};
+    assert(wd_exact_same(stock.companion({donor},{head,haircut}),{donor,haircut}));
+    assert(wd_exact_same(stock.companion({donor},{head,cut}),{donor,saved}));
+    puts("PASS native choice survives load and handoff, baseline restores explicit style");
     const Item tint{0x1f0805bf,WD_BASE},root{0x7f111111,WD_BASE},tips{0x7f222222,WD_BASE};
     g_wd_kits.resize(std::size(wd::PIECES));
     const auto idx=wd_find(cut.h)-wd::PIECES;

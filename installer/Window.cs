@@ -6,8 +6,8 @@ using System.Linq;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.37.1")]
-[assembly:System.Reflection.AssemblyVersion("0.37.1.2")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.38.0-rc.1")]
+[assembly:System.Reflection.AssemblyVersion("0.38.0.1")]
 
 namespace Modmee.Setup
 {
@@ -39,7 +39,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="WINDOWS x64  /  0.37.1", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="WINDOWS x64  /  0.38.0-rc.1", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;

@@ -429,9 +429,17 @@ std::atomic<uint32_t> g_gt_own_seen{0}, g_gt_faults{0}, g_gt_calls{0};
 uint32_t g_gt_done = 0, g_gt_left = 0, g_gt_failed = 0, g_gt_said = 0;
 // The game's last outfit for a character (its own idea of what they wear): from the dress routine, or read off the
 // body when nothing of the game's was seen (a start, a load the gate did not see)
-#include "lucia_style.inc"
-lucia_style::Baseline g_lucia_shop;
+#include "story_style.inc"
+story_style::Baseline g_native_style;
 struct GtGame {
+    uintptr_t actor=0;
+    uint32_t load=0;
+    // A request made during a fade can still belong to the arriving
+    // actor. Never carry an older request into a later actor or load.
+    bool current(uintptr_t p,uint32_t generation,double began) const {
+        return p && p==actor && (generation==load ||
+            (generation==load+1 && from_game && at>=began));
+    }
     std::vector<Item> pieces;
     uintptr_t stripped_on = 0;
     bool from_game = false;  // asked for by the game itself (not read off the body)
@@ -578,7 +586,7 @@ GtCopy* gt_copy_of(uintptr_t ped, bool add)
     return &g_gt_copies.back();
 }
 CompanionChoice g_companion;
-lucia_style::Profile g_companion_style;
+story_style::Profile g_companion_style;
 uint32_t g_companion_revision=0;
 uint64_t g_companion_serial=0;
 // A model can be resident before its head is registered. Resume a
@@ -599,6 +607,7 @@ bool companion_available(uint32_t h, int resident)
     return nk_def_type(h) != 0;
 }
 struct CompanionActor {
+    modmee::SettledControls controls;
     RefusedPiece refused;
     vise::NativeHandle h{};
     uint64_t seq=0;
@@ -606,7 +615,7 @@ struct CompanionActor {
     bool seen=false, awaiting_source=false, queued_switch=false;
     int index=-1;
     double at=0;
-    std::vector<Item> clothes,repair_row,style_row;
+    std::vector<Item> clothes,repair_row,style_row,before;
     bool pending() const { return delivery.loading(); }
     bool verifying() const { return delivery.awaiting(); }
     bool confirmed() const { return delivery.state()==modmee::Phase::Matched; }
@@ -618,6 +627,7 @@ struct CompanionActor {
         return index>=0 && !cached.empty() && cached==delivery.expected();
     }
     void accepted(uint64_t event) {
+        controls={};
         seq=event;
         at=g_now;
         // A fresh native event can reuse a matching cached collection.
@@ -974,10 +984,12 @@ void gt_note_game(uint32_t who, std::vector<Item> pieces, bool from_game)
         g_game_layers.observe(who,real_player_ptr(),g_load_over_gen,true);
         g_cancel_old_layers=true;
     }
-    if (who==PERSCHAR_LUCIA && who==g_who_played && !g_subj.on && !g_pe.on && !g_bs_on &&
+    if ((who==PERSCHAR_LUCIA || who==PERSCHAR_JASON) && who==g_who_played && !g_subj.on && !g_pe.on && !g_bs_on &&
         !g_cc.open && story_body::own(who,story_body::inspect(pieces)))
-        g_lucia_shop.observe(real_player_ptr(),g_load_over_gen,pieces);
+        g_native_style.observe(real_player_ptr(),g_load_over_gen,pieces,who);
     GtGame& g = g_gt_game[who];
+    g.actor=real_player_ptr();
+    g.load=g_load_over_gen;
     g.pieces = std::move(pieces);
     g.stripped_on = story_body::stripped(who, g.pieces) ? real_player_ptr() : 0;
     g.from_game = from_game;
@@ -1161,11 +1173,11 @@ std::vector<Item> gt_want(uint32_t who, const std::vector<Item>& game)
     if (story_body::inspect(game).mixed(who)) return {};
     if (!story_body::stripped(who, game)) {
         auto out=gt_compose(who, game);
-        if (who==PERSCHAR_LUCIA && who==g_who_played && who==g_cc_who && !g_game_cut &&
+        if ((who==PERSCHAR_LUCIA || who==PERSCHAR_JASON) && who==g_who_played && who==g_cc_who && !g_game_cut &&
             !g_load_now && !g_subj.on && !g_cc.open && !g_pe.on && !g_bs_on && !g_wear_cross &&
             !full_pending(who) && !shower_active(who) && !g_gt_test && g_cfg.custom_looks &&
-            wd_main_sex(who)==1 && story_body::own(who,story_body::inspect(game))) {
-            auto preview=g_lucia_shop.preview(real_player_ptr(),g_load_over_gen,game,out,g_wear);
+            wd_main_sex(who)==(who==PERSCHAR_LUCIA ? 1 : 2) && story_body::own(who,story_body::inspect(game))) {
+            auto preview=g_native_style.preview(real_player_ptr(),g_load_over_gen,game,out,g_wear,who);
             if (preview.size()<=GT_MAX && story_ok(who,preview)) return preview;
         }
         return out;
@@ -2406,33 +2418,59 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
 {
     auto& choice=g_companion;
     const uint64_t lucia=g_cfg.enabled && g_stage==Stage::Ready && g_src_active==g_cfg.src_model ? g_src_active:0;
-    const auto* profile=who==PERSCHAR_LUCIA ? &cc_mirror(who) : nullptr;
+    const auto& profile=cc_mirror(who);
+    const auto slot=who==PERSCHAR_JASON ? 1u : 0u;
     if (choice.who!=who || choice.load!=g_load_over_gen ||
-        (profile && (g_companion_revision!=g_character_revision[0] || g_companion_serial!=profile->serial)) ||
+        g_companion_revision!=g_character_revision[slot] || g_companion_serial!=profile.serial ||
         (who==PERSCHAR_JASON ? choice.file!=g_ol_file_generation : (choice.model!=lucia || (lucia && choice.source!=g_src_items)))) {
         choice=read_companion(who);
-        if (profile) {
-            g_companion_revision=g_character_revision[0];
-            g_companion_serial=profile->serial;
-            g_companion_style.read(profile->document);
-        }
+        g_companion_revision=g_character_revision[slot];
+        g_companion_serial=profile.serial;
+        g_companion_style.read(profile.document);
+        g_companion_style.body=slot ? 2 : 1;
         g_companion_actors.clear();
     }
-    if (!choice.model || choice.source.empty()) return false;
+    // A stock protagonist has no donor snapshot. Only overlay a verified
+    // matching live body, never reconstruct one from a saved wardrobe.
+    choice.native=!choice.model && choice.source.empty() && g_cfg.custom_looks &&
+        (!g_companion_style.picks.kinds.empty() || !profile.values.empty()) && (slot || !g_cfg.enabled);
+    if (!choice.native && (!choice.model || choice.source.empty())) return false;
+    if (choice.native && (cut || g_cc.open || g_subj.on)) {
+        g_companion_actors.erase(p);
+        return false;
+    }
     if (g_subj.on || g_cc.open || g_load_screen || g_bs_on || g_pe.on || g_wd_kind_slots.empty() ||
         !g_gt_on || story_saving() || gt_who_of(p)!=who || !gt_ped_live(p) ||
         real_player_ptr()==p || who==g_who_played || !who_fresh()) return true;
-    if (wd_sex_of_model(choice.model)!=(who==PERSCHAR_JASON?2:1)) return false;
-    const int resident = hold_outfit(choice.model);
+    if (!choice.native && wd_sex_of_model(choice.model)!=(who==PERSCHAR_JASON?2:1)) return false;
+    const int resident = choice.native ? 2 : hold_outfit(choice.model);
     auto& a=g_companion_actors[p];
     if (a.h.lo!=h.lo || a.h.hi!=h.hi) { a={}; a.h=h; }
-    if (!resident) {
+    if (!resident || (g_cfg.custom_looks && !g_companion_style.picks.kinds.empty() &&
+        !g_companion_style.resident())) {
+        // Do not substitute a fallback haircut while the owner is loading.
+        a.discard();
+        a.seen=false;
         a.refused.ready = false;
         return true;
     }
     const auto seq=g_other_dresses.last(p);
+    if (cut || g_load_now || g_hl_transition || a.pending() || a.verifying() || !a.seen || a.seq!=seq) a.controls={};
+    else if (g_cfg.shape && g_shape_ok && !profile.values.empty() && a.controls.inspect(seq,profile.serial,g_now)) {
+        const auto store=store_of(p);
+        if (store && choice.valid(capture(h)) && seq==g_other_dresses.last(p)) {
+            const auto current=read_body(p);
+            if (seq!=g_other_dresses.last(p)) return true;
+            const bool verify=a.controls.phase==3;
+            const auto changes=a.controls.update(profile.values,current,g_now,[&](uint32_t id,float value,float) {
+                set_param(store,id,value);
+            });
+            if (changes) logf("companion controls: %08x %s %u, event=%llu",who,
+                              verify?"still different":"restored",changes,(unsigned long long)seq);
+        } else a.controls.phase=4; // wait for a fresh dress or profile
+    }
     auto& entry=g_copy_recovery.slot(who);
-    const bool investigate=!cut && g_copy_recovery.allowed() && !entry.bad.empty();
+    const bool investigate=!choice.native && !cut && g_copy_recovery.allowed() && !entry.bad.empty();
     if (investigate && entry.from_switch && !entry.same_source(choice.model,choice.source,g_cfg.body_meshes)) {
         entry.visible.clear();
         entry.from_switch=false;
@@ -2460,6 +2498,10 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     a.refused = {};
     auto now=capture(h);
     if (now.empty()) return true;
+    if (choice.native && !choice.valid(now)) {
+        a.discard();
+        return false; // let the existing cutscene repair handle an incomplete body
+    }
     a.awaiting_source=false;
     if (investigate && a.repair_row.empty() && choice.valid(now) && CopyAppearance::legal(now) &&
         !a.pending() && (entry.from_switch || entry.visible.empty() || !choice.valid(entry.visible))) {
@@ -2496,10 +2538,11 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
     auto clothes=repair ? entry.garments(now) : companion_clothes(now);
     // Rebuild only from this actor. A different native haircut or tattoo can
     // arrive while the selected body is streaming with identical clothing.
-    const bool style=who==PERSCHAR_LUCIA && !repair && g_cfg.custom_looks;
+    const bool style=!repair && g_cfg.custom_looks;
     const bool valid=choice.valid(now);
-    const auto styled=style ? g_companion_style.companion(valid ? now : choice.source,now) : std::vector<Item>{};
-    if (a.pending() && (a.seq!=seq || a.style_row!=styled || clothes!=a.clothes ||
+    const auto styled=style ? g_companion_style.companion(valid ? now : choice.source,now,
+        story_body::own(who,story_body::inspect(now))) : std::vector<Item>{};
+    if (a.pending() && (a.seq!=seq || !wd_exact_same(a.before,now) || a.style_row!=styled || clothes!=a.clothes ||
         repair!=(!a.repair_row.empty()) || (repair && (a.repair_row!=now || a.queued_switch!=entry.from_switch))))
         a.discard();
     if (!a.pending()) {
@@ -2508,7 +2551,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
             if (a.clothes!=clothes || a.style_row!=styled) a.discard();
             return true;
         }
-        auto want=repair ? entry.restore(identity,now) : ShowerOutfit::combine(style ? styled : choice.source,now,gt_preview_piece);
+        auto want=repair ? entry.restore(identity,now) : choice.native ? styled : ShowerOutfit::combine(style ? styled : choice.source,now,gt_preview_piece);
         if (repair) gt_say("copy repair: %08x stored body matched on companion, using selected appearance and %zu wardrobe pieces",who,now.size()-entry.bad.size());
         const bool same=repair ? CopyAppearance::keeps(want,clothes) : companion_clothes(want)==clothes;
         if (want.size()>GT_MAX || !choice.valid(want) || !same) {
@@ -2527,6 +2570,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
             return true;
         }
         a.repair_row=repair ? now : std::vector<Item>{};
+        a.before=now;
         a.style_row=styled;
         a.queued_switch=repair && entry.from_switch;
         a.delivery.begin(seq,std::move(want));
@@ -2553,7 +2597,7 @@ bool companion_tick(uint32_t who, uintptr_t p, vise::NativeHandle h, bool cut, u
 void companion_answer(GtRegs* r, uintptr_t ped, uint64_t event) noexcept
 try {
     const auto& c=g_companion;
-    if (c.who==PERSCHAR_LUCIA && g_companion_revision!=g_character_revision[0]) return;
+    if (g_companion_revision!=g_character_revision[c.who==PERSCHAR_JASON ? 1 : 0]) return;
     if (!c.model || c.load!=g_load_over_gen || c.who==g_who_played || gt_who_of(ped)!=c.who ||
         g_cc.open || g_subj.on || g_pe.on || g_bs_on || g_load_screen || story_saving() ||
         (c.who==PERSCHAR_JASON?c.file!=g_ol_file_generation:(!g_cfg.enabled || c.model!=g_src_active || c.source!=g_src_items))) return;
@@ -2584,8 +2628,9 @@ try {
     if (static_cast<size_t>(a.index)>=g_gt_outs.size() || a.verifying()) return;
     const auto& o=g_gt_outs[static_cast<size_t>(a.index)];
     if (!a.owns(o.want) || g_other_dresses.last(ped)!=event) return;
-    if (!story_body::own(c.who,story_body::inspect(game)) || companion_clothes(game)!=a.clothes) return;
-    if (c.who==PERSCHAR_LUCIA && g_cfg.custom_looks &&
+    if (!story_body::own(c.who,story_body::inspect(game)) || companion_clothes(game)!=a.clothes ||
+        !wd_exact_same(game,a.before)) return;
+    if (g_cfg.custom_looks &&
         g_companion_style.companion(c.source,game)!=a.style_row) return;
     uint64_t token=0,rec=0;
     if (!rd(reinterpret_cast<uintptr_t>(r)+sizeof(GtRegs)+0x28,token) || gt_fits_raw(o.look,token,&rec)!=1) return;
@@ -3081,6 +3126,20 @@ void gt_tick()
         (g_who_played==PERSCHAR_LUCIA || g_who_played==PERSCHAR_JASON) &&
         gt_who_of(real_player_ptr())==g_who_played)
         g_game_layers.observe(g_who_played,real_player_ptr(),g_load_over_gen);
+    // Invalidate stale rows before a missed callback or a queued repair
+    // can consume them. Removing the row keeps startup sampling eligible
+    // until a complete read succeeds, even after the first tick of a load.
+    if (!g_subj.on && !g_bs_on && !g_pe.on && who_fresh()) {
+        const auto actor=real_player_ptr();
+        const auto who=g_who_played;
+        if (auto it=g_gt_game.find(who);it!=g_gt_game.end() &&
+            !it->second.current(actor,g_load_over_gen,g_load_since)) {
+            g_gt_game.erase(it);
+            g_gt_cur=-1;
+        }
+        if (g_native_style.actor!=actor || g_native_style.load!=g_load_over_gen ||
+            g_native_style.who!=who) g_native_style={};
+    }
     // the game dressed the played one while an earlier tick ran (in this very tick: looked at in the next - its dress
     // routine may still be at work on the other thread)
     if (uint32_t m = g_gt_me_missed.load(); m && m != g_gt_tick_no.load() + 1 && g_gt_me_missed.compare_exchange_strong(m, 0))

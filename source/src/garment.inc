@@ -85,7 +85,7 @@ struct Repair {
     std::pair<uint64_t,uint64_t> request{};
     std::vector<Item> initial,wanted;
     double next=0;
-    bool asking=false,checking=false,settled=false,fitted=false;
+    bool asking=false,checking=false,settled=false,fitted=false,privateStyle=false;
     unsigned stock_checks=0;
     bool stock_retried=false;
 } state;
@@ -114,6 +114,18 @@ void tick(bool preserve)
         cancel();return;
     }
     if(r.actor && !sameActor(r)){cancel();return;}
+    static story_style::Recovery owners;
+    const int body=wd_main_sex(who);
+    const bool normal=!g_wear_cross && body==(who==PERSCHAR_JASON ? 2 : 1);
+    if(normal) owners.refresh(real_player_ptr(),who,g_load_over_gen,g_wd_gen,body,g_wear);
+    else owners={};
+    if(owners.poll(g_now)){
+        if (r.privateStyle && pending()) cancel();
+        r.settled=false;
+        r.initial.clear();
+        r.next=0;
+    }
+    const bool privateStyle=owners.ready && owners.active();
     if(g_now<r.next)return;
     const Item selected=g_wear.has(1) && g_wear.kinds.at(1).size()==1 ? g_wear.kinds.at(1).front() : Item{};
     const bool shirt=selected.h && wd_needs_state({selected.h,WD_BASE});
@@ -121,7 +133,7 @@ void tick(bool preserve)
     if(r.settled && !gems && !r.stock_checks)return;
     if(r.settled)r.next=g_now+2;
     const bool hair=hairwear::reload_cut(who,g_wear)!=0;
-    if(!shirt && !gems && !hair){cancel();return;}
+    if(!shirt && !gems && !hair && !privateStyle){cancel();return;}
     if(g_now<3 || bs_game_switching() || !who_fresh() || !real_player_ptr() || !real_player_ped().valid() ||
        ol_busy() || story_saving() || ch_hold() || coll_valid(g_pending) ||
        (who==PERSCHAR_LUCIA && g_cfg.enabled && g_stage!=Stage::Ready)){
@@ -129,7 +141,7 @@ void tick(bool preserve)
         return;
     }
     const auto me=real_player_ped();
-    if((gems || hair) && *bs_unsafe(me,false)){
+    if((gems || hair || privateStyle) && *bs_unsafe(me,false)){
         if(!r.settled)cancel();
         return;
     }
@@ -186,7 +198,7 @@ void tick(bool preserve)
         const auto game=g_gt_game.find(who);
         const bool replaced=r.fitted && gt_active(who) && game!=g_gt_game.end() &&
             game->second.at>=g_wd_keep.at && gt_steps_aside(who,31,game->second.pieces,g_wear);
-        if(!pending() || replaced || (r.fitted && (!hair || !story_ok(who,current))) ||
+        if(!pending() || replaced || (r.privateStyle && !privateStyle) || (r.fitted && (!hair || !story_ok(who,current))) ||
            g_now-g_wd_keep.at>3 || orig_sorted(current)!=orig_sorted(r.initial) ||
            orig_sorted(coll_items(g_wd_keep.coll))!=orig_sorted(r.wanted) || !sameActor(r)){
             logf("garment: changed or incomplete collection, skipped");
@@ -209,16 +221,25 @@ void tick(bool preserve)
     }
     r.next=g_now+2;
     if(g_wd_keep.st==1 || current.empty())return;
-    if((gems || hair) && !story_ok(who,current))return;
+    if((gems || hair || privateStyle) && !story_ok(who,current))return;
     auto add=gems ? missing(g_wear,current,wd_main_sex(who)) : WearSet{};
     if(!add.empty() && wd_hold_set(add)==0)return;
     auto want=wd_merge(current,add,false);
     if(gems)removals(g_wear,want);
     const bool accessories=want!=current;
     const bool fitted=hair && hairwear::restore(who,g_wear,want);
-    if(want.empty() || want.size()>255 || ((gems || hair) && !story_ok(who,want)))return;
+    const auto native=g_gt_game.find(who);
+    static const std::vector<Item> empty;
+    const bool recovered=privateStyle && owners.restore(want,g_wear,
+        native!=g_gt_game.end() && native->second.from_game ? native->second.pieces : empty);
+    if(want.empty() || want.size()>255 || ((gems || hair || privateStyle) && !story_ok(who,want)))return;
     const bool changed=shirt && wd_repair_present(want,selected);
     if(!changed && want==current){
+        if (privateStyle) {
+            r.actor=real_player_ptr(); r.who=who; r.load=g_load_over_gen; r.revision=g_wd_gen;
+            r.epoch=g_outfit_epoch.load(); r.dresses=g_story_dresses.load();
+            r.settled=true; r.wanted=current;
+        }
         r.initial.clear();
         if(shirt)for(const auto& item:current)if(item.h==selected.h && !wd_needs_state(item)){
             r.actor=real_player_ptr(); r.who=who; r.load=g_load_over_gen; r.revision=g_wd_gen;
@@ -230,7 +251,7 @@ void tick(bool preserve)
         return;
     }
     if(!r.initial.empty() && orig_sorted(current)==orig_sorted(r.initial))return;
-    if(accessories || fitted){
+    if(accessories || fitted || recovered){
         const auto it=g_gt_game.find(who);
         if(it!=g_gt_game.end() && g_now-it->second.at<1.0){r.next=g_now+.5;return;}
         if(accessories)logf("wardrobe: %08x restoring jewellery edits on %zu live pieces, result %zu",who,current.size(),want.size());
@@ -238,7 +259,7 @@ void tick(bool preserve)
     }
     r.actor=real_player_ptr();r.who=who;r.load=g_load_over_gen;r.revision=g_wd_gen;
     r.epoch=g_outfit_epoch.load();r.dresses=g_story_dresses.load();
-    r.initial=std::move(current);r.wanted=std::move(want);r.fitted=fitted;
+    r.initial=std::move(current);r.wanted=std::move(want);r.fitted=fitted;r.privateStyle=recovered;
     std::string why;
     r.asking=g_wd_keep.ask(r.wanted,&why);
     if(r.asking){r.next=0; r.collection=g_wd_keep.coll; r.request=g_wd_keep.req;}

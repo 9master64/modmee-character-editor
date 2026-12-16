@@ -5559,9 +5559,12 @@ struct CompanionChoice {
     uint32_t who = 0, file = 0, load = 0;
     uint64_t model = 0;
     std::vector<Item> source;
+    bool native=false;
     bool valid(const std::vector<Item>& items) const {
-        if (!model || items.empty() || source.empty()) return false;
+        if (items.empty()) return false;
         for (const auto& i : items) if (!i.h || in(zt::CHILD_ITEMS,i.h)) return false;
+        if (native) return story_body::own(who,story_body::inspect(items));
+        if (!model || source.empty()) return false;
         return story_body::selected(story_body::inspect(items),items,source,g_cfg.body_meshes,who);
     }
 };

@@ -48,6 +48,7 @@
 #include <unordered_set>
 #include <utility>
 #include "core/delivery.hpp"
+#include "core/settle.hpp"
 #include "core/equipment.hpp"
 #include "core/whole.hpp"
 #include "core/appearance.hpp"
@@ -78,7 +79,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.37.1"
+#define CORE_VERSION "0.38.0-rc.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -2773,6 +2774,14 @@ std::vector<Item> want_from(const std::vector<Item>& lucia) { auto w = retain_la
 void own_learn(const std::vector<Item>& now)
 {
     static std::vector<Item> prev;
+    static uintptr_t lastActor=0;
+    static uint32_t lastLoad=0;
+    static uint64_t lastLook=0;
+    const auto actor=real_player_ptr();
+    if (!actor || actor!=lastActor || lastLoad!=g_load_over_gen || lastLook!=g_src_active) prev.clear();
+    lastActor=actor;
+    lastLoad=g_load_over_gen;
+    lastLook=g_src_active;
     own_load();
     {  // The editor's copy is never dressed by a shop: what changes on it is the editor's doing (12-10, log: a hair piece
        // picked in the wardrobe was "learned" as put on by the game, on the copy). Nothing is learnt there, and nothing

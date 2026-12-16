@@ -78,7 +78,7 @@ struct {List outfit;} g_activity;
 List want_from(const List&){assert(false);return {};}
 bool g_wear_cross=false,g_gt_test=false;
 int g_wear;
-struct { List preview(uintptr_t,uint32_t,const List&,const List&,int){assert(false);return {};} } g_lucia_shop;
+struct { List preview(uintptr_t,uint32_t,const List&,const List& selected,int,uint32_t){return selected;} } g_native_style;
 """ + native + copy + r"""
 // Stop at the decision to build a replacement after a missed player callback.
 bool would_replay(const List& game,const List& shown){

@@ -27,7 +27,18 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## New in 0.37.1
+## 0.38.0-rc.1 · Appearance persistence
+
+This is a test build. Keep a separate save. The editor uses existing profiles and does not require a reset.
+
+- Salon previews now include makeup, nails, brows and facial hair where supported. Accept or cancel in the game as usual. The game controls purchases.
+- After a character switch, the companion can use saved styles and body sliders while retaining the game’s outfit. A new outfit or load invalidates pending changes.
+- The editor keeps the models needed for saved NPC hairstyles available while the game controls clothing. A newer haircut or headwear can take priority.
+- Fully clothed copied looks skip automatic extra body layers. This is an experimental change for the reported NPC reactions. Its effect on NPC behaviour needs a live check.
+
+[Verification steps and limits](REBUILD.md#appearance-persistence-checks)
+
+## Changes in 0.37.1
 
 * **Build pictures** in the Windows installer renders item cards locally. After installing Modmee, close the game and launcher, select the game data folder and confirm the tool downloads. Allow 20 GiB of free space and tens of minutes for the first run. Run it again to resume. [Local picture guide](tools/previews/README.md)
 * The wardrobe reads verified cards on a background thread. No new screen captures are taken, even with an older configuration. The ZIP includes no pre-generated card pack.
