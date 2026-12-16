@@ -4965,6 +4965,7 @@ bool sync_story_actor()
 #ifndef MODMEE_CHARACTER
 #include "characters/model_pose.inc"
 #include "imported.inc"
+#include "garment_visual.inc"
 #endif
 bool clothing_rgb::busy()
 {
@@ -5151,6 +5152,9 @@ void VISE_CALL on_tick(void*, double dt)
     // bodyswap.inc: the other body for a look of the other sex. It runs before the loading check below: the controls go
     // back to the story body as a fade begins (nothing is touched once the screen is black or the loading screen is up).
     tk_lap("start checks");
+    if(garment_visual::layer.phase!=garment_visual::Idle &&
+       (in_load() || imported::visual::live() || importSwitch.busy() || g_bs.st!=BodySwap::Off))
+        garment_visual::release("actor transition");
     if (imported::visual::live()) {
         if (!in_load()) bs_save_watch();
         if (imported::visual::tick(true)) {
@@ -5202,6 +5206,7 @@ void VISE_CALL on_tick(void*, double dt)
     become_tick();
     tk_lap("become");
     cc_tick();
+    garment_visual::tick();
     body_preset::tick();
     clothing_rgb::processLive();
     clothing_rgb::sync();
@@ -6153,6 +6158,7 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
+    garment_visual::release("shutdown");
     imported::studio::end();
     imported::visual::leave("editor shutdown");
     imported::release();

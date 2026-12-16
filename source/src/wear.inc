@@ -665,6 +665,29 @@ uint64_t wd_blocked_layers(const WearSet& w)
     }
     return blocked;
 }
+// Two clothing categories can resolve to one native item slot. Keep the
+// user's picks separate from the single piece the engine can equip there.
+struct WdOuter {
+    Item base{},extra{};
+    int inner=-1,outer=-1;
+    uint32_t who=0,load=0;
+    uintptr_t shown=0;
+    double until=0;
+    bool failed=false;
+    bool selected(const WearSet& w) const {
+        const auto one=[&](int k,Item x) {
+            return w.has(k) && w.kinds.at(k).size()==1 && w.kinds.at(k).front()==x;
+        };
+        return extra.h && one(inner,base) && one(outer,extra);
+    }
+    bool confirmed(uintptr_t actor,uint32_t h) const {
+        return actor && actor==shown && extra.h==h && !failed;
+    }
+    void native(std::vector<Item>& out) const {
+        if(extra.h && contains(out,base.h) && contains(out,extra.h))
+            std::erase_if(out,[&](auto x){return x.h==extra.h;});
+    }
+} g_wd_outer;
 std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool bare, bool player_hair = false, bool stock = true)
 {
     if (w0.empty())
@@ -829,6 +852,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         out = wd_face_on(out, w.face);
     else
         out = wd_head_guard(out);
+    if(stock && !bare && g_stack_clothes && g_wd_outer.selected(w0))g_wd_outer.native(out);
     return out;
 }
 // Ignore normal state changes made by the game, but distinguish a missing

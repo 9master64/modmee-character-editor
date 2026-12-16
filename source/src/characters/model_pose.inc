@@ -130,9 +130,11 @@ void pose(uintptr_t obj){
         __except(EXCEPTION_EXECUTE_HANDLER) {stop();++faults;}
     } __finally {rendering.clear();}
 }
-bool sample(uintptr_t source,uintptr_t model){
+bool sample(uintptr_t source,uintptr_t model,bool wardrobe=false){
     StSkel a{},b{};
-    if(!source||!model||model==source||model==real_player_ptr()||source!=real_player_ptr()||
+    const bool preview=wardrobe && g_cc.open && g_subj.on && !g_subj.cross && !g_pe.on &&
+                       source==g_subj.ptr && g_editor_peds.count(source) && g_editor_peds.count(model);
+    if(!source||!model||model==source||model==real_player_ptr()||(!preview && source!=real_player_ptr())||
        !st_open(source,a)||!st_open(model,b)||a.obj==b.obj||a.buf==b.buf)return false;
     uintptr_t s=0,d=0,buf=0;
     if(!rd(a.obj+0x18,s)||!rd(b.obj+0x18,d))return false;

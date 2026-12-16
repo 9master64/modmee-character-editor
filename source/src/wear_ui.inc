@@ -2183,10 +2183,11 @@ struct WdFitting {
     }
     uint32_t missing(const std::vector<Item>& live) const {
         for (auto h : keep)
-            if (!contains(live,h)) return h;
+            if (!contains(live,h) && !g_wd_outer.confirmed(actor,h)) return h;
         for (const auto& [kind, picks] : selected.kinds) {
             if ((!wd_garment(kind) && kind!=38 && !wd_additive(kind)) || (before.set.has(kind) && before.set.kinds.at(kind) == picks)) continue;
             for (const auto& x : picks) {
+                if(g_wd_outer.confirmed(actor,x.h))continue;
                 // A profile from an earlier build may already contain a
                 // hidden design. It must not prevent removing another one.
                 if (kind==38 && before.set.has(38) && wd_item_in(before.set.kinds.at(38),x.h) &&
@@ -2263,6 +2264,11 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
     auto& f = g_wd_fitting;
     if (!f.current()) return false;
     const auto absent = f.missing(live);
+    if (!final && absent && absent==g_wd_outer.extra.h && g_wd_outer.selected(f.selected) &&
+        !g_wd_outer.failed && g_now<g_wd_outer.until) {
+        g_wd_copy_next=g_now+0.08;
+        return true;
+    }
     if (absent && !final && !f.delayed) {
         f.delayed = true;
         g_wd_copy_next = g_now + 0.18;
@@ -3275,7 +3281,9 @@ void wd_copy_tick(CcDoll& d)
         g_wd_covers = {};
     const bool just_put = !changed && wd_awaiting_read();  // the last put-on went through, and this is the first look at the copy since
     if (wd_played_copy(d) && g_wd_fitting.current()) {
-        if ((just_put || !g_wd_fitting.missing(cur)) && wd_check_fitting(cur,false)) return;
+        if ((just_put || !g_wd_fitting.missing(cur) ||
+             (g_wd_outer.selected(g_wear) && (g_wd_outer.failed || g_now>=g_wd_outer.until))) &&
+             wd_check_fitting(cur,false)) return;
     }
     // After the next ordinary sample the game can choose that exact piece again.
     if (history && !changed) {

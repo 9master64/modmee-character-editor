@@ -12472,6 +12472,40 @@ void cc_press_do(const CcRow& r, int chip);
 bool ix_press(const CcRow& r, int chip);  // impex.inc: an import / export press (true: done)
 // a press on a row; a wardrobe press that changed what Lucia or Jason wear (a piece kept or put on, None, "own again", a
 // page's reset) becomes one Undo step - a try-on (only looking) does not
+// Only direct clothing picks can opt into a garment-only visual copy.
+// Never turn a tattoo, linked kit, unknown slot or NPC into a visual actor.
+void wd_offer_outer(int kind)
+{
+    auto& f=g_wd_fitting;
+    if(!f.current() || !g_stack_clothes || g_pe.on || g_wear_cross || !g_wd_slots_done ||
+       !g_wear.has(kind) || g_wear.kinds.at(kind).size()!=1 || !wd_additive(kind))return;
+    const auto eligible=[](Item x){
+        auto* p=wd_find(x.h);
+        if(!p || !wd_usable(*p) || !wd_additive(p->cat) || !wd_slot(x.h) ||
+           in(zt::CHILD_ITEMS,x.h) || story_body::essential(story_body::place(x.h)))return false;
+        const auto idx=size_t(p-wd::PIECES);
+        return idx<g_wd_kits.size() && g_wd_kits[idx].items.size()==1 && g_wd_kits[idx].items[0]==x.h;
+    };
+    const Item add=g_wear.kinds.at(kind).front();
+    if(!eligible(add))return;
+    for(auto current:f.before.items){
+        const int other=wd_kind_of(current.h);
+        if(other==kind || !wd_additive(other) || wd_slot(current.h)!=wd_slot(add.h) || !eligible(current))continue;
+        if(g_wear.has(other)){
+            const auto& old=g_wear.kinds.at(other);
+            if(old.size()!=1 || old.front().h!=current.h)return;
+            current=old.front();
+        }else{
+            g_wear.kinds[other]={current};
+            f.selected=g_wear;
+        }
+        g_wd_outer={current,add,other,kind,g_cc_who,g_load_over_gen,0,g_now+5.0};
+        g_cc_note="Fitting a second layer over the existing piece...";
+        g_wd_copy_next=0;
+        logf("fabric: requested %08x over %08x at %08x",add.h,current.h,wd_slot(add.h));
+        return;
+    }
+}
 void cc_press(const CcRow& r, int chip)
 {
     clothing_rgb::cancelCard();
@@ -12516,6 +12550,8 @@ void cc_press(const CcRow& r, int chip)
     if (keepPreset) g_outfit_pick.revision = g_wd_gen;
     if (r.act == A_OUTFIT && beforePreset == g_wd_gen) return;
     if (fitting) wd_track_pick(outfit ? -1 : wd_arg_kind(r.arg), before);
+    if(fitting && !outfit && wd_additive(fitKind) && !g_pe.on && g_wd_fitting.current())
+        wd_offer_outer(fitKind);
     std::map<int, std::vector<Item>> now;
     uint32_t o = 0;
     bool c = false;
