@@ -280,7 +280,20 @@ struct SuThumb {
     ULONGLONG tried = 0;
 };
 std::unordered_map<uint64_t, SuThumb> g_su_thumbs;
+// Keep decoded local pictures separate from failed reads. A scrolling page
+// of missing art should neither evict the visible cards nor retry every frame.
+std::unordered_map<uint64_t, ULONGLONG> g_su_missing;
+uint64_t g_su_visit = 0;
 int g_su_thumbs_have = 0;
+void su_trim_local()
+{
+    if (g_su_thumbs.size() <= 96) return;
+    auto old = std::min_element(g_su_thumbs.begin(),g_su_thumbs.end(),
+        [](const auto& a,const auto& b){return a.second.tried < b.second.tried;});
+    old->second.bm->Release();
+    --g_su_thumbs_have;
+    g_su_thumbs.erase(old);
+}
 uint32_t g_su_tgen_seen = 0;
 int g_su_tbody = 0;  // the body of the view being drawn (su_render sets it)
 uint32_t g_su_tlook = 0;  // ui2 B2: the look whose pictures go first (thumbs.inc: modmee_thumbs\looks\<look>\; 0: none)
@@ -300,6 +313,8 @@ void su_thumbs_free()
         su_rel(t.bm);
     g_stock_thumbs.clear();
     g_su_thumbs.clear();
+    g_su_missing.clear();
+    g_su_visit = 0;
     g_su_thumbs_have = 0;
 }
 void su_thumbs_gen(uint32_t gen)  // new pictures were taken: the missing ones are looked for again at once
@@ -307,9 +322,7 @@ void su_thumbs_gen(uint32_t gen)  // new pictures were taken: the missing ones a
     if (gen == g_su_tgen_seen)
         return;
     g_su_tgen_seen = gen;
-    for (auto& [k, t] : g_su_thumbs)
-        if (!t.bm)
-            t.tried = 0;
+    g_su_missing.clear();
 }
 ID2D1Bitmap* su_decode(ID2D1RenderTarget* rt, SuThumb& t, const wchar_t* f, BYTE* bytes, DWORD n)
 {
@@ -353,21 +366,30 @@ ID2D1Bitmap* su_thumb(ID2D1RenderTarget* rt, uint32_t key, int body)
 {
     if (!key || g_su_thumb_dir.empty() || !rt)
         return nullptr;
-    SuThumb& t = g_su_thumbs[static_cast<uint64_t>(body) << 32 | key];
-    if (t.bm)
-        return t.bm;
+    const uint64_t id = static_cast<uint64_t>(body) << 32 | key;
+    if (auto it=g_su_thumbs.find(id);it!=g_su_thumbs.end()) {
+        it->second.tried=++g_su_visit;
+        return it->second.bm;
+    }
     const ULONGLONG now = GetTickCount64();
-    if (t.tried && now - t.tried < 10000)
+    if (auto it=g_su_missing.find(id);it!=g_su_missing.end() && now-it->second<10000)
         return nullptr;
-    t.tried = now;
     wchar_t f[MAX_PATH];
     if (static_cast<uint32_t>(body) >= 16)  // ui2 B2: a look's own folder (thumbs.inc tb_dir)
         swprintf(f, MAX_PATH, L"%lslooks\\%08x\\%08x.png", g_su_thumb_dir.c_str(), static_cast<uint32_t>(body), key);
     else
         swprintf(f, MAX_PATH, L"%ls%ls\\%08x.png", g_su_thumb_dir.c_str(), su_tb_folder(body), key);
-    if (GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES)
+    SuThumb t;
+    if (GetFileAttributesW(f) == INVALID_FILE_ATTRIBUTES || !su_decode(rt,t,f,nullptr,0)) {
+        if (g_su_missing.size()>=4096) g_su_missing.erase(g_su_missing.begin());
+        g_su_missing[id]=now;
         return nullptr;
-    return su_decode(rt,t,f,nullptr,0);
+    }
+    g_su_missing.erase(id);
+    t.tried=++g_su_visit;
+    g_su_thumbs.emplace(id,t);
+    su_trim_local();
+    return t.bm;
 }
 ID2D1Bitmap* su_stock_thumb(ID2D1RenderTarget* rt, uint32_t key, int body)
 {

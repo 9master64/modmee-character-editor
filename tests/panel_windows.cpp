@@ -203,7 +203,76 @@ int main(int argc,char** argv) {
             }
             const double ms=std::chrono::duration<double,std::milli>(std::chrono::steady_clock::now()-start).count();
             printf("height %d grid %d mean ms %.4f\n",height,grid,ms/30);
-            if (height==1080 && ver<=7 && !su_save_png(grid ? L"grid.png" : L"panel.png")) return 6;
+            if (height==1080 && !std::filesystem::exists(grid ? L"grid.png" : L"panel.png") && !su_save_png(grid ? L"grid.png" : L"panel.png")) return 6;
+        }
+        // Retain a frequently used card across 2,554 synthetic local loads.
+        // Use real Direct2D references and the live cache hit and eviction paths.
+        {
+            su_thumbs_free();
+            auto old=g_su_thumb_dir;
+            g_su_thumb_dir=L"unpopulated/";
+            for(unsigned n=1;n<=2554;++n) {
+                ID2D1Bitmap* bm=nullptr;
+                const auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if(FAILED(g_su.rt->CreateBitmap(D2D1::SizeU(1,1),nullptr,0,&props,&bm)))return 61;
+                g_su_thumbs.emplace(n,SuThumb{bm,++g_su_visit});++g_su_thumbs_have;
+                su_trim_local();
+                if(!su_thumb(g_su.rt,1,0)||g_su_thumbs_have>96)return 62;
+            }
+            if(g_su_thumbs.count(2)||!g_su_thumbs.count(2554)||g_su_thumbs.size()!=96)return 63;
+            for(unsigned i=0;i<4200;i++)if(su_thumb(g_su.rt,i+3000,1))return 64;
+            if(g_su_missing.size()!=4096||g_su_thumbs.size()!=96)return 65;
+            su_thumbs_gen(g_su_tgen_seen+1);
+            if(!g_su_missing.empty() || g_su_thumbs_have!=96)return 66;
+            su_thumbs_free();g_su_thumb_dir=old;
+            if(g_su_thumbs_have||!g_su_thumbs.empty())return 67;
+            puts("PASS local card cache 2554 loads, 96 retained, hot card kept, 4200 misses, 0 after release");
+        }
+        // Give real catalogue items synthetic, deliberately shared placements.
+        // Verify the collapsed list, search terms and action routing at every scale.
+        {
+            auto prior=v;
+            v.rows.clear();v.tab=3;v.tabs[3]="Tattoos";v.sel=0;v.ver=++ver;w.scroll=0;
+            g_wd_read=std::size(wd::PIECES);g_wd_kits.resize(g_wd_read);
+            g_wd_slots_done=true;g_wd_kind_slots.resize(WD_N);
+            std::vector<uint16_t> ink;
+            constexpr uint32_t slots[]={0x13090c0c,0x13090c0c,0xcdd20c03,0x40520ccd,0x1509eaff,0x17c09418,0x12926679,0x256a3a62};
+            for(uint16_t i=0;i<g_wd_read && ink.size()<std::size(slots);++i)if(wd::PIECES[i].cat==38){
+                const auto h=wd::PIECES[i].h;
+                g_wd_slot[h]=slots[ink.size()];g_wd_kits[i].items={h};ink.push_back(i);
+            }
+            if(ink.size()!=8)return 51;
+            g_ink_groups={};g_cc.search.clear();
+            auto draw=[&]{
+                v.rows.clear();
+                cc_row(v,3,"",A_SEARCH,0,"Search by design, body area or item ID");
+                su_wd_cards(v,38,ink,{},0,nullptr);
+                arrange_cards(v.rows,0,1);
+            };
+            draw();
+            if(v.rows.size()!=9)return 52;
+            auto back=std::find_if(v.rows.begin(),v.rows.end(),[](auto& row){
+                return row.act==A_INK_GROUP && row.arg==modmee::ink::Back;
+            });
+            if(back==v.rows.end())return 53;
+            v.sel=int(back-v.rows.begin());
+            cc_press_do(*back,-1);
+            draw();
+            if(std::count_if(v.rows.begin(),v.rows.end(),[](auto& r){return r.act==A_WD_PIECE;})!=2)return 54;
+            for(auto q:{"upper back","torso front","knee right","left hand","arm right","neck","ankle left"}){
+                unsigned found=0;
+                for(auto i:ink){
+                    const auto h=wd::PIECES[i].h;
+                    found+=WdSearch(q).matches(h,su_ink_location(h,i).terms);
+                }
+                if(found!=(!strcmp(q,"upper back")?2u:1u))return 55;
+            }
+            if(!su_render(v,w,width,height))return 56;
+            if(height==1080 && !su_save_png(L"tattoos.png"))return 57;
+            cc_press_do(v.rows[v.sel],-1);
+            if(g_ink_groups.open(modmee::ink::Back))return 58;
+            printf("PASS tattoo browser height %d, 7 areas, shared placement, search, expand and collapse\n",height);
+            v=prior;g_wd_slots_done=false;g_wd_read=0;g_wd_kits.clear();g_wd_slot.clear();g_wd_kind_slots.clear();
         }
         // Exercise the same hit routing as the real mouse path, at every DPI.
         v.rows.clear();v.tab=1;v.sel=0;v.ver=++ver;w.scroll=0;

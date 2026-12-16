@@ -58,6 +58,7 @@
 #include "characters/mesh_check.hpp"
 #endif
 #include "core/wardrobe.hpp"
+#include "core/tattoo.hpp"
 #include "core/favorites.hpp"
 #include "core/editor_options.hpp"
 #include "core/body_finish.hpp"

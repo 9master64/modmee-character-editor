@@ -107,7 +107,9 @@ This is a test build. Keep a separate save. The editor uses existing profiles an
 - Type words in any order, such as `gold ring`, or enter an eight-digit item ID. An empty category lists matches elsewhere on the page. Choose **All** to leave the favorites filter.
 - Use **Local item pictures** to show or hide the stock pack. Missing pictures keep their category labels.
 - Surprise Me, the clothing preview and saved looks share garment defaults for clothes that require a specific style. Explicit styles from the game are preserved.
-- Trying on a shirt temporarily hides an existing jacket, even when the game and the editor both have it selected.
+- **Clothes → Preview layers → Together** keeps your jacket on when you try a shirt. Pick **Solo** for the original preview that hides outerwear. Together is the default. Choose one top or shirt, one sweatshirt or hoodie, a vest and a jacket. Some combinations can clip or be rejected by the game.
+- **Tattoos** opens with collapsible body areas once the game catalogue is ready. Select an area with a controller, mouse or keyboard, or search for words like `upper back` or `torso front`. Search opens matching groups and clearing the search restores your browsing state.
+- Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character.
 - The editor checks profile data before restoring it and shares more of the preview, save and recovery code across characters.
 - The importer supports two ways to play a custom character on compatible VISE builds. See [import instructions](tools/README.md) and [build and test notes](REBUILD.md).
 
@@ -628,10 +630,9 @@ worn piece it replaces. Click a fitted garment or swatch once to wear it. Pictur
 and the cache in `modmee_thumbs`. Every kind starts with
 two cards: **None** (that kind off; not for Hairstyle, Hair colour, Beard colour and Eyebrows) and **Default**
 (the game's default outfit pieces of that kind for Lucia and Jason, the person's own piece for a person of the
-world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by the
-place they take ("CHEST 1"), with the one worn there named. **Rest on a piece to try it on**, as on a shop's rack:
-a jacket, hoodie, dress or pair of shoes worn over it comes off while you look, <kbd>Enter</kbd> (<kbd>A</kbd>)
-keeps the piece, and moving off it or closing the editor puts back what was on. Tattoos, makeup, nails,
+world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by body area
+and placement. Expand an area to see its designs. **Rest on a piece to try it on** with your other layers.
+Press <kbd>Enter</kbd> (<kbd>A</kbd>) to keep it. Moving off it or closing the editor cancels the preview. Tattoos, makeup, nails,
 jewellery and piercings stack: <kbd>Enter</kbd> on a piece adds it or takes it off. The search box finds a
 piece by name; with no hits it lists the kinds on the page that have some. "Jason's own" (or Lucia's) puts back what the
 character wore in that kind before you picked anything, and "None" takes that kind off. The page opens on

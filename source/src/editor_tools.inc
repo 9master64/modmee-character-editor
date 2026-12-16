@@ -107,7 +107,7 @@ bool cc_prepare_items(const modmee::Document& doc,int part,WearSet& selected)
                     if (other!=k && wd_garment(other))
                         for (const auto& picked:picks)
                             if ((wd_alternatives(k)&wd_bit(other)) ||
-                                wd_share_place(wd_places(item.h),wd_places(picked.h))) return false;
+                                (!wd_layers(k,other) && wd_share_place(wd_places(item.h),wd_places(picked.h)))) return false;
             }
             out.push_back(item);
         }

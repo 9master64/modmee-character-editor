@@ -2561,6 +2561,7 @@ bool g_studio=false;
 double g_motion_start=0;
 int g_view_angle=0,g_model_angle=0;
 constexpr int A_GRID_STYLE=14001, A_GRID_RETRY=14002;
+constexpr int A_PREVIEW_LAYERS=14007, A_INK_GROUP=14008, A_INK_ALL=14009;
 int g_grid_style=1;
 bool g_grid_retry=false;
 constexpr int A_HC_MODE = 908;
@@ -11310,7 +11311,11 @@ std::vector<int> su_covers(int k)
         {16,{15}} // shoes over socks
     };
     const auto it = layers.find(k);
-    return it == layers.end() ? std::vector<int>{} : it->second;
+    if (it == layers.end()) return {};
+    auto covers = it->second;
+    if (!g_solo_preview)
+        std::erase_if(covers, [k](int other){ return wd_layers(k,other); });
+    return covers;
 }
 void su_wd_touched()  // the set changed under the try-on: the copy follows
 {
@@ -12620,6 +12625,17 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     case A_GRID_STYLE:
         cycle(g_grid_style,3);
+        break;
+    case A_INK_GROUP:
+        g_ink_groups.toggle(r.arg);
+        break;
+    case A_INK_ALL:
+        g_ink_groups.mask() = r.arg ? modmee::ink::Browser::all : 0;
+        break;
+    case A_PREVIEW_LAYERS:
+        g_solo_preview = chip<0 ? !g_solo_preview : chip==1;
+        g_cc_note = g_solo_preview ? "Solo preview hides outer layers while browsing." :
+                                    "Together keeps outer layers visible. Some cuts may clip.";
         break;
     case A_GRID_RETRY:
         g_grid_retry=chip<0 ? !g_grid_retry : chip==1;

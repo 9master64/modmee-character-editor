@@ -47,6 +47,7 @@ const dv2::Hooks& dv2_hooks()
         dv2::Hooks h;
         h.slot = dv2_h_slot;
         h.stack = dv2_h_stack;
+        h.layers = [](uint32_t a,uint32_t b) {return wd_layers(dv2_kind(a),dv2_kind(b));};
         h.essential = dv2_h_essential;
         h.child = dv2_h_child;
         h.owner = dv2_h_owner;

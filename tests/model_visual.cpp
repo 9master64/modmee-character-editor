@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include "core/wardrobe.hpp"
 #include <cmath>
 #include <vector>
 #include <map>
@@ -127,6 +128,7 @@ namespace model_pose{ struct Counter {unsigned x=0;unsigned load(){return x;}voi
 namespace outfits{bool tick(uint64_t);bool matches(const vector<Item>&);void clear();}
 #include "characters/model_view.inc"
 #include "model_outfit_fixture.hpp"
+bool wd_layers(int a,int b){return ::modmee::wardrobe::layers(a,b);}
 #include "characters/model_outfit.inc"
 
 int main(){
@@ -224,6 +226,13 @@ int main(){
     current.clear();start();press(Browse,0);press(Variants,0);press(Try,WD_XARG);
     sample();sample();sample();assert(!busy()&&current.back().v==88);
     press(RemoveAll);sample();sample();sample();assert(current.size()==1);
+    for(bool reverse:{false,true}){
+        wear(reverse?4:1,reverse?22:20);wear(reverse?1:4,reverse?20:22);
+        assert(state.current.size()==2&&current.size()==3&&matches(current));
+        wear(4,22);assert(state.current.size()==1&&current.size()==2&&current.back().h==120);
+        wear(1,20);assert(state.current.empty()&&current.size()==1);
+    }
+    puts("PASS imported outfit shares a slot across shirt and jacket, either order, independent removal");
     g_wd_kits[18].items={2001,2002};wear(0,18);assert(current.size()==3&&matches(current));
     auto good=current;current.back().v++;assert(!matches(current));current=good;
     press(RemoveAll);sample();sample();sample();

@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 #include "core/appearance.hpp"
+#include "core/tattoo.hpp"
 #include "core/delivery.hpp"
 #include "core/profile.hpp"
 #include "core/preview.hpp"
@@ -16,6 +17,21 @@ struct Part {
 using Row=std::vector<Part>;
 using namespace modmee;
 int main() {
+    assert(ink::area("upper back, left")==ink::Back);
+    assert(ink::area("back of the neck")==ink::Head);
+    assert(ink::area("torso, front")==ink::Front);
+    assert(ink::area("forearm, right back")==ink::Arms);
+    assert(ink::area("ankle, left back")==ink::Feet);
+    assert(ink::area("knee, right back")==ink::Legs);
+    assert(ink::area("hand, left")==ink::Hands);
+    assert(ink::area("")==ink::Other);
+    ink::Browser browser;
+    browser.toggle(ink::Hands);browser.toggle(-1);browser.toggle(ink::Count);
+    assert(browser.mask()==(1u<<ink::Hands));
+    browser.search("upper back");assert(browser.open(ink::Back));
+    browser.toggle(ink::Back);browser.search("upper back");assert(!browser.open(ink::Back));
+    browser.search("torso");assert(browser.open(ink::Back));
+    browser.search("");assert(browser.open(ink::Hands)&&!browser.open(ink::Back));
     {
         wardrobe::Favorites fav;
         const auto a=fav.key(0x0300020b,0x312b3086), b=fav.key(0x0300020b,0x3e73c25e);

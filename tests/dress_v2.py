@@ -126,6 +126,11 @@ int main()
         for (const auto& d : c.dropped) said = said || (d.h == 403 && std::string(d.why).find("body part") != std::string::npos);
         assert(said); ++checks;
         // the same piece in two layers: one entry, the later layer's variant
+        Hooks upper=k;
+        upper.layers=[](uint32_t,uint32_t){return true;};
+        auto mix=compose(layers,{},upper);
+        assert(has(mix.items,200) && has(mix.items,402));++checks;
+        assert(has(mix.items,100) && !has(mix.items,403));++checks;
         L twice[NLAYERS];
         twice[BODY] = {{200, 1}};
         twice[WARDROBE] = {{200, 9}};
@@ -299,6 +304,8 @@ std::unordered_map<uint32_t, uint32_t> LIVE;
 uint32_t wd_slot(uint32_t h) { auto it = LIVE.find(h); return it == LIVE.end() ? 0 : it->second; }
 int wd_kind_of(uint32_t h) { return h >= 400 && h < 500 ? 0 : h >= 500 && h < 600 ? 22 : -1; }
 bool ol_clothing(uint32_t h) { return h >= 700 && h < 800; }  // stub: game-filed clothing of no kind
+#include "core/wardrobe.hpp"
+inline bool wd_layers(int a,int b){return modmee::wardrobe::layers(a,b);}
 inline bool wd_stack(int k) { return k == 22; }
 namespace wd { struct Cat { const char* name; int group; }; Cat CATS[43]; }
 const char* const WD_ONE[43] = {"top", "shirt", "sweatshirt", "hoodie", "jacket", "vest", "bra", "bodysuit", "dress", "coverall",

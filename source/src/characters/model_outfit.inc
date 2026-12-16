@@ -245,7 +245,7 @@ bool act(int action,int k,std::string& hint,int& selection){
         for(auto x:s.current){
             if(x.item.h==it->item.h)continue;
             if(!remove&&(x.kind==it->kind||(wd_alternatives(it->kind)&wd_bit(x.kind))||
-               wd_share_place(wd_places(x.item.h),wd_places(it->item.h))))continue;
+               (!wd_layers(x.kind,it->kind)&&wd_share_place(wd_places(x.item.h),wd_places(it->item.h)))))continue;
             next.push_back(x);
         }
         if(!remove)next.push_back(*it);

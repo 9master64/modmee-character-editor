@@ -23,5 +23,11 @@ constexpr Mask blocked(int kind) {
     }
     return result&~selected;
 }
+// A kit may claim an extra slot under a different layer. Keep separate
+// upper-body layers in the request. Tops vs shirts and sweatshirts vs
+// hoodies remain alternatives, as do two choices from the same category.
+constexpr bool layers(int a,int b) {
+    return a>=0 && a<=5 && b>=0 && b<=5 && a!=b && !(blocked(a)&bit(b));
+}
 constexpr bool stack(int k) { return (bit(k)&stacks)!=0; }
 }

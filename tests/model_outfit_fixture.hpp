@@ -8,12 +8,12 @@ bool request_loaded(StreamId){return ready;}
 vector<Item> coll_items(unsigned,bool* complete){*complete=full;return queued;}
 struct GtOwn{};
 bool wd_exact_same(const vector<Item>& a,const vector<Item>& b){return is_permutation(a.begin(),a.end(),b.begin(),b.end());}
-struct Page {vector<int> kinds;} WD_PAGES[]={{},{},{},{{0,1}},{{17}}};
+struct Page {vector<int> kinds;} WD_PAGES[]={{},{},{},{{0,1,4}},{{17}}};
 string WD_SHORT[18];
 unsigned kit32[]={119,1000};
 constexpr int WD_XARG=10000;
 namespace wd {
-int PIECES[22];
+int PIECES[23];
 const char* STR[]={"","Jacket","Grey","Green"};
 struct Piece{int cat;unsigned name,var,sex;};
 }
@@ -21,11 +21,11 @@ const wd::Piece* wd_find(uint32_t h){
  static const wd::Piece grey{0,1,2,1},green{0,1,3,1},other{0,1,3,2};
  return h==105?&grey:h==106?&green:h==107?&other:nullptr;
 }
-struct Kit{vector<unsigned> items;};vector<Kit> g_wd_kits(22);
+struct Kit{vector<unsigned> items;};vector<Kit> g_wd_kits(23);
 int camera=-1;
 void cc_cam_view(int k){camera=k;}
-bool wd_arg_ok(int i){return (i>=0&&i<22)||i==WD_XARG||i==WD_XARG+1;}
-int wd_arg_kind(int i){return i>=WD_XARG||i<20?0:i==20?1:17;}
+bool wd_arg_ok(int i){return (i>=0&&i<23)||i==WD_XARG||i==WD_XARG+1;}
+int wd_arg_kind(int i){return i>=WD_XARG||i<20?0:i==20?1:i==22?4:17;}
 Item wd_arg_item(int i){
  if(i==WD_XARG)return {100,88};
  if(i==WD_XARG+1)return {201,7};
@@ -49,9 +49,9 @@ bool read_textures(uintptr_t actor,size_t n,Textures& t){
  assert(actor==20&&n==(current.empty()?1:current.size()));t.fill(tex);return tex!=0;
 }
 }
-int wd_places(unsigned h){return int(h);}
+int wd_places(unsigned h){return h==122?120:int(h);}
 bool wd_share_place(int a,int b){return a==b;}
-vector<int> wd_kind_list(int k){vector<int> q;for(int i=0;i<22;i++)if(wd_arg_kind(i)==k)q.push_back(i);return q;}
+vector<int> wd_kind_list(int k){vector<int> q;for(int i=0;i<23;i++)if(wd_arg_kind(i)==k)q.push_back(i);return q;}
 uint64_t wd_bit(int i){return 1ULL<<i;}
 uint64_t wd_alternatives(int k){return k==1?wd_bit(0):k==0?wd_bit(1):0;}
 struct CcView{int n=0;};

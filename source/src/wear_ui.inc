@@ -789,6 +789,9 @@ void hc_wheel_default(int t, int k)
 bool cr_default_on(const WearSet& w, int k);  // cat_reset.inc (ui2: a category's Default card)
 std::string cr_default_word();
 void cr_default(int k);
+modmee::ink::Browser g_ink_groups;
+struct InkLocation { modmee::ink::Area group; std::string terms; };
+const InkLocation& su_ink_location(uint32_t h,int index);
 int g_su_col0 = 0;  // ui2: the grid column su_wd_cards starts at (after the None / Default cards)
 void su_kind_counts(CcView& v, const std::vector<int>& kinds, int sex);  // ui1.inc
 void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std::vector<uint32_t>& xrows, size_t xn, const std::vector<Item>* picked);  // ui1.inc
@@ -882,6 +885,8 @@ void wd_build(CcView& v, int page)
         v.card_style=g_grid_style;
         cc_row(v,7,"Cards\x1f" "Compact|Large|Styles",A_GRID_STYLE,0,
                g_grid_style==0 ? "100" : g_grid_style==1 ? "010" : "001");
+        if(page==3 && sel>=0 && sel<=5)
+            cc_row(v,7,"Preview layers\x1f" "Together|Solo",A_PREVIEW_LAYERS,0,g_solo_preview ? "01" : "10");
         if(!g_pe.on && page==3)
             cc_row(v,7,"Failed fits\x1f" "Hide|Show",A_GRID_RETRY,0,g_grid_retry ? "01" : "10");
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
@@ -891,6 +896,8 @@ void wd_build(CcView& v, int page)
                                   stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
         if (g_pe.on)  // a person of the world: nothing stays until Save
             cc_row(v, 4, pick + " Apply to all updates every " + g_pe.label + " in the world.");
+        else if (sel == 38)
+            cc_row(v,4,"Open an area to browse. Select a design to layer it, or select it again to remove it. Some designs may cover others.");
         else if (sel == 31)
             cc_row(v, 4, "Enter keeps a cut. Follow game hairstyle clears just the cut. Default can select the original cut. A swapped look may supply its own hair.");
         else
@@ -959,7 +966,8 @@ void wd_build(CcView& v, int page)
             break;
         }
     }
-    cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search " + kn + " by name, colour or item ID");
+    cc_row(v, 3, g_cc.search, A_SEARCH, 0, k==38 ? "Search by design, body area or item ID" :
+           "Search " + kn + " by name, colour or item ID");
     if (wd_stock_view(v, k, w))
         return;
     if (clothcolour_rows(v, k, sex, w))
@@ -994,7 +1002,8 @@ void wd_build(CcView& v, int page)
     size_t n = 0;
     for (uint16_t i : wd_kind_list(k)) {
         const wd::Piece& p = wd::PIECES[i];
-        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || !q.shop(i) || !listed(i))
+        if ((k != 19 && !wd_fits(p, sex)) || !wd_usable(p) || !listed(i) ||
+            (!q.shop(i) && (k!=38 || !q.matches(p.h,wd_label_lower(i)+" "+su_ink_location(p.h,i).terms))))
             continue;
         ++n;
         rows.push_back(i);
@@ -1003,7 +1012,8 @@ void wd_build(CcView& v, int page)
         for (uint32_t xi : g_wd_extra_kind[static_cast<size_t>(k)]) {
             const WdExtra& x = g_wd_extra[xi];
             // Hair pigments have no body mesh. Do not filter them by the donor's body.
-            if (&x == lucia_hair || !wd_extra_visible(x, sex) || !q.matches(x.h, x.low) || !listed(WD_XARG+int(xi)))
+            if (&x == lucia_hair || !wd_extra_visible(x, sex) || !listed(WD_XARG+int(xi)) ||
+                (!q.matches(x.h,x.low) && (k!=38 || !q.matches(x.h,x.low+" "+su_ink_location(x.h,-1).terms))))
                 continue;
             ++n, ++xn;
             xrows.push_back(xi);
@@ -1209,7 +1219,7 @@ bool wd_replace_conflicts(WearSet& w, int k, Item pick)
     const auto places = wd_places(pick.h);
     bool changed = wd_split_one_piece(w,k,pick);
     for (auto& [other, row] : w.kinds) {
-        if (other == k || row.empty() || !wd_garment(other)) continue;
+        if (other == k || row.empty() || !wd_garment(other) || wd_layers(k,other)) continue;
         const bool incompatible = (wd_alternatives(k) & wd_bit(other)) != 0;
         if (!incompatible && !std::any_of(row.begin(), row.end(), [&](const Item& x) {
                 return wd_share_place(places, wd_places(x.h));
@@ -1288,6 +1298,10 @@ void wd_press(int act, int arg, int chip)
                     wd_kind_changed(k, plabel + ": off");
                     return;
                 }
+            if (v.size() >= 64) {
+                g_cc_note = "64 tattoo layers selected. Remove a design before adding another.";
+                return;
+            }
             std::erase_if(w.tattoo_off, [&](Item x) { return x.h == p.h; });
         }
         const auto it = std::find_if(v.begin(), v.end(), [&](const Item& x) { return x.h == p.h; });
@@ -1316,8 +1330,8 @@ void wd_press(int act, int arg, int chip)
                     wd_note_wrist_removal(p.h);
                 return;
             }
-            const auto pl = wd_places(p.h);  // the piece in its place comes off
-            if (!pl.empty())
+            const auto pl = wd_places(p.h);
+            if (k != 38 && !pl.empty())
                 v.erase(std::remove_if(v.begin(), v.end(), [&](const Item& x) { return wd_share_place(wd_places(x.h), pl); }), v.end());
             v.push_back(p);
         } else {
@@ -4197,8 +4211,9 @@ void wd_keep_tick()
         }
         auto& v = g_wear.kinds[p->cat];
         if (wd_stack(p->cat)) {
+            if (p->cat == 38 && v.size() >= 64) continue;
             const auto pl = wd_places(i.h);
-            if (!pl.empty())
+            if (p->cat != 38 && !pl.empty())
                 v.erase(std::remove_if(v.begin(), v.end(), [&](const Item& x) { return wd_share_place(wd_places(x.h), pl); }), v.end());
             v.push_back(i);
         } else

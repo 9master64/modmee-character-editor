@@ -108,6 +108,8 @@ struct CcRow {
     std::string var,sub; int act=A_NONE; bool on=false,garment_pick=false;
 };
 struct View {std::vector<CcRow> rows; std::string keys; int card_style=1;};
+struct InkLocation {std::string terms;};
+InkLocation su_ink_location(uint32_t,int){return {};}
 bool g_grid_retry=false,g_wear_cross=false;
 bool wd_hidden_fit(uint32_t){return false;}
 void arrange_cards(std::vector<CcRow>&,size_t,int){}

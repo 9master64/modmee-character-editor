@@ -41,6 +41,7 @@ inline int baked_place_kind(uint32_t slot)
 // ---- what the core asks of the game (plain function pointers; any may be null: then "no" / "not known")
 struct Hooks {
     uint32_t (*slot)(uint32_t h) = nullptr;     // the place a piece takes (live, else baked; 0: not known)
+    bool (*layers)(uint32_t,uint32_t) = nullptr;
     bool (*stack)(uint32_t h) = nullptr;        // several such pieces may share a place (jewellery, tattoos, makeup, nails)
     bool (*essential)(uint32_t h) = nullptr;    // a head or body part: never dropped, its place never taken
     bool (*child)(uint32_t h) = nullptr;        // anything of a child's: never
@@ -116,6 +117,7 @@ inline Composed compose(const std::vector<Item> (&layers)[NLAYERS], const std::v
                         out.dropped.push_back({i.h, "would take a body part's place"});
                         break;
                     }
+                    if (k.layers && k.layers(e.i.h,i.h)) continue;
                     e.on = false;
                     out.dropped.push_back({e.i.h, l == ANATOMY ? "place taken by the anatomy" : l == WARDROBE ? "place taken by the wardrobe" : "place taken by an extra"});
                 }

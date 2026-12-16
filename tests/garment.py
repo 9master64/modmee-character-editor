@@ -50,7 +50,10 @@ std::vector<WdKit> g_wd_kits;
 std::vector<std::vector<uint32_t>> g_wd_kind_slots(1);
 constexpr uint32_t cutSlot=101,colourSlot=102,tieSlot=103;
 constexpr Item unknownCut{0x1234abce,WD_BASE},unknownTie{0x1234abcf,WD_BASE};
+bool forcedOverlap=false;
 std::vector<uint32_t> wd_places(uint32_t h){
+    if(forcedOverlap && wd_kind_of(h)==38)return {0x13090c0c};
+    if(forcedOverlap && wd_kind_of(h)>=0 && wd_kind_of(h)<=5)return {h,0x12345678};
     if(g_wd_kind_slots.size()==WD_N){
         if(h==0xae3555cf)return {cutSlot,colourSlot}; // synthetic compound kit
         if(wd_kind_of(h)==31 || h==unknownCut.h)return {cutSlot};
@@ -208,7 +211,7 @@ bool game_layers(uint32_t who){
 }
 bool gt_active(uint32_t){return gate;}
 bool gt_choice_piece(uint32_t,uint32_t){return true;}
-bool gt_in_related(int k,uint32_t h){return wd_in_kind(k,h);}
+""" + section('dressgate.inc','inline bool gt_outer_top(', '// A piece the game itself chose') + r"""
 #include "hairfit.inc"
 #include "hairwear.inc"
 std::string g_cc_note;
@@ -4116,7 +4119,8 @@ void compound_dye(){
 // The rack displayed a tee, then Keep covered it with the blue hoodie.
 // Use the two catalogue entries and the hoodie state from that sequence.
 void shirt_over_live_jacket(){
-    for(bool commit:{false,true}) {
+    for(bool solo:{false,true}) for(bool commit:{false,true}) {
+        g_solo_preview=solo;
         CcDoll d; d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;
         g_subj.ptr=d.ptr; g_subj.on=g_cc.open=true; g_cc.page=P_WD-4; sex=1;
         wd_copy_reset(); g_wear={}; g_sup={}; g_tb={}; ++g_wd_gen;
@@ -4135,7 +4139,7 @@ void shirt_over_live_jacket(){
         frames(80);
         CcView view{}; view.rows={{A_WD_PIECE,int(shirt-wd::PIECES)}};
         su_prev_tick(view); g_now+=.33; su_prev_tick(view); frames(80);
-        assert(g_sup.active() && !contains(worn,layer.h) && contains(worn,shirt->h));
+        assert(g_sup.active() && contains(worn,layer.h)==!solo && contains(worn,shirt->h));
         assert(su_wear_for_file().base==opening);
         if(commit)assert(su_prev_press(view.rows.front()));
         else su_prev_back("cancel shirt");
@@ -4149,7 +4153,7 @@ void shirt_over_live_jacket(){
 void dyed_layers(){
     const Item hoodie{0x1be2fd88,0x9ed83011},pants{0x5d8591e7,0xca9532a};
     unsigned cases=0,wrong=0,close=0;
-    for(int dye:{0,1,2,3})for(bool saved:{false,true})for(int mode:{0,1,2,3,4})
+    for(bool solo:{false,true}) for(int dye:{0,1,2,3})for(bool saved:{false,true})for(int mode:{0,1,2,3,4})
     for(int delay:{1,80})for(int kind:{0,1}){
         CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=PERSCHAR_LUCIA;
         g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
@@ -4161,6 +4165,7 @@ void dyed_layers(){
         Outfit start={{d.who,7},hoodie,pants};
         if(saved)g_wear.kinds[3]={hoodie};
         worn=start;frames(80);
+        g_solo_preview=solo;
         auto& choices=clothing_rgb::choices;
         choices.clear();
         if(dye){
@@ -4198,7 +4203,7 @@ void dyed_layers(){
         }
         Outfit expected=start;
         if(mode!=3){
-            if(kind==0 || dye==1)std::erase(expected,hoodie);
+            if(solo && (kind==0 || dye==1))std::erase(expected,hoodie);
             expected.push_back(item);
         }
         frames(80);
@@ -4435,7 +4440,56 @@ void lucia_cosmetics(){
     assert(wd_exact_same(companion.companion({head},{before,shop}),{head}));
     puts("PASS Lucia shop preview, cancellation, load and actor boundaries, companion profile, native tattoos and explicit removals");
 }
+void layered_picks(){
+    assert(!g_solo_preview);
+    forcedOverlap=true;
+    unsigned cases=0;
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) {
+        g_cc_who=g_who_played=who;sex=who==PERSCHAR_LUCIA?1:2;
+        auto first=[](int k){
+            for(const auto& p:wd::PIECES)if(p.cat==k&&wd_fits(p,sex)&&wd_usable(p))return wd_catalog_item(p.h);
+            return Item{};
+        };
+        auto tap=[](Item item){wd_press(A_WD_PIECE,int(wd_find(item.h)-wd::PIECES),-1);};
+        auto reload=[](){
+            FILE* fp=tmpfile();assert(fp);wd_write(fp,g_wear);rewind(fp);
+            WearSet read;char line[4096];
+            while(fgets(line,sizeof line,fp))assert(wd_read_line(line,read));
+            fclose(fp);return read;
+        };
+        for(int a=0;a<=5;++a)for(int b=0;b<=5;++b){
+            if(!wd_layers(a,b)) continue;
+            Item x=first(a),y=first(b);
+            if(!x.h||!y.h)continue;
+            assert(wd_share_place(wd_places(x.h),wd_places(y.h)));
+            assert(!gt_in_related(a,y.h) && !gt_in_related(b,x.h));
+            g_wear={};g_wd_seen={x};tap(y);
+            assert(wd_exact_same(wd_merge({x},g_wear,false),{x,y}));
+            g_wear={};g_wd_seen.clear();tap(x);tap(y);
+            assert(wd_exact_same(wd_merge({},reload(),false),{x,y}));
+            wd_press(A_WD_NONE,a,-1);
+            assert(wd_exact_same(wd_merge({x,y},g_wear,false),{y}));
+            ++cases;
+        }
+        assert(cases>=8);
+        g_wear={};g_wd_seen.clear();g_gt_game.clear();
+    }
+    printf("PASS %u shared-slot clothing pairs, native, explicit, reverse, reload, individual removal\n",cases);
+    g_cc_who=g_who_played=0;g_wd_changed_in_subj=dirty=false;
+    tattoo_toggle();tattoo_removal();
+    g_wear={};g_wd_seen.clear();
+    Item a{0x014e455e,WD_BASE},b{0x0274b368,WD_BASE};
+    assert(wd_kind_of(a.h)==38&&wd_kind_of(b.h)==38);
+    for(auto p:{a,b}) wd_press(A_WD_PIECE,int(wd_find(p.h)-wd::PIECES),-1);
+    assert(wd_exact_same(wd_merge({},g_wear,false),{a,b}));
+    assert(wd_exact_same(wd_merge({a},g_wear,false),{a,b}));
+    assert(wd_satisfied({a,b},g_wear,false));
+    g_wear={};g_wd_seen.clear();forcedOverlap=false;
+    puts("PASS overlapping ink addition and removal in forced upper back placement");
+}
 int main(){
+    layered_picks();
+    g_solo_preview=true; // Exercise original hide-and-restore transitions in Solo mode.
     lucia_cosmetics();
     clothing_layers();
     panel::garment_clicks();

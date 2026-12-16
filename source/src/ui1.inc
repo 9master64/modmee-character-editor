@@ -395,6 +395,30 @@ const char* su_tattoo_place_name(uint32_t h)
             return p.n;
     return nullptr;
 }
+// Resolve only after the catalogue is complete. Cache the searchable text
+// so browsing and typing do not rescan every kit on every editor tick.
+const InkLocation& su_ink_location(uint32_t h,int index)
+{
+    static const InkLocation pending{modmee::ink::Other,{}};
+    if (!g_wd_slots_done || !wd_kits_ready()) return pending;
+    static std::unordered_map<uint64_t,InkLocation> places;
+    const uint64_t key=(uint64_t(index+1)<<32)|h;
+    if (auto it=places.find(key);it!=places.end()) return it->second;
+    std::string name;
+    for(auto sl:wd_places(h)) if(auto place=su_tattoo_place_name(sl)){
+        name=wd_lower(place);
+        break;
+    }
+    if(name.empty() && index>=0)
+        if(auto page=su_tattoo_area(static_cast<uint16_t>(index)))name=wd_lower(page);
+    auto group=modmee::ink::area(name);
+    if(group==modmee::ink::Back) name+=" torso rear";
+    else if(auto p=name.find("back");p!=std::string::npos)
+        name.replace(p,4,"rear");  // "upper back" must not match the back of the upper arm
+    if(name.find("stomach")!=std::string::npos) name+=" abdomen";
+    name+=" "+wd_lower(modmee::ink::names[group]);
+    return places.emplace(key,InkLocation{group,std::move(name)}).first->second;
+}
 // the name of a worn piece, as the lists call it
 std::string su_worn_name(uint32_t h)
 {
@@ -408,9 +432,8 @@ std::string su_worn_name(uint32_t h)
 // it: each style keeps a line of the list of its own (Up/Down and the pad go through them as before, the card shows
 // the chosen one) - the card's first line is drawn as the card (pic 50), the others as its swatches (pic 51, no
 // height). Tattoos are cards by design (Outline / Shaded / Colored are its styles) and, once the game's places are
-// read, stand under the body place they take: one place holds one tattoo, and a card whose place holds another says
-// "replaces <name>" (owner 12-11: "some tattoos override others, if we can't stack them we should group them").
-void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std::vector<uint32_t>& xrows, size_t xn, const std::vector<Item>* picked)
+// read, stand under their placement. Several designs can share an area.
+void su_wd_section(CcView& v, int k, const std::vector<uint16_t>& rows, const std::vector<uint32_t>& xrows, size_t xn, const std::vector<Item>* picked)
 {
     const bool tat = k == 38;
     const auto tattoos = tat && picked ? wd_tattoos(g_wd_seen, wd_cur()) : std::vector<Item>{};
@@ -440,7 +463,7 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
         for (uint32_t sl : wd_places(h)) {
             const auto it = worn_at.find(sl);
             if (it != worn_at.end() && worn_h[sl] != h)
-                return "replaces " + it->second;
+                return tat ? "Layer with " + it->second : "replaces " + it->second;
         }
         return {};
     };
@@ -528,8 +551,11 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
             }
             head += "  \xC2\xB7  " + std::to_string(designs);
             const auto wit = cur_place ? worn_at.find(cur_place) : worn_at.end();
-            if (wit != worn_at.end())
-                head += "  \xC2\xB7  wearing " + wit->second;
+            if (wit != worn_at.end()) {
+                size_t active=0;
+                for(size_t q=a;q<es.size() && es[q].place==cur_place;++q) active+=es[q].on;
+                if(active) head += "  \xC2\xB7  "+std::to_string(active)+" on";
+            }
             cc_row(v, 2, cc_upper(head));
             col = 0;  // a new place starts a new line of cards
         }
@@ -552,6 +578,30 @@ void su_wd_cards(CcView& v, int k, const std::vector<uint16_t>& rows, const std:
                "More pieces (" + std::to_string(xn) + "). Press Enter to equip. The first load can take a few seconds.");
     for (; first < xrows.size(); ++first)
         extra_card(xrows[first]);
+}
+void su_wd_cards(CcView& v,int k,const std::vector<uint16_t>& rows,const std::vector<uint32_t>& xrows,size_t xn,const std::vector<Item>* picked)
+{
+    if(k!=38 || !g_wd_slots_done || !wd_kits_ready() || (rows.empty() && xrows.empty()))
+        return su_wd_section(v,k,rows,xrows,xn,picked);
+    using namespace modmee::ink;
+    g_ink_groups.search(g_cc.search);
+    std::vector<uint16_t> shop[Count];
+    std::vector<uint32_t> extra[Count];
+    unsigned visible=0;
+    for(auto i:rows) shop[su_ink_location(wd::PIECES[i].h,i).group].push_back(i);
+    for(auto i:xrows) extra[su_ink_location(g_wd_extra[i].h,-1).group].push_back(i);
+    for(int i=0;i<Count;++i) if(!shop[i].empty() || !extra[i].empty()) visible|=1u<<i;
+    const bool expand=(g_ink_groups.mask()&visible)!=visible;
+    cc_row(v,0,expand?"Expand all areas":"Collapse all areas",A_INK_ALL,int(expand));
+    g_su_col0=0;
+    for(int i=0;i<Count;++i) {
+        if(!(visible&(1u<<i))) continue;
+        const bool show=g_ink_groups.open(i);
+        const auto total=shop[i].size()+extra[i].size();
+        cc_row(v,0,std::string(show?"-  ":"+  ")+names[i],A_INK_GROUP,i,
+               std::to_string(total)+(total==1?" style":" styles"));
+        if(show) su_wd_section(v,k,shop[i],extra[i],extra[i].size(),picked);
+    }
 }
 
 // The any-colour wheel (hc_rows): a hue ring, a strength / brightness square, the colour now and the last ones used.

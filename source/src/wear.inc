@@ -24,6 +24,8 @@ constexpr int WD_N = static_cast<int>(std::size(wd::CATS));
 // kinds that hold several pieces at once (each in its own place): makeup, nails, tattoos, necklaces, watches,
 // bracelets, rings, piercings & earrings - a click puts a piece on or takes it off again
 #include "core/wardrobe.hpp"
+bool g_solo_preview = false;
+bool wd_layers(int a,int b) { return modmee::wardrobe::layers(a,b); }
 inline bool wd_stack(int k) { return modmee::wardrobe::stack(k); }
 // kinds that can be taken off altogether (not hair, its colour, the beard's colour or the eyebrows: a body keeps those)
 inline bool wd_can_none(int k) { return k != 31 && k != 32 && k != 34 && k != 35; }
@@ -503,7 +505,7 @@ bool wd_in_kind(int k, uint32_t h)
     // None applies to the category, not every category sharing one of
     // its slots (pants/leggings, shorts/swimwear, shirts/sweatshirts).
     // Real replacements still resolve their occupied slots in wd_merge.
-    if (wd_top_bottom(kind) && wd_top_bottom(k) && wd_find(h))
+    if (wd_layers(kind,k) || (wd_top_bottom(kind) && wd_top_bottom(k) && wd_find(h)))
         return false;
     // Caps and wraps share a slot. Clear and history belong to their
     // own category. Putting on a replacement still uses physical places.
@@ -743,7 +745,17 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         const int k = wd_kind_of(i.h);
         if (k == 38 && w.has(38) && wd_item_in(w.tattoo_off, i.h))
             continue;
-        bool off = wd_share_place(wd_places(i.h), filled);
+        const auto live_places = wd_places(i.h);
+        bool off = wd_share_place(live_places, filled);
+        // A projection region is not a tattoo identity. Nor is a shared
+        // secondary kit slot enough to undress a different upper layer.
+        if (off && (k == 38 || (k >= 0 && k <= 5))) {
+            off = std::any_of(picked.begin(), picked.end(), [&](Item x) {
+                const int other = wd_kind_of(x.h);
+                if ((k == 38 && other == 38) || wd_layers(k, other)) return false;
+                return wd_share_place(live_places, wd_places(x.h));
+            });
+        }
         // A haircut kit can include its own default colour. If only that
         // cut would displace a single live dye, put the dye on after it.
         if (off && player_hair && k == 32 && !w.has(32) && !w.was.count(32) &&
@@ -904,7 +916,8 @@ bool wd_fill_garments(std::vector<Item>& out, const std::vector<Item>& source, c
         const auto places = wd_places(x.h);
         if (places.empty() || std::any_of(out.begin(), out.end(), [&](Item i) {
             const int other = wd_kind_of(i.h);
-            return k == other || (wd_alternatives(k) & wd_bit(other)) || wd_share_place(places, wd_places(i.h));
+            return k == other || (wd_alternatives(k) & wd_bit(other)) ||
+                   (!wd_layers(k,other) && wd_share_place(places, wd_places(i.h)));
         })) continue;
         out.push_back(x);
     }
