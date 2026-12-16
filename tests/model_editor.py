@@ -85,7 +85,8 @@ bool preview(const modmee::motion::Body&,int){return accepted;}
 """ +part('creator.inc','struct CcName {','bool g_cc_ctl_v2')+part('creator.inc','struct CcPair {','const CcPair* cc_pair_of(')+part('creator.inc','void cc_row_slider(','// the skin tone slider')+part('creator.inc','void cc_row(CcView& v, int kind,','// clothmesh.inc: no shape')+part('fit.inc','struct CfCtl {','constexpr int CF_AXIAL')+part('clothmesh.inc','enum { CM_ALL','constexpr float CM_LO')+part('sculpt.inc','enum { FS_SW','constexpr int FS_N')+r"""
 #include "characters/import_panel.inc"
 namespace outfits{
-struct {std::string message;bool refit=false;}state;int rowArg=-1;
+struct {std::string message;bool refit=false;int category=-1;}state;int rowArg=-1;
+int framing(int){return 1;}void remember(int){}
 bool busy(){return false;}
 bool act(int action,int k,std::string&,int&){if(action!=2170)return false;rowArg=k;return true;}
 void rows(CcView& v){cc_row(v,0,"Shirts",2170,7);}

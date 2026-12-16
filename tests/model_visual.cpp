@@ -82,7 +82,12 @@ vector<Item> queued;
 bool refuse=false,stale=false,ready=true,full=true,applied=true;
 int dresses=0,freed=0;
 bool call(uint64_t op,vise::NativeCall& n){
- if(op==nat::INSERT_OUTFIT_COLLECTION_ITEM){assert(n.args[0]==333);queued.push_back({unsigned(n.args[1]),unsigned(n.args[1]>>32)});n.res=!refuse;return true;}
+ if(op==nat::INSERT_OUTFIT_COLLECTION_ITEM){
+    assert(n.args[0]==333);
+    if(unsigned(n.args[1])==118){queued.push_back({2001,7});queued.push_back({2002,8});}
+    else queued.push_back({unsigned(n.args[1]),unsigned(n.args[1]>>32)});
+    n.res=!refuse;return true;
+ }
  if(op==nat::APPLY_INVENTORY_ITEM_TO_PED){
    assert(own&&n.h.i==2&&n.args[0]==111&&n.args[1]==222&&n.flags[0]==0&&!stale&&ready);
    ++dresses;if(applied)current=queued;n.res=applied;return true;
@@ -187,7 +192,13 @@ int main(){
     auto press=[&](int action,int arg=0){assert(act(action,arg,msg,sel));};
     auto wear=[&](int k,int arg){press(Browse,k);press(Try,arg);assert(busy());sample();sample();sample();};
     CcView viewBefore;rows(viewBefore);assert(viewBefore.n>0);
-    press(Browse,0);assert(state.catalog.size()==19);press(More,16);assert(state.offset==16);
+    press(Browse,0);assert(camera==1&&state.catalog.size()==20);press(More,16);assert(state.offset==16);
+    press(Source,2);assert(state.catalog.size()==1&&state.catalog[0].item.h==201);
+    press(Source,1);assert(state.catalog.size()==19);press(Variants,0);
+    assert(state.catalog.size()==2&&state.catalog[1].item.v==88);
+    press(Back);assert(state.catalog.size()==19);
+    press(Browse,17);assert(camera==0);remember(2);press(Browse,0);assert(camera==1);
+    press(Browse,17);assert(camera==2);press(Browse,0);press(More,16);
     CcView viewAfter;rows(viewAfter);assert(viewAfter.n>3);
     press(Browse,31);assert(state.catalog.empty());
     wear(0,0);assert(dresses==1&&matches(current)&&state.current.size()==1);
@@ -208,7 +219,14 @@ int main(){
     press(RemoveAll);sample();sample();sample();assert(current.size()==1&&matches(current));
     press(Try,0);sample();int releasesBefore=freed;leave("switch");end();
     assert(!busy()&&state.current.empty()&&freed==releasesBefore+1);
-    current.clear();start();press(Browse,0);model_mesh::tex=0;
+    current.clear();start();press(Browse,0);press(Variants,0);press(Try,WD_XARG);
+    sample();sample();sample();assert(!busy()&&current.back().v==88);
+    press(RemoveAll);sample();sample();sample();assert(current.size()==1);
+    g_wd_kits[18].items={2001,2002};wear(0,18);assert(current.size()==3&&matches(current));
+    auto good=current;current.back().v++;assert(!matches(current));current=good;
+    press(RemoveAll);sample();sample();sample();
+    g_wd_kits[18].items={2001};wear(0,18);assert(current.size()==1&&!busy());
+    press(Browse,0);model_mesh::tex=0;
     auto prior=dresses;wear(0,0);assert(prior==dresses&&!busy());
     model_mesh::tex=5;press(Try,0);sample();sample();
     assert(state.phase==Confirm);model_mesh::tex=8;sample();assert(busy());

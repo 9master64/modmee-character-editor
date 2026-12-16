@@ -13,15 +13,24 @@ string WD_SHORT[18];
 unsigned kit32[]={119,1000};
 constexpr int WD_XARG=10000;
 namespace wd {int PIECES[22];}
-bool wd_arg_ok(int i){return i>=0&&i<22;}
-int wd_arg_kind(int i){return i<20?0:i==20?1:17;}
-Item wd_arg_item(int i){return {unsigned(100+i),7};}
-bool wd_arg_extra(int){return false;}
+struct Kit{vector<unsigned> items;};vector<Kit> g_wd_kits(22);
+int camera=-1;
+void cc_cam_view(int k){camera=k;}
+bool wd_arg_ok(int i){return (i>=0&&i<22)||i==WD_XARG||i==WD_XARG+1;}
+int wd_arg_kind(int i){return i>=WD_XARG||i<20?0:i==20?1:17;}
+Item wd_arg_item(int i){
+ if(i==WD_XARG)return {100,88};
+ if(i==WD_XARG+1)return {201,7};
+ return {unsigned(100+i),7};
+}
+bool wd_arg_extra(int i){return i>=WD_XARG;}
 bool wd_usable(int){return true;}
-vector<int> g_wd_extra;
-vector<vector<unsigned>> g_wd_extra_kind;
+struct Stock{bool shop=true;} stock;
+struct Extra{Stock* stock;int model;};
+vector<Extra> g_wd_extra={{&stock,0},{nullptr,92}};
+vector<vector<unsigned>> g_wd_extra_kind={{0,1}};
 bool wd_extra_usable(unsigned){return true;}
-bool wd_stock_ready(int){return true;}
+bool wd_stock_ready(Extra){return true;}
 bool g_bs_sv=false,g_bs_sq=false;
 bool allowed(){return true;}
 namespace model_mesh{

@@ -170,7 +170,8 @@ void tab(int to){
     if(to<0||to>=PageCount)return;
     page=to;selected=(page==Character||page==BodyPage||page==FacePage)?1:0;
     lastDrag=-1;
-    cc_cam_view(page==FacePage?0:page==LegsPage?3:page==ChestPage||page==NeckPage?1:2);
+    if(page==ClothingPage&&outfits::state.category>=0)cc_cam_view(outfits::framing(outfits::state.category));
+    else cc_cam_view(page==FacePage?0:page==LegsPage?3:page==ChestPage||page==NeckPage?1:2);
 }
 void show(){
     session=appearance::next_sequence();g_import_panel=true;
@@ -291,7 +292,10 @@ void update(){
         else if(e.type==ResetAll)act(ResetFit);
         else if(e.type==Undo)act(UndoFit);
         else if(e.type==Redo)act(RedoFit);
-        else if(e.type==Camera)cc_cam_view(e.a);
+        else if(e.type==Camera){
+            if(page==ClothingPage)outfits::remember(e.a);
+            cc_cam_view(e.a);
+        }
         else if(e.type==Rotate)cc_cam_turn(-180.f*e.f,0);
         else if(e.type==Tilt)cc_cam_turn(0,90.f*e.f);
         else if(e.type==Zoom)cc_cam_zoom(e.f);

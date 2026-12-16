@@ -271,7 +271,34 @@ int main(int argc,char** argv) {
                     pg==studio::Proportions?L"sides.png":pg==studio::BodyPage?L"model-edit.png":pg==studio::ClothingPage?L"layer-fit.png":nullptr;
                 if(image&&!su_save_png(image))return 40;
             }
-            studio::session=0;studio::shape={};imported::model_mesh::regions={};v=previous;v.ver=++ver;
+            namespace closet=imported::outfits;
+            size_t candidates=0,listed=0,kinds=0;
+            for(int page:{3,4})for(int k:WD_PAGES[page].kinds){
+                ++kinds;closet::browse(k);
+                for(int arg:wd_kind_list(k)){
+                    const auto item=wd_arg_item(arg);
+                    if(!closet::available({arg,k,item}))continue;
+                    ++candidates;
+                    const auto& group=closet::state.variants.at(item.h);
+                    listed+=std::count_if(group.begin(),group.end(),[&](auto x){return x.arg==arg&&x.item==item;});
+                }
+                for(int offset=0;offset<int(closet::state.catalog.size());offset+=closet::limit){
+                    closet::state.offset=offset;
+                    CcView check{};closet::rows(check);
+                    size_t count=0;
+                    for(auto& r:check.rows)if(r.act==closet::Try||r.act==closet::Variants){
+                        if(!wd_arg_ok(r.arg)||wd_arg_kind(r.arg)!=k)return 42;
+                        count++;
+                    }
+                    if(count!=std::min(size_t(closet::limit),closet::state.catalog.size()-offset))return 43;
+                }
+            }
+            if(candidates!=listed||listed<1000||kinds!=34)return 44;
+            printf("PASS imported wardrobe %zu catalog choices across %zu categories and all pages\n",listed,kinds);
+            closet::browse(4);studio::page=studio::ClothingPage;v=CcView{};
+            studio::rows(v,"Astronaut + jacket",true,1023);v.ver=++ver;
+            if(!su_render(v,w,width,height)||!su_save_png(L"game-clothes.png"))return 45;
+            closet::clear();studio::session=0;studio::shape={};imported::model_mesh::regions={};v=previous;v.ver=++ver;
             puts("PASS F5 imported model normal rows on all pages");
         }
         for(int busy:{1,0}) {
