@@ -128,7 +128,6 @@ namespace model_pose{ struct Counter {unsigned x=0;unsigned load(){return x;}voi
 namespace outfits{bool tick(uint64_t);bool matches(const vector<Item>&);void clear();}
 #include "characters/model_view.inc"
 #include "model_outfit_fixture.hpp"
-bool wd_layers(int a,int b){return ::modmee::wardrobe::layers(a,b);}
 #include "characters/model_outfit.inc"
 
 int main(){
@@ -206,10 +205,10 @@ int main(){
     CcView viewAfter;rows(viewAfter);assert(viewAfter.n>3);
     press(Browse,31);assert(state.catalog.empty());
     wear(0,0);assert(dresses==1&&matches(current)&&state.current.size()==1);
-    wear(1,20);assert(state.current.size()==1&&current.back().h==120);
-    wear(17,21);assert(state.current.size()==2&&dresses==3);
+    wear(1,20);assert(state.current.size()==2&&current.back().h==120);
+    wear(17,21);assert(state.current.size()==3&&dresses==3);
     std::reverse(current.begin(),current.end());sample();assert(matches(current));
-    wear(1,20);assert(state.current.size()==1&&current.back().h==121);
+    wear(1,20);assert(state.current.size()==2&&current.back().h==121);
     auto before=current;
     refuse=true;wear(1,20);refuse=false;
     full=false;wear(0,1);full=true;
@@ -232,6 +231,9 @@ int main(){
         wear(4,22);assert(state.current.size()==1&&current.size()==2&&current.back().h==120);
         wear(1,20);assert(state.current.empty()&&current.size()==1);
     }
+    press(Stack);wear(0,0);wear(0,1);assert(state.current.size()==2);
+    wear(0,0);assert(state.current.size()==1&&current.back().h==101);
+    wear(0,1);assert(state.current.empty());press(Stack);
     puts("PASS imported outfit shares a slot across shirt and jacket, either order, independent removal");
     g_wd_kits[18].items={2001,2002};wear(0,18);assert(current.size()==3&&matches(current));
     auto good=current;current.back().v++;assert(!matches(current));current=good;

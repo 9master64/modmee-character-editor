@@ -52,8 +52,6 @@ bool read_textures(uintptr_t actor,size_t n,Textures& t){
 int wd_places(unsigned h){return h==122?120:int(h);}
 bool wd_share_place(int a,int b){return a==b;}
 vector<int> wd_kind_list(int k){vector<int> q;for(int i=0;i<23;i++)if(wd_arg_kind(i)==k)q.push_back(i);return q;}
-uint64_t wd_bit(int i){return 1ULL<<i;}
-uint64_t wd_alternatives(int k){return k==1?wd_bit(0):k==0?wd_bit(1):0;}
 struct CcView{int n=0;};
 void cc_row(CcView& v,int,string,int=0,int=0,string="",bool=false){++v.n;}
 string wd_arg_label(int i){return to_string(i);}

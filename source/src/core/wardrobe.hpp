@@ -11,8 +11,7 @@ constexpr Mask stacks=bit(22)|bit(23)|bit(24)|bit(25)|bit(36)|bit(37)|bit(38)|bi
 // physical-slot check handles collisions specific to an individual kit.
 struct Conflict { Mask first,second; };
 constexpr Conflict conflicts[]={
-    {suits,suits|tops|bottoms}, {bottoms,bottoms}, {shirts,shirts},
-    {sweaters,sweaters}, {bit(6),shirts|sweaters}
+    {suits,suits|tops|bottoms}, {bottoms,bottoms}, {bit(6),shirts|sweaters}
 };
 constexpr Mask blocked(int kind) {
     const Mask selected=bit(kind);
@@ -24,8 +23,8 @@ constexpr Mask blocked(int kind) {
     return result&~selected;
 }
 // A kit may claim an extra slot under a different layer. Keep separate
-// upper-body layers in the request. Tops vs shirts and sweatshirts vs
-// hoodies remain alternatives, as do two choices from the same category.
+// upper-body layers in the request, including tops under shirts.
+constexpr bool clothing(int k) { return (k>=0 && k<=16) || (k>=26 && k<=30); }
 constexpr bool layers(int a,int b) {
     return a>=0 && a<=5 && b>=0 && b<=5 && a!=b && !(blocked(a)&bit(b));
 }

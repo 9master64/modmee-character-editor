@@ -885,12 +885,13 @@ void wd_build(CcView& v, int page)
         v.card_style=g_grid_style;
         cc_row(v,7,"Cards\x1f" "Compact|Large|Styles",A_GRID_STYLE,0,
                g_grid_style==0 ? "100" : g_grid_style==1 ? "010" : "001");
-        if(page==3 && sel>=0 && sel<=5)
-            cc_row(v,7,"Preview layers\x1f" "Together|Solo",A_PREVIEW_LAYERS,0,g_solo_preview ? "01" : "10");
+        if(page==3)
+            cc_row(v,7,"Preview layers\x1f" "Together|Solo|Stack",A_PREVIEW_LAYERS,0,
+                   g_stack_clothes ? "001" : g_solo_preview ? "010" : "100");
         if(!g_pe.on && page==3)
             cc_row(v,7,"Failed fits\x1f" "Hide|Show",A_GRID_RETRY,0,g_grid_retry ? "01" : "10");
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
-        const bool stack = !kinds.empty() && wd_stack(sel);
+        const bool stack = !kinds.empty() && (wd_stack(sel) || wd_additive(sel));
         const std::string pick = std::string(kinds.size() > 1 ? "Pick a kind above (Left/Right). " : "") +
                                  (sel == 23 ? "Rest on a watch to preview. Enter keeps it or removes a worn watch." :
                                   stack ? "Enter adds a piece, again takes it off." : "Rest on a piece to try it on, Enter keeps it.");
@@ -981,7 +982,7 @@ void wd_build(CcView& v, int page)
     const WdSearch q(g_cc.search);
     const bool recent = !wheel && g_wd_recent_only;
     const bool favorites = !wheel && (g_wd_favorites_only || recent);
-    const bool hiding=page==3 && !g_pe.on && !g_grid_retry && !g_wear_cross;
+    const bool hiding=page==3 && !g_stack_clothes && !g_pe.on && !g_grid_retry && !g_wear_cross;
     const int fit_body = (favorites || hiding) && !g_pe.on ? wd_clothing_body() : 0;
     auto listed = [&](int arg) {
         if (!g_pe.on && (favorites || hiding) && wd_garment(wd_arg_kind(arg))) {
@@ -1215,7 +1216,7 @@ bool wd_split_one_piece(WearSet& w, int k, Item pick)
 // Keep empty rows so the look cannot add displaced pieces back.
 bool wd_replace_conflicts(WearSet& w, int k, Item pick)
 {
-    if (g_pe.on || !wd_garment(k)) return false;
+    if (g_pe.on || wd_additive(k) || !wd_garment(k)) return false;
     const auto places = wd_places(pick.h);
     bool changed = wd_split_one_piece(w,k,pick);
     for (auto& [other, row] : w.kinds) {
@@ -1279,6 +1280,10 @@ void wd_press(int act, int arg, int chip)
         if (!w.has(k)) {
             wd_note_was(w, k);
             auto worn = wd_stack(k) ? wd_worn_in(g_wd_seen, k) : std::vector<Item>{};
+            if (wd_additive(k)) {
+                for (auto x : g_wd_seen)
+                    if (wd_kind_of(x.h)==k && wd_find(x.h) && !wd_item_in(worn,x.h) && worn.size()<64) worn.push_back(x);
+            }
             // The rack can still contain the last removal until readback.
             if (k == 23 && wd_editing_wrist())
                 std::erase_if(worn, wd_omit_wrist);
@@ -1305,6 +1310,21 @@ void wd_press(int act, int arg, int chip)
             std::erase_if(w.tattoo_off, [&](Item x) { return x.h == p.h; });
         }
         const auto it = std::find_if(v.begin(), v.end(), [&](const Item& x) { return x.h == p.h; });
+        if (wd_additive(k)) {
+            if (it != v.end() && wd_state_change(*it,p)) {
+                *it=p;
+                wd_kind_changed(k, plabel + ": changed style");
+            } else if (it != v.end()) {
+                v.erase(it);
+                wd_kind_changed(k, plabel + ": removed");
+            } else if (v.size() >= 64) {
+                g_cc_note = "Remove a layer before adding another.";
+            } else {
+                v.push_back(p);
+                wd_kind_changed(k, plabel + ": added");
+            }
+            return;
+        }
         if (wd_stack(k)) {
             if (it != v.end()) {
                 if (k == 38) w.tattoo_off.push_back(*it);
@@ -2157,8 +2177,12 @@ struct WdFitting {
         for (auto h : keep)
             if (!contains(live,h)) return h;
         for (const auto& [kind, picks] : selected.kinds) {
-            if (!wd_garment(kind) || (before.set.has(kind) && before.set.kinds.at(kind) == picks)) continue;
+            if ((!wd_garment(kind) && kind!=38 && !wd_additive(kind)) || (before.set.has(kind) && before.set.kinds.at(kind) == picks)) continue;
             for (const auto& x : picks) {
+                // A profile from an earlier build may already contain a
+                // hidden design. It must not prevent removing another one.
+                if (kind==38 && before.set.has(38) && wd_item_in(before.set.kinds.at(38),x.h) &&
+                    !contains(before.items,x.h)) continue;
                 const auto it = std::find_if(live.begin(),live.end(),[&](Item i){return i.h == x.h;});
                 if (it != live.end() && !wd_state_change(*it,x)) continue;
                 // A catalogue kit may expand to its component IDs.
@@ -2194,6 +2218,18 @@ void wd_track_pick(int kind, const WearSet& before)
     else
         prior = {g_cc_who, std::move(live), before, g_now};
     fit = {g_subj.ptr,g_cc_who,g_load_over_gen,g_wd_gen,std::move(prior),g_wear};
+    // A late preview may return only the last design for a projection
+    // region. Keep the last confirmed stack until the whole edit fits.
+    if (kind==38 || wd_additive(kind) || (kind>=0 && kind<=5)) {
+        for (auto x : fit.before.items) {
+            const int other=wd_kind_of(x.h);
+            if (!((kind==38 && other==38) || wd_layers(kind,other))) continue;
+            if (kind>=0 && kind<=6 && other>=10 && other<=14) continue; // checked below
+            if (g_wear.has(other) && !wd_item_in(g_wear.kinds.at(other),x.h)) continue;
+            if (other==38 && wd_item_in(g_wear.tattoo_off,x.h)) continue;
+            fit.keep.push_back(x.h);
+        }
+    }
     // A plain top must not succeed at the cost of an unrelated bottom.
     // Check actual equipped pieces, including game-owned, unsaved pants.
     if (kind >= 0 && kind <= 6) {
@@ -2226,7 +2262,7 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
     }
     if(!live.empty() && (!absent || f.delayed)) {
         for(const auto& [kind,picks]:f.selected.kinds) {
-            if(!wd_garment(kind) || picks.size()!=1 || (f.before.set.has(kind) && f.before.set.kinds.at(kind)==picks))continue;
+            if(g_stack_clothes || !wd_garment(kind) || picks.size()!=1 || (f.before.set.has(kind) && f.before.set.kinds.at(kind)==picks))continue;
             const auto id=picks.front().h;
             if(!absent || (absent==id && !contains(live,id)))g_failed_fits.observe(id,absent!=0);
         }
@@ -2237,8 +2273,10 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
         g_wd_cancel_gen = ++g_wd_gen;
         g_wd_delivery.reset();
         g_wd_copy_next = 0;
-        g_cc_note = "The game left that piece off. Previous outfit kept (modmee.log has the piece).";
-        logf("wardrobe: missing garment %08x on %08x, returning to the previous outfit",absent,f.who);
+        g_cc_note = wd_kind_of(absent)==38 ?
+            "The game dropped a tattoo. Previous selection restored. Try another placement." :
+            "The game left a layer off. Previous outfit restored.";
+        logf("wardrobe: missing layer %08x on %08x, returning to the previous outfit",absent,f.who);
     }
     f = {};
     cc_touch();

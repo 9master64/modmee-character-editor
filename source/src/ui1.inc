@@ -463,7 +463,7 @@ void su_wd_section(CcView& v, int k, const std::vector<uint16_t>& rows, const st
         for (uint32_t sl : wd_places(h)) {
             const auto it = worn_at.find(sl);
             if (it != worn_at.end() && worn_h[sl] != h)
-                return tat ? "Layer with " + it->second : "replaces " + it->second;
+                return tat ? "Try over " + it->second : "replaces " + it->second;
         }
         return {};
     };
@@ -554,20 +554,20 @@ void su_wd_section(CcView& v, int k, const std::vector<uint16_t>& rows, const st
             if (wit != worn_at.end()) {
                 size_t active=0;
                 for(size_t q=a;q<es.size() && es[q].place==cur_place;++q) active+=es[q].on;
-                if(active) head += "  \xC2\xB7  "+std::to_string(active)+" on";
+                if(active) head += "  \xC2\xB7  "+std::to_string(active)+" selected";
             }
             cc_row(v, 2, cc_upper(head));
             col = 0;  // a new place starts a new line of cards
         }
         for (size_t q = a; q <= b; ++q) {
             const Ent& e = es[q];
-            cc_row(v, 6, e.base, A_WD_PIECE, e.arg, e.on ? "on now" : "", e.on);
+            cc_row(v, 6, e.base, A_WD_PIECE, e.arg, e.on ? (tat ? "selected" : "on now") : "", e.on);
             CcRow& r = v.rows.back();
             r.pic = q == a ? (col == 0 ? 50 : 52) : 51;
             r.gx = q == a ? col : -1;
             r.key = e.key, r.wk = k;
             r.var = !e.chip.empty() ? e.chip : b > a ? "Style " + std::to_string(q - a + 1) : std::string();
-            r.sub = replaces(e.key, e.on);
+            r.sub = tat && e.on && !contains(g_wd_seen,e.key) ? "Not confirmed" : replaces(e.key, e.on);
         }
         col = (col + 1) % SU_GRID_COLS;
         a = b + 1;

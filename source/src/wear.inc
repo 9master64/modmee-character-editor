@@ -25,7 +25,11 @@ constexpr int WD_N = static_cast<int>(std::size(wd::CATS));
 // bracelets, rings, piercings & earrings - a click puts a piece on or takes it off again
 #include "core/wardrobe.hpp"
 bool g_solo_preview = false;
-bool wd_layers(int a,int b) { return modmee::wardrobe::layers(a,b); }
+bool g_stack_clothes = false;
+bool wd_additive(int k) { return g_stack_clothes && modmee::wardrobe::clothing(k); }
+bool wd_layers(int a,int b) {
+    return modmee::wardrobe::layers(a,b) || (a!=b && wd_additive(a) && wd_additive(b));
+}
 inline bool wd_stack(int k) { return modmee::wardrobe::stack(k); }
 // kinds that can be taken off altogether (not hair, its colour, the beard's colour or the eyebrows: a body keeps those)
 inline bool wd_can_none(int k) { return k != 31 && k != 32 && k != 34 && k != 35; }
@@ -34,9 +38,9 @@ inline bool wd_top_bottom(int k) { return (modmee::wardrobe::bit(k)&(modmee::war
 // Clothing categories can compete even with distinct physical slots. Resolve
 // these alternatives before the game sees the list, independent of item order.
 constexpr uint64_t wd_bit(int k) { return modmee::wardrobe::bit(k); }
-constexpr uint64_t wd_alternatives(int k)
+inline uint64_t wd_alternatives(int k)
 {
-    return modmee::wardrobe::blocked(k);
+    return wd_additive(k) ? 0 : modmee::wardrobe::blocked(k);
 }
 // clothing that comes off with Naked (jewellery, hair, makeup and tattoos stay on)
 inline bool wd_cloth(int k) { return k >= 0 && k < WD_N && wd::CATS[k].group == 0 && !(k >= 22 && k <= 25); }
@@ -749,7 +753,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
         bool off = wd_share_place(live_places, filled);
         // A projection region is not a tattoo identity. Nor is a shared
         // secondary kit slot enough to undress a different upper layer.
-        if (off && (k == 38 || (k >= 0 && k <= 5))) {
+        if (off && (k == 38 || wd_additive(k) || (k >= 0 && k <= 5))) {
             off = std::any_of(picked.begin(), picked.end(), [&](Item x) {
                 const int other = wd_kind_of(x.h);
                 if ((k == 38 && other == 38) || wd_layers(k, other)) return false;
@@ -785,7 +789,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
                 off = true;  // that kind taken off
         if (!off && k >= 0 && !wd_stack(k) && w.has(k) && !w.kinds.at(k).empty() && !(bare && wd_cloth(k)))
             off = true;  // one piece of that kind: the set's
-        if (!off && k >= 0 && ((blocked & wd_bit(k)) || (!stock && ((full_on && wd_top_bottom(k)) || (tb_on && wd_full_body(k)))) ||
+        if (!off && k >= 0 && ((blocked & wd_bit(k)) || (!stock && !wd_additive(k) && ((full_on && wd_top_bottom(k)) || (tb_on && wd_full_body(k)))) ||
                                (hat_on && k == 18) || (helmet_on && k == 17)))
             off = true;
         // given back: of the catalog's pieces and people's own, only what was worn before. Never a piece of the look
@@ -815,7 +819,7 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     // (or vice versa). Keep the history for Undo.
     for (const auto& [k, v] : w.was)
         if (!w.has(k) && !(bare && wd_cloth(k)) && !(helmet_on && k == 17) && !(hat_on && k == 18) &&
-            !(blocked & wd_bit(k)) && (stock || (!(full_on && (wd_top_bottom(k) || wd_full_body(k))) && !(tb_on && wd_full_body(k)))))
+            !(blocked & wd_bit(k)) && (stock || wd_additive(k) || (!(full_on && (wd_top_bottom(k) || wd_full_body(k))) && !(tb_on && wd_full_body(k)))))
             for (const auto& x : v)
                 if ((!stale || x.h != stale) && !contains(out, x.h) && !child(x.h))
                     out.push_back(x);

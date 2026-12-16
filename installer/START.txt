@@ -50,9 +50,11 @@ by words in any order or by the eight-digit item ID. Local item pictures
 uses your generated pack without screen capture. Some pieces
 have labels and icons only. No picture pack is bundled.
 
-Clothes > Preview layers defaults to Together. Try a shirt under a jacket,
-or choose Solo to hide outerwear while previewing. In Tattoos, open a body
-area and pick several designs. Pick one again to remove just that design.
+Clothes > Preview layers defaults to Together. Try a top with a shirt.
+Choose Stack for multiple items in the same category. Select an item
+again to remove it. For imported characters, use Stack clothes under
+Game wardrobe. In Tattoos, expand a body area and select several designs.
+The game may reject a combination. Check the preview before saving.
 
 Custom models
 

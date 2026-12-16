@@ -4440,6 +4440,46 @@ void lucia_cosmetics(){
     assert(wd_exact_same(companion.companion({head},{before,shop}),{head}));
     puts("PASS Lucia shop preview, cancellation, load and actor boundaries, companion profile, native tattoos and explicit removals");
 }
+void stack_checks(){
+    assert(wd_layers(0,1) && wd_layers(1,0) && wd_layers(2,3) && wd_layers(3,2));
+    g_cc_who=g_who_played=PERSCHAR_LUCIA;sex=1;
+    g_pe.on=g_wear_cross=g_cc.cmp=g_subj.cross=false;
+    CcDoll d;d.who=g_subj.real_who=g_cc_who;g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+    g_stack_clothes=true;
+    for(int k:WD_PAGES[3].kinds) for(int j:WD_PAGES[3].kinds){
+        assert(wd_additive(k) && wd_additive(j) && !wd_alternatives(k));
+        if(k!=j)assert(wd_layers(k,j) && !gt_related(k,j));
+    }
+    auto press=[](Item p){wd_press(A_WD_PIECE,int(wd_find(p.h)-wd::PIECES),-1);};
+    const Item a{0x67ea713f,WD_BASE},b{0xa6edf990,WD_BASE};
+    assert(wd_kind_of(a.h)==0&&wd_kind_of(b.h)==0);
+    g_wear={};g_wd_seen={a};press(b);
+    assert(wd_exact_same(wd_merge({a},g_wear,false),{a,b}));
+    press(a);assert(wd_exact_same(wd_merge({a,b},g_wear,false),{b}));
+    press(b);assert(wd_merge({b},g_wear,false).empty());
+    g_stack_clothes=false;
+    const Outfit ink={{0xb247ea02,WD_BASE},{0xc34a93fd,WD_BASE},{0xac0e3a97,WD_BASE},
+                      {0xdd56dbfa,WD_BASE},{0xdfab263d,WD_BASE}};
+    for(bool late:{false,true})for(size_t count=1;count<ink.size();++count){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        Outfit old(ink.begin(),ink.begin()+count);
+        g_wear.kinds[38]=old;worn=g_wd_seen=old;
+        const auto before=g_wear;
+        g_wd_copy_settled={g_cc_who,old,before,g_now};
+        press(ink[count]);wd_track_pick(38,before);
+        assert(g_wd_fitting.current());
+        const Outfit last={ink[count]};
+        assert(wd_check_fitting(last,false));
+        assert(wd_set_same(before,su_wear_for_file()));
+        Outfit all=old;all.push_back(ink[count]);
+        assert(wd_check_fitting(late?all:last,false)==!late);
+        assert(!g_wd_fitting.current());
+        assert(wd_exact_same(g_wear.kinds.at(38),late?all:old));
+        if(!late)assert(g_wd_cancel_gen==g_wd_gen&&g_cc_note.find("tattoo")!=std::string::npos);
+    }
+    wd_copy_reset();g_wear={};g_wd_seen.clear();g_subj={};g_cc={};worn.clear();g_gt_game.clear();
+    puts("PASS all Clothes pairs, same-kind toggle, 5 tattoo IDs, delayed and partial game readback");
+}
 void layered_picks(){
     assert(!g_solo_preview);
     forcedOverlap=true;
@@ -4489,6 +4529,7 @@ void layered_picks(){
 }
 int main(){
     layered_picks();
+    stack_checks();
     g_solo_preview=true; // Exercise original hide-and-restore transitions in Solo mode.
     lucia_cosmetics();
     clothing_layers();

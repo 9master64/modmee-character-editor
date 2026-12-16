@@ -696,7 +696,8 @@ inline bool gt_outer_top(int k) { return k >= 0 && k <= 5; }
 inline bool gt_bottom(int k) { return k >= 10 && k <= 14; }
 bool gt_related(int k, int k2)
 {
-    return k2 == k || (wd_full_body(k) && wd_top_bottom(k2)) || (wd_top_bottom(k) && wd_full_body(k2)) || (gt_outer_top(k) && gt_outer_top(k2) && !wd_layers(k,k2)) ||
+    if (wd_layers(k,k2)) return false;
+    return k2 == k || (wd_full_body(k) && wd_top_bottom(k2)) || (wd_top_bottom(k) && wd_full_body(k2)) || (gt_outer_top(k) && gt_outer_top(k2)) ||
            (gt_bottom(k) && gt_bottom(k2)) || (k == 17 && k2 == 18) || (k == 18 && k2 == 17);
 }
 bool gt_in_related(int k, uint32_t h)

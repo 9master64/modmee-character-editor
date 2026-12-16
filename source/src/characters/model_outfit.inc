@@ -13,7 +13,7 @@ struct State {
     uint32_t collection=0xffffffffu;
     StreamId request{};
     uint64_t expires=0,poll=0;
-    bool refit=false;
+    bool refit=false,stack=false;
     std::string message;
     int category=-1,offset=0,source=0,expanded=-1,returnOffset=0;
     Layers catalog;
@@ -149,7 +149,7 @@ bool tick(uint64_t now){
     s.phase=Confirm;s.expires=now+1800;s.poll=now+30;
     v.audit=s.poll;return true;
 }
-enum Action { Browse=2170,More,Try,RemoveAll,Source,Variants,Back };
+enum Action { Browse=2170,More,Try,RemoveAll,Source,Variants,Back,Stack };
 int framing(int k){
     if(auto it=state.cameras.find(k);it!=state.cameras.end())return it->second;
     if(k==15||k==16)return 4;
@@ -206,9 +206,10 @@ bool selected(Item item){
     return false;
 }
 bool act(int action,int k,std::string& hint,int& selection){
-    if(action<Browse||action>Back)return false;
+    if(action<Browse||action>Stack)return false;
     auto& s=state;
     if(busy()||!visual::view.hidden){hint="Waiting for the model.";return true;}
+    if(action==Stack){s.stack=!s.stack;return true;}
     if(action==Browse){
         s.source=0;browse(k);selection=0;
         if(s.category>=0)cc_cam_view(framing(k));
@@ -244,10 +245,12 @@ bool act(int action,int k,std::string& hint,int& selection){
         const bool remove=selected(it->item);
         for(auto x:s.current){
             if(x.item.h==it->item.h)continue;
-            if(!remove&&(x.kind==it->kind||(wd_alternatives(it->kind)&wd_bit(x.kind))||
-               (!wd_layers(x.kind,it->kind)&&wd_share_place(wd_places(x.item.h),wd_places(it->item.h)))))continue;
+            const bool additive=s.stack && modmee::wardrobe::clothing(x.kind) && modmee::wardrobe::clothing(it->kind);
+            if(!remove&&!additive&&(x.kind==it->kind||(modmee::wardrobe::blocked(it->kind)&modmee::wardrobe::bit(x.kind))||
+               (!modmee::wardrobe::layers(x.kind,it->kind)&&wd_share_place(wd_places(x.item.h),wd_places(it->item.h)))))continue;
             next.push_back(x);
         }
+        if(!remove && next.size()>=127){hint="Remove a layer first.";return true;}
         if(!remove)next.push_back(*it);
     }else if(s.current.empty())return true;
     s.next=std::move(next);s.phase=Queued;s.expires=GetTickCount64()+10000;s.poll=0;
@@ -257,6 +260,7 @@ void rows(CcView& v){
     const auto& s=state;
     cc_row(v,2,"GAME WARDROBE");
     cc_row(v,4,"Try on over the imported outfit. Some shapes may clip.");
+    cc_row(v,0,"Stack clothes",Stack,0,s.stack?"On":"Off");
     if(!s.current.empty())cc_row(v,0,"Remove game layers",RemoveAll,0,std::to_string(s.current.size()));
     if(s.category<0){
         for(int p:{3,4}){

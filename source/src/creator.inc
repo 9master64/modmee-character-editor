@@ -9136,10 +9136,10 @@ void wd_close_player(const CcDoll& d)
     // A place can hold several selected designs. Protect existing IDs
     // confirmed alongside the new pick, keeping the player's own variants.
     for (auto& [k, row] : edits.kinds) {
-        if (!wd_stack(k) || row.empty() || !g_wear.has(k)) continue;
+        if ((!wd_stack(k) && !wd_additive(k)) || row.empty() || !g_wear.has(k)) continue;
         for (const auto& x : out)
             if (wd_item_in(g_wear.kinds.at(k),x.h) && contains(items,x.h) && !wd_item_in(row,x.h) &&
-                std::any_of(row.begin(),row.end(),[&](Item y){return wd_share_place(wd_places(y.h),wd_places(x.h));}))
+                (wd_additive(k) || std::any_of(row.begin(),row.end(),[&](Item y){return wd_share_place(wd_places(y.h),wd_places(x.h));})))
                 row.push_back(x);
     }
     out = wd_merge(out, edits, false, true);
@@ -11462,7 +11462,7 @@ void su_prev_tick(const CcView& v)
     const auto& kept = committed ? *committed : wd_cur();
     const bool held = extra && !g_pe.on && g_wd_states.count(extra->h) && kept.has(kind) &&
                       wd_item_in(kept.kinds.at(kind), extra->h);
-    const bool piece = kind >= 0 && kind < WD_N && (g_pe.on || kind != 32) && (watch || !wd_stack(kind)) &&
+    const bool piece = kind >= 0 && kind < WD_N && (g_pe.on || kind != 32) && (watch || (!wd_stack(kind) && !wd_additive(kind))) &&
                        (!extra || ((!extra->model || held) && wd_stock_ready(*extra)));
     const bool same_kind = !g_sup.active() || g_sup.piece < 0 ||
                            (wd_arg_ok(g_sup.piece) && wd_arg_kind(g_sup.piece) == kind);
@@ -11679,7 +11679,7 @@ void cc_publish()
         else if (r.kind == 6 && su_row_deletable(r) && su_conf_pending(r))  // and a saved character or outfit about to be removed
             r.value = "press again to remove";
     if (v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) && v.rows[v.sel].act == A_WD_PIECE && v.rows[v.sel].value != "trying on" &&
-        wd_arg_ok(v.rows[v.sel].arg) && wd_stack(wd_arg_kind(v.rows[v.sel].arg)))
+        wd_arg_ok(v.rows[v.sel].arg) && (wd_stack(wd_arg_kind(v.rows[v.sel].arg)) || wd_additive(wd_arg_kind(v.rows[v.sel].arg))))
         v.enter = v.rows[v.sel].on ? "Take off" : "Add";  // tattoos, makeup, jewellery: Enter adds or takes off, it does not replace
     if (g_cc.page == P_PEOPLE && !cc_people_edit() && !body_preset::browsing && !g_pe.on && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
         v.sel >= 0 && v.sel < static_cast<int>(v.rows.size()) &&
@@ -12478,7 +12478,8 @@ void cc_press(const CcRow& r, int chip)
     }
     // Both direct clicks and accepted try-ons pass through here.
     const bool outfit = r.act == A_SURPRISE_WD && r.arg == 3;
-    const bool fitting = outfit || (r.act == A_WD_PIECE && wd_arg_ok(r.arg) && wd_garment(wd_arg_kind(r.arg)));
+    const int fitKind = r.act == A_WD_PIECE && wd_arg_ok(r.arg) ? wd_arg_kind(r.arg) : -1;
+    const bool fitting = outfit || wd_garment(fitKind) || wd_additive(fitKind) || fitKind==38;
     const auto* prior = fitting ? su_before_preview() : nullptr;
     WearSet before;
     if (fitting) before = prior ? *prior : g_wear;
@@ -12633,8 +12634,11 @@ void cc_press_do(const CcRow& r, int chip)
         g_ink_groups.mask() = r.arg ? modmee::ink::Browser::all : 0;
         break;
     case A_PREVIEW_LAYERS:
-        g_solo_preview = chip<0 ? !g_solo_preview : chip==1;
-        g_cc_note = g_solo_preview ? "Solo preview hides outer layers while browsing." :
+        if (chip<0) chip=g_stack_clothes ? 0 : g_solo_preview ? 2 : 1;
+        g_stack_clothes = chip==2;
+        g_solo_preview = chip==1;
+        ++g_cc.top;
+        g_cc_note = g_stack_clothes ? "Stack adds clothing on press. Press again to remove one item." : g_solo_preview ? "Solo preview hides outer layers while browsing." :
                                     "Together keeps outer layers visible. Some cuts may clip.";
         break;
     case A_GRID_RETRY:

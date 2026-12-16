@@ -31,9 +31,10 @@
 
 **[Download RC6 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.6)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
-- **Clothes → Preview layers → Together** keeps your jacket on when you try a shirt. Pick **Solo** for the original preview that hides outerwear. Together is the default. Choose one top or shirt, one sweatshirt or hoodie, a vest and a jacket. Some combinations can clip or be rejected by the game.
+- **Clothes → Preview layers → Together** lets you combine a top and a shirt, or a sweatshirt and a hoodie. It keeps outerwear on while you browse. Choose **Solo** to hide outer layers during previews.
+- Choose **Stack** to add multiple pieces from any Clothes category, including two from the same category. Press a card to add it, then press it again to remove it. Hover previews pause in Stack. For custom characters, turn on **Clothes → Game wardrobe → Stack clothes**. Some combinations clip or fail to fit.
 - **Tattoos** opens with collapsible body areas once the game catalogue is ready. Select an area with a controller, mouse or keyboard, or search for words like `upper back` or `torso front`. Search opens matching groups and clearing the search restores your browsing state.
-- Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character.
+- Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character. **Not confirmed** means the editor has no matching item in the preview. If the game drops a design during a fit check on a regular lead, the editor requests the previous look again. Some placements only accept one design.
 
 RC6 keeps the RC5 change that reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
 
