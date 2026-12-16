@@ -29,6 +29,10 @@
 
 ## 0.38.0-rc.7 · Clothing categories, tattoo layers and walk styles
 
+- When two categories share one native slot, **Layered** can try a single extra visual garment on the current story character. **This may lower FPS.** Use **Classic** to disable it. The extra garment follows the character for this session only. It requires a standalone piece, a verified outfit and a matching pose. Linked outfits, custom model mirrors and extra simultaneous collisions are excluded. Clipping is possible.
+- Preview the selected walking style on the F5 model under **Preview motion** beside Walking style or in **Face → Preview studio**. Walk and Run request six seconds of motion. Stop, leaving the page or closing F5 ends the preview. The game may keep a frozen model still.
+- A cancelled import or failed check before setup can be retried when the slot is still clean. The updated character module applies to new or reloaded modules.
+
 **[Download RC7 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0-rc.7)** · [Stable release](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
 - **Clothes → Clothing fit → Layered** is the default. Choose a top, then a shirt. Choosing a different shirt replaces the shirt and keeps the top. Press the selected card again to remove it. The same rule applies across Clothes categories. Old profiles with multiple catalogue picks in one clothing category use the last pick.

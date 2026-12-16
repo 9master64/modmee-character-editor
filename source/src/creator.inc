@@ -10192,6 +10192,7 @@ void lc_copy(const CcRow& r)
 constexpr uint32_t cc_input_hash(const char* name);
 bool bs_ctl(uint32_t action);
 #include "walkstyle.inc"     // Walking style - move like another person, keep our own fighting
+#include "animation_preview.inc"
 #include "teeth_fit_game.inc"  // head_bones (12-15): the teeth into the mouth of the head worn (Auto of the Teeth group)
 bool gt_preview_piece(const Item& i);
 bool full_reselect(uint32_t who)
@@ -10675,6 +10676,7 @@ void cc_build(CcView& v)
                 cc_row(v,7,"Pose\x1f" "Live|Hold|Left|Sway|Right|Nod|Shake|Tilt",A_STUDIO_POSE,0,
                        cc_flags(8,held?editor_pose::mode.load():0));
                 v.rows.back().pic=60;
+                motion_preview::rows(v);
             }
         }
         cc_row(v, 0, held ? "Resume movement" : "Freeze pose", A_FREEZE_POSE, 0,
@@ -10976,7 +10978,8 @@ void cc_build(CcView& v)
             else snprintf(b, sizeof b, "%.0f %%", g_jg_v[c] * 100.f);
             cc_row_slider(v, k.label, c < 2 && g_jg_v[c] <= 0 ? "off" : b, g_jg_v[c], k.lo, k.hi, k.def, g_jg_v[c] != k.def, A_JG, c);
         }
-        walk_rows(v);  // walkstyle: Walking style - Own, the nearest person, the game's styles, the people (search)
+        motion_preview::rows(v);
+        walk_rows(v);
     } else if (g_cc.page == P_SETTINGS) {  // shop-ui: the trainer menu's pages, one row per choice
         su_settings_rows(v);
     } else if (g_cc.page == P_SAVED && g_pe.on) {  // a person of the world: saved characters put on them
@@ -12043,6 +12046,7 @@ void cc_toggle()
     if (g_cc.open) {
         iris_live::surface::close_copy();
         clothing_rgb::processLive(true);
+        motion_preview::stop();
         editor_pose::stop();
         fc_cancel("the editor closed");  // Copy face: closing is not keeping (Keep is)
         su_prev_back("the editor closed");
@@ -12488,7 +12492,12 @@ void wd_offer_outer(int kind)
     };
     const Item add=g_wear.kinds.at(kind).front();
     if(!eligible(add))return;
-    for(auto current:f.before.items){
+    auto candidates=f.before.items;
+    if(f.previousOuter.selected(f.before.set)){
+        if(kind!=f.previousOuter.inner && kind!=f.previousOuter.outer)return;
+        if(kind==f.previousOuter.inner)candidates.insert(candidates.begin(),f.previousOuter.extra);
+    }
+    for(auto current:candidates){
         const int other=wd_kind_of(current.h);
         if(other==kind || !wd_additive(other) || wd_slot(current.h)!=wd_slot(add.h) || !eligible(current))continue;
         if(g_wear.has(other)){
@@ -12499,8 +12508,10 @@ void wd_offer_outer(int kind)
             g_wear.kinds[other]={current};
             f.selected=g_wear;
         }
-        g_wd_outer={current,add,other,kind,g_cc_who,g_load_over_gen,0,g_now+5.0};
-        g_cc_note="Fitting a second layer over the existing piece...";
+        if(kind==f.previousOuter.inner && current==f.previousOuter.extra)
+            g_wd_outer={add,current,kind,other,g_cc_who,g_load_over_gen,0,g_now+5.0};
+        else g_wd_outer={current,add,other,kind,g_cc_who,g_load_over_gen,0,g_now+5.0};
+        g_cc_note="Fitting one extra layer. This may lower FPS.";
         g_wd_copy_next=0;
         logf("fabric: requested %08x over %08x at %08x",add.h,current.h,wd_slot(add.h));
         return;
@@ -12630,6 +12641,9 @@ void cc_press_do(const CcRow& r, int chip)
     case iris_live::A_APPLY: case iris_live::A_RESET:
         iris_live::press(r.act);
         return;
+    case motion_preview::action:
+        motion_preview::start(chip);
+        return;
     case walk::A_OWN: case walk::A_NEAREST: case walk::A_PERSON: case walk::A_DATA:  // walkstyle: a Walking style row (one Undo step)
         walk_press(r, chip);
         return;
@@ -12685,7 +12699,7 @@ void cc_press_do(const CcRow& r, int chip)
         g_stack_clothes = chip==0;
         g_solo_preview = chip==2;
         ++g_cc.top;
-        g_cc_note = g_stack_clothes ? "Layered keeps one piece per category. Close F5 to apply." : g_solo_preview ? "Solo preview hides outer layers while browsing." :
+        g_cc_note = g_stack_clothes ? "One per category. An extra layer may lower FPS." : g_solo_preview ? "Solo preview hides outer layers while browsing." :
                                     "Classic replaces conflicting pieces.";
         break;
     case A_GRID_RETRY:
@@ -12896,6 +12910,7 @@ void cc_press_do(const CcRow& r, int chip)
         break;
     }
     case A_STUDIO_POSE: {
+        motion_preview::stop();
         int mode=editor_pose::active.load()?editor_pose::mode.load():0;
         cycle(mode,8);
         if(!mode){editor_pose::stop();break;}
@@ -13596,6 +13611,7 @@ void cc_tick()
     cc_who_tick();
     walk_tick();  // walkstyle: the pick onto the played one, at the game's events only
     cc_doll_tick();
+    motion_preview::tick();
     clothing_rgb::refresh();
     if (const auto sk = editor_pose::active.load()) {
         if(editor_pose::mode.load()>=2) editor_pose::phase.store(float(g_now-g_motion_start));

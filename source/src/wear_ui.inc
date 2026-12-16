@@ -888,6 +888,8 @@ void wd_build(CcView& v, int page)
         if(page==3)
             cc_row(v,7,"Clothing fit\x1f" "Layered|Classic|Solo",A_PREVIEW_LAYERS,0,
                    g_stack_clothes ? "100" : g_solo_preview ? "001" : "010");
+        if(!g_pe.on && page==3 && g_stack_clothes)
+            cc_row(v,4,"Shared slot? One extra layer may lower FPS. Classic turns it off.");
         if(!g_pe.on && page==3)
             cc_row(v,7,"Failed fits\x1f" "Hide|Show",A_GRID_RETRY,0,g_grid_retry ? "01" : "10");
         // shop-ui: says how this kind works now - a try-on rack (rest on a piece, Enter keeps it) or a stack (Enter adds, again takes off)
@@ -2175,6 +2177,7 @@ struct WdFitting {
     modmee::wardrobe::LayerRepair repair;
 
     bool owner() const {
+        // A selection only belongs to this preview and load.
         return actor && g_cc.open && !g_pe.on && g_subj.on && !g_subj.cross && !g_wear_cross &&
                g_subj.ptr == actor && who == g_cc_who && who == g_subj.real_who && load == g_load_over_gen;
     }
@@ -2209,6 +2212,7 @@ struct WdFitting {
         }
         return 0;
     }
+    WdOuter previousOuter{};
 } g_wd_fitting;
 
 void wd_track_pick(int kind, const WearSet& before)
@@ -2226,7 +2230,9 @@ void wd_track_pick(int kind, const WearSet& before)
         prior = g_wd_copy_settled;
     else
         prior = {g_cc_who, std::move(live), before, g_now};
+    const auto previous=g_wd_outer.selected(prior.set)?g_wd_outer:fit.previousOuter;
     fit = {g_subj.ptr,g_cc_who,g_load_over_gen,g_wd_gen,std::move(prior),g_wear};
+    if(previous.selected(fit.before.set))fit.previousOuter=previous;
     // A late preview may return only the last design for a projection
     // region. Keep the last confirmed stack until the whole edit fits.
     if (kind==38 || wd_additive(kind) || (kind>=0 && kind<=5)) {
@@ -2291,6 +2297,11 @@ bool wd_check_fitting(const std::vector<Item>& live, bool final)
     if (absent) {
         g_wd_copy_settled = std::move(f.before);
         g_wear = g_wd_copy_settled.set;
+        if(f.previousOuter.selected(g_wear) && !g_wd_outer.selected(g_wear)){
+            g_wd_outer=f.previousOuter;
+            g_wd_outer.shown=0;
+            g_wd_outer.until=g_now+5.;
+        }
         g_wd_cancel_gen = ++g_wd_gen;
         g_wd_delivery.reset();
         g_wd_copy_next = 0;

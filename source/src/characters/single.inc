@@ -758,7 +758,7 @@ struct Trial {
         // A timeout or focus loss before the survey passed has no new
         // resources to retire. Preserve an existing replay or parked batch.
         if(!success && phase==start && !initial && !uncertain &&
-           (!strcmp(why,"session")||!strcmp(why,"save guard")) &&
+           (!strcmp(why,"session")||!strcmp(why,"save guard")||!strcmp(why,"preflight")) &&
            labtrial::row::st==labtrial::row::R_IDLE && !mg::shared){
             pausedAtStart=true;
             aborting=true;
@@ -1007,12 +1007,24 @@ struct Trial {
             lead=g_who_played;me=real_player_ped();player=real_player_ptr();generation=g_load_over_gen;
             before=std::make_unique<const Items>(capture(me));
             logf("single2 profile=%d hooks=%d routine=%d target=%d",at::profile(*arm)!=nullptr,g_host.has_hooks(),at::knownSetup(),at::target.asset!=nullptr);
-            if(before->size()<8||before->size()>255||contains(*before,arm->kit)||contains(*before,mg::donor)||
-               !worldSame()||!(reuse ? (mg::selected==arm && mg::check32() && stream10::isolated) :
-                  waitingAssets ? (mg::selected==arm && mg::receipt.pending && mg::check32() &&
-                                   !stream10::isolated && stream10::sample(false)>=0) : labtrial::row::lab_idle(why))||!imp::build_ok(why)||!mg::abi()||
-               !at::available(*arm)||!donor(true)||!crowd(true)||!cameraGone()||look_body_place(0x3f50f104u)){
-                logf("preflight items=%zu world=%d abi=%d available=%d ready=%d why=%s",before->size(),worldSame(),mg::abi(),at::available(*arm),cameraGone(),why.c_str());
+            const char* failed=nullptr;
+            if(before->size()<8||before->size()>255||contains(*before,arm->kit)||contains(*before,mg::donor))failed="outfit";
+            else if(!worldSame())failed="player changed";
+            else if(reuse || waitingAssets){
+                if(mg::selected!=arm || !mg::receipt.pending)failed="registration";
+                else if(!mg::check32())failed="ownership";
+                else if(reuse ? !stream10::isolated : (stream10::isolated || stream10::sample(false)<0))failed="residency";
+            }else if(!labtrial::row::lab_idle(why))failed="busy";
+            if(!failed){
+                if(!imp::build_ok(why)||!mg::abi())failed="build";
+                else if(!at::available(*arm))failed="material";
+                else if(!donor(true))failed="donor";
+                else if(!crowd(true))failed="bystanders";
+                else if(!cameraGone())failed="camera";
+                else if(look_body_place(0x3f50f104u))failed="occupied";
+            }
+            if(failed){
+                logf("preflight items=%zu check=%s replay=%d waiting=%d why=%s",before->size(),failed,reuse,waitingAssets,why.c_str());
                 return finish(ms,false,"preflight");
             }
             if(!at::survey(player)){stable=0;return;}

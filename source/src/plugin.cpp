@@ -5206,7 +5206,11 @@ void VISE_CALL on_tick(void*, double dt)
     become_tick();
     tk_lap("become");
     cc_tick();
-    garment_visual::tick();
+    if(g_wd_outer.extra.h || garment_visual::layer.phase!=garment_visual::Idle){
+        tk_lap("editor: before garment");
+        garment_visual::tick();
+        tk_lap("garment layer");
+    }
     body_preset::tick();
     clothing_rgb::processLive();
     clothing_rgb::sync();
