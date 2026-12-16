@@ -753,11 +753,15 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
         }
     }
     int fresh = 0, repointed = 0, kept = 0;
+    // Keep one immutable path per file across async streamer work, even
+    // after a later registration fails. No rebinding or name recycling.
+    static std::vector<std::unique_ptr<const std::string>> boundPaths;
     for (const PFile* f : order) {
         Added::F x;
         x.stem = imp::lower(std::filesystem::path(f->name).stem().string());
         const auto u8 = (live / f->name).u8string();
-        const std::string p(reinterpret_cast<const char*>(u8.data()), u8.size());
+        boundPaths.push_back(std::make_unique<const std::string>(reinterpret_cast<const char*>(u8.data()),u8.size()));
+        const auto& p=*boundPaths.back();
         if (p.size() > 250) {
             why = "the live path is longer than 250 bytes (vise-vfs's limit): set import_kit to a shorter folder";
             return false;
@@ -883,6 +887,7 @@ bool cat_in(const PItem& it, Added& a, std::string& why)
     const auto parent=cat_find(c,mage::parentKit,&initial.refs);
     uint32_t ancestor=0;
     if(!parent || !initial.refs || initial.refs==0xffff || !rd(parent+4,ancestor) || ancestor ||
+       !mage::siblingMask(c,it.kit,initial.siblings) ||
        !safe_read(parent,initial.parent.data(),ITEM) || !initial.original.read(dp) ||
        memcmp(initial.original.item.data(),recOrig,ITEM) || memcmp(initial.original.state.data(),state,STATE)){
         why="unverified donor arrays or parent";

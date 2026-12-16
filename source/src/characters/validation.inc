@@ -16,14 +16,16 @@ bool item_ok(bool present){
 }
 // Read-only acceptance while the wardrobe owns a live collection.
 bool wear_verified31(unsigned observed){
-    if(observed==unsigned(receipt.refs)+1)return item_ok(true);
-    if(!selected||shared||!receipt.pending||selected->kit!=receipt.kit||observed!=unsigned(receipt.refs)+2)return false;
+    if(!selected||shared||!receipt.pending||selected->kit!=receipt.kit)return false;
     Lock lk;Cat c;
     if(!lk.held||!cat_read(c))return false;
+    const auto expected=expectedParent(c);
+    if(!expected || (observed!=expected && observed!=expected+1))return false;
     auto* a=added(selected->kit);
     uint16_t refs=0,parentCount=0;
     auto p=cat_find(c,selected->kit,&refs);
     auto parent=cat_find(c,parentKit,&parentCount);
+    if(observed==expected)return a&&p&&refs==1&&parent&&parentCount==observed&&retained(c,p,*a);
     std::array<uint8_t,ITEM> snapshot{};
     if(!a||!p||refs!=1||!parent||parentCount!=observed||!a->in_cat||a->kit!=receipt.kit||
        a->bumped.size()!=1||a->bumped.front()!=parentKit||!safe_read(parent,snapshot.data(),ITEM)||

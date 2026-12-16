@@ -26,6 +26,7 @@ def harness(name):
             "RESUME": section(module,"trial.phase==held && trial.parked","{"),
             "EARLY": section(module,"aborting && trial.phase==start","{"),
             "KEEP": section(trial, "interrupted && !aborted12", "{"),
+            "UNEQUIPPED": section(trial, "beforeEquip && !uncertain", "{"),
             "RETRY": section(module, "trial.phase==held && trial.canReplay", "{"),
             "STOP": section(trial, "interrupted=phase==", "\n"),
             "FRAMES": section(trial, "if(announced ||", "\n    }\n};"),

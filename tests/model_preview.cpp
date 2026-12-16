@@ -15,7 +15,8 @@ struct Life{bool erased=true;int h=2;struct {bool on=false;bool live(int){return
 enum {showing,held,draining,start};
 struct Trial {bool initial=false,uncertain=false;int phase=held;bool canReplay=true,marked=false,parked=true;int arm=1;struct {bool on=false;bool valid(){return on;}}copy;struct {bool active=false;}job;
 int coll=0,actor=9;bool returned=true;bool noLoan(){return returned;}Life life;};
-bool interrupted=true,aborted12=false,uncertain=false,initial=true,callbacks=true,cam=true,saves=true,allowed=true,quietWorld=true;
+bool viewer=false,beforeEquip=false,interrupted=true,aborted12=false,uncertain=false,initial=true,callbacks=true,cam=true,saves=true,allowed=true,quietWorld=true;
+bool unequipped();
 int actor=9,arm=1;
 Life life; Trial trial;
 namespace ai{struct List{bool empty(){return true;}}g_items;}
@@ -28,6 +29,7 @@ bool park(){
  return (/*PARK*/;}
 bool early(){return (/*EARLY*/;}
 bool keep(){return (/*KEEP*/;}
+bool unequipped(){return (/*UNEQUIPPED*/;}
 bool retry(){return (/*RETRY*/;}
 bool qualify(int phase,bool observed,bool success,const char* why){/*STOP*/return interrupted;}
 struct Demo{
@@ -43,6 +45,11 @@ struct Demo{
 };
 int main(){
  int n=0;
+ beforeEquip=true;assert(!unequipped());at::target.ped=0;assert(unequipped());
+ for(auto flag:{&beforeEquip,&uncertain,&initial,&life.erased,&life.birth.on,&gone,&callbacks,&cam,&saves,&allowed,&quietWorld,&world,&stock,&others,&stream10::isolated,&stream10::active.b,&at::busy.b,&at::installed,&at::enabled.b,&mg::receipt.pending,&ok,&ready}){
+   *flag=!*flag;assert(!unequipped());*flag=!*flag;
+ }
+ beforeEquip=false;at::target.ped=9;
  {
     waitingAssets=true;stream10::isolated=false;ready=false;
     actor=trial.actor=0;

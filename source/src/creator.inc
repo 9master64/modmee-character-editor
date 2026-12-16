@@ -1544,7 +1544,7 @@ LRESULT CALLBACK cc_wndproc(HWND h, UINT m, WPARAM wp, LPARAM lp)
         return m == WM_ERASEBKGND ? 1 : m == WM_MOUSEACTIVATE ? MA_NOACTIVATE : DefWindowProcW(h, m, wp, lp);
     CcWin& w = g_ccw;
     if (!w.interactive && m>=WM_MOUSEFIRST && m<=WM_MOUSELAST) return 0;
-    if (w.v.import_id && !w.v.model_edit) {
+    if (w.v.import_id && !w.v.model_edit && !w.v.inline_load) {
         if (m==WM_CLOSE || (m==WM_LBUTTONDOWN && modmee::panel::import_button(w.s).contains(
                 static_cast<short>(LOWORD(lp)),static_cast<short>(HIWORD(lp))))) {
             cc_ev(editor_input::Close);

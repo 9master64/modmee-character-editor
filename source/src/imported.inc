@@ -18,6 +18,9 @@ using H=vise::NativeHandle;
 using Transfer=bool(*)(H,H,uintptr_t,uintptr_t,uint32_t);
 using Step=int(*)(uint64_t,double,int,DWORD,Transfer,uintptr_t*);
 Step entry=nullptr;
+using ViewStep=int(*)(uint64_t,double,int,DWORD,Transfer,uintptr_t*,uint32_t(*)());
+ViewStep viewStep=nullptr;
+uint32_t viewerFrames(){return g_cv.frames.load();}
 constexpr uint64_t magic=0x4d4d434800320001ULL;
 bool gameFront();
 void reset_model_mesh();
@@ -90,6 +93,7 @@ bool attach(){
             return false;
         }
         importedKit=uint32_t(p);heldModule=h;entry=e;
+        viewStep=reinterpret_cast<ViewStep>(GetProcAddress(h,"modmee_character_view_step_v1"));
         stage=reinterpret_cast<Status>(GetProcAddress(h,"modmee_character_status_v1"));
         logf("PLAY21 connected bank=%d kit=%08x module=%ls",bank,importedKit,leaf.c_str());
         return true;
@@ -221,16 +225,24 @@ void press(int action,int i){
         release();
         return fail("Jason needs the updated slot module. Refresh this slot with the game closed.");
     }
+    if(auto ready=reinterpret_cast<Status>(GetProcAddress(heldModule,"modmee_character_ready_v1"))){
+        const auto result=ready();
+        if(result){
+            const auto why=modmee::models::problem(result,progress());
+            blocked32[i]=true;library[i].reason=why;library[i].retry=false;
+            picker=true;release();return fail(why);
+        }
+    }
     using Mode=appearance::ImportSwitch::Mode;
     if(!importSwitch.arm(target(),action==984?Mode::SeparateBody:Mode::Model)){
         release();
         return fail("Character changed. Select the character again.");
     }
-    panel::begin(folder()/std::to_wstring(i)/L"custom.txt",importSwitch.sequence());
+    panel::begin(folder()/std::to_wstring(i)/L"custom.txt",importSwitch.sequence(),editAfterLoad && viewStep);
     deadline=GetTickCount64()+(g_save_window.soon(GetTickCount64())?38000:18000);
     fail("Preparing the character preview...");
 }
-void release(){stage=nullptr;if(entry){entry=nullptr;if(heldModule)FreeLibrary(heldModule);heldModule=nullptr;}}
+void release(){viewStep=nullptr;stage=nullptr;if(entry){entry=nullptr;if(heldModule)FreeLibrary(heldModule);heldModule=nullptr;}}
 
 bool gameFront(){
     DWORD pid=0;
@@ -255,18 +267,18 @@ bool playtick(double dt){
         }
     }
     const bool begin=importSwitch.pending();
+    const bool hosted=editAfterLoad && viewStep;
     LASTINPUTINFO li{sizeof(li),0};
     if(begin){
-        // Let the regular editor close and tick until its copy, camera and
-        // visibility request are gone. Never start on a hidden player.
+        // Retire the stock doll before starting on a visible player.
         if(g_cc.open){
-            // Transfer presentation before retiring the stock preview. Its
-            // release ticks must finish before the slot can own the camera.
+            // Keep the existing page published through the release ticks.
             panel::show("Loading the model in F5...");
             cc_toggle();
             if(g_cc.open)return false;
         }
         const bool front=gameFront();
+        if(hosted)panel::track(front);
         if(front && (g_bs_sv || g_bs_sq || g_save_window.soon(ms))){
             panel::show("Waiting for the save window to clear...");
             clearSince=0;
@@ -288,34 +300,47 @@ bool playtick(double dt){
             if(ms>=reported){reported=ms+2000;logf("PLAY21 waiting: %s",why);}
             return false;
         }
-        // Yield only our own inactive editor camera to the importer's camera.
-        // The next F5 opening re-acquires the editor view through cc_cam_tick.
-        if(g_cc.open||g_cv.on||g_ccam.held)return false;
-        void* mine=reinterpret_cast<void*>(&cv_frame_cb);
-        for(auto* h:{g_cvh,g_cvh2}){
-            if(!h)continue;
-            if(!h->installed||(h->cb&&h->cb!=mine)||h->busy)return false;
-        }
-        for(auto* h:{g_cvh,g_cvh2}){
-            if(!h)continue;
-            if(InterlockedCompareExchangePointer(&h->cb,nullptr,mine)==mine)
-                logf("PLAY38 yielded the closed editor camera");
-            if(h->cb||h->busy)return false;
+        // Only legacy and separate-body transfers need the slot camera.
+        if(g_cc.open)return false;
+        if(!hosted){
+            if(g_cv.on||g_ccam.held)return false;
+            void* mine=reinterpret_cast<void*>(&cv_frame_cb);
+            for(auto* h:{g_cvh,g_cvh2}){
+                if(!h)continue;
+                if(!h->installed||(h->cb&&h->cb!=mine)||h->busy)return false;
+            }
+            for(auto* h:{g_cvh,g_cvh2}){
+                if(!h)continue;
+                if(InterlockedCompareExchangePointer(&h->cb,nullptr,mine)==mine)
+                    logf("PLAY38 yielded the closed editor camera");
+                if(h->cb||h->busy)return false;
+            }
         }
         if(!importSwitch.start(target())){importSwitch.cancel();panel::hide();release();fail("Character changed. Switch cancelled.");return false;}
         deadline=ms+54000;
-        logf("PLAY21 test starting");
+        logf("PLAY21 test starting hosted=%d",int(hosted));
     }
+    else if(hosted)panel::track(!changed && gameFront());
     if(g_bs_sv==1||g_bs_sq==1)saved=true;
-    if(g_bs_sv||g_bs_sq||g_cc.open)importSwitch.cancel();
+    if(g_bs_sv||g_bs_sq||g_cc.open)importSwitch.cancel(saved&&!g_cc.open);
     panel::show(importSwitch.draining()?"Returning to the player...":modmee::models::progress(progress(),marked!=0));
     uintptr_t actor=0;
-    int result=entry(magic,dt,importSwitch.draining()?3:begin?1:2,li.dwTime,take,&actor);
+    const int mode=importSwitch.draining()?3:begin?1:2;
+    int result=hosted?viewStep(magic,dt,mode,li.dwTime,take,&actor,viewerFrames)
+                     :entry(magic,dt,mode,li.dwTime,take,&actor);
     if(!marked&&actor&&!g_editor_peds.count(actor)){marked=actor;g_editor_peds[actor]=0;}
     if(result==1&&ms<deadline+15500)return true;
     if(result==1)logf("PLAY25 preparation timed out; editor resumed");
     if(marked&&!actor){g_editor_peds.erase(marked);marked=0;}
     const bool stopped=importSwitch.draining();
+    if(hosted && !actor && !marked && !cancel && ms<deadline &&
+       (result==-3 || (result<=-7&&result>=-10) || (result==-1&&saved)) &&
+       importSwitch.resume(target(),saved)){
+        logf("PLAY retry bank=%d result=%d saved=%d",bank,result,int(saved));
+        clearSince=0;saved=false;deadline=ms+38000;
+        panel::show("Resuming the same model...");
+        return true;
+    }
     importSwitch.finish();
     logf("PLAY21 result=%d",result);
     if(result==2){
@@ -326,11 +351,11 @@ bool playtick(double dt){
     }else{
         if(result==-1)fail(saved?"Save interrupted loading. Retry after it finishes.":stopped?"Switch cancelled.":"Import paused. Try again.");
         else{
-            const bool retry=result==-3 || result==-4 || (result<=-7 && result>=-10);
+            const bool retry=result==-3 || (result<=-7 && result>=-10);
             if(bank>=0&&bank<8){blocked32[bank]=!retry;library[bank].retry=retry;}
             const auto reason=modmee::models::problem(result,saved?int(modmee::models::Save):progress());
             if(bank>=0&&bank<8)library[bank].reason=reason;
-            fail("Slot "+std::to_string(bank)+"   "+reason);
+            fail(reason);
             picker=true;
             // Never advance to another model after an interrupted attempt.
         }

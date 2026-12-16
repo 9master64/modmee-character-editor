@@ -10,8 +10,8 @@ inline std::string progress(int stage,bool actor){
     case Checking:return "Checking the scene and character...";
     case Creating:return "Creating preview...";
     case Dressing:return "Fitting the model...";
-    case First:return "Checking the model...  1 / 2";
-    case Second:return "Checking the face...  2 / 2";
+    case First:return "Checking materials...";
+    case Second:return "Finishing the preview...";
     case Returning:return "Restoring the original character...";
     default:return actor?"Verifying both views...":"Loading model and textures...";
     }
@@ -20,7 +20,7 @@ inline std::string problem(int result,int stage) {
     if(result<=-7 && result>=-10)
         return std::to_string(-7-result)+" of 3 meshes loaded. Retry this model.";
     if(result==-3)return "Previous model still closing. Retry in a moment.";
-    if(result==-4)return "Model busy. Retry in a moment.";
+    if(result==-4)return "An earlier load is still held. Restart the game to release it.";
     if(stage>=Timeout && stage<=Timeout+3)
         return "Only "+std::to_string(stage-Timeout)+" of 3 meshes loaded. Restart to retry.";
     if(stage==Save)return "Game save interrupted loading. Restart to retry this slot.";

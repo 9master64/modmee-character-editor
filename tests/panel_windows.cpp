@@ -249,6 +249,15 @@ int main(int argc,char** argv) {
             cc_row(v,4,"Slot 2   0 of 3 meshes loaded. Retry this model.");
             if(!su_render(v,w,width,height)||!su_save_png(L"models.png"))return 38;
             auto previous=v;
+            g_ccui.view=v;
+            imported::panel::begin(L"fixture/none",7,true);
+            imported::panel::name="Astronaut + jacket";
+            imported::panel::show("Checking materials...");
+            v=g_ccui.view;v.ver=++ver;
+            if(!v.inline_load||v.rows[4].act!=983||v.tabs!=previous.tabs||
+               !su_render(v,w,width,height)||!su_save_png(L"viewer-load.png"))return 41;
+            imported::panel::hide();
+            v=previous;v.ver=++ver;
             namespace studio=imported::studio;
             studio::session=8;imported::model_mesh::regions.mask=0xe06u;
             studio::shape[1]=10;studio::shape[2]=6;studio::shape[4]=-8;

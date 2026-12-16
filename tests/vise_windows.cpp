@@ -111,6 +111,37 @@ int wmain(int argc,wchar_t** argv){
         assert(fs::is_regular_file(dir/"modmee.log"));
     }
     puts("PASS loader at bin/vise/plugins on simulated ABI 1.1 and modern host, refused four invalid hosts");
+    if(argc==3 && std::wstring_view(argv[1])==L"--library"){
+        hooks=true;
+        const auto library=fs::absolute(argv[2]);
+        unsigned tested=0;
+        for(int i=0;i<8;++i){
+            const auto index=std::to_wstring(i);
+            const auto source=library/index;
+            if(!fs::is_directory(source))continue;
+            auto slot=dir/"modmee_characters"/index;
+            fs::create_directories(slot/"kits/additem-arm3-f");
+            for(const auto* name:{"custom.txt","modmee_people.txt"})
+                fs::copy_file(source/name,slot/name);
+            for(const auto& f:fs::directory_iterator(source/"kits/additem-arm3-f")){
+                if(f.path().extension()==L".zdd"||f.path().filename()=="manifest.txt")
+                    fs::copy_file(f.path(),slot/"kits/additem-arm3-f"/f.path().filename());
+            }
+            const auto path=dir/(L"modmee_character_"+index+L".asi");
+            fs::copy_file(build/"character.bin",path);
+            Plugin model(path);
+            assert(model.init(&current,&info)==VISE_OK);
+            auto ready=reinterpret_cast<int(*)()>(GetProcAddress(model.lib,"modmee_character_ready_v1"));
+            auto leads=reinterpret_cast<unsigned(*)()>(GetProcAddress(model.lib,"modmee_character_leads_v1"));
+            assert(ready&&ready()==0&&leads&&leads()==3&&GetProcAddress(model.lib,"modmee_character_view_step_v1"));
+            model.shutdown(&current);
+            assert(ready()==-2);
+            printf("PASS library slot %d init, both leads, viewer export, readiness, shutdown\n",i);
+            ++tested;
+        }
+        assert(tested);
+        return 0;
+    }
     fs::copy_file(build/"character.bin",dir/"modmee_character_2.asi");
     Plugin character(dir/"modmee_character_2.asi");
     assert(character.init(&old,&info)==VISE_ERR_NOT_SUPPORTED);

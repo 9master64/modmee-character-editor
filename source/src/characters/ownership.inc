@@ -42,10 +42,38 @@ struct Receipt {
     bool pending=false;
     uint32_t kit=0;
     uint16_t refs=0;
+    unsigned siblings=0;
     Record original,copy;
     Image image{};
     std::array<uint8_t,ITEM> parent{};
 } receipt;
+
+// Each installed module owns one reference on the same stock parent.
+// Snapshot the other numbered kits under the catalogue lock. Never change
+// the original count or infer ownership from a larger parent count alone.
+bool siblingMask(const Cat& c,uint32_t own,unsigned& mask){
+    mask=0;
+    for(unsigned i=0;i<std::size(profiles32);++i){
+        const auto kit=profiles32[i].kit;
+        if(kit==own)continue;
+        uint16_t refs=0;
+        const auto p=cat_find(c,kit,&refs);
+        if(!p)continue;
+        uint32_t key=0,parent=0,place=0;
+        if(refs!=1||!rd(p,key)||key!=kit||!rd(p+4,parent)||parent!=parentKit||
+           !rd(p+24,place)||place!=0x3f50f104u)return false;
+        mask|=1u<<i;
+    }
+    return true;
+}
+unsigned expectedParent(const Cat& c){
+    unsigned mask=0;
+    if(!receipt.pending||!siblingMask(c,receipt.kit,mask)||
+       (mask&receipt.siblings)!=receipt.siblings)return 0;
+    unsigned expected=unsigned(receipt.refs)+1;
+    for(unsigned added=mask&~receipt.siblings;added;added&=added-1)++expected;
+    return expected<0xffff?expected:0;
+}
 
 // cat_find(0 result) conflates missing, invalid index and failed reads. Require a
 // readable one-to-one index over the entire dense list, including every key.
@@ -96,7 +124,8 @@ bool baseline(const Cat& c,unsigned bump){
     if(!(img.side==r.image.side)){logf("AVA CHECK baseline side");return false;}
     if(!(r.original.same(cat_find(c,donor)))){logf("AVA CHECK baseline donor");return false;}
     if(!(parent)){logf("AVA CHECK baseline parent");return false;}
-    if(!(refs==r.refs+bump)){logf("AVA CHECK baseline parentRefs expected %u got %u",unsigned(r.refs+bump),unsigned(refs));return false;}
+    const unsigned expected=bump==1?expectedParent(c):unsigned(r.refs)+bump;
+    if(!expected||refs!=expected){logf("AVA CHECK baseline parentRefs expected %u got %u",expected,unsigned(refs));return false;}
     if(!(safe_read(parent,b.data(),ITEM))){logf("AVA CHECK baseline parentRead");return false;}
     if(!(b==r.parent)){logf("AVA CHECK baseline parentBytes");return false;}
     return true;

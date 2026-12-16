@@ -199,6 +199,13 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     return VISE_OK;
 }
 extern "C" __declspec(dllexport) unsigned modmee_character_leads_v1(){return 3;}
+extern "C" __declspec(dllexport) int modmee_character_ready_v1(){
+    using namespace photo;
+    if(!g_log)return -2;
+    if(delivered)return 0;
+    if(trial.phase==held)return -6;
+    return approved||started?-4:0;
+}
 // Optional progress query, called on the same script thread as step.
 extern "C" __declspec(dllexport) int modmee_character_status_v1(){
     using namespace photo;
@@ -285,6 +292,12 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
         return -1;
     }
     return 1;
+}
+extern "C" __declspec(dllexport) int modmee_character_view_step_v1(uint64_t magic,double dt,int mode,DWORD idle,photo::Transfer cb,uintptr_t* actor,photo::Viewer frames){
+    if(!frames||photo::viewer)return -2;
+    struct Reset { ~Reset(){photo::viewer=nullptr;} } reset;
+    photo::viewer=frames;
+    return modmee_character_step(magic,dt,mode,idle,cb,actor);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*){
     photo::stream10::off();

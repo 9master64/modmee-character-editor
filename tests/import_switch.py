@@ -64,6 +64,8 @@ double g_now=0;struct {int editor_vk=116;}g_cfg;
 bool editAfterLoad=true;
 namespace visual{bool live(){return true;}}
 namespace panel {
+int tracks=0;
+void track(bool front){assert(front);++tracks;}
 void handedOff(){::handedOff=true;}
 bool stop=false;
 bool cancelled(){return stop;}
@@ -88,6 +90,11 @@ int entry(uint64_t,double,int mode,DWORD idle,bool(*transfer)(),uintptr_t* actor
     modes.push_back(mode);*actor=result==1?42:0;
     return result;
 }
+uint32_t viewerFrames(){return 42;}
+int hostedStep(uint64_t a,double d,int m,DWORD idle,bool(*transfer)(),uintptr_t* actor,uint32_t(*frame)()){
+    assert(frame()==42);return entry(a,d,m,idle,transfer,actor);
+}
+decltype(&hostedStep) viewStep=nullptr;
 """ + tick + r"""
 void arm(){
     assert(importSwitch.arm(target()));
@@ -145,6 +152,18 @@ int main(){
     assert(problem(-6,Timeout).find("0 of 3")!=std::string::npos);
     assert(problem(-6,Save).find("save")!=std::string::npos);
     assert(modmee::models::progress(Loading+2,false).find("2 / 3")!=std::string::npos);
+    ms+=65000;viewStep=hostedStep;g_cv.on=true;g_ccam.held=true;
+    start();result=-7;auto seq=importSwitch.sequence();
+    assert(playtick(.1)&&importSwitch.pending()&&choice==3&&importSwitch.sequence()==seq);
+    assert(!playtick(.1));ms+=400;assert(playtick(.1)&&!importSwitch.busy()&&!blocked32[bank]);
+    assert(panel::tracks>=3&&library[3].retry);
+    start();g_bs_sv=true;result=-1;assert(playtick(.1)&&importSwitch.pending());
+    g_bs_sv=false;assert(!playtick(.1));ms+=400;result=2;assert(playtick(.1)&&!importSwitch.busy());
+    start();panel::stop=true;g_bs_sv=true;result=-1;assert(playtick(.1)&&!importSwitch.busy());
+    panel::stop=g_bs_sv=false;
+    start();result=2;assert(playtick(.1)&&library[3].reason.empty());
+    start();result=-4;assert(playtick(.1)&&blocked32[bank]&&!library[3].retry);
+    assert(note.find("Retry")==std::string::npos);
     puts("PASS real import tick: re-arm clock, pending invalidation, timeout, successful transfer, visibility wait, cancel, ten abort/drain paths");
 }
 """

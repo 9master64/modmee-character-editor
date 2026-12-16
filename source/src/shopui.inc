@@ -1742,7 +1742,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     rt->Clear(D2D1::ColorF(0, 0, 0, 0));
     SuDraw d(rt);
     g_suh.boxes.clear();
-    if (v.import_id && !v.model_edit) {
+    if (v.import_id && !v.model_edit && !v.inline_load) {
         // Keep the world and both live previews visible to the right of the F5 card.
         g_sua.busy = false;
         const float width=std::min(452.f*s,0.46f*float(W));

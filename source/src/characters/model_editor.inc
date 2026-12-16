@@ -174,7 +174,9 @@ void tab(int to){
 void show(){
     session=appearance::next_sequence();g_import_panel=true;
     esc={};up={};down={};left={};right={};enter={};prior={};nextTab={};del={};
-    tab(BodyPage);hint="Edits apply to this imported model";
+    if(panel::resumeView()){page=BodyPage;selected=1;lastDrag=-1;}
+    else tab(BodyPage);
+    hint="Edits apply to this imported model";
     std::lock_guard<std::mutex> lock(g_ccui.mx);
     g_ccui.ev.clear();
     if(HWND wnd=g_cc_wnd.load())PostMessageW(wnd,WM_NULL,0,0);
@@ -312,6 +314,7 @@ void update(){
     }
     if(!session)return;
     if(front&&visual::view.hidden)cc_cam_tick(owner);
+    else if(front&&g_ccam.held)cc_cam_tick(real_player_ptr());
     else if(!front&&g_ccam.held)cc_cam_close();
     v=build();
     std::lock_guard<std::mutex> lock(g_ccui.mx);

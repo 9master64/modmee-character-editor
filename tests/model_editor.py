@@ -40,7 +40,8 @@ struct {std::mutex mx;std::vector<CcEv> ev;CcView view;} g_ccui;
 struct {int editor_vk=7;}g_cfg;
 constexpr int VK_PRIOR=9,VK_NEXT=10,VK_DELETE=11,A_NONE=0;
 bool g_import_panel=false;
-struct {int view=0;bool held=false;}g_ccam;
+struct CcCam {int view=0;bool held=false;float dist=1.25f;}g_ccam;
+uintptr_t real_player_ptr(){return 77;}
 void cc_cam_view(int i){g_ccam.view=i;}
 void cc_cam_close(){}void cc_cam_tick(uintptr_t i){assert(i==65||i==77);}
 void cc_cam_turn(float,float){}void cc_cam_zoom(float){}
@@ -101,12 +102,19 @@ int main(){
  assert(click.bind(g_ccui.view)&&click.act==983);
  g_ccui.ev.push_back(click);
  assert(panel::cancelled());
- panel::begin(folder()/"custom.txt",appearance::next_sequence());
+ g_ccui.view.tabs={"Character","Face","Body","Style"};
+ g_ccui.view.rows[2].act=981;
+ g_ccam.view=1;g_ccam.dist=1.75f;
+ panel::begin(folder()/"custom.txt",appearance::next_sequence(),true);
+ g_ccam={};panel::track(true);
  panel::show("Loading again");
+ assert(g_ccui.view.tabs.size()==4&&g_ccui.view.inline_load&&g_ccui.view.rows[2].act==983);
+ assert(g_ccam.view==1&&g_ccam.dist==1.75f);
  g_ccui.ev.push_back(click);
  assert(!panel::cancelled());
  panel::handedOff();
  update();assert(session&&g_ccui.view.model_edit&&g_ccui.view.open&&g_import_panel);
+ assert(g_ccam.view==1&&g_ccam.dist==1.75f&&!g_ccui.view.inline_load);
  assert(g_ccui.view.import_id==session&&session!=panel::id&&!g_ccui.view.busy);
  continuous=false;
  fit::available=1016;update();
