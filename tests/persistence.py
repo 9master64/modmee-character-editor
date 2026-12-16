@@ -6,7 +6,7 @@ import subprocess
 root=Path(__file__).resolve().parents[1]
 fixture=(root/'tests/garment.py').read_text()
 exec(fixture[:fixture.index('with TemporaryDirectory() as d:')])
-code=code[:code.index('int main(){')]
+code=code[:code.index('int main(')]
 code=code.replace('int wd_kind_of(uint32_t h){','int wd_kind_of(uint32_t h){ if(h==0x1111abcd)return 31;')
 code+=r"""
 int main(){

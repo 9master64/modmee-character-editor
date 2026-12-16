@@ -12,7 +12,8 @@ code = code.replace('namespace zt { constexpr uint32_t CHILD_ITEMS[]={0xffffffff
                     '#include "zrox_tables.hpp"\n#include "people_pieces.inc"')
 # Replace the garment harness's single-kind stubs with the production slot lookup.
 code = code.replace('std::unordered_set<uint32_t> g_wd_mask_ids;', '')
-code = code.replace('uint32_t wd_slot(uint32_t){return 0;}', '')
+slot_stub, = (s for s in code.splitlines() if s.startswith('uint32_t wd_slot(') and '{' in s)
+code = code.replace(slot_stub, '')
 a, b = code.index('int wd_kind_of('), code.index('bool wd_fits_sex(')
 code = code[:a] + part('wear.inc','struct WdKit {','double wd_ms()') + r"""
 std::unordered_map<uint32_t,uint32_t> g_wd_slot;

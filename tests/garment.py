@@ -338,7 +338,8 @@ struct CcRow {int act,arg;bool on=false;};
 struct CcView {int sel;std::vector<CcRow> rows;};
 struct {double used=0,kb=0;}g_cpad;
 bool g_su_preview=true,g_su_reselect=false;
-uint32_t wd_slot(uint32_t){return 0;}
+bool simulateSlot=false;
+uint32_t wd_slot(uint32_t x){return !simulateSlot?0:(x==0xc2896a70||x==0x1d93b99c?0xb7174333:x);}
 """ + section('wear.inc','struct WdPage {','static_assert(std::size(WD_SHORT)') + section(
     'creator.inc','enum CcPage {','constexpr int A_WHO_CARD') + section(
     'creator.inc','bool cc_is_wd(int pg)','enum CcAct {') + section(
@@ -4624,7 +4625,53 @@ void layered_picks(){
     g_wear={};g_wd_seen.clear();forcedOverlap=false;
     puts("PASS overlapping ink addition and removal in forced upper back placement");
 }
-int main(){
+bool g_wd_slots_done=true;
+template<size_t N> bool in(const uint32_t (&keys)[N],uint32_t h){return std::find(keys,keys+N,h)!=keys+N;}
+""" + section('creator.inc','void wd_offer_outer(int kind)','void cc_press(') + r"""
+void shared_slot(){
+    simulateSlot=true;
+    unsigned cases=0;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA}) for(bool reverse:{false,true})for(int outcome=0;outcome<4;outcome++){
+        wd_copy_reset();g_wear={};g_sup={};g_tb={};++g_wd_gen;
+        g_wd_outer={};g_wd_fitting={};
+        gate=keep=g_wear_cross=g_pe.on=g_subj.cross=g_cc.cmp=false;
+        CcDoll d;d.who=g_cc_who=g_who_played=g_subj.real_who=who;
+        sex=who==PERSCHAR_LUCIA?1:2;g_subj.ptr=d.ptr;g_subj.on=g_cc.open=true;
+        response=Response::OK;g_wd_copy_skip.clear();g_wd_copy_skip_who=0;
+        Item base=wd_catalog_item(0xc2896a70),extra=wd_catalog_item(0x1d93b99c);
+        if(!wd_fits(*wd_find(base.h),sex)||!wd_fits(*wd_find(extra.h),sex))continue;
+        if(reverse)std::swap(base,extra);
+        int a=wd_kind_of(base.h), b=wd_kind_of(extra.h);assert(a!=b);
+        Outfit original={{who,7},base,{0x5d8591e7,WD_BASE}};
+        g_wear.kinds[a]={base};
+        g_wd_seen=worn=original;g_wd_copy_settled={who,original,g_wear,g_now};
+        const auto old=g_wear;
+        wd_press(A_WD_PIECE,int(wd_find(extra.h)-wd::PIECES),-1);wd_track_pick(b,old);
+        assert(g_wd_fitting.current());wd_offer_outer(b);
+        assert(g_wd_outer.selected(g_wear));
+        auto tick=[&](double dt){g_now+=dt;wd_copy_tick(d);};
+        tick(.02);tick(.04);tick(.55);
+        assert(contains(worn,base.h)&&!contains(worn,extra.h));
+        assert(g_wd_fitting.current());
+        if(outcome==0)g_wd_outer.shown=d.ptr;
+        if(outcome==1)g_wd_outer.shown=d.ptr+1;
+        if(outcome==2)g_wd_outer.failed=true;
+        for(int i=0;i<65&&g_wd_fitting.current();i++)tick(.11);
+        assert(!g_wd_fitting.current());
+        if(!outcome){
+           assert(g_wd_outer.selected(g_wear));
+           auto out=wd_close_outfit(d,worn);assert(contains(out,base.h)&&!contains(out,extra.h));
+           assert(g_wd_outer.selected(su_wear_for_file()));
+        }else assert(wd_set_same(old,g_wear));
+        ++cases;
+    }
+    assert(cases>=8);
+    printf("PASS %u actual reported garment pairs, reversed, wrong actor, failure, timeout and close\n",cases);
+}
+int main(int argc,char**){
+    if(argc==2){shared_slot();return 0;}
     layered_picks();
     apply_layers();
     stack_checks();
@@ -4774,3 +4821,4 @@ with TemporaryDirectory() as d:
     exe=Path(d)/'garment'
     subprocess.run(['clang++','-std=c++20','-O2','-I',str(src),'-x','c++','-','-o',str(exe)],input=code.encode(),check=True)
     subprocess.run([str(exe)],check=True)
+    subprocess.run([str(exe),'shared-slot'],check=True)

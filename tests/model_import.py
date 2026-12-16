@@ -37,7 +37,7 @@ def harness(name):
 
 
 with tempfile.TemporaryDirectory() as d:
-    for test in ("preview", "motion", "stream", "visual"):
+    for test in ("preview", "motion", "stream", "visual", "gait", "garment"):
         exe = Path(d) / test
         subprocess.run(["clang++", "-std=c++20", "-O1", "-I", src, "-I", tests, "-x", "c++",
                         "-fsanitize=address,undefined", "-fno-sanitize-recover=all",

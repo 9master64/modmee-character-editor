@@ -73,14 +73,17 @@ int main(){
  }
  {auto original=trial;
   trial.phase=start;trial.actor=0;assert(early());
-  for(auto why:{"session","save guard"}){
+  for(auto why:{"session","save guard","preflight"}){
     aborting=false;
     pauseStart(start,false,false,false,why);assert(pausedAtStart&&early());
     pauseStart(start,false,true,false,why);assert(!pausedAtStart);
     pauseStart(start,false,false,true,why);assert(!pausedAtStart);
     pauseStart(showing,false,false,false,why);assert(!pausedAtStart);
   }
-  pauseStart(start,false,false,false,"preflight");assert(!pausedAtStart);
+  pauseStart(start,false,false,false,"preflight cleanup");assert(!pausedAtStart);
+  mg::shared=true;
+  pauseStart(start,false,false,false,"preflight");assert(!pausedAtStart && !early());
+  mg::shared=false;
   labtrial::row::st=labtrial::row::R_STUCK;assert(!early());
   labtrial::row::st=labtrial::row::R_IDLE;
   for(auto b:{&trial.initial,&trial.uncertain,&trial.marked,&trial.copy.on,&trial.job.active,

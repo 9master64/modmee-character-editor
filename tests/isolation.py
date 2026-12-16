@@ -145,6 +145,7 @@ int g_ccam_show=0, g_ccam_doll_up=0;
 bool g_ccam_doll_auto=true;
 void su_prev_back(const char*);
 namespace editor_pose {void stop(){}}
+namespace motion_preview {void stop(){}}
 void hl_drop(uintptr_t){}
 void hold_adopt(uint64_t,uint16_t,uint32_t,IdOut){}
 bool coll_valid(uint32_t){return false;}
