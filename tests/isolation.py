@@ -187,6 +187,8 @@ void cc_slot_new(){assert(false);}
 #include "import_switch.hpp"
 appearance::ImportSwitch importSwitch;
 void live_cancel() {} // no in-flight story pick in this NPC world fixture
+struct { int st=0; } g_ccm;
+void cc_meas_end(const char*) { assert(false); } // NPC editing cannot run a lead slider scan.
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){
     struct {int type,a;} e{28,session};
