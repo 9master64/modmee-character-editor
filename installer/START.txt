@@ -1,5 +1,10 @@
-Modmee Character Editor 0.37.1
+Modmee Character Editor   |   Installer 0.37.2   |   Editor 0.37.1
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
+
+Already using 0.37.1? Extract this ZIP to a new folder and close the
+game and launcher. Run Install Modmee.exe from the new folder, select
+your existing VISE installation and click Build pictures. Skip the
+Install and VISE update buttons. Verified downloads are reused.
 
 1. Close the game and back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.

@@ -59,6 +59,48 @@ namespace Modmee.Setup
             stop.Token.ThrowIfCancellationRequested();
             if(Busy()) throw new IOException("Close the game and its runner, then choose Build pictures again.");
         }
+        // The framework compiler can leave a legacy protocol mask on WebClient.
+        // Only this installer process changes, never the machine's TLS policy.
+        public static string DownloadError(string name, Uri uri, WebExceptionStatus status) {
+            string action = status == WebExceptionStatus.TrustFailure
+                ? "Check Windows date, time and trusted certificates, including your proxy."
+                : status == WebExceptionStatus.SecureChannelFailure
+                ? "Windows could not negotiate TLS. Check Windows updates and HTTPS proxy settings."
+                : "Check the connection and proxy settings.";
+            return name+" from "+uri.Host+" ("+status+"). "+action+" Run Build pictures again to resume.";
+        }
+        public static bool RetryTls(WebExceptionStatus status, int attempt) {
+            return status==WebExceptionStatus.SecureChannelFailure && attempt==0;
+        }
+        public static int FirstAttempt(SecurityProtocolType current) {
+            // Legacy .NET apps can reject zero (SystemDefault) before the request
+            // reaches WebClient. Only use it if the framework already selected it.
+            return current==(SecurityProtocolType)0 ? 0 : 1;
+        }
+        static void Download(Uri uri, string name, string tmp, CancellationToken token, Action<string> note) {
+            var saved=ServicePointManager.SecurityProtocol;
+            try {
+                for(int attempt=FirstAttempt(saved); ; attempt++) {
+                    token.ThrowIfCancellationRequested();
+                    if(attempt==1) ServicePointManager.SecurityProtocol=SecurityProtocolType.Tls12;
+                    try {
+                        using(var web=new WebClient()) {
+                            web.Headers[HttpRequestHeader.UserAgent]="Modmee-LocalPictures/0.37.2";
+                            var transfer=web.DownloadFileTaskAsync(uri,tmp);
+                            using(token.Register(web.CancelAsync)) transfer.GetAwaiter().GetResult();
+                        }
+                        token.ThrowIfCancellationRequested();
+                        return;
+                    } catch(WebException e) {
+                        token.ThrowIfCancellationRequested();
+                        if(!RetryTls(e.Status,attempt)) throw new IOException(DownloadError(name,uri,e.Status),e);
+                        note("Retrying "+uri.Host+" with TLS 1.2.");
+                    }
+                }
+            } finally {
+                if(ServicePointManager.SecurityProtocol!=saved) ServicePointManager.SecurityProtocol=saved;
+            }
+        }
         string Get(string home,string name,string url,string sha) {
             Ready();
             string dest=Files.At(home,name);
@@ -67,10 +109,8 @@ namespace Modmee.Setup
             Say("Getting "+name);
             string tmp=dest+"."+Guid.NewGuid().ToString("N");
             try {
-                using(var web=new WebClient())
-                using(stop.Token.Register(web.CancelAsync)) {
-                    web.DownloadFileTaskAsync(new Uri(url),tmp).GetAwaiter().GetResult();
-                }
+                Download(new Uri(url),name,tmp,stop.Token,Say);
+                stop.Token.ThrowIfCancellationRequested();
                 if(Files.State(tmp)!=sha) throw new IOException("Download failed verification for "+name);
                 File.Move(tmp,dest);
             } finally { if(File.Exists(tmp)) File.Delete(tmp); }

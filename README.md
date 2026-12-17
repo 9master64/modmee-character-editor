@@ -27,6 +27,12 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## 0.37.2 installer fix
+
+If **Build pictures** stopped at `Getting python.zip` with an SSL/TLS error, extract the 0.37.2 ZIP to a new folder. Close the game and launcher, run **Install Modmee.exe** from that folder, select your existing VISE installation and click **Build pictures**. Skip the install and VISE update buttons. The editor stays at 0.37.1.
+
+The installer uses the Windows TLS defaults and retries a failed negotiation once with TLS 1.2. It keeps certificate and file checks enabled and reuses verified downloads. See the [local picture guide](tools/previews/README.md) for troubleshooting.
+
 ## New in 0.37.1
 
 * **Build pictures** in the Windows installer renders item cards locally. After installing Modmee, close the game and launcher, select the game data folder and confirm the tool downloads. Allow 20 GiB of free space and tens of minutes for the first run. Run it again to resume. [Local picture guide](tools/previews/README.md)

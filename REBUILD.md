@@ -1,4 +1,6 @@
-# Rebuilding Modmee 0.37.1
+# Rebuilding Modmee installer 0.37.2
+
+The 0.37.2 package uses the exact editor and runtime payload from 0.37.1. The Windows installer version changes independently. The in-game version remains 0.37.1.
 
 The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
