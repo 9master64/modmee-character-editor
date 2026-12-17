@@ -1777,10 +1777,10 @@ void jg_tick()
     if (!jg_any() && !live && !g_jg_dirty)
         return;
     bool again = g_jg_dirty;
-    if (g_now >= next_look) {  // another body (a look change, a load): bind again
+    if (g_now >= next_look) {  // Bones can finish loading without a change of skeleton or slot count.
         next_look = g_now + 1.0;
         StSkel s;
-        if (jg_any() && st_open(player_ptr(), s) && (s.obj != last_skel || (live && live->slots != s.n) || !live)) {
+        if (jg_any() && st_open(player_ptr(), s) && (!live || !live->n || s.obj != last_skel || live->slots != s.n)) {
             last_skel = s.obj;
             again = true;
         }

@@ -1,4 +1,8 @@
-# Rebuilding Modmee 0.38.3
+# Rebuilding Modmee 0.38.4
+
+## 0.38.4 verification
+
+Run `python -B tools/check_editor.py bounce_retry` with Clang and the address and undefined behaviour sanitizers. The replay keeps the skeleton and slot count fixed, withholds all four bones for 600 frames and compares 240 recovered poses with a fresh binding. It also checks that disabling Bounce stops retries. In-game verification remains pending.
 
 ## 0.38.3 verification
 

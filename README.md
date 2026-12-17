@@ -27,9 +27,13 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.3 · Save outfits to the GTA wardrobe
+## 0.38.4 · Bounce recovery when bones load late
 
-**[Download 0.38.3 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.3)**
+**[Download 0.38.4 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.4)**
+
+If Bounce is enabled and finds no bones, Modmee now checks again once a second. When the bones load, Bounce can start without a slider change. This fix covers empty bindings only. It passed offline tests and still needs in-game verification.
+
+## 0.38.3 · Save outfits to the GTA wardrobe
 
 **Experimental.** Back up your saves before trying this. The slot checks passed offline. In-game saving and persistence after a reload still need confirmation.
 
