@@ -170,10 +170,62 @@ bool pendingSide(uintptr_t dh,unsigned side,const Lists& h){
     uintptr_t render=0;
     return side==0x150&&h.unpublished()&&rd(dh+0x158,render)&&!render;
 }
-bool survey(uintptr_t player){
+// Both views of a bystander can be primary-only at once, with different
+// outfits. Require two complete primaries and two exact empty triples.
+// Keep the original single-view rule for setup, the player and retirement.
+struct PrimaryPair {
+    uintptr_t a=0,b=0;
+    Lists left{},right{};
+    bool visited=false;
+    bool allow(uintptr_t dh,unsigned side,uintptr_t data,const Lists& h){
+        if(side==0x150){
+            if(!h.unpublished()||h.problem(true)||h.hold())return false;
+            uintptr_t next=0;
+            if(!rd(dh+0x158,next)||!next||next==data||!right.read(next)||
+               !right.unpublished()||right.problem(true)||right.hold())return false;
+            a=data;b=next;left=h;
+            return true;
+        }
+        visited=side==0x158&&a&&data==b&&h==right;
+        return visited;
+    }
+    bool stable(uintptr_t dh)const{
+        if(!a)return true;
+        uintptr_t first=0,second=0;
+        return visited&&!left.recheck(a)&&!right.recheck(b)&&
+            rd(dh+0x150,first)&&first==a&&rd(dh+0x158,second)&&second==b;
+    }
+};
+// After a preview has been deleted, its meshes must be absent on both
+// sides of every remaining outfit, including the player and new arrivals.
+struct RetiredKit {
+    uint32_t kit;
+    const uintptr_t* meshes;
+    uintptr_t handler;
+    bool absent(const Lists& h,uintptr_t data)const{
+        if(!kit||!handler||!meshes||!meshes[0]||!meshes[1]||!meshes[2])return false;
+        for(unsigned i=0;i<h.componentSize;i++){
+            uint32_t item=0;
+            if(!rd(h.pieces+272ull*i+16,item)||item==kit)return false;
+        }
+        for(unsigned offset:{48u,72u}){
+            auto list=offset==48?h.first:h.second;
+            for(unsigned i=0;i<h.sizeAt(offset);++i){
+                uintptr_t entries[9]{};
+                if(!safe_read(list+i*(offset==48?80:96),entries,sizeof entries))return false;
+                for(unsigned j=0;j<3;++j){
+                    auto mesh=entries[3*j];
+                    if((!mesh&&entries[3*j+1])||mesh==meshes[0]||mesh==meshes[1]||mesh==meshes[2])return false;
+                }
+            }
+        }
+        return !h.recheck(data);
+    }
+};
+bool survey(uintptr_t player,const RetiredKit* retired=nullptr){
     Generation g{};
     if(!g.read(player)||!g.occupied())return false;
-    unsigned samples=0,blocked=0;
+    unsigned samples=0,blocked=0,pairs=0;
     std::vector<uint32_t> tags(g.capacity),end(g.capacity);
     if(!safe_read(g.slots,tags.data(),tags.size()*4)||tags[g.index]!=g.tag)return false;
     for(unsigned i=0;i<g.capacity;++i){
@@ -182,6 +234,8 @@ bool survey(uintptr_t player){
         uintptr_t dh=0,check=0;
         if(!rd(ped+40,dh)||(!dh&&ped==player))return false;
         if(!dh)continue;
+        if(retired&&dh==retired->handler)return false;
+        PrimaryPair pair{};
         for(unsigned side:{0x150u,0x158u}){
             uintptr_t data=0;
             if(!rd(dh+side,data))return false;
@@ -190,9 +244,11 @@ bool survey(uintptr_t player){
                 Lists changed{};const bool read=h.read(data);
                 const char* why=read?h.recheck(data,&changed):"header-read";
                 const bool hasChange=why&&read&&strcmp(why,"header-reread");
-                if(!why)why=h.problem(ped!=player&&pendingSide(dh,side,h));
+                if(!why)why=h.problem(ped!=player&&(pendingSide(dh,side,h)||pair.allow(dh,side,data,h)));
                 if(!why)why=h.hold();
-                if(++samples<=64||(why&&blocked<16)){
+                if(!why&&retired&&!retired->absent(h,data))return false;
+                ++samples;
+                if((!retired&&samples<=64)||(why&&blocked<(retired?1u:16u))){
                     if(read)h.log("preflight",i,tags[i],side,why?why:"present");
                     else logf("LIST preflight slot=%u tag=%08x side=%x why=header-read sizes=unknown",i,tags[i],side);
                     if(hasChange)changed.log("preflight-end",i,tags[i],side,why);
@@ -201,10 +257,11 @@ bool survey(uintptr_t player){
             }
             if(!rd(dh+side,check)||check!=data)return false;
         }
-        if(!rd(ped+40,check)||check!=dh)return false;
+        if(!pair.stable(dh)||!rd(ped+40,check)||check!=dh)return false;
+        if(pair.a)++pairs;
     }
     const bool stable=g.live(player)&&safe_read(g.slots,end.data(),end.size()*4)&&tags==end;
-    logf("LIST survey samples=%u blocked=%u stable=%d",samples,blocked,stable);
+    logf("LIST survey samples=%u blocked=%u stable=%d primaryPairs=%u player=%u",samples,blocked,stable,pairs,g.index);
     return stable&&samples&&!blocked;
 }
 
@@ -296,6 +353,7 @@ bool exclusive(const Target& x,const Match& m,uintptr_t row,bool retiringCopy=fa
         uintptr_t table=0,check=0;
         if(!rd(dh+0x300,table))return d.fail("table-read");
         if(table==row)return d.fail("shared-row");
+        PrimaryPair pair{};
         uintptr_t mainData=0;Lists mainHeader{};
         for(unsigned side:{0x150u,0x158u}){
             d.side=side;d.list=0;d.index=d.lod=~0u;d.have=false;
@@ -304,7 +362,7 @@ bool exclusive(const Target& x,const Match& m,uintptr_t row,bool retiringCopy=fa
             if(data){
                 auto& h=d.header;
                 if(!(d.have=h.read(data)))return d.fail("header-read");
-                if(auto why=h.problem(ped!=x.player&&pendingSide(dh,side,h))){
+                if(auto why=h.problem(ped!=x.player&&(pendingSide(dh,side,h)||pair.allow(dh,side,data,h)))){
                     d.list=h.missing();
                     return d.fail(why);
                 }
@@ -334,7 +392,8 @@ bool exclusive(const Target& x,const Match& m,uintptr_t row,bool retiringCopy=fa
         d.side=0x150;d.have=mainData!=0;d.header=mainHeader;
         if(!rd(dh+0x150,check)||check!=mainData)return d.fail("side-change");
         if(mainData&&!d.stable(mainHeader,mainData))return false;
-        if(mainData&&mainHeader.unpublished()&&!pendingSide(dh,0x150,mainHeader))return d.fail("publication-change");
+        if(!pair.stable(dh))return d.fail("primary-pair-change");
+        if(mainData&&mainHeader.unpublished()&&!pair.a&&!pendingSide(dh,0x150,mainHeader))return d.fail("publication-change");
         d.side=0;d.have=false;
         uint32_t tag=0;
         if(!rd(dh+0x300,check)||check!=table||!rd(ped+40,check)||check!=dh||

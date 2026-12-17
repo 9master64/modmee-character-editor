@@ -71,7 +71,7 @@ struct Document {
                 if (r.ec!=std::errc{} || r.ptr!=last || !std::isfinite(value)) return false;
                 sizeSeen=true;
             }
-            for (auto k: {"look","size","skin","skinzone","warmth","wet","marks","face","fit","c","head",
+            for (auto k: {"look","size","skin","skinzone","finish1","warmth","wet","marks","face","fit","c","head",
                          "headfrom","bodypreset","full_look","copyfrom","walkstyle","gen","jiggle","haircol",
                          "cloth","copyface","xcopyface","wear","xwear","wearwas","xwearwas","wearbase","xwearbase"})
                 if (key==k && row.size()>key.size()) content=true;

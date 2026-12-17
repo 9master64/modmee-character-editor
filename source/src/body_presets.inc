@@ -111,12 +111,15 @@ Choice parse(const char* line)
 int index_of(uint64_t model)
 {
     if (!model || model == original) return -1;
+    if(storySex(model))return storyRow(model);
     const auto& hashes = cc_people_hashes();
     auto i = std::find(hashes.begin(),hashes.end(),model);
     return i == hashes.end() ? -1 : static_cast<int>(i-hashes.begin());
 }
 std::string name(uint64_t model)
 {
+    if(model==luciaBody)return "Lucia";
+    if(model==jasonBody)return "Jason";
     const int k = index_of(model);
     if (k >= 0) return g_people[k].second;
     if (model && model != original) return "Unavailable";
@@ -225,7 +228,7 @@ bool body_of(uint32_t who, int& sex, uint64_t& model)
     if (!g_cfg.body_align || !g_cfg.body_meshes || !active.id.body || active.id.body == original || active.id.who != who ||
         !active.cross || (active.sex != 1 && active.sex != 2))
         return false;
-    sex = active.sex, model = active.id.body;
+    sex = active.sex, model = storySex(active.id.body) ? 0 : active.id.body;
     return true;
 }
 // Re-read each source at the point of use. Never trust a UI row or slot to
@@ -259,6 +262,16 @@ bool check(Choice id, Checked& out)
     if (id.body == original) {
         out.pair = story_body::inspect(native);
         out.controls = j ? g_jason_dofs : g_lucia_dofs;
+    } else if(storySex(id.body)){
+        if(!g_cfg.copy_any_sex || storySex(id.body)==sex)return false;
+        out.pair=storyPair(id.body);
+        auto probe=source;
+        replace(probe,out.pair);
+        out.sex=storySex(id.body);
+        out.cross=true;
+        if(!out.worn(id.who,probe))return false;
+        out.controls=j?g_lucia_dofs:g_jason_dofs;
+        out.drop_join = g_cfg.body_align >= 2 && !j && !id.look;
     } else {
         PersonRead b;
         if (!donor(id.body,sex,b)) return false;
@@ -273,7 +286,7 @@ bool check(Choice id, Checked& out)
                 return p.first == n.id && strcmp(n.group,"Neck and head");
             });
     });
-    if (id.body != original) {  // bodysteal: whose sex the body is (body_align: a body of the other sex lines up)
+    if (id.body != original && !storySex(id.body)) {  // NPC shape alignment
         out.sex = wd_sex_of_model(id.body);
         out.cross = out.sex && out.sex != sex;
         if (out.cross && g_cfg.body_align) {
@@ -308,7 +321,8 @@ bool slot_ok(const modmee::Document& document)
         return story_body::inspect(record.items).h.h && (!base || complete(record.items));
     };
     return source(id.look,look,true) && source(id.head,head,false) &&
-           (id.body == original ? id.look != 0 : donor(id.body,sex,record));
+           (id.body == original ? id.look != 0 : storySex(id.body) ?
+               (g_cfg.copy_any_sex && storySex(id.body)!=sex) : donor(id.body,sex,record));
 }
 float control(uint32_t who, uint32_t id, float value)
 {
@@ -483,7 +497,7 @@ void watch_worn()
     if (!ped.valid() || !exists(ped)) return;
     const Items worn = capture(ped);
     const auto s = story_body::inspect(worn);
-    if (!complete(worn) || story_body::foreign_anatomy(who, worn)) {  // not settled (or not this character's to judge)
+    if (!complete(worn) || (story_body::foreign_anatomy(who, worn) && !active.worn(who,worn))) {
         if (g_now - watch.since > 15) watch.done = true;
         return;
     }
@@ -671,7 +685,7 @@ Items closing(Items items, bool unchanged)
     own_back(g_cc_who, items, "the close set");  // bodyback: own body means own body on the played one too
     return items;
 }
-bool resident(uint64_t m) { return !m || m == original || hold_outfit(m) == 2; }
+bool resident(uint64_t m) { return !m || m == original || storySex(m) || hold_outfit(m) == 2; }
 // An accepted request can still lose a layer on readback. Recover once
 // if the same actor has a strict subset of our exact request and the head
 // and both meshes are intact. Never undo a newly added or changed item.
@@ -900,6 +914,24 @@ void open()
     if (g_subj.on && g_subj.real_who == g_cc_who)
         visit = {g_cc_who,g_load_over_gen,real_player_ptr(),g_subj.since,current(0)};
 }
+// Pinned separately so an NPC filter, an empty record cache, or the
+// default same-sex filter cannot hide a story character. Search still works.
+int lead_rows(CcView& v,int editAction)
+{
+    const auto query=cc_lower(g_cc.search);
+    int count=0;
+    for(const auto key:{luciaBody,jasonBody}){
+        const auto label=name(key);
+        if(!query.empty() && cc_lower(label+" story character player_"+label).find(query)==std::string::npos)continue;
+        if(!count++)cc_row(v,2,editAction?"STORY CHARACTERS":"STORY BODIES");
+        const bool same=storySex(key)==(g_cc_who==PERSCHAR_JASON?2:1);
+        if(editAction)cc_row(v,6,label,editAction,storySex(key),"Edit story character");
+        else cc_row(v,6,label,A_BP_PICK,storyRow(key),
+            same?"Preview original body":!g_cfg.copy_any_sex?"Requires copy_any_sex=1":"Preview body only. Keep head and outfit.",
+            same?(saved.body==original || (!saved.body && !current(0).look)):saved.body==key);
+    }
+    return count;
+}
 void rows(CcView& v)
 {
     v.preset_who = g_cc_who;
@@ -931,6 +963,7 @@ void rows(CcView& v)
     if (saved.body || id.look) cc_row(v,0,"Restore original body",A_BP_PICK,-1,name(0));
     if (id.look && saved.body) cc_row(v,0,"Return to this look's body",A_BP_BASE,0,name(id.look));
     cc_row(v,3,g_cc.search,A_SEARCH,0,"Search adult bodies by name or skin tag");
+    const int leads=lead_rows(v,0);
     const auto& hashes = cc_people_hashes();
     if (!g_wd_slots_done) { cc_row(v,4,"Waiting for the clothing catalog."); return; }
     if (guideFor != id || gaps.size() != hashes.size()) {
@@ -966,7 +999,7 @@ void rows(CcView& v)
         cc_row(v,6,p.second,A_BP_PICK,k,tone(gaps[k]),saved.body == hashes[k]);
         ++count;
     }
-    if (!count) cc_row(v,4,catalog.empty() ? "No compatible records. Use Read everyone once in Saved characters." : "No matching bodies.");
+    if (!count && !leads) cc_row(v,4,catalog.empty() ? "No compatible records. Use Read everyone once in Saved characters." : "No matching bodies.");
 }
 // ---- bodysteal skin match:
 // the measured skin colours of the head and the body worn after a copy -> per-zone amounts (g_cc_zone, skin.inc) so the
@@ -1204,7 +1237,7 @@ std::string worn_line()
 // record read again, so it works after a restart too; the size their body brought (body_align) too
 void own_shape(uint64_t m)
 {
-    if (!m || m == original)
+    if (!m || m == original || storySex(m))
         return;
     PersonRead r;
     if (!person_load(m, r))
@@ -1272,6 +1305,14 @@ void press(int act, int k)
 {
     if (cc_people_edit() || (g_cc_who != PERSCHAR_LUCIA && g_cc_who != PERSCHAR_JASON)) return;
     if (act == A_BP_OPEN) { open(); return; }
+    const auto lead=act==A_BP_PICK?storyKey(k):0;
+    if(lead && g_cc.open && g_cc.page==P_PEOPLE){
+        if(storySex(lead)!=(g_cc_who==PERSCHAR_JASON?2:1) && !g_cfg.copy_any_sex){
+            g_cc_note="Cross-body preview needs copy_any_sex=1 in modmee.ini.";
+            return;
+        }
+        if(!browsing)open();
+    }
     if (!browsing || g_cc.page != P_PEOPLE) return;
     g_cc.sel = g_cc.top = 0;
     if (act == A_BP_WHOLE) { leave(); g_cc.search.clear(); return; }
@@ -1297,11 +1338,12 @@ void press(int act, int k)
         if (native) active = {};
         return;
     }
-    if (act != A_BP_PICK || k < -1) return;
+    if (act != A_BP_PICK || (k < -1 && !lead)) return;
     if (k >= 0 && (size_t(k) >= cc_people_hashes().size() || std::find(catalog.begin(),catalog.end(),k) == catalog.end())) return;
     cancel();
     session.begin(preview_owner());
-    preview = current(k < 0 ? original : cc_people_hashes()[k]);
+    const auto choice=lead && storySex(lead)!=(g_cc_who==PERSCHAR_JASON?2:1) ? lead : original;
+    preview = current(k < 0 ? choice : cc_people_hashes()[k]);
     g_cc_note = "Loading " + name(preview.body) + ". Your saved body is unchanged.";
 }
 } // namespace body_preset

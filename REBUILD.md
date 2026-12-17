@@ -1,10 +1,57 @@
-# Rebuilding Modmee installer 0.37.2
+# Rebuilding Modmee 0.38.0
 
-The 0.37.2 package uses the exact editor and runtime payload from 0.37.1. The Windows installer version changes independently. The in-game version remains 0.37.1.
-
-The editor loader requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
+The VISE entry point requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
+
+## 0.38.0 verification
+
+Start once without a configuration file and once with an older configuration missing `layered_clothing`. Check that Settings shows Off and Clothing fit shows Classic. Try on a single item and cancel, then keep it and close F5. Check the result after reopening. Confirm that a custom model starts in Classic. Enable layering explicitly for the following tests. Turn it off again and confirm that the base outfit remains visible and the mode persists after reloading.
+
+Try a dress with a tee and a jersey, change order, switch focus while fitting and resume. Check that removing the jersey leaves the other pieces. Try two single tattoos on the same area and remove one again. Check both the F5 preview and the player. See [AutoFit](tools/clothing/README.md) for the optional setup. Test a local garment for both leads in separate output folders. For Tattoo Studio check that an exported GLB keeps the original mesh, rig and animations and that an ink PNG retains its transparent background.
+
+Run the garment and walkstyle replays. In free roam, try Tops and Shirts in both orders, change just the shirt, then close F5 immediately. Check the player after closing and reopening. Test several overlapping tattoos, removal, Undo and a save reload. Compare the preview and player inventory messages in the log with the visible layers. Repeat on both leads and on an imported visual model. Try single and repeated melee inputs on keyboard and controller before, during and after changing walks. Check that the normal walk returns. The simulated host cannot validate visual results or native input timing.
+
+Run `python -B tools/check_editor.py --all -j 5` with the importer dependencies installed. On Windows, run the panel soak, host and file contract tests. The alternate ScriptHook VI entry accepts a compatible 1.5 or later 1.x C table with the required callbacks. The Windows host tests simulate ticks, native calls and unloading. Real host behaviour still needs a game test. For a manual editor-only test, keep the loader and its adjacent `modmee_core` folder from `payload/editor/plugins` together in the host plugin directory. Use one host at a time.
+
+Open Character > Custom characters and choose Play as [name]. Confirm that the panel remains visible from selection through progress to the Body page. Check that a stale cancel cannot close a new request. Run `tests/model_editor.py` to replay panel events, 92 standard slider bindings, 5 optional face adjustments and 55 clothing adjustments and both profile paths. Test a failed attempt, a save interruption, a changed bystander outfit during the preview, delayed mesh residency and a normal return. Use the same session for all retries. Check that Retry keeps the same slot and does not register new files. Repeat F5 while moving and while in a vehicle. Repeat with both leads. Check each fit group, Use lead body, Undo, Save fit, reopen, return to the same lead and reload. Check the saved fits stay separate. Exercise both sides at a seam and each detail level. Run `tests/model_body.py` with optional `MODMEE_TEST_MESH` pointing at a local converted whole-model +hi ZDD. Point `MODMEE_TEST_LAYER` at a converted slot’s `kits/additem-arm3-f` directory with two garment layers and no other mapped regions. This replay checks packed edits on three simulated blocks and verifies isolation of each layer. It cannot confirm that the renderer uses those blocks. Check frame times in gameplay and during previews separately. A repeated animation sample is distinct from a slow frame.
+
+Test fitted layers in the bind pose, walking and seated. The converter measures triangle intersections before packing. This check cannot predict all animated collisions. Keep local meshes, game files, presets and generated pictures outside the release.
+
+## RC4 verification
+
+Run `python -B tools/check_editor.py appearance body_presets skin_definition finish_panel shape_library isolation`. The synthetic tests cover held and partially animated poses, stale bone mappings, independent sides, garment response, unloaded masks, stock layers, catalogue fallback, profile sections and snapshots. They do not exercise live game rendering.
+
+For each lead, compare with RC3 on the same save and outfit. Record frame times during idle gameplay, F5 scrolling, a slider drag and gameplay after closing. Repeat using these checks.
+
+1. Change the left calf and right thigh, walk, crouch, then hold the preview pose. Verify limb length, clothing fit at 0% and 100%, and reset. Repeat with tight and loose clothing.
+2. Try every available definition, including Auto at different muscle levels. Check the preview and played character after the next wardrobe change. Compare a copy wearing the same native body pieces.
+3. Set three different detail strengths. Check both zones after changing outfits. Confirm Undo removes only the added layers and preserves the original skin tone, warmth and marks. Compare known and unknown skin samples at the neck and waist.
+4. Import a local JSON preset with both numeric scales and a definition. Check the half blend and one Undo. Save, switch leads, reload just Body and try a pre-RC4 profile. Confirm that hair, outfit and face remain independent.
+
+## RC3 verification
+
+Run `python -B tools/check_editor.py shape_library` to check the JSON allowlist against the native reader and the Modmee controls. The Windows installer tests exercise local conversion. The panel harness checks that one click creates one undo step for multiple changes and rejects selections from an older list. In game, check a 50% blend on each regular body, compare with Undo, save and reload. Verify that unrelated sliders, clothing, hair and skin remain intact. Test alternate bodies with the original preset controls.
+
+## RC2 verification
+
+Run `python -B tools/check_editor.py editor_options body_presets surprise bodyback jason_wardrobe library`. The panel test also checks the real item decoder, profile ownership, diagnostic output and timing reset.
+
+In free roam, pan with the mouse for a minute without opening the editor. Repeat with the right stick. Save a diagnostic report from Saved characters after each trial and compare the two copies. Measure frame times independently. Repeat after closing F5 and after a mission change. Confirm that a checked restore, a single-section slot load and Undo preserve unrelated settings for both leads. Try locked and unlocked random rolls, then switch characters. A late outfit read may establish missing parts but cannot prove that skin rendered or explain NPC reactions.
+
+## Appearance persistence checks
+
+The profile mirror supplies the saved controls for each character. The style rules in `source/src/story_style.inc` combine that character’s cosmetics with the incoming game outfit. The wardrobe repair in `garment.inc` reuses the existing transaction and checks that the live outfit still matches before applying. Companion controls take two samples, leave moving controls alone and check the result of a write once.
+
+Run `python -B tools/check_editor.py persistence lucia_style world_copy file_contracts wheel slider_yield anatomy` for focused checks. The full suite also needs NumPy, SciPy and Pillow.
+
+For live verification, use a separate save on 1.0.2.1. Record the character, look, runner, VISE version and steps for each result.
+
+1. With a copied look, preview a haircut and two makeup variants. Cancel and check the original. Purchase one in game, leave the shop, switch characters, then reload the save. Check the purchased and cancelled choices separately.
+2. Give each protagonist different hair, tattoos and body sliders. Switch in both directions, including a load while playing the other character. Check both people in the world. Repeat with a stock appearance.
+3. Change a hat, glasses and outfit. Check the sliders after the outfit settles. Try a saved NPC hairstyle before and after a load, then choose another at a barber. Check that the old cut stays off.
+4. Enter and exit a mission with a costume change and a cutscene. Check the face, arms and legs visually, and check that the mission still supplies the outfit. A list of equipped parts cannot establish that the meshes rendered.
+5. Try a top with trousers and a one-piece outfit on a copied look. Compare nearby NPC reactions with the original character in the same location. The layer check alone does not establish why NPCs reacted.
 
 ## Build and verify
 

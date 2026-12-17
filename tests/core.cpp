@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <vector>
 #include "core/appearance.hpp"
+#include "core/tattoo.hpp"
 #include "core/delivery.hpp"
 #include "core/profile.hpp"
 #include "core/preview.hpp"
@@ -16,6 +17,28 @@ struct Part {
 using Row=std::vector<Part>;
 using namespace modmee;
 int main() {
+    assert(ink::area("upper back, left")==ink::Back);
+    assert(ink::area("back of the neck")==ink::Head);
+    assert(ink::area("torso, front")==ink::Front);
+    assert(ink::area("forearm, right back")==ink::Arms);
+    assert(ink::area("ankle, left back")==ink::Feet);
+    assert(ink::area("knee, right back")==ink::Legs);
+    assert(ink::area("hand, left")==ink::Hands);
+    assert(ink::area("")==ink::Other);
+    ink::Browser browser;
+    for(unsigned mask=0;mask<(1u<<ink::Count);++mask){
+        browser={};
+        assert(browser.rebuild("",mask)==0);
+        assert(!browser.pick(-1)&&!browser.pick(browser.size));
+        for(int i=1;i<browser.size;++i){
+            assert(browser.pick(i) && (mask & (1u<<browser.area())));
+            assert(browser.rebuild("",mask)==i);
+            assert(browser.rebuild("upper back",1u<<ink::Back)==0);
+            assert(browser.pick(1)&&browser.area()==ink::Back);
+            assert(browser.rebuild("torso",1u<<ink::Front)==0);
+            assert(browser.rebuild("",mask)==i);
+        }
+    }
     {
         wardrobe::Favorites fav;
         const auto a=fav.key(0x0300020b,0x312b3086), b=fav.key(0x0300020b,0x3e73c25e);

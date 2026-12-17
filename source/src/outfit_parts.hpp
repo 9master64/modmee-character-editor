@@ -8,7 +8,7 @@ inline int kind(uint32_t id) {
     const auto* p=wd_find(id);
     return p ? p->cat : wd_kind_of(id);
 }
-inline bool salon(int k) { return k==31 || k==32 || k==38; }
+inline bool salon(int k) { return k>=31 && k<=38; }
 inline bool present(Item pick,const Row& row,bool override_dye) {
     const auto direct=std::find_if(row.rbegin(),row.rend(),[&](Item i){return i.h==pick.h;});
     const auto* p=wd_find(pick.h);

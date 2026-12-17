@@ -1,10 +1,5 @@
-Modmee Character Editor   |   Installer 0.37.2   |   Editor 0.37.1
+Modmee Character Editor 0.38.0
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
-
-Already using 0.37.1? Extract this ZIP to a new folder and close the
-game and launcher. Run Install Modmee.exe from the new folder, select
-your existing VISE installation and click Build pictures. Skip the
-Install and VISE update buttons. Verified downloads are reused.
 
 1. Close the game and back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.
@@ -22,6 +17,50 @@ Install and VISE update buttons. Verified downloads are reused.
 5. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
    close the VISE menu, then press F5 in free roam.
 
+New in this build
+
+Clothing starts in Classic unless you saved another mode. Click a card
+to try it on. Choose Keep before closing F5 to apply your choice.
+Closing F5 during a try-on cancels it. Look for Lucia and Jason under
+Story Bodies in the body picker.
+
+Layered clothing is experimental and off by default. Turn it on under
+F5 > Settings > Wardrobe. A tee over a dress can clip at the waist
+and back during movement. Extra pieces may lower FPS. Turn layering
+off to hide them without clearing saved picks.
+
+Select two compatible tattoos on one placement to try a pair.
+Check the result after closing F5.
+The game can reject or hide a layer. Avoid swapping plugins in a session
+with imported garments or paired tattoos.
+
+For optional Clothes > Import clothing, read tools\clothing\README.md.
+AutoFit needs separate setup. For custom ink, open tools\TattooStudio.html
+in a browser and edit a local texture or GLB. Export a copy to keep it.
+
+F5 > Body > Proportions and skin opens the new controls on either regular
+lead. Native definition, stretch marks, cellulite and tan lines depend on
+the worn body pieces. The game may need an outfit change to show them.
+Reimport older JSON presets to pick up compatible bone and skin settings.
+The editor reduces repeat checks on copies without facial
+bones. Live performance and appearance still need testing. If you see a
+hitch, save a local diagnostic report and note whether F5 was open.
+
+After installing, Import shapes accepts local VICBBE version 1 JSON files.
+Use F5 > Body > Load shape library on the matching regular body. Pick a
+strength, then select a preset. Undo reverses one blend. Missing sliders
+stay as they were. Compatible bone and skin controls are included. Imported presets stay
+in plugins/modmee_shapes as user files when undoing an installation.
+
+Under F5 > Saved characters, choose which section to load before selecting
+a slot, set Surprise me locks, restore the appearance from a checked F5
+opening or save a local diagnostic report. The checkpoint expires on load.
+Show > Recent lists recent wardrobe picks for this session.
+
+If a tool download fails, check the named host, system clock, Windows
+updates and proxy settings. Run Build pictures again to resume. Never
+disable certificate checks.
+
 Finding items
 
 Use the star on a wardrobe card or press Insert to mark that style.
@@ -30,13 +69,33 @@ by words in any order or by the eight-digit item ID. Local item pictures
 uses your generated pack without screen capture. Some pieces
 have labels and icons only. No picture pack is bundled.
 
+In Clothes > Clothing fit > Layered, try a top with a shirt.
+Choose another shirt to replace the first. Pick it again to remove it.
+On a card, use LB/RB or Left/Right for categories and tattoo areas.
+Move up to the controls above the cards to switch pages with LB/RB.
+Close F5 to apply. Allow up to three seconds for a pending fit check.
+Check the player after closing. The game can still reject combinations.
+Imported models have a separate Clothing fit option under Game wardrobe.
+
 Custom models
 
 Older VISE builds such as 0.3.1 can support the editor but lack the hooks
 needed for custom characters. See tools\README.md for optional import
-dependencies and instructions. Install a fresh slot with this version.
-Existing numbered plugins keep their old code. From free roam as Lucia,
-open F5 > Character. The separate body has no story inventory.
+dependencies and instructions. Close the game before using --refresh-slot N
+to upgrade an existing numbered plugin. Your installed model stays intact.
+In free roam as Lucia or Jason open F5 > Character > Custom characters, select one,
+then choose Play as [name]. The panel shows progress, then opens on Body.
+Use Face, Body, regional tabs, Proportions and Fit on compatible meshes.
+Clothes > Game wardrobe lets you try clothing over an imported outfit.
+Use Remove game layers to clear it. Save fit skips temporary game layers.
+Clothes also adjusts imported layers. Iris, pupil and teeth controls need
+separately named surfaces. Native skin effects do not transfer.
+F5 or Esc closes the controls and keeps the model active. Press F5 to resume.
+Use Character > Return to Lucia or Return to Jason to end the session.
+Save fit keeps a separate fit per model and lead. Older slots need a
+module refresh for same-session retries and Jason. Body changes on imported meshes are experimental.
+Switch bodies has no story inventory. Custom clothing and textures
+are fitted during import. Some pieces may clip or require manual adjustment.
 No models, game assets, saves or runners are included.
 
 Undo and troubleshooting

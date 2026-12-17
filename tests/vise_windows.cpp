@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <windows.h>
 #include "vise_compat.hpp"
+#include "script_host.hpp"
 namespace fs=std::filesystem;
 int subscriptions=0;
 bool hooks=false;
@@ -81,9 +82,66 @@ int wmain(int argc,wchar_t** argv){
             plugin.shutdown(api);
             assert(!subscriptions);
         }
+        using namespace modmee::scripts;
+        auto start=reinterpret_cast<int(*)(const Host*)>(GetProcAddress(plugin.lib,"shvi_plugin_load"));
+        auto stop=reinterpret_cast<void(*)()>(GetProcAddress(plugin.lib,"shvi_plugin_unload"));
+        assert(start && stop && start(nullptr)<0);
+        Host sh{};sh.size=sizeof(sh);sh.major=1;sh.minor=8;
+        static uint64_t args[2]{},lastHash=0;
+        static unsigned pos=0;
+        static bool block=true;
+        static void (*run)(void*)=nullptr;
+        sh.init=[](uint64_t h){lastHash=h;pos=0;};
+        sh.push=[](uint64_t w){assert(pos<2);args[pos++]=w;};
+        sh.call=[](){return args;};
+        sh.exists=[](uint64_t h){return int(h==55);};
+        sh.blocked=[](){return int(block);};
+        sh.remove=[](void* m){assert(m&&run);run=nullptr;};
+        sh.tick=[](void* m,void(*f)(void*),void*){assert(m&&f&&!run);run=f;return 0;};
+        assert(start(&sh)<0);block=false;sh.size-=8;assert(start(&sh)<0);sh.size+=8;
+        assert(start(&sh)==0 && run && start(&sh)<0);
+        assert(plugin.init(&current,&info)==VISE_ERR_ALREADY_REGISTERED);
+        run(nullptr);
+        vise_native_ctx_v1 c{};c.size=sizeof c;c.arg_count=2;c.args[0]=3;c.args[1]=11;
+        assert(invoke(&sh,55,&c)==VISE_OK && lastHash==55 && pos==2 && c.returns[0]==3 && c.returns[1]==11);
+        assert(invoke(&sh,56,&c)!=VISE_OK && c.return_count==0);
+        block=true;assert(invoke(&sh,55,&c)!=VISE_OK);
+        stop();stop();assert(!run);
+        puts("PASS simulated independent ScriptHook VI ABI 1.8, load, tick, two-cell native, refusal, cleanup");
         assert(fs::is_regular_file(dir/"modmee.log"));
     }
     puts("PASS loader at bin/vise/plugins on simulated ABI 1.1 and modern host, refused four invalid hosts");
+    if(argc==3 && std::wstring_view(argv[1])==L"--library"){
+        hooks=true;
+        const auto library=fs::absolute(argv[2]);
+        unsigned tested=0;
+        for(int i=0;i<8;++i){
+            const auto index=std::to_wstring(i);
+            const auto source=library/index;
+            if(!fs::is_directory(source))continue;
+            auto slot=dir/"modmee_characters"/index;
+            fs::create_directories(slot/"kits/additem-arm3-f");
+            for(const auto* name:{"custom.txt","modmee_people.txt"})
+                fs::copy_file(source/name,slot/name);
+            for(const auto& f:fs::directory_iterator(source/"kits/additem-arm3-f")){
+                if(f.path().extension()==L".zdd"||f.path().filename()=="manifest.txt")
+                    fs::copy_file(f.path(),slot/"kits/additem-arm3-f"/f.path().filename());
+            }
+            const auto path=dir/(L"modmee_character_"+index+L".asi");
+            fs::copy_file(build/"character.bin",path);
+            Plugin model(path);
+            assert(model.init(&current,&info)==VISE_OK);
+            auto ready=reinterpret_cast<int(*)()>(GetProcAddress(model.lib,"modmee_character_ready_v1"));
+            auto leads=reinterpret_cast<unsigned(*)()>(GetProcAddress(model.lib,"modmee_character_leads_v1"));
+            assert(ready&&ready()==0&&leads&&leads()==3&&GetProcAddress(model.lib,"modmee_character_view_step_v1"));
+            model.shutdown(&current);
+            assert(ready()==-2);
+            printf("PASS library slot %d init, both leads, viewer export, readiness, shutdown\n",i);
+            ++tested;
+        }
+        assert(tested);
+        return 0;
+    }
     fs::copy_file(build/"character.bin",dir/"modmee_character_2.asi");
     Plugin character(dir/"modmee_character_2.asi");
     assert(character.init(&old,&info)==VISE_ERR_NOT_SUPPORTED);

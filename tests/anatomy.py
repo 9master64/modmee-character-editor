@@ -85,6 +85,8 @@ bool contains(const std::vector<Item>& v, uint32_t h) { return std::any_of(v.beg
 constexpr uint32_t PERSCHAR_LUCIA = 0xD058819Fu, PERSCHAR_JASON = 0x072B3FF4u, OUTFIT_MAX_ITEMS = 255, INVALID_MODEL_ID = 0x3FFFFF;
 constexpr uint64_t DEFAULT_SOURCE_MODEL = 0x95460BFDB3907738ull;
 double g_now = 0.0;
+int wd_kind_of(uint32_t h){return h==0xace01?1:h==0xace02?10:h==0xace03?8:-1;}
+bool wd_full_body(int k){return k==8;}
 std::vector<std::string> g_lines;
 void logf(const char* f, ...) { char b[1024]; va_list a; va_start(a, f); vsnprintf(b, sizeof b, f, a); va_end(a); g_lines.push_back(b); }
 struct Cfg { bool enabled = false, body_meshes = true, bare_copies = true; uint64_t src_model = 0; int anatomy[2] = {0, 0}; } g_cfg;
@@ -132,6 +134,13 @@ int main()
     int checks = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); for (auto& l : g_lines) printf("  log: %s\n", l.c_str()); return 1; } ++checks; } while (0)
 
+    for(auto clothes:{L{{UP_PART,PV},{LOW_PART,PV},{0xace01,PV},{0xace02,PV}},
+                      L{{UP_PART,PV},{LOW_PART,PV},{0xace03,PV}}}){
+        reset();
+        const auto prior=clothes.size();
+        bn_dress(clothes,nullptr,PERSCHAR_LUCIA,1,WOMAN,"clothed");
+        CHECK(clothes.size()==prior && !g_bn_copy_low && !g_bn_low_on);
+    }
     // 1. a woman's look on Lucia, naked parts in the list: nipples (same skin texture), lower layer, pubic hair; no male piece
     reset();
     L w{{UP_PART, PV}, {LOW_PART, PV}, {SHIRT, 0}};

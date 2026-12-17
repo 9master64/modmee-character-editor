@@ -19,7 +19,7 @@ struct Preview {
         Owner target;
         int page = 0, arg = -1, row = -1;
         double now = 0;
-        bool eligible = false, paused = false, worn = false;
+        bool eligible = false, paused = false, worn = false, direct = false;
     };
 
     Phase phase = Phase::Idle;
@@ -30,6 +30,12 @@ struct Preview {
     std::vector<Item> cover_base, watch_base;
     uint32_t originalHair = 0, originalHat = 0;
     int piece = -1;
+    int removed = -1, removedPage = -1;
+    Owner removedOwner{};
+    void tookOff(Owner who,int where,int which){
+        removedOwner=who;removedPage=where;removed=which;
+        clear_focus();
+    }
     int sel = -1, page = 0, arg = -1;
     double rest = 0;
     std::vector<int> uncovered;
@@ -51,6 +57,7 @@ struct Preview {
     // Returning an effect keeps all game calls outside the state transition.
     Effect transition(const Input& in) {
         if (in.command == Command::Cancel) {
+            removed=-1;
             if (!active()) { clear_focus(); return Effect::None; }
             const bool restore = owns(in.target);
             finish();
@@ -64,6 +71,14 @@ struct Preview {
         }
         if (active() && (!owns(in.target) || page != in.page || !in.eligible))
             return owns(in.target) ? Effect::Restore : Effect::Abandon;
+        // Taking off an item leaves its card focused. Do not try it on
+        // again until a new click or a genuine change of selection.
+        if(removed>=0){
+            if(!in.direct && !active() && removed==in.arg && removedPage==in.page &&
+               removedOwner.who==in.target.who && removedOwner.npc==in.target.npc &&
+               removedOwner.cross==in.target.cross)return Effect::None;
+            removed=-1;
+        }
         if (!in.eligible || in.paused) { clear_focus(); return Effect::None; }
         if (sel != in.row || page != in.page || arg != in.arg || !owns(in.target)) {
             sel = in.row;
@@ -74,9 +89,9 @@ struct Preview {
             cross = in.target.cross;
             rest = in.now;
             if (!active()) phase = Phase::Dwelling;
-            return Effect::None;
+            if (!in.direct) return Effect::None;
         }
-        if (in.now - rest < 0.3 || piece == arg || (!active() && in.worn))
+        if ((!in.direct && in.now - rest < 0.3) || piece == arg || (!active() && in.worn))
             return Effect::None;
         return active() ? Effect::Replace : Effect::Begin;
     }

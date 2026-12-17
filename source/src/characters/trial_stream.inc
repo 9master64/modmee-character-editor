@@ -69,7 +69,7 @@ bool seh_bind(uintptr_t rs, uintptr_t vt, const char* path, Meta* m)
         return false;
     void* self = reinterpret_cast<void*>(rs);
     __try {
-        m->raw = f_idx(self, path);
+        if(path)m->raw = f_idx(self, path); // null path only rereads an existing raw entry
         if (m->raw == BAD_RAW)
             return true;
         m->type = f_type(self, m->raw);
@@ -164,7 +164,11 @@ int g_gen = 0;
 
 std::filesystem::path kit_dir()
 {
+#ifdef MODMEE_LOCAL_GARMENTS
+    return g_dir / L"modmee_conv" / L"kit";
+#else
     return std::filesystem::path(g_cfg.import_kit);
+#endif
 }
 std::filesystem::path step_dir(const std::string& a)
 {

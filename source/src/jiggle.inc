@@ -1179,11 +1179,20 @@ void hl_pose_frame(uintptr_t skel, uintptr_t frame, uintptr_t fmap, size_t limit
     g_hl_hits.fetch_add(1, std::memory_order_relaxed);
 }
 void hl_fault();
+#ifndef MODMEE_CHARACTER
+namespace model_pose {
+void clothCopy(uintptr_t job);
+void clothPose(uintptr_t job);
+}
+#endif
 // The two job hooks the copies need (same kind of permanent stub as the pose hook; found again after this DLL is replaced).
 void hl_copyjob_cb(uintptr_t job)
 {
     __try {
         hl_copyjob(job);
+#ifndef MODMEE_CHARACTER
+        model_pose::clothCopy(job);
+#endif
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         hl_fault();
     }
@@ -1192,6 +1201,9 @@ void hl_posejob_cb(uintptr_t job)
 {
     __try {
         hl_posejob(job);
+#ifndef MODMEE_CHARACTER
+        model_pose::clothPose(job);
+#endif
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         hl_fault();
     }

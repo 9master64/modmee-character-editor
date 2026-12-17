@@ -120,12 +120,11 @@ bool fs_mapping(const FsSet& s, int n, int count, const int16_t* map)
 bool fs_current(const FsSet& v, const StSkel& s)
 {
     if(v.skel!=s.obj || v.slots!=s.n || v.count!=int(s.count)) return false;
-    for(int i=0;i<v.n;++i){
-        int16_t slot=-1;
-        const auto& e=v.e[i];
-        if(e.bone<0 || e.bone>=v.count || !rd(s.slot_tab()+size_t(e.bone)*2,slot) || slot!=e.slot) return false;
-    }
-    return true;
+    // One bounded read instead of one process read for every facial joint.
+    // Validate every bound slot, even if the skeleton address was reused.
+    int16_t map[4096];
+    return v.count>0 && v.count<=4096 && safe_read(s.slot_tab(),map,size_t(v.count)*sizeof(int16_t))
+        && fs_mapping(v,s.n,v.count,map);
 }
 FsSet g_fs_sets[2];
 std::atomic<FsSet*> g_fs_live{nullptr};
@@ -139,7 +138,7 @@ constexpr int FS_XN = 6;
 struct FsXtra {
     uintptr_t ped = 0;
     uint32_t who = 0;
-    double want_at = 0, next_bind = 0, free_at = 0, proof_at = 0;
+    double want_at = 0, next_bind = 0, free_at = 0, proof_at = 0, inspected = -1;
     bool dirty = true, said_fail = false;
     uintptr_t said_skel = 0;
     uint32_t proof_hits = 0;
@@ -981,6 +980,15 @@ void fs_x_tick()
             x.dirty = g_fs_x_test_off, x.said_skel = 0;  // (the A/B test: bound again when switched back)
             continue;
         }
+        // With no binding or proof due, a retry is the only use of the skeleton.
+        // Keep actor lifetime and reset checks above this point on every tick.
+        if (!live && x.proof_at <= 0 && (g_now < x.next_bind || g_now - x.want_at >= 0.75))
+            continue;
+        // Pose callbacks still verify the complete slot map every time.
+        // Avoid opening an unchanged extra skeleton on every script tick.
+        if(live && !x.dirty && g_now>=x.inspected && g_now-x.inspected<.1 &&
+           !(x.proof_at>0 && g_now>=x.proof_at))continue;
+        x.inspected=g_now;
         StSkel s;
         if (!st_open(x.ped, s))
             continue;

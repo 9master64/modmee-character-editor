@@ -652,6 +652,14 @@ void replay(){
     printf("PASS %d wheel requests across both protagonists and both donor bodies, %d blocked transitions, late slots\n",scenarios,guards);
 }
 int main(){
+    GtGame sample{};
+    sample.actor=50; sample.load=2; sample.at=9; sample.from_game=true;
+    assert(sample.current(50,2,0) && !sample.current(51,2,0));
+    assert(!sample.current(50,3,10) && !sample.current(50,4,8));
+    assert(sample.current(50,3,8));
+    sample.from_game=false;
+    assert(!sample.current(50,3,8));
+    puts("PASS only a game dress received during a fade can cross one generation");
     slots();
     replay();
     catalogue();

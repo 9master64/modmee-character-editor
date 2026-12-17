@@ -332,6 +332,21 @@ int main(){
         }
         CHECK(writes-w0==6);
     }
+    // The first post-mission inspection succeeds. The same outfit is
+    // stripped later with no second dress callback.
+    for (uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}) {
+        setup(who);g_cc.open=g_subj.on=false;app.clear();
+        worn=rebuild(who,{{1,base}},[](unsigned){return false;});
+        g_story_fix={};g_story_loop={};g_story_manual=0;
+        const int before=writes;
+        for(int i=0;i<10;++i){g_now+=.25; story_repair_tick();}
+        CHECK(writes==before);
+        std::erase_if(worn,[](Item i){return essential(place(i.h));});
+        for(int i=0;i<60;++i){g_now+=.25; story_repair_tick();}
+        CHECK(writes==before+1 && inspect(worn).u==bp::native_of(who,upper));
+        for(int i=0;i<500;++i){g_now+=.25; story_repair_tick();}
+        CHECK(writes==before+1 && !g_story_fix.armed && !g_story_fix.follow_up);
+    }
     // ---- S7 GUESS T-BB10 (test log from 01:37): the outfit record reads EMPTY (outfit id 0) while she is visible -
     // after 10 s the game's stored outfit goes on ONCE per actor and load; an id that is not 0 (streaming) never does
     for(uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){

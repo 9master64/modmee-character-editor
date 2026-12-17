@@ -32,7 +32,8 @@
 // KEEP OUR FIGHTING: what the speed set does in a fight is not known (its WanderSpeeds have a Combat entry, for AI), and
 // the archetype carries WeaponMinGaitData and the upper body (how a weapon is held). So, GUESS (walk_style_fight=1): while
 // Lucia or Jason aims, shoots, melees or goes into cover - and with walk_motion=1 also while a weapon is in hand or they
-// strafe - ours comes off and the game's own is there; it goes back on when that ends. At the state changes only (edges).
+// strafe - ours comes off. Also listen for attack input before those states
+// begin and wait for a quiet interval before resuming the borrowed walk.
 // Never polled back on: it goes on at the game's own events - a pick, F5 closing, a new body (model change, death, a
 // switch), a load or black screen ending, a cutscene ending, being alive again, a fight ending. A style a mission puts
 // on after ours (the field holds a third value) is left alone (GUESS: missions' own walks, T-WS7).
@@ -442,6 +443,7 @@ struct Live {
     uint32_t motion_want = 0;
     double motion_at = -1;   // its asset asked for at (a bounded wait, 5 s)
     bool held = false;       // taken off for a fight
+    double resume_after = 0;
     uint32_t left = 0;       // a third style found in the field (a mission's): left alone until the next event
     // walk_motion=1: their archetype at the loco part's +0x150 (the game's own update switches the body to it)
     uint32_t loco = 0;            // what we wrote (0 none)
@@ -674,7 +676,31 @@ bool fighting(vise::NativeHandle ped, bool arms)
     return ask(nat::IS_PED_AIMING, ped) || ask(nat::IS_PED_SHOOTING, ped) || ask(nat::IS_PED_IN_MELEE_COMBAT, ped) ||
            ask(nat::IS_PED_GOING_INTO_COVER, ped) || (arms && (armed(ped) || ask(nat::IS_PED_STRAFING, ped)));
 }
-// each game tick (cc_tick): finds the game's events; writes only at them
+// Observe the mapped actions (keyboard, controller or remapped). Never
+// manufacture a press, consume an input or change the player's move set.
+bool attack_input()
+{
+    return bs_ctl(cc_input_hash("input_melee_attack")) || bs_ctl(cc_input_hash("input_attack")) ||
+           (g_cfg.walk_style_fight && bs_ctl(cc_input_hash("input_aim")));
+}
+// A core reload can leave the last pick on the player. Only recover the
+// paired override when both fields match the saved pick and the actual
+// player's model has a different, registered gait. On release ask the
+// game to pick its own variation, never assume a particular player hash.
+bool inherited(uintptr_t p, const Pick& k)
+{
+    if (!g_cfg.walk_motion || !k.loco || !k.style || field_of(p) != k.style || !story_model(g_who_played, p))
+        return false;
+    const auto loco = loco_part(p);
+    uintptr_t arch = 0;
+    uint32_t want = 0;
+    if (!loco || !rd(loco + LOCO_WANT, want) || want != k.loco || loco_in_use(loco) != want ||
+        !rd(p + 0x20, arch))
+        return false;
+    const auto own = loco_of_model_arch(arch);
+    return own && own != want && loco_by_hash(own) && loco_by_hash(want);
+}
+// Each gameplay tick, including when a custom model mirrors the player.
 void tick()
 {
     const bool on = g_cfg.walk_style;
@@ -708,6 +734,17 @@ void tick()
         g_live.style = 0, g_live.motion = 0, g_live.motion_want = 0, g_live.motion_at = -1, g_live.held = false, g_live.left = 0;
         g_live.loco = 0, g_live.loco_base = UNREAD, g_live.loco_at = -1, g_live.loco_left = 0, g_live.motion_after = 0, g_live.loco_unread = false;
         g_live.fight = false;
+        g_live.resume_after = 0;
+        if (!g_live.seen && inherited(p, want)) {
+            g_live.style = want.style;
+            g_live.base = 0;
+            g_live.loco = want.loco;
+            if (want.motion && desired_of(p) == want.motion)
+                g_live.motion = want.motion;
+            g_live.put = want;
+            why = nullptr;
+            logf("walk style: recovered matching walk after reload, %08x / %08x", want.style, want.loco);
+        }
     } else if (who != g_live.who)
         why = "another character";
     else if (g_load_over_gen != g_live.load)
@@ -723,12 +760,19 @@ void tick()
     const bool dead = ask(nat::IS_PED_DEAD_OR_DYING, h);
     if (!why && g_live.dead && !dead)
         why = "alive again";
-    const bool fight = on && g_cfg.walk_style_fight && any && !open && fighting(h, g_cfg.walk_motion && want.loco);
+    // A shove may never set IS_PED_IN_MELEE_COMBAT. Keep our walk off
+    // between presses, even if the game's combat flag flickers for a frame.
+    const bool pressed = any && !open && !cut && !dead && attack_input();
+    const bool active = any && !open && (pressed || (g_cfg.walk_style_fight
+        ? fighting(h, g_cfg.walk_motion && want.loco) : ask(nat::IS_PED_IN_MELEE_COMBAT, h)));
+    if (active)
+        g_live.resume_after = g_now + 0.85;
+    const bool fight = any && (active || (g_live.fight && (g_now < g_live.resume_after || open || cut || dead)));
     g_live.ped = p, g_live.who = who, g_live.load = g_load_over_gen, g_live.open = open, g_live.cut = cut, g_live.dead = dead, g_live.seen = true;
     if (fight != g_live.fight) {
         g_live.fight = fight;
         if (fight) {  // our walk off: aiming, shooting, melee and cover (and weapons in hand) are the game's own
-            take_off(h, p, "a fight began: aiming, shooting, melee, cover or a weapon in hand are the game's own");
+            take_off(h, p, pressed ? "a fight began: player input" : "a fight began: player state");
             g_live.held = true;
             g_live.put = want;
             return;
@@ -993,6 +1037,11 @@ void press(const CcRow& r, int)
 
 // ---- hooks (declared in creator.inc and copy_modes.inc)
 void walk_tick() { walk::tick(); }
+void walk_visual_tick(uint32_t lead, uintptr_t source)
+{
+    if (source && !in_load() && !g_cc.open && lead == g_who_played && source == real_player_ptr())
+        walk_tick();
+}
 void walk_rows(CcView& v) { walk::rows(v); }
 bool walk_press(const CcRow& r, int chip)
 {

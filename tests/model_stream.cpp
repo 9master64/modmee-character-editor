@@ -47,6 +47,22 @@ int main(){
  b.part=33;assert(!run(dst));b.part=22;
  a.part=44;assert(!captureSource(src));a.part=11;
  stop();assert(!consume(dst)&&!run(dst));watch=src;active=dst;
+ for(int i=0;i<240;i++){
+    float angle=i*.005f;
+    for(int k=0;k<79;k++){
+        a.data[k*12]=std::sin(angle)*(i%2?-1.f:1.f);
+        a.data[k*12+3]=std::cos(angle)*(i%2?-1.f:1.f);
+    }
+    assert(captureSource(src)&&consume(dst)&&run(dst));
+    if(i>=2) assert(std::abs(std::abs(b.data[0])-std::sin(angle-.0025f))<.00001f);
+    assert(consume(dst)&&run(dst));
+    assert(b.data[0]==a.data[0]);
+ }
+ assert(interpolated==238);
+ stop();watch=src;active=dst;
+ for(int k=0;k<79;++k){a.data[k*12]=0.f;a.data[k*12+3]=1.f;}
+ assert(captureSource(src)&&consume(dst)&&run(dst)&&interpolated==238);
+ puts("PASS 240 half-rate poses, shortest arc, exact endpoints and generation reset");
  std::thread producer([&]{for(int i=0;i<20000;i++){
     for(int k=0;k<79;k++)a.data[k*12]=(i%100)*.001f;
     if(!lock.test_and_set()){assert(captureSource(src)); lock.clear();}
@@ -58,5 +74,33 @@ int main(){
     }
  }
  producer.join();stop();assert(!run(dst));
+ // Reproduce a 22.7 cm lag with the actual pose mailbox and reversed map.
+ // A bad torso sample must never mix a new shoulder with an old waist.
+ modmee::motion::Placement moving{{1,0,0,0,0,1,0,-.058f,0,0,1,-.058f,0,0,0,0}};
+ auto child=moving;
+ a.x=l.ownerMatrix=uintptr_t(moving.m);b.x=l.copyMatrix=uintptr_t(child.m);
+ l.garment=true;l.root=78;l.joint[0].trunk=l.joint[1].trunk=true;
+ std::fill_n(a.data,12*79,0.f);
+ for(int i=0;i<79;i++){a.data[12*i+3]=1.f;l.joint[i].position=true;}
+ const auto start=aligned.load();
+ child.m[12]=.043f;child.m[13]=-.223f;child.m[14]=.008f;
+ watch=src;active=dst;
+ for(int i=0;i<3000;++i){
+    a.data[5]=.04f;
+    assert(captureSource(src) && consume(dst) && run(dst));
+    assert(std::abs(b.data[78*12+5]-(.04f+.223f/.942f))<.00001f);
+    assert(a.data[5]==.04f);
+ }
+ assert(aligned==start+3000);
+ a.data[12+4]=std::numeric_limits<float>::quiet_NaN();
+ assert(!captureSource(src));a.data[12+4]=0;
+ a.map[1]=-1;assert(!captureSource(src));a.map[1]=1;
+ assert(consume(dst)&&run(dst)&&b.data[78*12+5]==.04f);
+ b.x=0;
+ assert(captureSource(src)&&consume(dst)&&run(dst)&&b.data[78*12+5]==.04f);
+ b.x=l.copyMatrix;child=moving;
+ assert(captureSource(src)&&consume(dst)&&run(dst)&&b.data[78*12+5]==.04f);
+ assert(aligned==start+3000);stop();
+ puts("PASS 3000 moving garments, no accumulated movement, no partial trunk, no stale correction on stop or replaced binding");
  printf("PASS %d/7200 distinct consecutive poses with simulated script at 1/8 rate (%d script samples), busy source, rig change, stop, 20000 concurrent reads, no torn poses.\n",changed,oldChanges);
 }

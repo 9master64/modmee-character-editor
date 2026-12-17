@@ -312,6 +312,24 @@ struct Choice {
     bool operator==(const Choice&) const = default;
 };
 constexpr uint64_t original = ~uint64_t(0);
+// Profile keys, never spawnable models or NPC indices. Keep this separate
+// from normal NPC eligibility, random picks and the world-edit roster.
+constexpr uint64_t luciaBody=original-1, jasonBody=original-2;
+constexpr int storySex(uint64_t key){return key==luciaBody?1:key==jasonBody?2:0;}
+constexpr uint64_t storyKey(int row){return row==-2?luciaBody:row==-3?jasonBody:0;}
+constexpr int storyRow(uint64_t key){return key==luciaBody?-2:key==jasonBody?-3:-1;}
+inline story_body::Seen storyPair(uint64_t key){
+    story_body::Seen pair;
+    auto read=[&](const auto& parts){
+        for(const auto& p:parts){
+            if(p.place==story_body::upper)pair.u={p.h,p.variant};
+            if(p.place==story_body::lower)pair.l={p.h,p.variant};
+        }
+    };
+    if(key==luciaBody)read(story_body::lucia);
+    if(key==jasonBody)read(story_body::jason);
+    return pair;
+}
 bool complete(const Items& items)
 {
     using namespace story_body;
@@ -364,8 +382,18 @@ struct Checked {
         double colourVisit = 0;
     } receipt;
     bool worn(uint32_t who, const Items& items) const {
-        if (!id.body || who != id.who || !complete(items) || story_body::foreign_anatomy(who,items)) return false;
+        if (!id.body || who != id.who || !complete(items)) return false;
         const auto seen = story_body::inspect(items);
+        if(storySex(id.body)){
+            // Only the two selected meshes may come from the opposite
+            // lead. Check every remaining piece against the original guard.
+            const auto expected=storyPair(id.body);
+            if(!cross || sex!=storySex(id.body) || !(pair.u==expected.u && pair.l==expected.l) ||
+               !base.u.h || !base.l.h || !base.h.h)return false;
+            auto plain=items;
+            replace(plain,base);
+            if(story_body::foreign_anatomy(who,plain))return false;
+        }else if(story_body::foreign_anatomy(who,items))return false;
         return head_ok(who, seen.h) && seen.u == pair.u && seen.l == pair.l;
     }
     bool retains(uint32_t who, const Items& look, const Items& live) const {

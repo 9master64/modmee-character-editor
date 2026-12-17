@@ -40,6 +40,10 @@ fixture = fixture.replace('void cc_pick_person(int)', 'void unused_pick(int)')
 code = fixture[:fixture.index('struct WdPut {')] + r"""
 #include <filesystem>
 #include "core/document.hpp"
+#include "core/body_finish.hpp"
+namespace finish=modmee::finish;
+finish::Settings g_finish;
+#include "core/editor_options.hpp"
 namespace trialwear {void keepBoth(){} void keep(){}}
 namespace inktest { bool active(){return false;} }
 bool lab_close_hold(const List&){return false;}
@@ -345,6 +349,41 @@ int main(){
             g_game_open_who=who;g_game_open_full=g_full_model;g_game_open_edit=g_full_edit;
         };
         open_look();
+        {
+            const int other=j?-2:-3,own=j?-3:-2;
+            const auto key=bp::storyKey(other);
+            g_cc.search=j?"LuCiA":"JaSoN";
+            CcView rows;
+            assert(bp::lead_rows(rows,900)==1 && rows.rows.back().act==900 && rows.rows.back().arg==3-sex);
+            rows={};assert(bp::lead_rows(rows,0)==1 && rows.rows.back().arg==other);
+            g_cc.search.clear();rows={};assert(bp::lead_rows(rows,0)==2);
+            bp::open();
+            bp::press(A_BP_PICK,other);assert(!bp::preview.body);
+            g_cfg.copy_any_sex=true;
+            bp::leave();pick(other);
+            const auto expected=bp::storyPair(key);
+            assert(inspect(worn).u==expected.u && inspect(worn).l==expected.l);
+            assert(story_ok(who,worn) && without(start)==without(worn));
+            assert(!bp::active.worn(j?PERSCHAR_LUCIA:PERSCHAR_JASON,worn));
+            for(auto bad:{start,worn}){
+                bad.push_back(expected.u);assert(!bp::active.worn(who,bad));
+            }
+            auto wrong=worn;
+            for(auto& item:wrong)if(item==expected.l)++item.v;
+            assert(!bp::active.worn(who,wrong));
+            wrong=worn;wrong.push_back({j?0x144e6ee3u:0x1ffa54dcu,base});
+            assert(!bp::active.worn(who,wrong));
+            bp::press(A_BP_APPLY,own);assert(!bp::saved.body);
+            bp::press(A_BP_CANCEL,0);step(8);assert(worn==start);
+            apply(other);assert(bp::saved.body==key && bp::closing(start,false)==worn);
+            assert(bp::parse(("bodypreset "+std::string(j?"072b3ff4":"d058819f")+" 0 0 "+
+                    (j?"fffffffffffffffe":"fffffffffffffffd")).c_str()).body==key);
+            pick(own);bp::press(A_BP_APPLY,-1);step(6);assert(inspect(worn).u==bp::storyPair(bp::storyKey(own)).u);
+            if(mode){bp::press(A_BP_BASE,0);step(8);}
+            assert(worn==start);
+            bp::forget();g_cc_undo.clear();g_cc_redo.clear();g_cfg.copy_any_sex=false;
+            puts("PASS story picker, search, cross-body preview, rejection, cancel, apply, close and restore");
+        }
         g_fs_v[0]=.25f;g_cc_over={{999,.3f}};g_cc_skin=22;g_cc_warmth=-13;
         bp::open();CcView v;bp::rows(v);
         assert(bp::catalog.size()==5 && bp::catalog.front()==(mode==2 ? 1 : 0));
@@ -468,6 +507,35 @@ int main(){
         cc_save();
         assert(!g_cc_dirty && g_character_revision[j]==generation+1 && !cc_pending_files.count("live.txt"));
         std::ofstream("slot.txt")<<"# Modmee profile 2\nsize 1.0\nskin 1\n";
+        const auto beforeChoice=body_preset::saved;
+        modmee::Document section;
+        assert(section.parse("size 1.03\nskin -7\nface shape 0.7\nc 000003e7 0.4\nwalkstyle 17\nfull_look 8888\n",WD_N));
+        std::string unused;
+        const auto beforeWalk=g_walk_pick;
+        const auto fullBefore=g_full_model;
+        g_finish.v[finish::ThighL]=j?119:85;
+        g_finish.v[finish::Tier]=finish::Athletic;
+        g_finish.v[finish::Tan]=50;
+        const auto finishBefore=g_finish;
+        assert(cc_save_to("finish-test.txt",true));
+        g_finish={};
+        std::string finishName;
+        assert(cc_load_from("finish-test.txt",&finishName) && g_finish==finishBefore);
+        const auto priorSnapshot=cc_snap_take();
+        cc_apply_profile(section,&unused,saved_part::Face);
+        assert(g_fs_v[0]==.7f && g_cc_skin==22 && g_cc_size==priorSnapshot.size && g_cc_over==priorSnapshot.over);
+        assert(g_walk_pick==beforeWalk && body_preset::saved==beforeChoice && g_full_model==fullBefore);
+        cc_apply_profile(section,&unused,saved_part::Hair);
+        assert(g_fs_v[0]==.7f && g_cc_skin==22 && g_cc_over==priorSnapshot.over && body_preset::saved==beforeChoice);
+        assert(g_finish==finishBefore);
+        cc_apply_profile(section,&unused,saved_part::Body);
+        assert(g_finish==finish::Settings{});
+        assert(g_fs_v[0]==.7f && g_cc_skin==-7 && g_cc_size==1.03f && g_cc_over.at(999)==.4f);
+        assert(g_walk_pick==beforeWalk && g_full_model==fullBefore);
+        cc_snap_put(priorSnapshot,true);
+        assert(g_finish==finishBefore);
+        g_finish={};
+        assert(g_cc_skin==22 && body_preset::saved==beforeChoice);
         const auto undoBefore=g_cc_undo.size();
         cc_slot_load(1);
         assert(g_cc_skin==22 && g_cc_undo.size()==undoBefore && g_cc_note.find("Incomplete")!=std::string::npos);

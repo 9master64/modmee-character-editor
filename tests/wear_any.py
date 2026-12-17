@@ -27,6 +27,9 @@ def fn(text, head):
     raise SystemExit('unbalanced ' + head)
 
 
+assert "int layered_clothing = 0;" in plugin
+assert r'"layered_clothing=0\n"' in plugin
+assert "bool g_stack_clothes = false;" in wear
 checks = 0
 
 
@@ -156,7 +159,13 @@ void cc_row(CcView& v,int k,const char* name,int id,int arg,const char* mask) {
     assert(k==7 && id==A_WD_CLOTHES_FILTER && arg==0);
     v.label=name;v.flags=mask;
 }
-struct Config {int stock_cards=2;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language;} g_cfg;
+struct Config {int stock_cards=2,layered_clothing=0;bool enabled=false,custom_looks=false,f5_clean_cards=false,wear_any=true;std::string language;} g_cfg;
+bool g_stack_clothes=false,g_solo_preview=false;
+int g_wd_outer=0,g_wd_yield=0,plans=0;
+double g_wd_copy_next=1;
+void su_prev_back(const char*){}
+void wd_finish_fitting(){}
+void wd_resume_outer(){++plans;}
 std::string content(){
     std::ifstream f("modmee.ini",std::ios::binary);
     return {std::istreambuf_iterator<char>(f),{}};
@@ -169,11 +178,12 @@ void load_cfg(bool){
         if(at==std::string::npos)continue;
         const auto k=trim(line.substr(0,at));
         bool on=trim(line.substr(at+1))=="1";
+        const auto v=trim(line.substr(at+1));
         if(false){}
-''' + next(line for line in plugin.splitlines() if 'else if (k == "wear_any")' in line) + r'''
+''' + '\n'.join(line for line in plugin.splitlines() if 'else if (k == "wear_any")' in line or 'else if (k == "layered_clothing")' in line) + r'''
     }
     g_cfg=c;
-''' + next(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line) + r'''
+''' + '\n'.join(line for line in plugin.splitlines() if 'g_wd_wear_any = g_cfg.wear_any;' in line or ' = g_cfg.layered_clothing ==' in line) + r'''
 }
 ''' + fn(plugin,'void ini_set(const char* key, const std::string& value)\n{').replace('MM_BASE L".ini','MM_BASE ".ini') + '\n' + fn(plugin,'void lk_write(const char* key, bool on) {') + r'''
 bool un_manual_on(){return false;}
@@ -181,7 +191,7 @@ struct Language {struct Pack{std::string name,code;};std::vector<Pack> packs;std
  int index_of(const std::string&)const{return 0;}void scan(){}void load(std::string){}bool known(std::string){return true;}}g_ui_language;
 std::string ui_lang_safe_code(std::string s){return s;}
 std::atomic<int> g_lk_want[2],g_lk_naked;
-''' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')] + '\n' + fn(creator,'void su_setting_press(') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
+''' + creator[creator.index('constexpr int SU_CLOTHES_FILTER'):creator.index('void su_settings_rows(')] + '\n' + fn(creator,'void su_setting_press(') + '\n' + fn(creator,'void wd_layer_mode(int mode)\n{') + '\n' + '\n'.join(fn(wear_ui,head) for head in ('int wd_clothing_body()', 'int wd_ui_sex()', 'void wd_clothes_filter_row(', 'void wd_clothes_filter_press(')) + r'''
 struct WdExtra { uint32_t h,v;int kind,sex;std::string label,low;bool stock; };
 struct SuPpOutfit {std::vector<uint32_t> xs;};
 struct Item {uint32_t h,v;};
@@ -237,6 +247,28 @@ int main(){
     deny=false;g_cc.cmp=true;wd_clothes_filter_press(1);assert(!g_wd_wear_any);
     g_cc.cmp=false;g_cc.page=9;su_setting_press(idx,-1);
     assert(g_wd_wear_any && content()==original+"wear_any=1\r\n" && !g_wd_keep_search);
+    int layers=-1;
+    for(size_t i=0;i<menu.size();++i)if(menu[i].rows[0]==SU_CLOTHING_LAYERS)layers=int(i);
+    assert(layers>=0 && menu[layers].head=="Wardrobe" && menu[layers].label=="Layered clothing");
+    assert(!g_stack_clothes && !g_solo_preview && su_setting_now(menu[layers])==0);
+    std::ofstream("modmee.ini",std::ios::app)<<"layered_clothing=bad\n";
+    load_cfg(true);
+    assert(!g_stack_clothes && !g_solo_preview);
+    std::ofstream("modmee.ini",std::ios::binary)<<original<<"wear_any=1\r\nlayered_clothing=1\n";
+    load_cfg(true);
+    assert(g_stack_clothes && su_setting_now(menu[layers])==1);
+    deny=true;su_setting_press(layers,0);
+    assert(g_stack_clothes && !plans && g_cc_note.find("Could not save")!=std::string::npos);
+    deny=false;su_setting_press(layers,0);
+    assert(!g_stack_clothes && !g_solo_preview && plans==1 && g_wd_copy_next==0);
+    g_stack_clothes=true;load_cfg(true);
+    assert(!g_stack_clothes && su_setting_now(menu[layers])==0);
+    wd_layer_mode(2);load_cfg(true);
+    assert(!g_stack_clothes && g_solo_preview && su_setting_now(menu[layers])==0);
+    g_wd_yield=1;su_setting_press(layers,-1);
+    assert(g_stack_clothes && !g_solo_preview && !g_wd_yield && plans==3);
+    assert(content()==original+"wear_any=1\r\nlayered_clothing=1\n");
+    puts("PASS layered clothing in Settings, Classic and Solo, failed write and reload");
     puts("PASS clothing filter: both controls, both bodies, copied body, separate NPC and hair filters, unavailable pieces, saved preferences and write failure");
 }
 '''

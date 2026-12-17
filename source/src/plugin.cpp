@@ -16,6 +16,12 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <thread>
+#include "import_ui_rows.h"
+#pragma comment(lib, "shell32.lib")
+#ifndef MODMEE_CHARACTER
+#define MODMEE_LOCAL_GARMENTS
+#endif
 #include <tlhelp32.h>
 #include <immintrin.h>
 #include <psapi.h>
@@ -48,6 +54,7 @@
 #include <unordered_set>
 #include <utility>
 #include "core/delivery.hpp"
+#include "core/settle.hpp"
 #include "core/equipment.hpp"
 #include "core/whole.hpp"
 #include "core/appearance.hpp"
@@ -57,16 +64,25 @@
 #include "characters/mesh_check.hpp"
 #endif
 #include "core/wardrobe.hpp"
+#include "core/layer_repair.hpp"
+#include "core/tattoo.hpp"
+#include "core/ink_composition.hpp"
 #include "core/favorites.hpp"
+#include "core/editor_options.hpp"
+#include "core/body_finish.hpp"
+#include "core/shape_library.hpp"
 #include "core/preview.hpp"
 #include "core/panel.hpp"
 #include "vise_compat.hpp"
 #include "core/model_motion.hpp"
+#include "core/model_body.hpp"
 #include "core/return_health.hpp"
 #include "core/stream.hpp"
 #include "core/material.hpp"
 #include "core/mesh.hpp"
 #include "core/worker.hpp"
+#include "core/save_window.hpp"
+#include "core/model_list.hpp"
 #include <vector>
 #include <functional>
 #include <thread>
@@ -78,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.37.1"
+#define CORE_VERSION "0.38.0"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -188,9 +204,9 @@ struct TkProf {
     double freq = 0;
     int64_t t_last = 0, t_start = 0, t_prev_start = 0;
     bool in = false;
-    TkPart part[40] = {};
+    TkPart part[64] = {};
     int n = 0;
-    uint32_t ticks = 0, long_ticks = 0, long_gaps = 0;
+    uint32_t ticks = 0, long_ticks = 0, long_gaps = 0, over16=0, over33=0;
     double tick_sum = 0, tick_max = 0, gap_sum = 0, gap_max = 0, wait_max = 0, wait_sum = 0, since = -1;
 } g_tkp;
 inline int64_t tk_qpc()
@@ -219,7 +235,7 @@ void tk_lap(const char* name)
     while (i < g_tkp.n && g_tkp.part[i].name != name)
         ++i;
     if (i == g_tkp.n) {
-        if (g_tkp.n >= 40)
+        if (g_tkp.n >= 64)
             return;
         g_tkp.part[g_tkp.n++] = TkPart{name, 0, 0};
     }
@@ -247,15 +263,32 @@ void tk_end()
     const double ms = tk_ms(tk_qpc() - g_tkp.t_start);
     g_tkp.tick_sum += ms, g_tkp.tick_max = std::max(g_tkp.tick_max, ms);
     g_tkp.long_ticks += ms > 8.0;
+    g_tkp.over16 += ms > (1000./60.);
+    g_tkp.over33 += ms > (1000./30.);
     ++g_tkp.ticks;
     g_tkp.in = false;
+}
+std::string tk_game_summary;
+void tk_game_sample()
+{
+    if (!g_tkp.ticks || !g_tkp.n) return;
+    const auto &peak=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
+        [](const TkPart& a,const TkPart& b){return a.max<b.max;});
+    const auto &total=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
+        [](const TkPart& a,const TkPart& b){return a.sum<b.sum;});
+    char line[512]{};
+    snprintf(line,sizeof line,"gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms highest total %s %.3f ms/tick over 16.67 ms %u over 33.33 ms %u",
+        g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
+        g_tkp.wait_max,peak.name,peak.max,total.name,total.sum/g_tkp.ticks,g_tkp.over16,g_tkp.over33);
+    tk_game_summary=line;
 }
 void tk_reset()
 {
     const int n = g_tkp.n;
     for (int i = 0; i < n; ++i)
         g_tkp.part[i].sum = g_tkp.part[i].max = 0;
-    g_tkp.ticks = g_tkp.long_ticks = g_tkp.long_gaps = 0;
+    g_tkp.n=0;
+    g_tkp.ticks = g_tkp.long_ticks = g_tkp.long_gaps = g_tkp.over16 = g_tkp.over33 = 0;
     g_tkp.tick_sum = g_tkp.tick_max = g_tkp.gap_sum = g_tkp.gap_max = g_tkp.wait_max = g_tkp.wait_sum = 0;
 }
 // nopoll counters (12-11, log only): the mod's writes into the game per kind; on_tick logs them once a minute as
@@ -1438,6 +1471,10 @@ struct Config {
 #ifdef MODMEE_CHARACTER
     bool additem=true, additem_host=true, additem_host_joaat=true;
     std::string import_kit;
+#else
+    bool additem=true,additem_host=true,additem_host_joaat=true;
+    bool import_ui=true,import_add_open=false;
+    std::string import_kit;
 #endif
     bool picked = false;       // a person was picked at least once (the look switch needs one)
     bool picked_seen = false;  // the ini has the key
@@ -1509,6 +1546,7 @@ struct Config {
     // every body as it is (this body's cut of the same piece is still used when one exists); no "No matching fit".
     // 0: as before (other-body pieces with no matching cut are refused)
     bool wear_any = true;
+    int layered_clothing = 0;
     // bodysteal: a body taken by Copy -> Body stays chosen
     // across later Head / Hair / Makeup / Clothes copies and goes on the played one at the close; a request our own close
     // re-dress overtook is asked again (bounded) instead of giving the choice up. 0: as test12
@@ -1577,6 +1615,7 @@ bool look_places_known();              // wear_ui.inc: the places of the game's 
 int skin_mark(uint32_t h);             // wear_ui.inc (#6): 0, or the zone of a freckle, mole or age-spot skin layer (1 face, 2 upper body, 4 legs)
 extern int g_cc_marks;                 // creator.inc (#6): the zones whose freckles and moles of a person's look stay off (the Body page)
 extern bool g_wd_wear_any;            // wear.inc (allow clothes on anyone; modmee.ini wear_any)
+extern bool g_stack_clothes, g_solo_preview;
 // #6: the skin marks of a look's person left off this time (logged when the list changes)
 void marks_note(const char* who, const std::string& off)
 {
@@ -1765,6 +1804,8 @@ const char* DEFAULT_INI =
     "teeth_tuck=0\n"
     "# F5 > Clothes > Clothing filter. 1 shows all clothes, 0 shows matching cuts only.\n"
     "wear_any=1\n"
+    "# F5 > Settings > Wardrobe. 0 classic, 1 layered, 2 classic with solo previews.\n"
+    "layered_clothing=0\n"
     "# Copy -> Body: body_keep=1 the body stays through later copies and reaches the world; body_align (test) for a body of the\n"
     "# other sex: 1 its shape laid on this rig + its size + its anatomy, 2 also Lucia's hands/feet piece off, 0 off;\n"
     "# skin_match (test): 1 the body's skin to the head's tone, 2 the head to the body's, 0 off\n"
@@ -1902,6 +1943,7 @@ void load_cfg(bool force)
         else if (k == "head_mesh") c.head_mesh = v == "2" ? 2 : on ? 1 : 0;
         else if (k == "teeth_tuck") c.teeth_tuck = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "wear_any") c.wear_any = on;
+        else if (k == "layered_clothing") c.layered_clothing = v == "1" ? 1 : v == "2" ? 2 : 0;
         else if (k == "body_keep") c.body_keep = on;
         else if (k == "body_align") c.body_align = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "skin_match") c.skin_match = std::clamp(atoi(v.c_str()), 0, 2);
@@ -1952,6 +1994,8 @@ void load_cfg(bool force)
     }
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
+    g_stack_clothes = g_cfg.layered_clothing == 1;
+    g_solo_preview = g_cfg.layered_clothing == 2;
     mm_tc_block(true);
     if (g_cfg.f5_clean_cards && g_cfg.edit_twin == 2)
         g_cfg.edit_twin = 0;  // no window still and no swap to a different pose
@@ -2161,6 +2205,9 @@ void wd_extra_refused(uint32_t h);
 #ifdef MODMEE_ANATOMY
 void bn_insert_guard(const std::vector<Item>& items);  // bare.inc: a women's lower layer in the list switches its content tag on
 #endif
+#ifdef MODMEE_LOCAL_GARMENTS
+bool ai_skip(uint32_t);
+#endif
 int insert_items(uint32_t c, const std::vector<Item>& items, int* refused_all, std::string* ref, std::vector<uint32_t>* bad_h = nullptr)
 {
 #ifdef MODMEE_ANATOMY
@@ -2168,6 +2215,10 @@ int insert_items(uint32_t c, const std::vector<Item>& items, int* refused_all, s
 #endif
     int refused = 0, all = 0;
     for (const auto& i : items)
+#ifdef MODMEE_LOCAL_GARMENTS
+        if(ai_skip(i.h))continue;
+        else
+#endif
         if (!coll_insert(c, i.h, i.v)) {
             ++all;
             if (bad_h)
@@ -2250,6 +2301,13 @@ void load_shape()
         logf("loaded %zu body-control values of the person from %ls", g_src_dofs.size(), shape_file().c_str());
 }
 
+#ifdef MODMEE_LOCAL_GARMENTS
+namespace inkpair {
+void observed(std::vector<Item>&,vise::NativeHandle);
+void expand(std::vector<Item>&,bool);
+std::vector<Item> request(const std::vector<Item>&,const void*);
+}
+#endif
 std::vector<Item> capture(vise::NativeHandle ped)
 {
     const uint32_t c = coll_new();
@@ -2259,6 +2317,9 @@ std::vector<Item> capture(vise::NativeHandle ped)
     if (coll_capture(c, ped))
         v = coll_items(c);
     coll_release(c);
+#ifdef MODMEE_LOCAL_GARMENTS
+    inkpair::observed(v,ped);
+#endif
     return v;
 }
 
@@ -2773,6 +2834,14 @@ std::vector<Item> want_from(const std::vector<Item>& lucia) { auto w = retain_la
 void own_learn(const std::vector<Item>& now)
 {
     static std::vector<Item> prev;
+    static uintptr_t lastActor=0;
+    static uint32_t lastLoad=0;
+    static uint64_t lastLook=0;
+    const auto actor=real_player_ptr();
+    if (!actor || actor!=lastActor || lastLoad!=g_load_over_gen || lastLook!=g_src_active) prev.clear();
+    lastActor=actor;
+    lastLoad=g_load_over_gen;
+    lastLook=g_src_active;
     own_load();
     {  // The editor's copy is never dressed by a shop: what changes on it is the editor's doing (12-10, log: a hair piece
        // picked in the wardrobe was "learned" as put on by the game, on the copy). Nothing is learnt there, and nothing
@@ -4810,6 +4879,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "dressgate.inc"
 #include "hairhit.inc"
 #include "bodyswap.inc"
+#include "layer_equip_1021.inc"
 #ifdef MODMEE_ANATOMY
 #include "anatomy.inc"
 #endif
@@ -4930,6 +5000,79 @@ bool sync_story_actor()
 #ifndef MODMEE_CHARACTER
 #include "characters/model_pose.inc"
 #include "imported.inc"
+#include "garment_visual.inc"
+// A previous core can leave a clothing-only doll attached if its creator
+// is not running at shutdown. Never assume ownership or delete a stranger.
+// Check once per load, only on the real player with a known saved pair.
+void recover_old_garments(){
+    static uint32_t checkedLoad=~0u, checkedWho=0;
+    struct Retired {uintptr_t ptr;vise::NativeHandle handle,player;Item item;uint64_t model;};
+    static std::vector<Retired> retired;
+    static double next=0;
+    if(checkedLoad!=g_load_over_gen || checkedWho!=g_who_played)retired.clear();
+    // The engine can reveal an attached child when a hidden parent
+    // returns. Only revisit exact previously verified identities.
+    if(!retired.empty() && !g_cc.open && !g_subj.on && !in_load() && !g_bs_on &&
+       !g_bs_sq && !g_bs_sv && !g_game_cut && !importSwitch.busy() && g_now>=next){
+        next=g_now+.35;
+        const auto player=real_player_ped();
+        std::erase_if(retired,[&](const Retired& r){
+            if(!bs_same(player,r.player) || !exists(player) || !exists(r.handle) ||
+               ped_ptr_by_handle(r.handle)!=r.ptr || g_editor_peds.count(r.ptr) ||
+               entity_model(r.handle)!=r.model || !bs_same(entity_guid(r.ptr),r.handle))return true;
+            if(bs_q(bsn::IS_ENTITY_VISIBLE,r.handle)!=1)return false;
+            imported::visual::View v{};v.player=player;v.copy=r.handle;
+            if(!imported::visual::attached(v))return true;
+            auto items=capture(r.handle);
+            if(items.size()!=1 || items.front()!=r.item)return true;
+            bs_vis(r.handle,false);
+            logf("fabric: hid restored old layer %08x",r.item.h);
+            return false;
+        });
+    }
+    const auto& plan=g_wd_outer;
+    if(!plan.count || plan.load!=g_load_over_gen || plan.who!=g_cc_who || plan.who!=g_who_played ||
+       (checkedLoad==plan.load && checkedWho==plan.who) || !plan.selected(g_wear) ||
+       g_cc.open || g_subj.on || g_pe.on || g_bs_sv || g_bs_sq || g_game_cut || in_load() ||
+       g_wear_cross || g_bs_on || g_bs.st!=BodySwap::Off || imported::visual::live() ||
+       importSwitch.busy() || !imported::gameFront() || !prog_frequent())return;
+    const auto me=real_player_ped();
+    const auto src=real_player_ptr();
+    if(!src || !me.valid() || !exists(me) || !story_model(plan.who,src) || ped_ptr_by_handle(me)!=src)return;
+    const auto worn=capture(me);
+    if(worn.empty())return;
+    const auto model=plan.who==PERSCHAR_JASON?CC_DOLL_JASON:CC_DOLL_MODEL;
+    checkedLoad=plan.load;checkedWho=plan.who;
+    unsigned attached=0,hidden=0;
+    for(auto [ptr,h]:peds_of_model(model,me)){
+        if(!ptr || ptr==src || ptr==g_doll.ptr || g_editor_peds.count(ptr) ||
+           ped_ptr_by_handle(h)!=ptr || entity_model(h)!=model || !bs_same(entity_guid(ptr),h))continue;
+        imported::visual::View v{};v.player=me;v.copy=h;
+        if(!imported::visual::attached(v))continue;
+        ++attached;
+        const auto kit=capture(h);
+        if(kit.size()!=1 || !plan.includes(kit.front().h) || !wd_outer_eligible(kit.front()))continue;
+        for(int i=0;i<plan.count;i++){
+            const auto& row=plan.rows[i];
+            if(row.extra!=kit.front() || !contains(worn,row.base.h) || contains(worn,row.extra.h))continue;
+            if(retired.size()<16)retired.push_back({ptr,h,me,row.extra,model});
+            if(bs_q(bsn::IS_ENTITY_VISIBLE,h)==1 && imported::visual::attached(v)){
+                bs_vis(h,false);
+                if(bs_q(bsn::IS_ENTITY_VISIBLE,h)==0)++hidden;
+            }
+            break;
+        }
+    }
+    logf("fabric: prior copies attached=%u hidden=%u native base=%d extra=%d",attached,hidden,
+         int(contains(worn,plan.rows[0].base.h)),int(contains(worn,plan.rows[0].extra.h)));
+}
+#ifdef MODMEE_LOCAL_GARMENTS
+#include "characters/trial_stream.inc"
+#include "local_garment.inc"
+#include "characters/library_check.inc"
+#include "import_ui.inc"
+#include "ink_pair.inc"
+#endif
 #endif
 bool clothing_rgb::busy()
 {
@@ -4966,6 +5109,15 @@ void VISE_CALL on_tick(void*, double dt)
             gt_tick_leave();
         }
     } tick_lock;
+    // Drop the previous mode's partial interval including the transition tick.
+    static bool editing=false;
+    const bool busy=g_cc.open || g_subj.on || ch_hold() || g_load_screen || g_load_now || importSwitch.running();
+    if (editing!=busy) {
+        tk_reset();
+        g_tkp.t_prev_start=0;
+        g_tkp.since=-1;
+        editing=busy;
+    }
     tk_begin(tk_asked);
     if (dt > 0 && dt < 5)
         g_now += dt;
@@ -4979,12 +5131,9 @@ void VISE_CALL on_tick(void*, double dt)
                  g_subj.on ? "open" : "closed");
             // Script callbacks are not rendered frames. Report the most expensive
             // measured section and lock waits separately, including during gameplay.
-            if (!g_cc.open && g_tkp.ticks && g_tkp.n) {
-                const auto &peak=*std::max_element(g_tkp.part,g_tkp.part+g_tkp.n,
-                    [](const TkPart& a,const TkPart& b){return a.max<b.max;});
-                logf("gameplay timing: %u script ticks avg %.3f ms max %.2f ms over 8 ms %u lock max %.2f ms peak %s %.2f ms",
-                    g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
-                    g_tkp.wait_max,peak.name,peak.max);
+            if (!editing && g_tkp.ticks && g_tkp.n) {
+                tk_game_sample();
+                logf("%s",tk_game_summary.c_str());
                 tk_reset();
             }
             wc_at = g_now;
@@ -5043,6 +5192,12 @@ void VISE_CALL on_tick(void*, double dt)
         g_cfg_check = g_now;
         load_cfg(false);
     }
+    // A layout mismatch cannot be fixed by changing donors. Do not run
+    // the ordinary model reset with an unreadable outfit pool.
+    if (g_stage==Stage::Broken && !g_pool_ok) {
+        hh_clear_targets();
+        return;
+    }
     if (g_base && g_stage != Stage::Init && !(g_stage != Stage::Broken && in_load()))
         choice_tick();  // every tick, also when the look part is stopped
     tk_lap("hotkeys, commands");
@@ -5054,6 +5209,7 @@ void VISE_CALL on_tick(void*, double dt)
             source_reset();
     }
     if (g_stage == Stage::Broken) {
+        cc_failed_look();
         hh_clear_targets();
         return;
     }
@@ -5087,6 +5243,7 @@ void VISE_CALL on_tick(void*, double dt)
         logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
         if (!g_pool_ok) {
             logf("outfit pool code differs from 1.0.2.1 - stopping");
+            cc_local_report();
             g_stage = Stage::Broken;
             return;
         }
@@ -5102,9 +5259,20 @@ void VISE_CALL on_tick(void*, double dt)
     // bodyswap.inc: the other body for a look of the other sex. It runs before the loading check below: the controls go
     // back to the story body as a fade begins (nothing is touched once the screen is black or the loading screen is up).
     tk_lap("start checks");
+    if(garment_visual::active() &&
+       (in_load() || imported::visual::live() || importSwitch.busy() || g_bs.st!=BodySwap::Off))
+        garment_visual::release("actor transition");
     if (imported::visual::live()) {
         if (!in_load()) bs_save_watch();
-        if (imported::visual::tick()) { rig::stop(); hh_clear_targets(); return; }
+        if (imported::visual::tick(true)) {
+            // A custom model mirrors the real player and skips cc_tick. Its
+            // validated source still needs the ordinary walk transitions.
+            const auto& v = imported::visual::view;
+            if (imported::visual::live() && !g_import_panel && !g_bs_sv && !g_bs_sq)
+                walk_visual_tick(v.lead, v.source);
+            imported::studio::update(); surface::pause(); rig::stop(); hh_clear_targets(); tk_lap("imported model");
+            return;
+        }
     }
     const bool bs_hold = bs_tick(!in_load() ? 0 : g_load_black ? 2 : 1);
     tk_lap("body swap");
@@ -5112,7 +5280,7 @@ void VISE_CALL on_tick(void*, double dt)
     // 12-07/08: two of three loads that never ended had a body-shape write as the mod's last act.
     if (in_load()) {
         g_story_open.until = 0;
-        rig::stop();
+        surface::pause(); rig::stop();
         hh_clear_targets();  // A recycled ped must not inherit the outgoing character's collision size.
         static double next_req = 0;
         if (g_stage == Stage::WaitModel && g_now >= next_req) {  // requests only, no ped is touched
@@ -5123,7 +5291,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
 
     if (!bs_hold && !g_bs_on && !g_subj.on && !sync_story_actor()) {
-        rig::stop();
+        surface::pause(); rig::stop();
         hh_clear_targets();
         return;
     }
@@ -5131,12 +5299,12 @@ void VISE_CALL on_tick(void*, double dt)
     gt_tick();       // the dress gate: the game's own outfits for the played one get the look and the set first
     tk_lap("dress gate");
     if (!bs_hold && imported::playtick(dt)) {
-        rig::stop();
+        surface::pause(); rig::stop();
         hh_clear_targets();
         return;
     }
     if (bs_hold) {
-        rig::stop();
+        surface::pause(); rig::stop();
         cc_tick();  // the editor's keys (the story body takes the controls back first) and the people of the world; its parts for the played one hold still
         if (g_subj.on || g_pe.on) hh_tick();
         else hh_clear_targets();
@@ -5144,7 +5312,21 @@ void VISE_CALL on_tick(void*, double dt)
     }
     become_tick();
     tk_lap("become");
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(!in_load() && !g_bs_sv && !g_bs_sq && !g_game_cut && !importSwitch.busy() && !imported::visual::live()){
+        imported::library_check::tick();
+        ai_tick();
+        iu_tick();
+    }
+#endif
+    garment_visual::clock.advance();
     cc_tick();
+    recover_old_garments();
+    if((g_stack_clothes && g_wd_outer.count) || garment_visual::active()){
+        tk_lap("editor: before garment");
+        garment_visual::tick();
+        tk_lap("garment layer");
+    }
     body_preset::tick();
     clothing_rgb::processLive();
     clothing_rgb::sync();
@@ -5157,6 +5339,7 @@ void VISE_CALL on_tick(void*, double dt)
     tk_lap("hair hit");
     if (!activity_holds_target(g_who_played)) ol_tick();  // Jason: a person's whole look
     tk_lap("whole look");
+    surface::tick();
     sk_tick();  // skin tone: the played character's and the saved people's
     tk_lap("skin");
     hc_tick();  // any colour for hair, beard and eyebrows (haircol_game.inc)
@@ -6095,6 +6278,11 @@ extern "C" __declspec(dllexport) void core_tick(double dt)
 extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
+#ifdef MODMEE_LOCAL_GARMENTS
+    iu_shutdown();
+#endif
+    garment_visual::release("shutdown");
+    imported::studio::end();
     imported::visual::leave("editor shutdown");
     imported::release();
     rig::stop();

@@ -31,7 +31,12 @@ struct WardrobeBackend1021 {
         int bad = 0;
         std::string ref;
         std::vector<uint32_t> bad_h;
+#ifdef MODMEE_LOCAL_GARMENTS
+        const auto physical=inkpair::request(want,this);
+        insert_items(c,physical,&bad,&ref,&bad_h);
+#else
         insert_items(c, want, &bad, &ref, &bad_h);
+#endif
         for (uint32_t h : bad_h)
             wd_extra_refused(h);  // a person's own piece of a set: left out of the sets for a while, the rest goes on
         if (bad > 0 || !stream_start(c,req)) {
@@ -54,7 +59,10 @@ struct WardrobeBackend1021 {
             return 0;
         if (request_loaded(req)) {
             bool complete=false;
-            const auto built=coll_items(coll,&complete);
+            auto built=coll_items(coll,&complete);
+#ifdef MODMEE_LOCAL_GARMENTS
+            if(complete)inkpair::expand(built,false);
+#endif
             if (!complete || built.empty() || !wd_preview_complete(expected,built) ||
                 (preview && *preview!=expected && !wd_preview_complete(*preview,built))) {
                 logf("wardrobe: skipped incomplete outfit after %.0f ms", (g_now-at)*1000);

@@ -27,7 +27,29 @@ std::filesystem::path cc_char_file_of(uint32_t who) {
     return std::filesystem::path("mirrors")/std::to_string(who);
 }
 #include "profile_mirror.inc"
+#include "core/settle.hpp"
+void settled_controls(){
+    modmee::SettledControls c;
+    using V=modmee::SettledControls::Values;
+    V wanted{{1,.4f},{2,.6f},{3,.7f}}, live{{1,.1f},{2,.6f},{3,.1f},{4,.1f}};
+    int writes=0;
+    auto put=[&](uint32_t id,float value,float){assert(id==1 && value==.4f);++writes;};
+    assert(!c.inspect(10,2,0) && c.inspect(10,2,1));
+    c.update(wanted,live,1,put);
+    live[3]=.2f;
+    assert(c.inspect(10,2,1.3) && c.update(wanted,live,1.3,put)==1);
+    assert(c.inspect(10,2,1.6) && c.update(wanted,live,1.6,put)==1);
+    assert(!c.inspect(10,2,100) && writes==1);
+    assert(!c.inspect(11,2,101) && c.inspect(11,2,102));
+    c.update(wanted,live,102,put);
+    assert(!c.inspect(11,3,102.4) && c.inspect(11,3,103));
+    live=wanted;
+    c.update(wanted,live,103,put);
+    assert(!c.inspect(11,3,200) && writes==1);
+    puts("PASS settled saved controls, animation yield, dress and profile invalidation, single readback");
+}
 void mirror_tests(){
+    settled_controls();
     assert(std::filesystem::create_directory("mirrors"));
     auto path=cc_char_file_of(PERSCHAR_LUCIA);
     auto write=[&](int v,bool complete){
@@ -41,6 +63,7 @@ void mirror_tests(){
     const auto first=cc_mirror(PERSCHAR_LUCIA).serial;
     std::ofstream(cc_char_file_of(PERSCHAR_JASON))<<"c 2 0.8\n";
     assert(cc_mirror(PERSCHAR_JASON).document.lines.size()==1);
+    assert(cc_mirror(PERSCHAR_JASON).values.at(2)==.8f && lucia_over().at(2)==1);
     write(0,false);
     std::filesystem::last_write_time(path,std::filesystem::last_write_time(path)+std::chrono::seconds(5));
     g_now+=3;

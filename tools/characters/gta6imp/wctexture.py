@@ -12,6 +12,42 @@ TILE=SIZE//4
 PAD=8
 
 
+def linear(x):
+    return np.where(x<=.04045,x/12.92,((x+.055)/1.055)**2.4)
+
+
+def srgb(x):
+    x=x.clip(0,1)
+    y=np.where(x<=.0031308,12.92*x,1.055*x**(1/2.4)-.055)
+    return np.rint(255*y).astype('u1')
+
+
+def sample_axis(lo,span,n,size,wrap,nearest):
+    # Pixel centres in the destination match the UV remap, including
+    # constant coordinates. Filter across repeat seams in linear light.
+    from scipy.sparse import csr_matrix
+    footprint=span*n/(size-1)
+    taps=1 if nearest else min(16,max(1,int(np.ceil(footprint))))
+    x=lo*n+np.arange(size)[:,None]*footprint
+    x=x+((np.arange(taps)+.5)/taps-.5)*footprint
+    if nearest:
+        ix=np.floor(x).astype(int)
+        weights=np.ones_like(x)
+    else:
+        left=np.floor(x-.5).astype(int)
+        frac=x-.5-left
+        ix=np.hstack((left,left+1))
+        weights=np.hstack((1-frac,frac))/taps
+    if wrap==10497:ix%=n
+    elif wrap==33648:
+        ix%=2*n
+        ix=np.minimum(ix,2*n-1-ix)
+    elif wrap==33071:ix=ix.clip(0,n-1)
+    else:raise ValueError('unsupported sampler')
+    rows=np.repeat(np.arange(size),ix.shape[1])
+    return csr_matrix((weights.astype('f').ravel(),(rows,ix.ravel())),shape=(size,n))
+
+
 def atlas_tile(dest, js, buf, material, uv, vertex_tint=None,region=None):
     """Bake repeats over each primitive's full UV rectangle. Keep seams split."""
     m=js['materials'][material]
@@ -20,7 +56,7 @@ def atlas_tile(dest, js, buf, material, uv, vertex_tint=None,region=None):
     if factor[3]!=1 or m.get('alphaMode','OPAQUE')!='OPAQUE':
         raise ValueError('atlas requires opaque materials')
     x,y,side=region or (material%4*TILE,material//4*TILE,TILE)
-    if side not in (TILE,TILE//2) or min(x,y)<0 or max(x,y)+side>SIZE or x%side or y%side:
+    if side not in (SIZE,TILE*2,TILE,TILE//2) or min(x,y)<0 or max(x,y)+side>SIZE or x%side or y%side:
         raise ValueError('invalid atlas region')
     if 'baseColorTexture' in p:
         texture=js['textures'][p['baseColorTexture']['index']]
@@ -33,24 +69,28 @@ def atlas_tile(dest, js, buf, material, uv, vertex_tint=None,region=None):
         t=np.divide(uv-lo,span,out=np.full(uv.shape,.5),where=span>0)
         # Resample full periods, preserving the material factor in linear light.
         padded=side-PAD*2
-        def axis(axis,n,key):
-            a=(lo[axis]+(np.arange(padded)+.5)*span[axis]/padded)*n
-            wrap=sampler.get(key,10497)
-            if wrap==10497: return np.floor(a).astype(int)%n
-            if wrap==33648:
-                k=np.floor(a).astype(int)%(2*n)
-                return np.minimum(k,2*n-1-k)
-            if wrap==33071: return np.floor(a).astype(int).clip(0,n-1)
-            raise ValueError('unsupported sampler')
-        pix=np.asarray(img)[np.ix_(axis(1,img.height,'wrapT'),axis(0,img.width,'wrapS'))]/255.
-        lin=np.where(pix<=.04045,pix/12.92,((pix+.055)/1.055)**2.4)*factor[:3]
+        shrinking=max(span*img.size)>padded
+        nearest=sampler.get('minFilter' if shrinking else 'magFilter') in (9728,9984,9986)
+        sx,sy=[sample_axis(lo[i],span[i],n,padded,sampler.get(key,10497),nearest)
+               for i,(n,key) in enumerate(zip(img.size,('wrapS','wrapT')))]
+        lin=np.empty((padded,padded,3),'f')
+        lut=linear(np.arange(256,dtype='f')/255)
+        pixels=np.asarray(img)
+        # Only decode the rows actually used by this tile.
+        rows=np.unique(sy.indices)
+        reduced=sy[:,rows]
+        for channel in range(3):
+            filtered=np.empty((len(rows),padded),'f')
+            for start in range(0,len(rows),256):
+                block=rows[start:start+256]
+                filtered[start:start+256]=(sx@lut[pixels[block,:,channel]].T).T
+            lin[:,:,channel]=(reduced@filtered)*factor[channel]
         if vertex_tint is not None:
             lin*=vertex_tint(t)
     else:
         lin=np.broadcast_to(factor[:3],(side-2*PAD,side-2*PAD,3))
         t=np.full_like(uv,.5)
-    colour=np.where(lin<=.0031308,12.92*lin,1.055*lin**(1/2.4)-.055)
-    dest[y:y+side,x:x+side]=np.pad(np.rint(255*colour).clip(0,255).astype('u1'),((PAD,PAD),(PAD,PAD),(0,0)),mode='edge')
+    dest[y:y+side,x:x+side]=np.pad(srgb(lin),((PAD,PAD),(PAD,PAD),(0,0)),mode='edge')
     return (t*(side-2*PAD-1)+PAD+.5+[x,y])/SIZE
 
 

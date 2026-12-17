@@ -20,9 +20,13 @@ constexpr int CF_N = static_cast<int>(std::size(CF_CTLS));
 constexpr float FIT_LO = -6.f, FIT_HI = 10.f;  // centimetres
 float g_cf_v[CF_N] = {};
 bool g_cf_dirty = true;
+namespace finish = modmee::finish;
+finish::Settings g_finish;
+bool g_finish_allowed = false;
 struct CfBone {
     const char* name;
     int grp;
+    int field = -1; // body scale, separate from garment translation
 };
 const CfBone CF_BONES[] = {
     {"gm_bra_c_spine4_c", 5},
@@ -166,6 +170,33 @@ const CfBone CF_BONES[] = {
     {"gm_u01_r_thigh01_cf", 3},
     {"gm_u01_r_thigh01_o", 3},
     {"gm_u01_r_trap", 4},
+    {"gm_l01_l_calf01_cb", 3},
+    {"gm_l01_l_calf01_cf", 3},
+    {"gm_l01_l_calf01_i", 3},
+    {"gm_l01_l_calf01_o", 3},
+    {"gm_l01_l_calf02_cb", 3},
+    {"gm_l01_l_calf02_cf", 3},
+    {"gm_l01_l_calf02_i", 3},
+    {"gm_l01_l_calf02_o", 3},
+    {"gm_l01_r_calf01_cb", 3},
+    {"gm_l01_r_calf01_cf", 3},
+    {"gm_l01_r_calf01_i", 3},
+    {"gm_l01_r_calf01_o", 3},
+    {"gm_l01_r_calf02_cb", 3},
+    {"gm_l01_r_calf02_cf", 3},
+    {"gm_l01_r_calf02_i", 3},
+    {"gm_l01_r_calf02_o", 3},
+    {"bm_stomach", -1, finish::Waist},
+    {"bm_stomachupper", -1, finish::Waist},
+    {"bm_stomach_low", -1, finish::Waist},
+    {"bm_l_butt", -1, finish::HipL},
+    {"bm_r_butt", -1, finish::HipR},
+    {"bm_l_thigh", -1, finish::ThighL},
+    {"bm_r_thigh", -1, finish::ThighR},
+    {"bm_l_calf", -1, finish::CalfL},
+    {"bm_r_calf", -1, finish::CalfR},
+    {"bm_l_breast", -1, finish::ChestL},
+    {"bm_r_breast", -1, finish::ChestR},
     {"skel_l_upperarm", 6},
     {"skel_r_upperarm", 6},
     {"skel_l_forearm", 7},
@@ -176,6 +207,7 @@ const CfBone CF_BONES[] = {
 struct CfEnt {
     int slot = -1, grp = 0, pslot = -1, fol = -1;  // fol: the jiggle spring this bone goes along with, fw: how much of it
     int bone = -1, parent = -1;
+    float extra = 0;
     float fw = 0;
     float bt[3] = {}, lt[3] = {};
     bool seen = false, release = false;
@@ -220,7 +252,7 @@ bool cf_need()
     for (float v : g_cf_v)
         if (v != 0)
             return true;
-    return jg_any();
+    return jg_any() || (g_finish_allowed && g_finish.scaled());
 }
 // Wardrobe swaps can reuse a skeleton with the same slot count. Check
 // the whole binding, including spring parents, before touching any slot.
@@ -253,6 +285,24 @@ void cf_pose(uintptr_t skel)
         if (e.slot < 0 || e.slot >= n)
             continue;
         float* local = reinterpret_cast<float*>(buf + static_cast<size_t>(e.slot) * 48);
+        if (e.grp < 0) {
+            // Scale the body helpers, never the articulated joints. Preserve bone
+            // length along X and recover held axes before applying a fresh pose.
+            float* scale=local+8;
+            if (e.release) {
+                if (e.seen) for (int a=1;a<=2;++a)
+                    if (scale[a]==e.lt[a]) { scale[a]=e.bt[a]; ++wrote; }
+                e.seen=false;
+                continue;
+            }
+            if (!pose_base(e.seen,scale,e.lt,e.bt,3)) continue;
+            if (e.bt[1]<=0 || e.bt[2]<=0 || e.bt[1]>8 || e.bt[2]>8) continue;
+            for (int a=1;a<=2;++a) scale[a]=e.bt[a]*e.extra;
+            memcpy(e.lt,scale,sizeof e.lt);
+            e.seen=true;
+            ++wrote;
+            continue;
+        }
         if (e.release) {
             // A held preview pose can still contain the previous slider output.
             // Restore only a complete match, once. Never overwrite new animation.
@@ -294,7 +344,7 @@ void cf_pose(uintptr_t skel)
         const float len = std::sqrt(e.bt[1] * e.bt[1] + e.bt[2] * e.bt[2]);
         if (!std::isfinite(len))
             continue;
-        float o = len < 0.01f ? 0.f : S->off[e.grp];
+        float o = len < 0.01f ? 0.f : S->off[e.grp]+e.extra;
         if (o < -len * 0.8f)
             o = -len * 0.8f;  // never through the bone
         const float ul = len < 0.01f ? 1.f : len;
@@ -340,11 +390,17 @@ void cf_bind(bool say)
     int per[CF_N] = {};
     int followers = 0;
     for (const CfBone& b : CF_BONES) {
+        const bool scaling=b.field>=0;
+        float extra=0;
+        if (scaling) {
+            if (!g_finish_allowed || g_finish.v[b.field]==100) continue;
+            extra=float(g_finish.v[b.field])*.01f;
+        } else if (g_finish_allowed && g_finish.scaled()) extra=g_finish.offset(b.name,b.grp);
         float fw = 0;
         int fol = cf_follow(b.name, fw);
         if (fol >= 0 && !jg_active(fol / 2))
             fol = -1;
-        if (S->off[b.grp] == 0 && fol < 0)
+        if (!scaling && !extra && S->off[b.grp] == 0 && fol < 0)
             continue;
         const int bi = un_bone_idx(s.obj, st_bone_id(b.name));
         int16_t slot = -1, pslot = -1;
@@ -353,18 +409,19 @@ void cf_bind(bool say)
         const int pb = fol >= 0 ? fs_parent(s, bi) : -1;
         if (fol >= 0 && (pb < 0 || pb >= static_cast<int>(s.count) || !rd(s.slot_tab() + size_t(pb) * 2, pslot) || pslot < 0 || pslot >= s.n))
             fol = -1, pslot = -1;
-        if (S->off[b.grp] == 0 && fol < 0)
+        if (!scaling && !extra && S->off[b.grp] == 0 && fol < 0)
             continue;
         if (taken[slot]) { cf_fault(); return; } // two named bones alias the same transform
         taken[slot] = true;
         CfEnt& e = S->e[S->n++];
         e.slot = slot, e.grp = b.grp, e.bone = bi;
         followers += fol >= 0;
-        ++per[b.grp];
+        if (!scaling) ++per[b.grp];
         if (reuse)  // keep what is known about the game's own values
             for (int i = 0; i < live->n; ++i)
                 if (live->e[i].slot == slot && live->e[i].bone == bi && live->e[i].grp == b.grp)
                     e = live->e[i];
+        e.extra=extra;
         e.release = false;
         e.parent = pb, e.pslot = pslot, e.fol = fol, e.fw = fw;
     }

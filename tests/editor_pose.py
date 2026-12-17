@@ -33,7 +33,7 @@ bool cc_doll_unseen(){return false;}
 bool same_h(int a,int b){return a==b;}
 uintptr_t cc_doll_ptr(){return 12;}
 uintptr_t real_player_ptr(){return real;}
-uintptr_t ped_ptr_by_handle(int h){return h==5?12:0;}
+bool gt_ped_live(uintptr_t p){return p==12;} int entity_guid(uintptr_t p){return p==12?5:0;}
 uintptr_t cc_pose_target()
 ''' + target + r'''
 }
@@ -93,12 +93,21 @@ int main(){
         assert(updates==i && next.local[1][3]==1 && next.local[1][5]==.25f);
         assert(next.local[2][4]==float(i) && next.local[1][8]==2.0f);
     }
+    for(int m=2;m<=7;++m){
+        a.local[1][0]=a.local[1][1]=a.local[1][2]=0; a.local[1][3]=1;
+        assert(start(12,m));phase=.5f;pose(s);
+        float w=a.local[1][3];assert(w<1.f&&w>.96f);
+        for(int k=0;k<500;++k){pose(s);assert(a.local[1][3]==w);}
+        assert(a.local[1][5]==.25f && a.local[1][8]==2.f);
+    }
+    assert(updates==120+6*501);
+    const int finished=updates;
     a.map[1]=2;a.local[1][3]=.4f;pose(s);
-    assert(!active && a.local[1][3]==.4f && updates==120);
+    assert(!active && a.local[1][3]==.4f && updates==finished);
     a.map[1]=1;assert(start(12));pose(s);
     sk.part+=8;pose(s);assert(!active);
     assert(start(12));pose(s);stop();a.local[1][3]=.6f;pose(s);
-    assert(!active && a.local[1][3]==.6f && updates==120);
+    assert(!active && a.local[1][3]==.6f && updates==finished);
     puts("PASS preview identity, 120 poses across buffers, live face translation/scale, remap and release");
 }
 '''

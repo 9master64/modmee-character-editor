@@ -25,16 +25,20 @@ def sha(p):
     return hashlib.sha256(p.read_bytes()).hexdigest()
 
 
-def weld(v,f,weights,joints,maps,materials,ids,atlas,skipped,meta):
+def weld(v,f,weights,joints,maps,materials,ids,atlas,skipped,meta,groups=None):
     # Average weights over coincident source vertices before any cut.
-    u,inv=np.unique(np.round(v,6),axis=0,return_inverse=True)
+    rows=np.round(v,6)
+    if groups is not None:rows=np.column_stack((rows,groups))
+    u,inv=np.unique(rows,axis=0,return_inverse=True)
+    layer=u[:,3].astype(int) if groups is not None else None
+    u=u[:,:3]
     inv=inv.ravel()
     w=np.zeros((len(u),len(joints)))
     np.add.at(w,inv,np.vstack(weights))
     w/=w.sum(1,keepdims=True)
     nz=inv[f]
     good=np.all(np.diff(np.sort(nz,axis=1),axis=1)>0,axis=1)
-    return SimpleNamespace(v=u,w=w,joints=joints,faces=f[good],inv=inv,
+    return SimpleNamespace(v=u,w=w,layer=layer,joints=joints,faces=f[good],inv=inv,
         uv=np.vstack(maps),materials=materials,mat=np.array(ids)[good],atlas=atlas,
         skipped=skipped+int((~good).sum()),credit=meta)
 
@@ -185,7 +189,29 @@ def corner_digest(rows):
     return hashlib.sha256(np.sort(rows)).hexdigest()
 
 
-def emit(obj,b,p,skin,box,out,stem,selection,frames):
+def edit_regions(obj,positions,triangles,original_faces):
+    """Map split, reordered render vertices to isolated editable surfaces."""
+    tags=np.zeros(len(positions),dtype='u1')
+    labels={'iris':9,'irises':9,'pupil':10,'pupils':10,'teeth':11,'tooth':11}
+    if obj.layer is not None:
+        for i,layer in enumerate(obj.credit['clothes'],1):
+            if layer['joint']<0:
+                tags[obj.layer[positions]==i]=i
+    # Do not guess from colour, coordinates or a texture atlas. Require
+    # separate materials and disjoint corners, including across UV seams.
+    for label in np.unique(obj.mat):
+        words=label.lower().replace('_',' ').replace('.',' ').replace('-',' ').split()
+        words=[w for w in words if w not in ('left','right','l','r','upper','lower','modmee') and not w.isdecimal()]
+        code=labels.get(' '.join(words))
+        if not code:continue
+        faces=obj.mat[original_faces]==label
+        used=np.unique(triangles[faces])
+        if obj.layer is not None:used=used[obj.layer[positions[used]]==0]
+        if len(used) and not np.isin(used,triangles[~faces]).any():tags[used]=code
+    return tags
+
+
+def encode_part(obj,b,p,skin,box,selection,frames):
     used,tri=np.unique(obj.faces[selection],return_inverse=True)
     local,inv=np.unique(obj.inv[used],return_inverse=True)
     mesh=SimpleNamespace(P=p[local],U=obj.uv[used],F=tri.reshape(-1,3),ids=inv.ravel())
@@ -206,6 +232,14 @@ def emit(obj,b,p,skin,box,out,stem,selection,frames):
     subset=(ids,indices_local,normals[selected],tangents[selected])
     rows={k:(j[local],w[local]) for k,(j,w) in skin[1].items()}
     blobs,ind,tri,table,rows=K.encode(mesh,b,rig=(skin[0],rows),atlas=True,box=box,frames=subset)
+    return blobs,ind,tri,table,rows,mesh,local,order
+
+
+def emit(obj,b,p,skin,box,out,stem,selection,frames):
+    blobs,ind,tri,table,rows,mesh,local,order=encode_part(obj,b,p,skin,box,selection,frames)
+    if stem.endswith('_whole') and getattr(obj,'custom',False):
+        faces=np.flatnonzero(selection)
+        obj.edit_regions=edit_regions(obj,local[ind],tri,faces if order is None else faces[order])
     blocks=(out/'diffuse.bc1.s4k').read_bytes()
     files={}; lods=0
     for suffix,(raw,v) in blobs.items():
@@ -251,6 +285,15 @@ def build(path,sex,src,out,*,prepared=None):
     if obj.credit['sha256']!=sha(path): raise ValueError('input changed during conversion')
     b=A.load_rig(src.resolve(),sex)
     p,t=retarget(obj,b)
+    if getattr(obj,'layer',None) is not None:
+        from tools.layers import settle
+        settle(obj,p)
+    from tools.skinning import check
+    obj.w,stats=check(p,obj.inv[obj.faces],obj.w,getattr(obj,'smooth_weights',False))
+    obj.credit['weights']=stats
+    print('Skinning:',stats['vertices'],'positions,',stats['rigid'],'rigid,',stats['reduced_to_four'],
+          'with more than four influences, sharp short edges',stats['sharp_before'],'to',stats['sharp_after'],
+          'changed vertices',stats['changed'])
     skin=weights(obj,b)
     segmented=getattr(obj,'segmented',False)
     target=out/(path.stem+'-'+sex)

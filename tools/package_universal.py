@@ -128,7 +128,7 @@ def finish(build, vise, folder, output):
     for name, raw in source.items():
         if name in ("LICENSE", "NOTICE.md", "NOTICE-wardrobe.md", "NOTICE-Z-ROX.md"):
             files["Licenses/" + name] = raw
-        if name.startswith("tools/characters/") or name in ("tools/README.md", "tools/prepare_character.py"):
+        if name.startswith(("tools/characters/", "tools/clothing/")) or name in ("tools/TattooStudio.html", "tools/README.md", "tools/prepare_character.py", "tools/material_colours.py"):
             files[name] = raw
     files["Modmee-source.zip"] = archive({
         **source, "REVISION.txt": files["REVISION.txt"], "SOURCE-SHA256.txt": manifest(source)})

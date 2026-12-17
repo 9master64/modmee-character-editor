@@ -33,7 +33,22 @@ struct CcRow {
     uint32_t dye_item = 0; // actual item ID, independent of the thumbnail and its cache key
     int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };
+// Three compact columns, two large columns or one large card per style.
+inline void arrange_cards(std::vector<CcRow>& rows,size_t first,int style) {
+    int col=0;
+    for(size_t i=first;i<rows.size();++i) {
+        auto& r=rows[i];
+        if(r.kind!=6 || r.pic<50 || r.pic>52){col=0;continue;}
+        if(r.pic==51 && style!=2)continue;
+        r.gx=col;
+        r.pic=col ? 52 : 50;
+        col=(col+1)%(style==0 ? 3 : 2);
+    }
+}
 struct CcView {
+    bool inline_load=false;
+    bool model_edit=false;
+    int card_style=0;
     uint64_t import_id = 0;  // only a close event from this preview can cancel it
     bool operator==(const CcView&) const = default;
     uint32_t dye_session = 0;

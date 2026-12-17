@@ -81,7 +81,10 @@ void wd_press(int act,int arg,int chip){
     wd_changed(wd_arg_label(arg));
 }
 ''' + part('wear_ui.inc','uint32_t wd_worn_choice(', '// Offer an explicit try-on.') + part(
-    'creator.inc', 'bool g_su_preview = true;', '// shop logic: a wardrobe page') + part(
+    'creator.inc', 'bool g_su_preview = true;', '// The game can dress the player independently') + r'''
+// The mask-only fixture does not own a saved shirt.
+struct { uint32_t revision=0; bool current(int) const { return false; } } g_outfit_pick;
+''' + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page') + part(
     'creator.inc', 'bool cc_has_search(', '// shop-ui: the person\'s Save row') + r'''
 // Keep the search box and the first two masks. The first result can change
 // without changing row number, category, or the character being edited.

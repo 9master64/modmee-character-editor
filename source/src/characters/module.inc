@@ -198,6 +198,55 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     g_cfg.import_kit=(dir/L"kits").string();logf("import character pid=%lu bank=%u",GetCurrentProcessId(),i);
     return VISE_OK;
 }
+// Called synchronously under the same editor gate as step. Only prepare
+// an untouched, verified module. No actor, catalogue insert or camera.
+extern "C" __declspec(dllexport) int modmee_character_prepare_v1(uint64_t magic,uint32_t kit){
+    namespace m=ai::mage;
+    if(magic!=0x4d4d434800320001ULL||!g_log||m::index32>=8||m::current11().kit!=kit||
+       m::receipt.pending||m::selected||m::shared||photo::started||photo::approved||photo::delivered||
+       !ai::g_items.empty()||ai::stagedRaw.owner)return 0;
+    try{
+        std::string why;
+        if(!find_image()||!imp::build_ok(why)||!photo::saveClear())return 0;
+        const auto dir=m::path32/L"kits/additem-arm3-f";
+        const auto& profile=m::profiles32[m::index32];
+        std::vector<ai::PItem> plan;
+        if(!ai::plan_read(dir,plan,why)||plan.size()!=1)return 0;
+        const auto& item=plan.front();
+        const std::string stem=std::string(profile.stem)+"_whole";
+        if(item.tag!="f"||item.kit!=kit||item.kit_name!=profile.stem||item.files.size()!=3||
+           item.donor!=m::donor||item.sex!=2||item.map.size()!=1||item.map.front().from!=m::source||
+           item.map.front().to!=profile.mesh[0]||item.map.front().stem!=stem)return 0;
+        for(int i=0;i<3;i++){
+            const auto k=i==0?1:i==1?0:2;
+            if(item.files[i].name!=stem+modmee::MeshManifest::suffix[k]+".zdd")return 0;
+        }
+        ai::Added files;
+        return ai::files_in(dir,"arm3",item,files,why,true)?1:0;
+    }catch(...){return 0;}
+}
+extern "C" __declspec(dllexport) unsigned modmee_character_leads_v1(){return 3;}
+extern "C" __declspec(dllexport) int modmee_character_ready_v1(){
+    using namespace photo;
+    if(!g_log)return -2;
+    if(delivered)return 0;
+    if(trial.phase==held)return -6;
+    return approved||started?-4:0;
+}
+// Optional progress query, called on the same script thread as step.
+extern "C" __declspec(dllexport) int modmee_character_status_v1(){
+    using namespace photo;
+    using namespace modmee::models;
+    if(delivered)return Complete;
+    if(retryNotice)return retryNotice;
+    if(trial.phase==held)return trial.problem?trial.problem:Held;
+    if(trial.phase==drain)return Returning;
+    if(trial.phase==upload)return Loading+trial.resident;
+    if(trial.phase==waiting)return Creating;
+    if(trial.phase==dressing||trial.phase==settling)return Dressing;
+    if(trial.phase==showing)return trial.view?Second:First;
+    return Checking;
+}
 // Called synchronously by the editor, on the script thread under its dress gate lock.
 // No background thread or independent input. The receiver takes ownership only on success.
 extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double dt,int mode,DWORD idle,photo::Transfer cb,uintptr_t* actor){
@@ -206,34 +255,82 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
     *actor=0;
     if(mode==0){*actor=ai::mage::current11().kit;return 0;}
     if(mode==1){
+        retryNotice=0;
         g_cfg.import_kit=(ai::mage::path32/L"kits").string();
         if(delivered){
-            if(!noEntity(trial.life.h)||trial.life.birth.live(trial.actor)||!cameraGone()||!at::drained()||!stream10::off())return -3;
+            const bool gone=noEntity(trial.life.h),prior=trial.life.birth.live(trial.actor);
+            const bool camera=cameraGone(),drained=at::drained(),off=gone && !prior && camera && drained && stream10::off();
+            if(!gone || prior || !camera || !drained || !off){
+                logf("Replay deferred gone=%d prior=%d cameraGone=%d drained=%d streamOff=%d",gone,prior,camera,drained,off);
+                return -3;
+            }
             trial=Trial{};at::target={};reuse=true;delivered=false;started=false;approved=false;
         }
         if(approved||started||!idle)return -4;
+        if(trial.auditPending){
+            if(trial.phase!=drain||trial.canReplay)return -6;
+            trial.auditPending=false;
+        }
         expectedInput=idle;aborting=false;approved=true;
         logf("PLAY21 armed replay=%d",reuse);
     }
     if(!approved)return -5;
     if(mode==3)aborting=true;
+    // The editor may cancel when a save starts while the module is still
+    // checking the scene. Re-arm only before any side effect of this trial.
+    // A previously delivered slot keeps its existing replay requirements.
+    auto cleanPause=[](){
+        return aborting && trial.phase==start && !trial.initial && !trial.uncertain &&
+       !trial.actor && !trial.marked && !trial.copy.valid() && !trial.job.active &&
+       !coll_valid(trial.coll) && trial.noLoan() && cameraGone() && at::drained() &&
+       !stream10::active.load() && !stream10::mapping && !stream10::watching &&
+       !stream10::installed && !at::installed && !mg::shared &&
+       labtrial::row::st==labtrial::row::R_IDLE &&
+       (reuse || waitingAssets || (!mg::receipt.pending && !mg::selected && ai::g_items.empty()));
+    };
+    auto resetPause=[](){
+        logf("Import paused during preflight, slot ready for another request");
+        trial=Trial{};aborted12=false;started=false;approved=false;aborting=false;
+        return -1;
+    };
+    if(cleanPause())return resetPause();
     if(!started&&(aborting||!ticket(2)||!identity())){approved=false;return -1;}
     receive=cb;
     on_tick(nullptr,dt);
     receive=nullptr;
+    if(trial.pausedAtStart){
+        if(cleanPause())return resetPause();
+        trial.pausedAtStart=false;
+        trial.finish(GetTickCount64(),false,"preflight cleanup");
+    }
     if(delivered)return 2;
+    if(trial.phase==drain&&trial.auditPending){
+        approved=false;started=false;aborting=false;
+        retryNotice=modmee::models::CheckingReturn;
+        return -3;
+    }
     if(trial.phase==drain&&!trial.initial&&!trial.actor&&!trial.copy.valid()&&!trial.job.active&&!coll_valid(trial.coll)&&
        !mg::receipt.pending&&!mg::selected&&!mg::shared&&trial.noLoan()&&cameraGone()&&at::drained()&&ai::g_items.empty())
         trial.phase=held;
     if(trial.marked)*actor=trial.actor;
+    if(trial.phase==held && trial.parked && waitingAssets && !trial.uncertain &&
+       !trial.actor && !trial.marked && !trial.copy.valid() && !trial.job.active &&
+       !coll_valid(trial.coll) && trial.noLoan() && cameraGone() && at::drained() &&
+       stream10::off() && !stream10::isolated && !mg::shared && mg::receipt.pending &&
+       mg::selected==trial.arm){
+        const int count=trial.resident;
+        trial=Trial{};aborted12=false;started=false;approved=false;aborting=false;
+        return -7-count;
+    }
     if(trial.phase==held && trial.canReplay && !trial.marked && !trial.copy.valid() &&
        !trial.job.active && !coll_valid(trial.coll) && trial.noLoan() && cameraGone() &&
        at::drained() && stream10::off() && !aborted12 && trial.life.erased &&
        noEntity(trial.life.h) && !trial.life.birth.live(trial.actor)){
         // Retain the private assets as after a successful return. No change
         // to any registration, no transfer, no automatic restart.
+        retryNotice=trial.retryCandidate?trial.problem:0;
         trial=Trial{};at::target={};reuse=true;started=false;approved=false;aborting=false;
-        return -1;
+        return retryNotice?-3:-1;
     }
     if(trial.phase==held){
         if(!stream10::off() || trial.initial || trial.marked || trial.actor || trial.copy.valid() || trial.job.active ||
@@ -245,6 +342,12 @@ extern "C" __declspec(dllexport) int modmee_character_step(uint64_t magic,double
         return -1;
     }
     return 1;
+}
+extern "C" __declspec(dllexport) int modmee_character_view_step_v1(uint64_t magic,double dt,int mode,DWORD idle,photo::Transfer cb,uintptr_t* actor,photo::Viewer frames){
+    if(!frames||photo::viewer)return -2;
+    struct Reset { ~Reset(){photo::viewer=nullptr;} } reset;
+    photo::viewer=frames;
+    return modmee_character_step(magic,dt,mode,idle,cb,actor);
 }
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*){
     photo::stream10::off();

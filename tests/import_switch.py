@@ -14,6 +14,13 @@ code = r"""
 #include <map>
 #include <string>
 #include "import_switch.hpp"
+#include "core/save_window.hpp"
+modmee::SaveWindow g_save_window;
+#include "core/model_list.hpp"
+int choice=3;int locate(int i){return i;}
+modmee::models::Slot library[8];
+int stageCode=0;
+void stageLibrary(){} int progress(){return stageCode;}bool picker=false;
 using DWORD=uint32_t;
 struct LASTINPUTINFO { unsigned size; DWORD dwTime; };
 bool GetLastInputInfo(LASTINPUTINFO* p){p->dwTime=1;return true;}
@@ -35,7 +42,7 @@ bool g_bs_sv,g_bs_sq,g_npc_browse,g_bs_test,loading,blocked32[8]{};
 bool gameFront(){return true;}
 bool who_fresh(){return true;}
 bool allowed(){return !loading;}
-namespace row {bool lucia(){return true;}bool quiet_world(){return true;}}
+namespace row {bool lead(){return true;}bool quiet_world(){return true;}}
 bool su_tryon_on(){return false;}
 bool in_load(){return loading;}
 bool coll_valid(int){return false;}
@@ -50,13 +57,21 @@ bool exists(Player){return true;}
 namespace bsn {constexpr int IS_ENTITY_VISIBLE=0;}
 int bs_q(int,Player){return visible;}
 int story_alpha(Player){return 255;}
-void cc_toggle(){g_cc.open=false;}
+bool loadingShown=false,handedOff=false;
+void cc_toggle(){assert(loadingShown);g_cc.open=false;}
 void release(){}
+struct {double until;uint32_t gen,who;int key;}g_story_open;
+double g_now=0;struct {int editor_vk=116;}g_cfg;
+bool editAfterLoad=true;
+namespace visual{bool live(){return true;}}
 namespace panel {
+int tracks=0;
+void track(bool front){assert(front);++tracks;}
+void handedOff(){::handedOff=true;}
 bool stop=false;
 bool cancelled(){return stop;}
 void hide(){}
-void show(const char*){}
+void show(const std::string&){loadingShown=true;}
 void report(const std::string&){}
 bool dismissing(uint64_t){return false;}
 }
@@ -76,6 +91,11 @@ int entry(uint64_t,double,int mode,DWORD idle,bool(*transfer)(),uintptr_t* actor
     modes.push_back(mode);*actor=result==1?42:0;
     return result;
 }
+uint32_t viewerFrames(){return 42;}
+int hostedStep(uint64_t a,double d,int m,DWORD idle,bool(*transfer)(),uintptr_t* actor,uint32_t(*frame)()){
+    assert(frame()==42);return entry(a,d,m,idle,transfer,actor);
+}
+decltype(&hostedStep) viewStep=nullptr;
 """ + tick + r"""
 void arm(){
     assert(importSwitch.arm(target()));
@@ -92,6 +112,7 @@ int main(){
     arm();ms+=3000;importSwitch.cancel(); // re-arm before any idle tick
     start();result=2;
     assert(playtick(.1) && modes.back()==2 && !importSwitch.busy() && !marked);
+    assert(handedOff);loadingShown=false;
     g_cc.open=true;visible=false;
     arm();assert(!g_cc.open);
     ms+=4000;assert(!playtick(.1)&&modes.empty());
@@ -116,6 +137,47 @@ int main(){
         assert(playtick(.1) && modes.back()==3 && !importSwitch.busy());
         assert(!marked && g_editor_peds.empty() && !blocked32[bank]);
     }
+    g_save_window.started(ms);ms+=61900;g_save_window.started(ms);
+    assert(!g_save_window.soon(ms+55000));
+    ms+=62000;g_save_window.started(ms);ms+=49000;arm();
+    ms+=900;assert(!playtick(.1)&&modes.empty());
+    ms+=12100;g_bs_sv=true;g_save_window.started(ms);
+    assert(!playtick(.1)&&modes.empty());
+    g_bs_sv=false;ms+=900;assert(!playtick(.1));
+    ms+=400;result=-3;assert(playtick(.1)&&modes.size()==1);
+    assert(!blocked32[bank] && choice==3 && note.find("Previous model")!=std::string::npos);
+    assert(!g_save_window.soon(ms+65000));
+    using namespace modmee::models;
+    assert(picker && library[3].status(false)=="Retry");
+    for(int i=0;i<=3;++i)assert(problem(-7-i,0).find(std::to_string(i)+" of 3")!=std::string::npos);
+    assert(problem(-6,Timeout).find("0 of 3")!=std::string::npos);
+    assert(problem(-6,Save).find("save")!=std::string::npos);
+    assert(modmee::models::progress(Loading+2,false).find("2 / 3")!=std::string::npos);
+    ms+=65000;viewStep=hostedStep;g_cv.on=true;g_ccam.held=true;
+    start();result=-7;
+    assert(playtick(.1)&&!importSwitch.busy()&&!blocked32[bank]&&library[bank].meshes==0);
+    start();result=-8;auto seq=importSwitch.sequence();
+    assert(playtick(.1)&&importSwitch.pending()&&choice==3&&importSwitch.sequence()==seq);
+    assert(!playtick(.1));ms+=400;assert(playtick(.1)&&!importSwitch.busy()&&!blocked32[bank]);
+    assert(panel::tracks>=3&&library[3].retry);
+    start();g_bs_sv=true;result=-1;assert(playtick(.1)&&importSwitch.pending());
+    g_bs_sv=false;assert(!playtick(.1));ms+=400;result=2;assert(playtick(.1)&&!importSwitch.busy());
+    start();panel::stop=true;g_bs_sv=true;result=-1;assert(playtick(.1)&&!importSwitch.busy());
+    panel::stop=g_bs_sv=false;
+    for(int why:{int(Save),int(SceneChanged),int(CheckingReturn)}){
+        start();stageCode=why;g_bs_sv=why==Save;result=-3;
+        auto original=importSwitch.sequence();
+        assert(playtick(.1)&&importSwitch.pending()&&importSwitch.sequence()==original);
+        if(g_bs_sv){ms+=600;assert(!playtick(.1)&&importSwitch.pending());}
+        g_bs_sv=false;assert(!playtick(.1));ms+=400;
+        assert(playtick(.1)&&!importSwitch.busy()&&!blocked32[bank]&&library[bank].retry);
+        assert(note==problem(-3,why)&&note.find("Retry")!=std::string::npos);
+        start();result=2;assert(playtick(.1)&&!importSwitch.busy()&&library[bank].reason.empty());
+    }
+    stageCode=0;
+    start();result=2;assert(playtick(.1)&&library[3].reason.empty());
+    start();result=-4;assert(playtick(.1)&&blocked32[bank]&&!library[3].retry);
+    assert(note.find("Retry")==std::string::npos);
     puts("PASS real import tick: re-arm clock, pending invalidation, timeout, successful transfer, visibility wait, cancel, ten abort/drain paths");
 }
 """

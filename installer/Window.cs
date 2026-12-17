@@ -6,8 +6,8 @@ using System.Linq;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.37.2")]
-[assembly:System.Reflection.AssemblyVersion("0.37.2.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.38.0")]
+[assembly:System.Reflection.AssemblyVersion("0.38.0.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace Modmee.Setup
@@ -19,6 +19,7 @@ namespace Modmee.Setup
         readonly TextBox path = new TextBox();
         readonly CheckBox upgrade = new CheckBox();
         readonly Label summary = new Label(), detail = new Label(), note = new Label();
+        readonly Button shapes = new Button {Text="Import shapes"};
         readonly Button pictures = new Button {Text="Build pictures"};
         readonly Button install = new Button(), undo = new Button();
         readonly Color mint = Color.FromArgb(108,238,196), ink = Color.FromArgb(19,24,33),
@@ -34,13 +35,13 @@ namespace Modmee.Setup
             Font=new Font("Segoe UI",10);
             BackColor=ink; ForeColor=Color.White;
             StartPosition=FormStartPosition.CenterScreen;
-            ClientSize=new Size(688,480);
+            ClientSize=new Size(688,528);
             FormBorderStyle=FormBorderStyle.FixedSingle; MaximizeBox=false;
             AutoScaleMode=AutoScaleMode.Dpi;
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="WINDOWS x64  /  0.37.2", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="WINDOWS x64  /  0.38.0", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -60,6 +61,10 @@ namespace Modmee.Setup
             note.ForeColor=muted; Add(note,34,297,623,93);
             Style(install,true); Style(undo,false);
             Style(pictures,false); Add(pictures,258,401,151,47);
+            Style(shapes,false); Add(shapes,34,462,180,40);
+            Add(new Label {Text="VICBBE JSON presets   /   body, bones and skin", ForeColor=muted,
+                TextAlign=ContentAlignment.MiddleLeft},230,462,424,40);
+            shapes.Click+=delegate { ImportShapes(); };
             pictures.Click+=delegate { BuildPictures(); };
             Add(undo,34,401,221,47); Add(install,416,401,237,47);
             browse.Click+=delegate {
@@ -116,7 +121,7 @@ namespace Modmee.Setup
         void Preview()
         {
             var selected=Selected;
-            pictures.Enabled=install.Enabled=undo.Enabled=upgrade.Enabled=false;
+            shapes.Enabled=pictures.Enabled=install.Enabled=undo.Enabled=upgrade.Enabled=false;
             undo.Visible=upgrade.Visible=false;
             undo.Text="Undo last install"; install.Text="Install Modmee";
             note.Text="Close the game before installing. Keep a separate backup of your saves.";
@@ -135,14 +140,37 @@ namespace Modmee.Setup
                 detail.Text=selected.Note;
                 note.Text=(upgrade.Checked?"Updates the runtime, profiles and existing VISE plugins. ":"Keeps your installed VISE version. ")+
                     "Settings, input files and saves stay in place. Close the game first.\r\n"+
-                    (selected.HasSlots?"Existing numbered character plugins are kept. Use a fresh slot for this build.":
+                    (selected.HasSlots?"Existing models are kept. See tools/README.md to update a slot loader.":
                     "Changed files are backed up in Modmee-backups.");
                 if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files.";
                 install.Enabled=!pending && count>0;
                 pictures.Enabled=!pending && File.Exists(Files.At(selected.Root,"plugins/modmee.asi"));
+                shapes.Enabled=pictures.Enabled && package.Select(selected,false).Count==0;
                 install.Text=count==0?"Already up to date":upgrade.Checked?"Install with VISE update":"Install Modmee";
             }
             catch(Exception e){ detail.Text=e.Message; }
+        }
+
+        void ImportShapes()
+        {
+            var selected=Selected;
+            if (selected==null || pending) return;
+            using(var dialog=new OpenFileDialog {Title="Import local VICBBE presets", Multiselect=true,
+                Filter="VICBBE presets (*.json)|*.json",RestoreDirectory=true}) {
+                if (dialog.ShowDialog(this)!=DialogResult.OK) return;
+                int ready=0,failed=0;
+                string errors="";
+                foreach (var file in dialog.FileNames) {
+                    try { ShapeFiles.Import(selected.Root,file); ready++; }
+                    catch (Exception ex) {
+                        if (++failed<=3) errors+="\n"+Path.GetFileName(file)+" - "+ex.Message;
+                    }
+                }
+                MessageBox.Show(this,ready+" files ready, "+failed+" skipped."+errors+
+                    "\n\nUse F5 > Body > Load shape library or Refresh on the matching character."+
+                    "\nModmee applies supported sliders within its limits. Includes compatible bone scales and skin settings.",
+                    Text,MessageBoxButtons.OK,failed>0?MessageBoxIcon.Warning:MessageBoxIcon.Information);
+            }
         }
 
         void BuildPictures()

@@ -27,13 +27,95 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.37.2 installer fix
+## 0.38.0 · Wardrobe previews, body swaps and custom characters
 
-If **Build pictures** stopped at `Getting python.zip` with an SSL/TLS error, extract the 0.37.2 ZIP to a new folder. Close the game and launcher, run **Install Modmee.exe** from that folder, select your existing VISE installation and click **Build pictures**. Skip the install and VISE update buttons. The editor stays at 0.37.1.
+**[Download 0.38.0 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0)**
 
-The installer uses the Windows TLS defaults and retries a failed negotiation once with TLS 1.2. It keeps certificate and file checks enabled and reuses verified downloads. See the [local picture guide](tools/previews/README.md) for troubleshooting.
+- **Classic is the default.** It uses the game's clothing slots. A saved clothing mode still takes precedence. On a clothing card, click once to try on the piece. Choose **Keep** before closing F5 to apply it. Closing F5 during a try-on cancels the preview.
+- **Lucia and Jason** are available under **Story Bodies** in the body picker. Preview the body, then choose **Apply body** or cancel.
+- **Custom characters** prefer a working copy when a replacement has no usable meshes. If an existing numbered module needs updating, close the game and [refresh that slot](tools/README.md#import-a-playable-character). Keep a backup of your models.
+- **Experimental layering is off by default.** Enable it under **F5 → Settings → Wardrobe → Layered clothing**. Up to four extra garments can follow a regular lead. A tee over a dress can clip at the waist and separate from the back while walking. Extra layers can reduce FPS. Switch back to **Off** to hide extra garments and keep your saved picks.
+- **Build pictures** includes the 0.37.2 [download fix](tools/previews/README.md). Verified downloads can be reused.
+- **Tattoos** can try a pair of compatible single designs in the same placement on a regular lead. Select the second design in F5 and close the editor to apply. The editor checks the preview before reusing the pair. Opaque designs can still hide each other. Saved selections stay separate.
+- **[AutoFit](tools/clothing/README.md)** is an optional local converter for **Clothes → Import clothing**. Set it up separately with Python and your own game data. Imported pieces use the game's fabric. Standard clothing choices now work with the import controls enabled.
+- **[Tattoo Studio](tools/TattooStudio.html)** opens locally in your browser from the extracted ZIP. Layer transparent PNGs on a texture or an embedded GLB material. Export a copy or save just the ink. Import the edited GLB as a custom character. The tool cannot draw directly on a stock character.
 
-## New in 0.37.1
+- Preview the selected walking style on the F5 model under **Preview motion** beside Walking style or in **Face → Preview studio**. Walk and Run request six seconds of motion. Stop, leaving the page or closing F5 ends the preview. The game may keep a frozen model still.
+- A cancelled import or failed check before setup can be retried when the slot is still clean. The updated character module applies to new or reloaded modules.
+
+### Clothing modes
+
+In **Clothes → Clothing fit**, choose **Classic**, **Layered** or **Solo**. Solo hides outerwear during previews. In Layered mode, try a top with a shirt. Picking another shirt replaces the shirt. The game can still reject an outfit. During a pending fit check, allow up to three seconds before closing F5 again.
+
+Imported characters have a separate **Clothes → Game wardrobe → Clothing fit** control. It starts in Classic. Game wardrobe changes on a custom model last for that session and are excluded from Save fit.
+
+### Movement and tattoos
+
+- **Movement** releases a borrowed walk on attack input and waits for a quiet interval before resuming it. This also runs while a custom visual model follows the player. Live combat transitions still need testing.
+- **Tattoos** uses the same category bar as Clothes. With a card selected, use LB/RB, Left/Right or the arrows on the bar to browse body areas. The bar shows counts and marks areas with selected designs. Search across areas with terms such as `upper back` or `torso front`. Clear the search to return to your area.
+- Different tattoo IDs can share a placement. Select the same style again to remove only that layer. **None** clears the whole tattoo category. Opaque artwork can cover other layers. The editor saves up to 64 tattoo selections per character. **Not confirmed** means the editor has no matching item in the preview. If the game drops a design during a fit check on a regular lead, the editor requests the previous look again. Some placements only accept one design.
+
+The editor reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
+
+In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for same-session retries and Jason.
+
+- Open **Face**, **Body**, the regional tabs, **Proportions**, **Fit** or **Clothes**. Drag a slider and right-click to reset it. The standard set includes 33 face controls, regional fat and muscle, proportions, height, shoulder width and arm length. Compatible models add iris, pupil, teeth and garment sliders. It changes the imported mesh from its original positions. Missing landmarks or bones limit which edits can be made. The results can differ from the original character’s morphs.
+- A new fit starts with the active lead’s body settings. **Use Lucia body** or **Use Jason body** copies those values again. **Character → Save fit** stores changes separately for this model and lead. Undo and Redo affect this session. F5 or Esc closes the controls and keeps the model in play. Press F5 to resume or choose **Character → Return to Lucia** or **Return to Jason** to end the session.
+- Models with named, separate iris, pupil or teeth geometry gain those size and position controls after conversion. Native skin effects remain unsupported on imports. Check the fit in motion and at different distances.
+- **Clothes → Game wardrobe** lets you try game clothing and accessories over an imported outfit. Pick a category, open a style and choose a colour. Use **Remove game layers** to clear the preview. **Save fit** omits these temporary items. Some combinations can clip.
+- The picker shows names, load stages and reasons for interruptions. After a save or a nearby outfit change interrupts the preview, the editor checks that the previous preview is gone and the model is safe to reuse. It can retry once automatically. Choose **Retry [name]** to try again. A character with unresolved ownership stays unavailable.
+- The [local importer](tools/README.md#fit-clothing-and-accessories) supports layered textures, clothing, joint attachments and experimental fitting of selected local decoded items. Clothes become part of that model during conversion. Under **Clothes**, change the overall fit or adjust each mapped garment separately. Rigid accessories keep their joint binding. Clipping, weight changes and missing materials remain possible.
+- On regular characters choose **Cards → Large** or **Styles**. Open grouped variants with the count on a card. **Failed fits → Show** brings back failed items for another try. Local picture generation saves partial progress and preserves a complete installed pack.
+- **Face → Preview studio** offers camera directions, independent model turns and an eight-choice pose wheel for the preview.
+- The editor has an experimental ScriptHook VI C interface. The normal installer uses VISE. Imported characters still need VISE hooks. See [build notes](REBUILD.md) for test coverage.
+
+## 0.38.0-rc.4 · Proportions and skin
+
+Open **F5 → Body → Proportions and skin** on Lucia’s or Jason’s regular body. Expand the row to preview changes. Use Undo to roll back a drag, or reset an individual slider to its original value. Character profiles and the Body section of saved looks keep these settings. Older profiles start with game defaults.
+
+- **Bone proportions** adjusts waist size and each hip, thigh and calf separately. Lucia also has separate left and right chest controls. The range is 75–135%. The animation still controls limb length.
+- **Clothes follow shape** adjusts available garment supports as you change proportions. Set it to 0% to use only the existing manual fit adjustments. Clothes without matching supports may still clip.
+- **Muscle definition** selects the game’s own surface shading independently of shape. Game follows the original selection. Auto uses the muscle and body fat sliders. Both leads can select Smooth, Athletic, Six-Pack and Heavy. Lucia can also select Ripped and Bodybuilder. If the stronger definition is unavailable the editor tries Six-Pack, then keeps the original texture.
+- **Stretch marks**, **Cellulite** and **Tan lines** adjust the opacity of built-in skin layers. Tan lines use the tank and shorts pattern. Matching stock layers are preserved. The editor waits for the game to request the masks.
+- **Match head, torso and legs** uses measured colours to bring the upper and lower body closer to the head. It skips uncertain matches and respects a saved skin match from a copied body. The existing neck correction remains available with the slider at zero.
+
+These controls are experimental on 1.0.2.1. Definition uses the IDs of native body pieces. Copies wearing the same pieces can share the shading, and a copied body may lack the required textures. The preview refreshes once after a choice settles. After leaving F5, the played character may need an outfit change before new textures appear. RC4 does not edit game archives or ship skin textures. In-game appearance and frame times still need verification.
+
+### Blend imported body presets
+
+1. After installing Modmee, select **Import shapes** in the installer. Choose one or more local JSON presets for [VICBBE by fxceless](https://github.com/fxceless/VICBBE/tree/c31e6df47184e6727af84181ffeb3f693c222311). The original files stay unchanged.
+2. On the matching protagonist’s regular body, open **F5 → Body → Load shape library**. Use **Refresh shape library** to pick up later imports.
+3. Set **Blend from current shape** to 25%, 50%, 75% or 100%, then choose a preset. Half strength moves halfway from your current sliders to the supported targets. Each click starts from the current shape. Use **Undo** once before comparing another strength. Save the result as usual.
+
+The importer understands version 1 JSON with a name, gender and morph map. It translates 35 shared controls, including paired positive and negative values. Female-only sliders are excluded for male presets. Sliders missing from the file stay as they were. Values are limited to ±1.5 on import and to the available slider range on application. The importer also reads waist, butt, thigh, calf and compatible chest bone scales, the normal tier and the three supported detail strengths. It maps each paired scale to both sides. Numeric inputs blend with the existing settings. The definition is a discrete choice and switches at any blend strength. Jason uses Six-Pack for Ripped and Bodybuilder. Custom texture files, unsupported bones and unrelated settings are skipped. Reimport the original JSON to include these fields in an older shape. The old library entry stays available. Existing Modmee presets, full saves and alternate-body editing keep their own controls.
+
+The [VICBBE source by fxceless](https://github.com/fxceless/VICBBE/tree/c31e6df47184e6727af84181ffeb3f693c222311/crates/vi-body/src) documents the native body piece, texture tier, garment helper and overlay identifiers used here.
+
+The library holds up to 256 presets per character under `plugins/modmee_shapes`. Importing the same normalized preset again reuses its file. Loading the library is manual so ordinary gameplay never scans this folder. No VICBBE runtime, presets or game assets are bundled for this feature.
+
+## 0.38.0-rc.2 · Saved characters, recovery and performance
+
+On **F5 → Saved characters**, choose **Load from saved character** before selecting a slot. **All** restores the whole character. **Face** uses the saved face sliders and copied face, **Body** includes skin and body controls, **Hair** includes beard and dyes, **Cosmetics** includes nails and tattoos. **Clothes** and **Accessories** are separate. These controls use the regular body. Only All switches the base look. Missing selections in the chosen section return to that section's defaults. Undo reverses the change.
+
+- Under **Surprise me locks**, choose **Keep** on any of seven sections. This also keeps the current base look so switching donors cannot replace a locked part. Settings are separate for the two protagonists for this session.
+- **Restore last checked appearance** returns to the last F5 opening where Modmee could read the played character and verify the equipped body. Each character has a separate checkpoint in memory. Loading a save or passing a loading transition invalidates it. Keep named saves for long-term recovery.
+- **Show → Recent** filters wardrobe cards to the last 64 distinct styles picked this session. The category, fit and search filters still apply.
+- A failed look can release the editor and controls. An incompatible outfit pool stops clothing operations and writes a local compatibility report. Mission recovery checks once more after a change settles in case the body disappeared late.
+- Background catalogue reads run in smaller batches. Gameplay timing excludes the editor and its camera. **Save local diagnostic report** writes build checks and timing totals to `plugins/modmee_diagnostics.txt` without names, paths or raw log contents. Nothing is sent. Script timing is different from FPS. Mouse smoothness still needs live testing.
+- **Build pictures** uses the Windows TLS defaults and can retry a failed negotiation with TLS 1.2. It checks certificates and file hashes. A failure names the host. A retry reuses previously verified downloads.
+
+### Appearance persistence
+
+This is a test build. Keep a separate save. The editor uses existing profiles and does not require a reset.
+
+- Salon previews now include makeup, nails, brows and facial hair where supported. Accept or cancel in the game as usual. The game controls purchases.
+- After a character switch, the companion can use saved styles and body sliders while retaining the game’s outfit. A new outfit or load invalidates pending changes.
+- The editor keeps the models needed for saved NPC hairstyles available while the game controls clothing. A newer haircut or headwear can take priority.
+- Fully clothed copied looks skip automatic extra body layers. This is an experimental change for the reported NPC reactions. Its effect on NPC behaviour needs a live check.
+
+[Verification steps and limits](REBUILD.md#appearance-persistence-checks)
+
+## Changes in 0.37.1
 
 * **Build pictures** in the Windows installer renders item cards locally. After installing Modmee, close the game and launcher, select the game data folder and confirm the tool downloads. Allow 20 GiB of free space and tens of minutes for the first run. Run it again to resume. [Local picture guide](tools/previews/README.md)
 * The wardrobe reads verified cards on a background thread. No new screen captures are taken, even with an older configuration. The ZIP includes no pre-generated card pack.
@@ -47,7 +129,6 @@ The installer uses the Windows TLS defaults and retries a failed negotiation onc
 - Type words in any order, such as `gold ring`, or enter an eight-digit item ID. An empty category lists matches elsewhere on the page. Choose **All** to leave the favorites filter.
 - Use **Local item pictures** to show or hide the stock pack. Missing pictures keep their category labels.
 - Surprise Me, the clothing preview and saved looks share garment defaults for clothes that require a specific style. Explicit styles from the game are preserved.
-- Trying on a shirt temporarily hides an existing jacket, even when the game and the editor both have it selected.
 - The editor checks profile data before restoring it and shares more of the preview, save and recovery code across characters.
 - The importer supports two ways to play a custom character on compatible VISE builds. See [import instructions](tools/README.md) and [build and test notes](REBUILD.md).
 
@@ -68,7 +149,7 @@ LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor 
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
 3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
 
-With a verified custom slot installed, open **F5 → Character** as Lucia. **Play imported character** keeps Lucia in control and mirrors her pose. **Play as separate body** switches control and has no story inventory. Use Esc during preview to cancel or F5 after handoff to return. Existing numbered modules retain their old code. Install into a fresh slot with this build's matching `character.bin`.
+With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Play as [name]** keeps the story player in control and mirrors the pose. **Switch bodies** switches control and has no story inventory or imported model sliders. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
 
 ## Compatibility
 
@@ -257,7 +338,7 @@ Accessory Undo and Redo now keep the most recent colour when a previous change l
 - On **Face**, select **Freeze pose** to hold the editor copy still. Adjust sliders or rotate the camera, then select **Resume movement**. Closing F5 or replacing the copy releases it. This option requires a ready preview and is unavailable when editing the player directly.
 - More wardrobe pieces appear as the game checks them in an empty outfit. In the relevant category, search by name or enter the eight-digit item ID with or without `0x`. For example, **Chase Fox**, `C69879C5` and `0xC69879C5` all find the same mask. Body and outfit restrictions still apply. Belt attachments are under **Clothes → Other**.
 
-F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Play imported character** in F5.
+F5 imports saved Modmee characters. The experimental [GLB preparation tool](tools/README.md#prepare-a-character-for-offline-fitting) runs separately and prepares a copy for offline fitting. For a playable GLB, use the [character importer](tools/README.md#import-a-playable-character) and choose **Play as [name]** in F5.
 
 ## New in 0.31.15
 
@@ -568,10 +649,9 @@ worn piece it replaces. Click a fitted garment or swatch once to wear it. Pictur
 and the cache in `modmee_thumbs`. Every kind starts with
 two cards: **None** (that kind off; not for Hairstyle, Hair colour, Beard colour and Eyebrows) and **Default**
 (the game's default outfit pieces of that kind for Lucia and Jason, the person's own piece for a person of the
-world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by the
-place they take ("CHEST 1"), with the one worn there named. **Rest on a piece to try it on**, as on a shop's rack:
-a jacket, hoodie, dress or pair of shoes worn over it comes off while you look, <kbd>Enter</kbd> (<kbd>A</kbd>)
-keeps the piece, and moving off it or closing the editor puts back what was on. Tattoos, makeup, nails,
+world); <kbd>Del</kbd> is None, <kbd>Home</kbd> is Default, and Undo takes either back. Tattoos are grouped by body area
+and placement. Choose an area on the category bar. **Rest on a piece to try it on** where hover previews are available.
+Press <kbd>Enter</kbd> (<kbd>A</kbd>) to keep it. Moving off it or closing the editor cancels the preview. Tattoos, makeup, nails,
 jewellery and piercings stack: <kbd>Enter</kbd> on a piece adds it or takes it off. The search box finds a
 piece by name; with no hits it lists the kinds on the page that have some. "Jason's own" (or Lucia's) puts back what the
 character wore in that kind before you picked anything, and "None" takes that kind off. The page opens on
@@ -617,7 +697,7 @@ be in front.
 | D-pad <kbd>Left</kbd> / <kbd>Right</kbd> | On a slider: move it (hold to keep going). On a switch or a row of choices: the previous or next choice. On a wardrobe list: the previous or next kind (hair, beards, eyebrows and so on). |
 | <kbd>A</kbd> | Pick the row. On a wardrobe piece you rest on: keep it (tattoos, makeup, nails, jewellery and piercings: add it or take it off). Hold <kbd>A</kbd> for half a second on a slider to put it back to its start. |
 | <kbd>B</kbd> | Close the editor. With text in the search box, the first press empties the search. |
-| <kbd>LB</kbd> / <kbd>RB</kbd> | The previous or next page. |
+| <kbd>LB</kbd> / <kbd>RB</kbd> | On a wardrobe card, switch categories or tattoo areas. Move up to the controls above the cards to switch pages. |
 | Right stick | Left and right turn the camera around the character; up and down zoom in and out. |
 | <kbd>R3</kbd> (press the right stick) | The next camera view: Face, Upper body, Legs, Feet, Whole body. |
 
@@ -841,6 +921,7 @@ always agree.
 | `glasses` | 0 leaves the look's sunglasses off (also a row on page 1 of the panel). |
 | `head_model` | A compatible head for Lucia while she is wearing another person's look. Zero switches it off. |
 | `skin_match`, `skin_match_gain` | 1 matches the body to the head, 2 matches the head to the body and 0 switches matching off. Strength defaults to 100 percent. |
+| `layered_clothing` | 0 uses Classic (default), 1 enables experimental layers, 2 uses Solo previews. |
 | `walk_style`, `walk_motion` | Choose a walking style with `walk_style=1`. Experimental animation changes require `walk_motion=1`. Both characters start with their own walk. |
 | `wear_any` | 1 allows clothing made for a different build. 0 limits the wardrobe to matching cuts. |
 | `knee_fix` | 1 adjusts loose clothes to match taller legs. 0 restores the previous cloth motion. |

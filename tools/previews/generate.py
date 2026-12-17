@@ -184,28 +184,32 @@ def store_card(path,data,fmt):
     atomic(path.with_suffix('.sha'),digest(data).encode())
 
 
-def fill(a,scope,rows,base,cache,paths,scratch):
+def fill(a,scope,rows,base,cache,paths,scratch,ready):
     base_id=digest(encode(base))
     todo={}
     for k,r in sorted(rows.items(),key=lambda x:(x[1]['asset'],x[0])):
         token=digest(encode([scope,base_id,r]))
         p=cache/token[:2]/(token+'.'+a.format)
-        paths[k]=p
-        if not valid_card(p,a.format):
-            todo[k]=r
+        if valid_card(p,a.format):paths[k]=p
+        else:todo[k]=(r,p)
     print(scope,'cached',len(rows)-len(todo),'of',len(rows),'to build',len(todo))
-    keys=list(todo)
-    for i in range(0,len(keys),256):
+    ready()
+    keys=sorted(todo,key=lambda k:not k.endswith(':44e21c90'))
+    i=0
+    while i<len(keys):
         space(scratch,8)
-        batch={k:todo[k] for k in keys[i:i+256]}
+        batch={k:todo[k][0] for k in keys[i:i+(64 if not paths else 256)]}
         with tempfile.TemporaryDirectory(dir=scratch,ignore_cleanup_errors=True) as folder, cwd(folder):
             misses=render(a,scope,batch,base)
             if misses:
                 print(len(misses),'unresolved decal textures. Colours and logos are approximate.')
             for k,r in batch.items():
                 f=Path('cards/A',r['body'],r['state'],r['item']+'.png')
-                store_card(paths[k],f.read_bytes(),a.format)
-        print('Checkpoint',i+len(batch),'/',len(keys),'new previews')
+                store_card(todo[k][1],f.read_bytes(),a.format)
+                paths[k]=todo[k][1]
+        i+=len(batch)
+        ready()
+        print('Checkpoint',i,'/',len(keys),'new previews')
 
 
 def select(a,r):
@@ -260,6 +264,16 @@ def run(a,start):
             all_rows={}
             paths={}
             missing=set()
+            threshold=1
+            def ready():
+                nonlocal threshold
+                if not a.plugins or (a.plugins/'modmee_thumbs/stock.msc').exists():return
+                count=sum(k.endswith(':44e21c90') for k in paths)
+                if count<threshold:return
+                from install_cards import progress
+                check()
+                progress(a.plugins,paths,a.format)
+                threshold=max(128,count*2)
             def add(scope,items):
                 chosen={}
                 for row in items:
@@ -271,7 +285,7 @@ def run(a,start):
                     missing.discard(k)
                     chosen[k]=row
                 if chosen:
-                    fill(a,scope,chosen,base,cache,paths,scratch)
+                    fill(a,scope,chosen,base,cache,paths,scratch,ready)
                     all_rows.update(chosen)
             def finish(label,where):
                 print('Validating',label,len(all_rows),'cards')

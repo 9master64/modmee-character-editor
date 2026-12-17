@@ -72,6 +72,7 @@ List g_ol_real_own,g_ol_real_own_cloth,g_ol_base_own;
 bool g_ol_own_asked, g_ol_kick, g_ol_kick_real, g_ol_kick_force, g_ol_picked_in_subj;
 bool g_ct_off = false;
 bool g_wd_wear_any = true;
+bool g_stack_clothes = true, g_solo_preview = false;
 void ol_base_load(){}
 std::string hv_status(){return {};}
 Ped player_ped(){return me;}

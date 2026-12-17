@@ -128,4 +128,7 @@ with tempfile.TemporaryDirectory() as tmp:
     (path/'short').write_bytes(b'MSC1')
     subprocess.run(['clang++','-std=c++20','-fsanitize=address,undefined','-I',str(src),
                     '-x','c++','-','-o','test'],input=cpp.encode(),cwd=tmp,check=True)
+    write('progress.msc',[(1,76,28)])  # full pack must win
+    subprocess.run([str(path/'test')],cwd=tmp,check=True)
+    (path/'stock.msc').replace(path/'progress.msc')
     subprocess.run([str(path/'test')],cwd=tmp,check=True)

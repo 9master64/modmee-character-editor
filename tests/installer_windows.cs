@@ -119,6 +119,49 @@ class InstallerTests
         catch (Exception e) { Console.Error.WriteLine(e); return 1; }
     }
 
+    static void ShapeChecks()
+    {
+        string root=Path.Combine(work,"shape test"), src=Path.Combine(work,"preset.json");
+        string good=@"{""schema_version"":1,""name"":""Runner"",""gender"":""female"",""morphs"":{""gcweightbelly"":-0.35,""gcmuscleback"":2,""other"":1},""bones"":{""test"":1}}";
+        File.WriteAllText(src,good);
+        var path=ShapeFiles.Import(root,src);
+        Expect(Path.GetDirectoryName(path)==Path.Combine(root,@"plugins\modmee_shapes\female"),"female directory");
+        Expect(File.ReadAllBytes(path).SequenceEqual(System.Text.Encoding.UTF8.GetBytes(
+            "Modmee shape 1 female\nRunner\ngcmuscleback 1.5\ngcweightbelly -0.35\nend\n")),"normalized shared sliders");
+        Expect(ShapeFiles.Import(root,src)==path,"deduplicate");
+        File.WriteAllText(path,"custom");
+        Reject(()=>ShapeFiles.Import(root,src),"overwrite edited shape");
+        Expect(File.ReadAllText(path)=="custom","preserve edited shape");
+        File.WriteAllText(src,good.Replace("female","male").Replace("gcmuscleback","gcbreasts"));
+        string male=ShapeFiles.Import(root,src);
+        Expect(File.ReadAllText(male)=="Modmee shape 1 male\nRunner\ngcweightbelly -0.35\nend\n","male controls");
+        foreach (var bad in new [] {good.Replace(":1,",":2,"),good.Replace("female","../parent"),
+            good.Replace("Runner",@"Line\nBreak"),good.Replace("-0.35","true"),good.Replace("-0.35","\"1\""),
+            good.Replace("gcmuscleback","other1").Replace("gcweightbelly","other2"),"{",new string(' ',65537)}) {
+            File.WriteAllText(src,bad);
+            Reject(()=>ShapeFiles.Import(root,src),"invalid shape");
+        }
+        Expect(Directory.GetFiles(root,"*",SearchOption.AllDirectories).Length==2,"no partial imports");
+        string rich=good.Replace(@"""bones"":{""test"":1}",
+            @"""normal_tier"":""ripped"",""bones"":{""waist_bone_scale"":0.23,""butt_bone_scale"":1.1,""thigh_bone_scale"":2,""calf_bone_scale"":1.04,""breast_bone_scale"":1.03},""details"":{""stretchmarks"":0.4,""cellulite"":0.6,""tanlines"":0.7}");
+        File.WriteAllText(src,rich);
+        var full=File.ReadAllText(ShapeFiles.Import(root,src));
+        Expect(full.Contains("@10 6\n@0 75\n@1 110\n@2 110\n@3 135\n@4 135\n@5 104\n@6 104\n@7 103\n@8 103\n"),"tier, all bone pairs and clamps");
+        Expect(full.Contains("@11 40\n@12 60\n@13 70\nend\n"),"skin details");
+        File.WriteAllText(src,rich.Replace("female","male"));
+        var jason=File.ReadAllText(ShapeFiles.Import(root,src));
+        Expect(jason.Contains("@10 4\n") && !jason.Contains("@7 ") && !jason.Contains("@8 "),"Jason definition and bone limits");
+        File.WriteAllText(src,rich.Replace("0.23","true"));
+        Reject(()=>ShapeFiles.Import(root,src),"invalid bone type");
+        File.WriteAllText(src,rich.Replace("0.6","false"));
+        Reject(()=>ShapeFiles.Import(root,src),"invalid detail type");
+        File.WriteAllText(src,rich.Replace("0.7","2"));
+        Expect(File.ReadAllText(ShapeFiles.Import(root,src)).Contains("@13 100\n"),"bounded detail");
+        File.WriteAllText(src,rich.Replace(@"""tanlines"":0.7",@"""tanlines"":0.7,""tanlines_style"":""off"""));
+        Expect(File.ReadAllText(ShapeFiles.Import(root,src)).Contains("@13 0\n"),"disabled tan style");
+        Console.WriteLine("PASS shape schema, gender, deduplication, partial data, limits, malformed input and existing files");
+    }
+
     static void Run(string[] args)
     {
         fixtures=Path.GetFullPath(args[0]);
@@ -127,6 +170,7 @@ class InstallerTests
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
         Expect(files.Verify()==21,"payload count");
+        ShapeChecks();
         var channel=System.Net.WebExceptionStatus.SecureChannelFailure;
         var trust=System.Net.WebExceptionStatus.TrustFailure;
         Expect(Pictures.FirstAttempt((System.Net.SecurityProtocolType)0)==0,"keep system TLS defaults");

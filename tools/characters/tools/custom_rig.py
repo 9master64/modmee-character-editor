@@ -72,6 +72,7 @@ def read_glb(path,static=False,scene=None):
         skinned={i for i,n in enumerate(j['nodes']) if 'mesh' in n and 'skin' in n}
         has_skin=bool(active & skinned) or not skinned
     else:has_skin=False
+    if static is None:static=not has_skin
     if not static:require(has_skin,'no skeleton found. Enable auto-rig only for an upright A or T pose')
     else:require(not has_skin,'this model already has a skeleton. Disable auto-rig')
     require(len(j['buffers'])==1 and 'uri' not in j['buffers'][0],'use embedded resources')
@@ -271,10 +272,13 @@ def diffuse_uv(j,b,attributes,texture,count):
     return uv
 
 
-def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None):
+def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,garment=False,normals=None):
     from tools import vertex_colour
     j,b=read_glb(path,static,scene)
     graph=scene_graph(j)
+    if garment and static is None:
+        static=not any('skin' in j['nodes'][i] and 'mesh' in j['nodes'][i] for i in graph[2])
+        if static:overrides=None
     if static:
         from tools import auto_rig
         require(not overrides,'joint overrides require an existing skeleton')
@@ -339,6 +343,14 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
         colors=vertex_colour.read(j,b,a,num)
         used,local=np.unique(indices,return_inverse=True)
         local=local.reshape(-1,3)
+        if normals is not None:
+            n=np.zeros((len(used),3))
+            if 'NORMAL' in a:
+                authored=unpack(j,b,a['NORMAL'],'VEC3')
+                require(len(authored)==num,'invalid normal count')
+                n=authored[used].astype(float)
+                if matrix is not None:n=n@np.linalg.inv(matrix[:3,:3])
+            normals.append(n)
         paint.append(None if colors is None else colors[used])
         if static:
             require(not any(k.startswith(('JOINTS_','WEIGHTS_')) for k in a),'remove residual skinning data first')
@@ -358,7 +370,8 @@ def adapt(path, names, overrides=None,static=False,large=False,scene=None,shapes
         totals=w.sum(1,keepdims=True)
         require(np.all((totals>1e-6)&(totals<2)),'missing or invalid weights')
         attrs.append((pos[used],local,uv[used],w/totals,mt))
-    if static:joints,attrs=auto_rig.estimate(attrs)
+    if static and garment:joints=None
+    elif static:joints,attrs=auto_rig.estimate(attrs)
     return j,b,joints,attrs,paint,changes
 
 
@@ -410,20 +423,52 @@ def align_arms(obj):
         obj.v[:,2]+=(c-1)*q[:,2]-s*q[:,0]
 
 
-def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None):
+def smoothing_groups(inv,n):
+    # Treat matching authored normals at a UV cut as a single smoothing
+    # group. Recompute the directions after fitting. Keep hard edges split.
+    lengths=np.linalg.norm(n,axis=1)
+    valid=lengths>1e-6
+    direction=n/np.maximum(lengths[:,None],1e-6)
+    _,groups=np.unique(np.column_stack((inv,np.round(direction,4))),axis=0,return_inverse=True)
+    groups=groups.ravel()
+    groups[~valid]=len(inv)+np.flatnonzero(~valid)
+    return groups
+
+
+def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None,palette=None,editor=None,clothes=(),reference=None,legacy_layout=False,*,surfaces=None):
     from tools import wholechar as W
     from tools import vertex_colour
     digest=W.sha(path) if path.stat().st_size<=128<<20 else None
-    j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor)
+    normals=[]
+    j,data,pivots,attrs,paint,changes=adapt(path,W.NAMES,overrides,static,large,scene,shapes,palette,editor,normals=normals)
     axes=coordinates(pivots)
+    groups=[0]*len(attrs)
+    if clothes:
+        from tools.layers import dress
+        data,changes['clothes']=dress(clothes,j,data,pivots,attrs,paint,axes,overrides,reference,groups,normals)
     materials=sorted(set(a[-1] for a in attrs))
     labels=[j['materials'][i]['name'] for i in materials]
     colours=None
-    if len(materials)>16 or any(c is not None and not np.all(c==1.) for c in paint):
+    if surfaces is not None:
+        require(not legacy_layout,'separate surfaces do not use the legacy layout')
+        require(not any(c is not None and not np.all(c==1.) for c in paint),'vertex tint requires the atlas path')
+    elif len(materials)>16 or any(c is not None and not np.all(c==1.) for c in paint):
         j['materials'],slots,colours=vertex_colour.layouts(j,attrs,paint)
     else:
-        j['materials']=[j['materials'][i] for i in materials]
-        slots=np.array([materials.index(a[-1]) for a in attrs])
+        # Identical colour sources can share a tile. Keep material IDs in
+        # labels and face metadata so future independent edits still work.
+        unique,lookup={},{}
+        table=[]
+        for i in materials:
+            m=j['materials'][i]
+            p=m['pbrMetallicRoughness']
+            key=i if legacy_layout else json.dumps([p.get('baseColorTexture'),p.get('baseColorFactor')],sort_keys=True)
+            if key not in unique:
+                unique[key]=len(table)
+                table.append(m)
+            lookup[i]=unique[key]
+        j['materials']=table
+        slots=np.array([lookup[a[-1]] for a in attrs])
     atlas=np.zeros((W.SIZE,W.SIZE,3),'u1')
     v=axes(np.vstack([a[0] for a in attrs]))
     require(np.max(abs(v))<5 and 0.6<np.ptp(v[:,2])<5,'mesh and skeleton do not share bind space')
@@ -447,11 +492,16 @@ def prepare(path, overrides=None,static=False,large=False,scene=None,shapes=None
                      modified='Retargeted, weighted, split and packed for offline evaluation.'))
     used,indices=np.unique(np.vstack(faces),return_inverse=True)
     obj=W.weld(v[used],indices.reshape(-1,3),[np.vstack([a[3] for a in attrs])[used]],
-               axes(pivots)-origin,[np.zeros((len(used),2))],labels,ids,atlas,skipped,credit)
+               axes(pivots)-origin,[np.zeros((len(used),2))],labels,ids,atlas,skipped,credit,
+               np.repeat(groups,[len(a[0]) for a in attrs])[used] if clothes else None)
     require(len(obj.faces)>0,'no usable triangles after welding')
     require(large or len(obj.v)<=65535,'more than 65535 distinct positions')
     obj.segmented=large
-    vertex_colour.render(obj,j,data,attrs,slots,paint,colours,used)
+    obj.normal_groups=smoothing_groups(obj.inv,np.vstack(normals)[used])
+    if surfaces is None:
+        vertex_colour.render(obj,j,data,attrs,slots,paint,colours,used,legacy_layout)
+    else:
+        surfaces(obj,j,data,attrs,used)
     obj.custom=True
     if len(j.get('scenes',[]))>1:obj.credit['scene']=j.get('scene',0)
     obj.credit.update(changes)

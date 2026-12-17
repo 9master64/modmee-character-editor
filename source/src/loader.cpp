@@ -11,6 +11,8 @@
 
 #include <vise.hpp>
 #include "vise_compat.hpp"
+#include "script_host.hpp"
+#include <chrono>
 
 #include <cstdarg>
 #include <cstdio>
@@ -289,6 +291,7 @@ void VISE_CALL on_tick(void*, double dt)
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 {
+    if(g_api)return VISE_ERR_ALREADY_REGISTERED;
     // #18 (12-11, "F5 does nothing", no modmee.log anywhere): the paths first, so a check that fails says which one in
     // modmee.log (before, the loader returned without a word and VISE's list simply had no Modmee)
     HMODULE self = nullptr;
@@ -331,6 +334,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     retire_old();
     if (const auto st = api.register_tick(on_tick, nullptr, &g_tick); st != VISE_OK) {
         logf("register_tick failed: %d", int(st));
+        g_api=nullptr;
         return st;
     }
     api.log(VISE_LOG_INFO, "[modmee] loader started");
@@ -339,9 +343,63 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
 
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1* host)
 {
-    if (host != g_api)
+    if (!host || host != g_api)
         return;
     vise::Host(host).unregister_tick(g_tick);
     unload_core();
     g_api = nullptr;
+}
+
+// Use the same core, paths, update checks and shutdown as the VISE entry.
+// The host owns the script thread. Never poll or call natives off that thread.
+namespace modmee::scripts {
+static vise_host_api_v1 bridge{};
+static const Host* current=nullptr;
+static HMODULE module=nullptr;
+static std::chrono::steady_clock::time_point last{};
+static void frame(void*){
+    if(!current || current->blocked()) {last={};return;}
+    auto now=std::chrono::steady_clock::now();
+    double dt=last.time_since_epoch().count()?std::chrono::duration<double>(now-last).count():0.;
+    last=now;
+    on_tick(nullptr,dt>1.?0.:dt);
+}
+static void VISE_CALL report(void*,vise_log_level_t,vise_str_view_t s){
+    if(current && current->log && s.data)current->log(std::string(s.data,s.len).c_str());
+}
+static vise_status_t VISE_CALL capability(void*,vise_str_view_t s,int32_t* v){
+    if(!s.data || !v)return VISE_ERR_INVALID_ARG;
+    std::string_view name(s.data,s.len);
+    *v=name=="natives" || name=="script_tick";
+    return VISE_OK;
+}
+static vise_status_t VISE_CALL subscribe(void*,vise_tick_fn fn,void* user,vise_handle_t* h){
+    if(fn!=on_tick || user || !h || !current || current->tick(module,frame,nullptr)!=0)
+        return VISE_ERR_UNAVAILABLE;
+    *h={1,1};return VISE_OK;
+}
+static vise_status_t VISE_CALL unsubscribe(void*,vise_handle_t){
+    if(current)current->remove(module);
+    return VISE_OK;
+}
+}
+extern "C" __declspec(dllexport) int shvi_plugin_load(const modmee::scripts::Host* api){
+    using namespace modmee::scripts;
+    if(g_api || current || !supported(api))return -5;
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+        reinterpret_cast<LPCWSTR>(&shvi_plugin_load),&module)) return -6;
+    bridge={};bridge.size=modmee::compat::editor_bytes;
+    bridge.abi_major=1;bridge.abi_minor=1;bridge.ctx=const_cast<Host*>(api);
+    bridge.log=report;bridge.query_capability=capability;
+    bridge.register_tick=subscribe;bridge.unregister_tick=unsubscribe;bridge.invoke_native=invoke;
+    current=api;last={};
+    vise_plugin_info_v1 info{};
+    if(vise_plugin_init(&bridge,&info)!=VISE_OK){current=nullptr;return -6;}
+    logf("ScriptHook VI host ABI 1.%u, editor only",unsigned(api->minor));
+    return 0;
+}
+extern "C" __declspec(dllexport) void shvi_plugin_unload(){
+    using namespace modmee::scripts;
+    if(current && g_api==&bridge)vise_plugin_shutdown(&bridge);
+    current=nullptr;module=nullptr;
 }

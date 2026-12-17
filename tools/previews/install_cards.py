@@ -24,6 +24,27 @@ def install(root, plugins, fmt, snapshot=processes):
     data=path.read_bytes()
     if digest(data)!=entry['sha256'] or len(validate(data,fmt))!=entry['count']:
         raise ValueError('Preview pack failed verification')
+    write_pack(plugins,data,entry,snapshot,False)
+
+
+def progress(plugins,paths,fmt,snapshot=processes):
+    from bundle import BODY,assemble
+    cards={}
+    for key,path in paths.items():
+        body,item,state=key.split(':')
+        if state!='44e21c90':continue
+        data=path.read_bytes()
+        if digest(data)!=path.with_suffix('.sha').read_text('ascii'):
+            raise ValueError('Cached card changed during generation')
+        cards[BODY[body],int(item,16)]=data
+    if not cards:return
+    data=assemble(cards)
+    if set(validate(data,fmt))!=set(cards):
+        raise ValueError('Partial picture pack failed verification')
+    write_pack(plugins,data,dict(sha256=digest(data),count=len(cards)),snapshot,True)
+
+
+def write_pack(plugins,data,entry,snapshot,partial):
     check(snapshot,set())
     plugins=Path(plugins).absolute()
     if local(plugins)!=plugins or plugins.name.lower()!='plugins' or not (plugins/'modmee.asi').is_file():
@@ -31,7 +52,15 @@ def install(root, plugins, fmt, snapshot=processes):
     dest=plugins/'modmee_thumbs'
     safe_path(dest)
     dest.mkdir(exist_ok=True)
-    target=dest/'stock.msc'
+    target=dest/('progress.msc' if partial else 'stock.msc')
+    if partial:
+        if (dest/'stock.msc').exists():return
+        safe_path(target)
+        if target.exists():
+            import struct
+            with target.open('rb') as f:head=f.read(8)
+            if len(head)==8 and head[:4]==b'MSC1' and struct.unpack_from('<I',head,4)[0]>entry['count']:
+                return
     safe_path(target)
     before=filehash(target) if target.exists() else None
     if before==entry['sha256']:
@@ -45,7 +74,7 @@ def install(root, plugins, fmt, snapshot=processes):
             os.fsync(f.fileno())
         if filehash(tmp)!=entry['sha256']:
             raise IOError('Incomplete picture pack')
-        if before:
+        if before and not partial:
             backup=dest/('stock-'+before+'.bak')
             safe_path(backup)
             if not backup.exists():
@@ -61,4 +90,4 @@ def install(root, plugins, fmt, snapshot=processes):
         os.replace(tmp,target)
     finally:
         tmp.unlink(missing_ok=True)
-    print('Installed',entry['count'],'local pictures. Open F5 on your next launch.')
+    print('Preview checkpoint' if partial else 'Installed',entry['count'],'local pictures. Open F5 on your next launch.')

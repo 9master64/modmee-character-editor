@@ -80,7 +80,7 @@ bool npc_worn_foreign(){return false;}
 bool model_child(uint64_t){return false;}
 ''' + extract('struct CcCtl {','bool g_cc_dirty') + extract('std::string cc_lower(', '// the measured names') + extract('bool pe_offered(', 'void pe_begin()') + r'''
 struct {bool open=true,cmp=false,loaded=true; std::string search; int page,sel,top,f_sex; uint32_t ver; std::string last_sig;} g_cc;
-struct {bool on=false; uint32_t real_who;} g_subj;
+struct {bool on=false; uint32_t real_who,who;} g_subj;
 double g_now=11;
 constexpr float CC_MIN_SIZE=.5f, CC_MAX_SIZE=2.f;
 std::string g_cc_note;
@@ -127,7 +127,7 @@ struct CcDoll {
     uint64_t model=31;
     uintptr_t ptr=10;
     int up=0;
-    bool want=true;
+    bool want=true,veiled=false;
 } g_doll;
 bool npc_pick_index(int i){
     if(i<0 || i>1) return false;
@@ -145,6 +145,7 @@ int g_ccam_show=0, g_ccam_doll_up=0;
 bool g_ccam_doll_auto=true;
 void su_prev_back(const char*);
 namespace editor_pose {void stop(){}}
+namespace motion_preview {void stop(){}}
 void hl_drop(uintptr_t){}
 void hold_adopt(uint64_t,uint16_t,uint32_t,IdOut){}
 bool coll_valid(uint32_t){return false;}
@@ -164,6 +165,8 @@ int g_game_open_who,g_cc_who,g_game_open_clothes,g_game_open_fit,g_game_open_ful
 WearSet g_wear;
 decltype(WearSet::face) g_game_open_face;
 uint32_t g_wd_gen=0;
+// NPC previews never own the story player's saved clothing selection.
+struct { uint32_t revision=0; bool current(int) const { return false; } } g_outfit_pick;
 bool g_wear_cross=false, g_wd_changed_in_subj=false;
 void tb_stop(const char*){} void wd_follow_wrist_removal(){} void wd_cancel_preview(){} void cc_touch(){}
 bool wd_keep_wrist(int arg){assert(!g_pe.on);return false;}
@@ -292,6 +295,8 @@ struct {std::mutex mx; std::vector<CcEv> ev; CcView view; Grab grab;} g_ccui;
 struct {Grab p; bool dirty;} g_cgw;
 ''' + extract('struct CcWin {', 'std::vector<std::string> cc_chips(') + r'''
 bool cc_face_wait(){return false;}
+namespace shape_library {bool regular(){return !g_pe.on;}}
+bool g_load_now=false,g_load_screen=false;
 namespace material_rgb {
     constexpr int slider=956;
     void channel(int,bool,float,int,bool){assert(false && "NPC input reached GLB colours");}
@@ -303,6 +308,9 @@ namespace material_rgb {
 bool wd_arg_ok(int){return true;}
 std::string wd_arg_label(int){return "hat";}
 ''' + extract('bool su_prev_press(', 'void su_prev_tick(') + r'''
+// This fixture exercises NPC saving and navigation. Clothing click
+// transitions run against the real rack in garment.py.
+bool su_preview_click(const CcView&,int){return false;}
 void cc_press(const CcRow& r,int){
     if(su_prev_press(r)) return;
     switch(r.act){

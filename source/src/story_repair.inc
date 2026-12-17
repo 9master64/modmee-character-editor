@@ -6,6 +6,13 @@ bool story_ok_plain(uint32_t who, const std::vector<Item>& items)
     auto s = story_body::inspect(items);
     const auto& preset = body_preset::active;
     if (preset.worn(who,items)) {
+        if(body_preset::storySex(preset.id.body)){
+            auto plain=items;
+            body_preset::replace(plain,preset.base);
+            // Recompute both identity flags on the original outfit. Only
+            // a verified pair is normalized, never an arbitrary mixed rig.
+            return plain!=items && story_ok_plain(who,plain);
+        }
         // Only the two mesh slots can differ. Run the same native / donor
         // proof on the original pair, with the actual head and other pieces.
         s.u = preset.base.u;
@@ -154,7 +161,7 @@ struct StoryFix {
     // step yielding on a stripped body without resubmitting the request.
     bool returning = false;
     uint64_t source = 0, head = 0;
-    double next = 0, check_head_until = 0;
+    double next = 0, check_head_until = 0, follow_up = 0;
     int attempts = 0;
     std::vector<Item> observed, appearance, fallback;
     WdPut put;
@@ -235,6 +242,9 @@ void story_repair_tick()
         }
         f.verify = false;
         f.arm(changed ? 1.5 : 0.65);
+        // A mission can replace the body after its first apparently complete
+        // read, without another dress event. Recheck once after settling.
+        f.follow_up = g_now + 4.0;
         if (changed) f.check_head_until = g_now + 11.0;
         else if (who == PERSCHAR_JASON && ol_on())
             f.check_head_until = std::max(f.check_head_until, g_now + 3.0); // allow fresh renderer samples after a dress
@@ -249,6 +259,11 @@ void story_repair_tick()
             f.arm(0.65);
             if (who == PERSCHAR_JASON && ol_on()) f.check_head_until = g_now + 3.0;
         }
+    }
+    if (f.follow_up>0 && g_now>=f.follow_up) {
+        f.follow_up=0;
+        if (!f.armed && !f.returning && !f.verify && !f.put.st && !f.attempts && !g_story_manual)
+            f.arm(0);
     }
     if (!f.armed || f.returning || g_now < f.next || !ptr) return;
     f.next = g_now + 0.25;
@@ -301,7 +316,7 @@ void story_repair_tick()
              orig_name(who), native && equipped && visible == 1 && alpha > 0 ? "verified" : "NOT verified", visible, alpha, body.h.h, body.u.h, body.l.h, cur.size());
         if (native && equipped && incoming != g_gt_game.end() && !story_ok(who, incoming->second.pieces))
             gt_note_game(who, cur, false);  // forget an invalid baseline only after a successful native readback
-        if (native && equipped)
+        if (native && equipped && visible==1 && alpha>0)
             g_story_loop = StoryLoop{};  // bodyback: a verified repair - the count starts again
         f.verify = false;
         f.armed = f.returning = !f.fallback.empty() && hollow;
@@ -408,6 +423,7 @@ void story_repair_tick()
             g_story_manual = 0;
             return;
         }
+        f.follow_up=0; // this repair has its own verification and retry policy
         auto want = story_restore(who, cur, app);
         if (g_bp_own_back) g_bp_own_back(who, want, "the body repair");  // bodyback: never a person's body in "own body"
         std::string why;

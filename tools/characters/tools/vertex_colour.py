@@ -1,4 +1,6 @@
 """Bake opaque linear vertex paint into unused regions of the diffuse atlas."""
+import io
+from PIL import Image
 import numpy as np
 from tools.custom_rig import pick,unpack,require
 from gta6imp.wctexture import SIZE,TILE,PAD,atlas_tile
@@ -93,7 +95,35 @@ def regions_for(attrs,slots,paint,count,patches,compact=False,extra=0):
     return assigned+pool[count:stop],pool[stop:]
 
 
-def render(obj,doc,buf,attrs,slots,paint,colours,used):
+def adaptive_regions(attrs,slots,doc,buf):
+    """Prioritise surface area and source detail, keeping tiles block aligned."""
+    count=len(doc['materials'])
+    if count==1:return [(0,0,SIZE)]
+    areas=np.zeros(count)
+    for (pos,tri,_,_,_),i in zip(attrs,slots):
+        edges=pos[tri[:,1:]]-pos[tri[:,:1]]
+        areas[i]+=np.linalg.norm(np.cross(edges[:,0],edges[:,1]),axis=1).sum()
+    for i,m in enumerate(doc['materials']):
+        tex=m['pbrMetallicRoughness'].get('baseColorTexture')
+        if not tex:
+            areas[i]=0
+            continue
+        image=doc['textures'][tex['index']]['source']
+        view=doc['bufferViews'][doc['images'][image]['bufferView']]
+        start=view.get('byteOffset',0)
+        with Image.open(io.BytesIO(buf[start:start+view['byteLength']])) as im:
+            areas[i]*=min(im.width*im.height,SIZE**2)
+    large=min(count,(16-count)//3)
+    size=TILE*2
+    regions=[(q%2*size,q//2*size,size) for q in range(large)]
+    regions.extend((q%2*size+x,q//2*size+y,TILE)
+                   for q in range(large,4) for y in (0,TILE) for x in (0,TILE))
+    result=[None]*count
+    for i,r in zip(np.argsort(-areas,kind='stable'),regions):result[i]=r
+    return result
+
+
+def render(obj,doc,buf,attrs,slots,paint,colours,used,legacy_layout=False):
     """Allocate once the surviving faces and exact paint demand are known."""
     plan=patch_plan(obj,colours[used]) if colours is not None else None
     patches=0 if plan is None else len(plan[3])
@@ -101,6 +131,9 @@ def render(obj,doc,buf,attrs,slots,paint,colours,used):
     extra=0
     for attempt in range(3):
         regions,reserved=regions_for(attrs,slots,paint,count,patches,attempt==2,extra)
+        if not legacy_layout and colours is None and 0<count<=13:
+            regions=adaptive_regions(attrs,slots,doc,buf)
+            obj.credit['texture_tiles']=regions
         # Overlapping UV islands may need additional independent regions.
         # A retry uses a fresh material list and leaves no stale pixels.
         local=dict(doc,materials=list(doc['materials']))
@@ -305,8 +338,9 @@ def bake(obj,paint,tiles,plan=None,regions=None):
     unique,indices=np.unique(np.column_stack((obj.faces.ravel(),mapped.reshape(-1,2))),axis=0,return_inverse=True)
     cap=196605 if getattr(obj,'segmented',False) else 65535
     require(len(unique)<=cap,'too many painted vertices, simplify or bake to a texture')
-    obj.normal_groups=unique[:,0].astype(int)
-    obj.inv=obj.inv[obj.normal_groups]
+    original=unique[:,0].astype(int)
+    obj.normal_groups=obj.normal_groups[original] if hasattr(obj,'normal_groups') else original
+    obj.inv=obj.inv[original]
     obj.uv=unique[:,1:]
     obj.faces=indices.reshape(-1,3)
     obj.paint_patches=len(patches)
