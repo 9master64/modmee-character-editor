@@ -129,11 +129,113 @@ const char* const WD_ONE[] = {"top", "shirt", "sweatshirt", "hoodie", "jacket", 
 static_assert(std::size(WD_ONE) == std::size(wd::CATS), "a name for one of every kind");
 #include "wardrobe_more.inc"
 #include "stock_rows.inc"
-void wd_extra_build()
+// The wardrobe is read by the editor and story logic between ticks. Keep
+// new rows and every index into those rows private until all of them agree.
+struct WdExtraBuild {
+    decltype(g_wd_extra) rows;
+    decltype(g_wd_extra_of) byId;
+    decltype(g_wd_extra_kind) byKind;
+    decltype(g_wd_mask_ids) masks;
+    decltype(g_wd_states) states;
+    WdStockBuild stock;
+    size_t accepted = 0, indexed = 0, kind = 0;
+    size_t width = 1, start = 0, left = 0, right = 0;
+    std::vector<uint32_t> merged;
+
+    void reserve() {
+        const size_t n = g_wd_library.accepted.size() + std::size(pp::PIECES) + 1;
+        byId.reserve(n);
+        rows.reserve(n + WD_STATES.size() + 1024);
+        byKind.resize(WD_N);
+    }
+    void add(uint32_t h, uint32_t v, uint64_t model, int kind, uint8_t sex, std::string label) {
+        WdExtra x;
+        x.h = h, x.v = v, x.kind = kind, x.sex = sex, x.model = model;
+        x.low = wd_lower(label);
+        x.label = std::move(label);
+        byId.emplace(h, static_cast<uint32_t>(rows.size()));
+        rows.push_back(std::move(x));
+    }
+    bool before(uint32_t a, uint32_t b) const {
+        const auto& x = rows[a];
+        const auto& y = rows[b];
+        if (x.featured != y.featured)
+            return x.featured && (!y.featured || x.featured < y.featured);
+        if (bool(x.model) != bool(y.model)) return x.model != 0;
+        return x.label < y.label;
+    }
+    // Bottom-up stable merge. A large category can yield inside a merge.
+    bool sort(WdSlice slice) {
+        for (; kind < byKind.size(); ++kind) {
+            auto& v = byKind[kind];
+            while (width < v.size()) {
+                if (merged.empty()) merged.reserve(v.size());
+                while (start < v.size()) {
+                    const size_t mid = std::min(start + width, v.size());
+                    const size_t end = std::min(start + 2 * width, v.size());
+                    if (merged.size() == start) {
+                        left = start;
+                        right = mid;
+                    }
+                    while (merged.size() < end) {
+                        if (slice.expired()) return false;
+                        if (right < end && (left == mid || before(v[right], v[left])))
+                            merged.push_back(v[right++]);
+                        else
+                            merged.push_back(v[left++]);
+                    }
+                    start = end;
+                }
+                v.swap(merged);
+                merged.clear();
+                start = 0;
+                width *= 2;
+            }
+            width = 1;
+        }
+        return true;
+    }
+    bool finish(WdSlice slice) {
+        const auto& entries = g_wd_library.accepted;
+        while (accepted < entries.size()) {
+            if (slice.expired()) return false;
+            const auto& e = entries[accepted++];
+            if (byId.count(e.h)) continue;
+            const auto it = g_wd_slot.try_emplace(e.h, e.slot).first;
+            if (it->second != e.slot) continue; // live slot changed since discovery
+            if (e.kind == 19) masks.insert(e.h);
+            add(e.h, WD_BASE, 0, e.kind, 0, wd_library_label(e));
+            auto& x = rows.back();
+            x.featured = e.featured;
+            if (e.featured) x.low += " furry animal novelty costume fox cat";
+        }
+        if (!wd_stock_step(stock, slice, rows, byId, states)) return false;
+        while (indexed < rows.size()) {
+            if (slice.expired()) return false;
+            byKind[rows[indexed].kind].push_back(static_cast<uint32_t>(indexed));
+            ++indexed;
+        }
+        return sort(slice);
+    }
+    void publish() {
+        rows.swap(g_wd_extra);
+        byId.swap(g_wd_extra_of);
+        byKind.swap(g_wd_extra_kind);
+        masks.swap(g_wd_mask_ids);
+        states.swap(g_wd_states);
+        g_wd_extra_done = true;
+    }
+};
+void wd_extra_build(WdSlice slice = {})
 {
-    if (g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() || !wd_library_tick(100))
-        return;
-    g_wd_extra_done = true;
+    if (g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() ||
+        !wd_library_tick(100, slice) || slice.expired()) return;
+    static WdExtraBuild build;
+    static size_t hair = 0, baked = 0, owner = 0, piece = 0;
+    static bool initialized = false;
+    static std::unordered_map<uint64_t, size_t> person;
+    static std::unordered_set<uint32_t> body_places;
+    static const bool useBaked = dv2_on();
     // An NPC's item may only be resident when their model is loaded. These 70 adult
     // people_pieces entries were measured in the hair-colour slot in the full index.
     // Fill missing locations only. Live records and all owner/body checks win.
@@ -149,115 +251,61 @@ void wd_extra_build()
         0xB607CBC5u, 0xB894D7ADu, 0xBF66E44Au, 0xC439A869u, 0xC45D0502u, 0xC658913Fu, 0xDC928F64u,
         0xDCA48B1Au, 0xE6FD66BDu, 0xE763A3A8u, 0xE9CB5824u, 0xEB762D2Bu, 0xF125372Fu, 0xF747AEADu,
     };
-    int recovered = 0;
-    for (const auto h : hair_colours)
-        recovered += g_wd_slot.try_emplace(h, 0x83BC550Au).second;
-    // dress2 (modmee.ini dress_v2=1): every adult person's piece has its place from the people dump (people_slots.inc), not
-    // only while its owner is in memory - the same filling of missing places as above, for all of them (live places win)
-    int baked = 0;
-    if (dv2_on())
-        for (const auto& b : ps::PIECES)
-            baked += g_wd_slot.try_emplace(b.h, b.slot).second;
-    const double t0 = wd_ms();
-    std::unordered_map<uint64_t, int> person;  // the people of the list, by model
-    for (size_t i = 0; i < g_people.size(); ++i)
+    while (hair < std::size(hair_colours)) {
+        if (slice.expired()) return;
+        g_wd_slot.try_emplace(hair_colours[hair++], 0x83BC550Au);
+    }
+    while (useBaked && baked < std::size(ps::PIECES)) {
+        if (slice.expired()) return;
+        const auto& b = ps::PIECES[baked++];
+        g_wd_slot.try_emplace(b.h, b.slot);
+    }
+    while (owner < g_people.size()) {
+        if (slice.expired()) return;
+        const size_t i = owner++;
         if (const uint64_t m = vise::game::model_hash64(g_people[i].first.c_str()))
-            person.emplace(m, static_cast<int>(i));
-    // the places of heads, bodies and skin: a piece no table knows is never offered from there, whatever kind shares the place
-    std::unordered_set<uint32_t> body_places;
-    auto note = [&](const uint32_t* b, const uint32_t* e) {
-        for (; b != e; ++b)
-            if (const uint32_t sl = wd_slot(*b))
-                body_places.insert(sl);
-    };
-    note(std::begin(zt::HEADS), std::end(zt::HEADS));
-    note(std::begin(zt::BODY_UPPER), std::end(zt::BODY_UPPER));
-    note(std::begin(zt::BODY_LOWER), std::end(zt::BODY_LOWER));
-    note(std::begin(zt::PUBIC), std::end(zt::PUBIC));
-    note(std::begin(zt::BARE_LAYERS), std::end(zt::BARE_LAYERS));
-    auto add = [&](uint32_t h, uint32_t v, uint64_t model, int kind, uint8_t sex, std::string label) {
-        WdExtra x;
-        x.h = h, x.v = v, x.kind = kind, x.sex = sex, x.model = model;
-        x.low = wd_lower(label);
-        x.label = std::move(label);
-        g_wd_extra_of.emplace(h, static_cast<uint32_t>(g_wd_extra.size()));
-        g_wd_extra.push_back(std::move(x));
-    };
-    // Lucia's own hair: on her with someone's look, on Jason, on a person. Its owner is the model the game plays her
-    // with (6b13..., the same its barber-shop copy has) - not g_lucia_model, the hash of the name "player_lucia": the
-    // game refuses a request for that one (seen live 12-10: "model a6b910d64a400959 ... is kept in memory=0", and the
-    // hair went on only after the 9 s the set waits for an owner).
-    add(WD_LUCIA_HAIR, WD_BASE, 0x6B13B6B43F959856ull, 31, 2, "Lucia's own hair");
-    size_t no_kind = 0, not_listed = 0, body = 0;
-    for (const auto& p : pp::PIECES) {
+            person.emplace(m, i);
+    }
+    if (!initialized) {
+        if (slice.expired()) return;
+        build.reserve();
+        auto note = [&](const auto& ids) {
+            for (auto id : ids)
+                if (const auto sl = wd_slot(id)) body_places.insert(sl);
+        };
+        note(zt::HEADS);
+        note(zt::BODY_UPPER);
+        note(zt::BODY_LOWER);
+        note(zt::PUBIC);
+        note(zt::BARE_LAYERS);
+        // The live model owns the hair, not the name hash.
+        build.add(WD_LUCIA_HAIR, WD_BASE, 0x6B13B6B43F959856ull, 31, 2, "Lucia's own hair");
+        initialized = true;
+    }
+    while (piece < std::size(pp::PIECES)) {
+        if (slice.expired()) return;
+        const auto& p = pp::PIECES[piece++];
         const uint64_t m = p.owner < std::size(pp::MODELS) ? pp::MODELS[p.owner] : 0;
         const auto it = person.find(m);
-        if (it == person.end() || !model_adult(m) || model_child(m)) {  // an adult of the list, or not at all
-            ++not_listed;
-            continue;
-        }
-        if (wd_find(p.h) || g_wd_item_piece.count(p.h) || g_wd_extra_of.count(p.h))
+        if (it == person.end() || it->second >= g_people.size() || !model_adult(m) || model_child(m)) continue;
+        if (wd_find(p.h) || g_wd_item_piece.count(p.h) || build.byId.count(p.h))
             continue;  // the catalog's own, or a part of one of its pieces
         const bool known = is_wearable(p.h) || appear_sub(p.h) >= 0;
         if (in(zt::CHILD_ITEMS, p.h) || in(zt::HEADS, p.h) || is_body_mesh(p.h) || in(zt::BARE_LAYERS, p.h) || in(zt::PUBIC, p.h) ||
             (!known && body_places.count(wd_slot(p.h)))) {
-            ++body;
             continue;
         }
         const int k = dv2_on() ? dv2_kind(p.h) : wd_kind_of(p.h);  // dress2: else the kind the dump gave its place
-        if (k < 0 || k >= WD_N) {
-            ++no_kind;
-            continue;
-        }
-        const std::string& name = g_people[static_cast<size_t>(it->second)].first;
-        const int sx = cc_sex(name, cc_tag(name));  // 1 woman, 2 man
-        add(p.h, p.v, m, k, sx == 1 ? 2 : sx == 2 ? 1 : 0, g_people[static_cast<size_t>(it->second)].second + "'s " + WD_ONE[k]);
+        if (k < 0 || k >= WD_N) continue;
+        const auto& who = g_people[it->second];
+        if (vise::game::model_hash64(who.first.c_str()) != m) continue;
+        const int sx = cc_sex(who.first, cc_tag(who.first));
+        build.add(p.h, p.v, m, k, sx == 1 ? 2 : sx == 2 ? 1 : 0, who.second + "'s " + WD_ONE[k]);
     }
-    const auto& lib = g_wd_library;
-    for (const auto& e : lib.accepted) {
-        if (g_wd_extra_of.count(e.h))
-            continue;
-        g_wd_slot.try_emplace(e.h, e.slot);
-        if (e.kind == 19)
-            g_wd_mask_ids.insert(e.h);
-        add(e.h, WD_BASE, 0, e.kind, 0, wd_library_label(e));
-        WdExtra& x = g_wd_extra.back();
-        x.featured = e.featured;
-        if (e.featured)
-            x.low += " furry animal novelty costume fox cat";
-    }
-    wd_stock_build();
-    g_wd_extra_kind.assign(WD_N, {});
-    for (size_t i = 0; i < g_wd_extra.size(); ++i)
-        g_wd_extra_kind[static_cast<size_t>(g_wd_extra[i].kind)].push_back(static_cast<uint32_t>(i));
-    for (auto& v : g_wd_extra_kind)
-        std::stable_sort(v.begin(), v.end(), [](uint32_t a, uint32_t b) {
-            const auto& x = g_wd_extra[a];
-            const auto& y = g_wd_extra[b];
-            if (x.featured != y.featured)
-                return x.featured && (!y.featured || x.featured < y.featured);
-            if (bool(x.model) != bool(y.model))
-                return x.model != 0;
-            return x.label < y.label;
-        });
-    std::string l;
-    for (int k = 0; k < WD_N; ++k)
-        if (!g_wd_extra_kind[static_cast<size_t>(k)].empty())
-            l += std::string(" ") + WD_SHORT[k] + " " + std::to_string(g_wd_extra_kind[static_cast<size_t>(k)].size()) + ",";
-    const WdExtra* vicki = wd_extra(0x2AD6CF0Du);
-    int shop = 0, masks = 0;
-    for (const auto& p : wd::PIECES) {
-        shop += p.cat == 32 && wd_usable(p);
-        masks += p.cat == 19 && wd_usable(p);
-    }
-    logf("mask library: %d named, %zu full masks, %zu face covers, %zu head wraps, %zu total available. All wardrobe slots accepted %zu/%zu",
-         masks, lib.counts[0], lib.counts[1], lib.counts[2], masks + g_wd_extra_kind[19].size(), lib.accepted.size(), lib.pending.size());
-    logf("hair presets: %d catalog, %zu character colours, %zu extra tints, %d slots recovered, Vicki: %s", shop, g_wd_extra_kind[32].size() - lib.counts[3], lib.counts[3], recovered,
-         vicki && vicki->kind == 32 ? vicki->label.c_str() : "unavailable");
-    if (dv2_on())
-        logf("dress v2: %d people's pieces got their place from the baked table (%zu baked; live places win)", baked, std::size(ps::PIECES));
-    logf("wardrobe: %zu of people's own pieces offered besides the catalog (%zu of the %zu read have no kind of the wardrobe's, %zu are of people not on the list, %zu sit in a head's or body's place; %.0f ms) -%s",
-         g_wd_extra.size(), no_kind, std::size(pp::PIECES), not_listed, body, wd_ms() - t0, l.c_str());
+    if (!build.finish(slice) || slice.expired()) return;
+    build.publish();
+    logf("wardrobe: %zu extra rows ready, library accepted %zu/%zu", g_wd_extra.size(),
+         g_wd_library.accepted.size(), g_wd_library.pending.size());
 }
 // ---- lookfilter: which of a person's pieces go on with their whole look (12-11, owner: "Surprise me" put a woman's look
 // on Lucia and she came with a goatee line and a chin tuft). A look carried EVERY piece of its person that is not

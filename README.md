@@ -27,9 +27,15 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.0 · Wardrobe previews, body swaps and custom characters
+## 0.38.1 · Wardrobe and character performance
 
-**[Download 0.38.0 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.0)**
+**[Download 0.38.1 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.1)**
+
+Wardrobe indexing and sorting now run in small batches. The full list can take longer to appear after loading. Body and face updates share a scan of Jason and Lucia's world copies. New copies may take several ticks to appear in a busy scene.
+
+Hair collision and rig fitting stay active. Skeleton measurement logging is off by default. Add `rig_check=1` to `modmee.ini` only while collecting measurements. The local diagnostic report separates wardrobe work, lead discovery and updates, hair collision, rig checks and fitting. These times measure script work. Compare frame times separately when testing mouse movement.
+
+## 0.38.0 · Wardrobe previews, body swaps and custom characters
 
 - **Classic is the default.** It uses the game's clothing slots. A saved clothing mode still takes precedence. On a clothing card, click once to try on the piece. Choose **Keep** before closing F5 to apply it. Closing F5 during a try-on cancels the preview.
 - **Lucia and Jason** are available under **Story Bodies** in the body picker. Preview the body, then choose **Apply body** or cancel.

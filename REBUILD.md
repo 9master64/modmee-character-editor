@@ -1,4 +1,8 @@
-# Rebuilding Modmee 0.38.0
+# Rebuilding Modmee 0.38.1
+
+Run `python -B tools/check_editor.py lead_scan world_copy wardrobe_slices library tick_timing` for the performance changes. The wardrobe pipeline shares a soft deadline of 0.5 ms in gameplay and 2 ms in F5. A single operation can overrun it. Lead discovery examines up to 48 occupied slots or 2,048 slot flags per tick with a 0.25 ms time target. Only complete passes become visible. Rare post-cutscene repairs still check for duplicate actors in the live pool before proceeding.
+
+Compare with 0.38.0 on the same route and save. Record cold-load and warmed-up frame times separately. Try a mouse pan, reopen F5, change an outfit, switch leads and return from a cutscene. Check the other lead's appearance, hair collision, and hand placement. Save a diagnostic report after each run and compare long script ticks with the timing of visible hitches.
 
 The VISE entry point requires the VISE 1.1 table through `resolve_native_name`, script ticks and natives. It reports this minimum even when built with a newer SDK. The numbered character module still requires the full hook interface. The runtime capability check matters because the bundle metadata alone cannot establish hook support.
 

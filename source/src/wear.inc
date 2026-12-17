@@ -60,25 +60,28 @@ const wd::Piece* wd_find(uint32_t h)
 // the name of each catalog piece, made once (a piece without a name: its kind and its number in that kind)
 const std::string& wd_label(const wd::Piece& p)
 {
-    static std::vector<std::string> names;
-    if (names.empty()) {
-        names.resize(std::size(wd::PIECES));
-        int nr[WD_N] = {};
-        for (size_t i = 0; i < std::size(wd::PIECES); ++i) {
-            const wd::Piece& q = wd::PIECES[i];
-            const int k = q.cat < WD_N ? q.cat : 0;
-            ++nr[k];
-            const char* n = q.name < std::size(wd::STR) ? wd::STR[q.name] : "";
-            const char* v = q.var && q.var < std::size(wd::STR) ? wd::STR[q.var] : "";
-            std::string x = n && *n ? n : std::string(wd::CATS[k].name) + " " + std::to_string(nr[k]);
-            if (v && *v)
-                x += std::string(" - ") + v;
-            names[i] = std::move(x);
-        }
-    }
+    // Building one alternate style must not construct every shop label.
+    static std::vector<std::string> names(std::size(wd::PIECES));
+    static const auto ordinal = [] {
+        std::vector<int> out;
+        out.reserve(std::size(wd::PIECES));
+        int nr[WD_N]{};
+        for (const auto& q : wd::PIECES)
+            out.push_back(++nr[q.cat < WD_N ? q.cat : 0]);
+        return out;
+    }();
     const size_t i = static_cast<size_t>(&p - wd::PIECES);
     static const std::string none;
-    return i < names.size() ? names[i] : none;
+    if (i >= names.size()) return none;
+    auto& label = names[i];
+    if (label.empty()) {
+        const int k = p.cat < WD_N ? p.cat : 0;
+        const char* n = p.name < std::size(wd::STR) ? wd::STR[p.name] : "";
+        const char* v = p.var && p.var < std::size(wd::STR) ? wd::STR[p.var] : "";
+        label = n && *n ? n : std::string(wd::CATS[k].name) + " " + std::to_string(ordinal[i]);
+        if (v && *v) label += std::string(" - ") + v;
+    }
+    return label;
 }
 // ---- What a catalog piece is in an outfit. A wardrobe piece is a kit: put into an outfit it becomes one or more of the
 // game's own pieces (a hair mesh with its colour, a shirt with its parts), and what a body is read to wear are those.
@@ -111,21 +114,32 @@ std::vector<WdKit> g_wd_kits;                             // per catalog piece
 std::unordered_map<uint32_t, uint16_t> g_wd_item_piece;  // a game piece -> the first catalog piece it is part of
 size_t g_wd_read = 0;                                     // catalog pieces read so far
 bool wd_kits_ready() { return g_wd_read >= std::size(wd::PIECES); }
+// No game handle survives a yield. The clock is injectable for offline replays.
+struct WdSlice {
+    double (*now)() = nullptr;
+    double deadline = 0;
+    bool expired() const { return now && now() >= deadline; }
+};
 double wd_ms()
 {
-    LARGE_INTEGER f, c;
-    QueryPerformanceFrequency(&f);
+    static const double factor = [] {
+        LARGE_INTEGER f;
+        QueryPerformanceFrequency(&f);
+        return 1000.0 / static_cast<double>(f.QuadPart);
+    }();
+    LARGE_INTEGER c;
     QueryPerformanceCounter(&c);
-    return 1000.0 * static_cast<double>(c.QuadPart) / static_cast<double>(f.QuadPart);
+    return static_cast<double>(c.QuadPart) * factor;
 }
-void wd_kits_tick(int budget, double budget_ms=2.0)
+void wd_kits_tick(int budget, WdSlice slice = {wd_ms, wd_ms() + 2.0})
 {
     if (wd_kits_ready())
         return;
-    if (g_wd_kits.empty())
+    if (g_wd_kits.empty()) {
         g_wd_kits.resize(std::size(wd::PIECES));
-    const double t0 = wd_ms();
-    while (budget-- > 0 && g_wd_read < std::size(wd::PIECES)) {
+        g_wd_item_piece.reserve(std::size(wd::PIECES) * 2);
+    }
+    while (budget-- > 0 && g_wd_read < std::size(wd::PIECES) && !slice.expired()) {
         const uint32_t c = coll_new();
         if (!coll_valid(c))
             return;  // no free outfit just now: next tick
@@ -139,25 +153,10 @@ void wd_kits_tick(int budget, double budget_ms=2.0)
         coll_release(c);
         for (uint32_t h : k.items)
             g_wd_item_piece.emplace(h, static_cast<uint16_t>(i));
-        // Yield between complete kits, after the game's collection is released.
-        if (wd_ms()-t0 >= budget_ms) break;
     }
-    static double spent = 0;
-    spent += wd_ms() - t0;
-    if (wd_kits_ready()) {
-        size_t known = 0, single = 0, self = 0, items = 0, in_appear = 0;
-        for (size_t i = 0; i < g_wd_kits.size(); ++i) {
-            const auto& k = g_wd_kits[i];
-            known += !k.items.empty();
-            single += k.items.size() == 1;
-            self += k.items.size() == 1 && k.items[0] == wd::PIECES[i].h;
-            items += k.items.size();
-            for (uint32_t h : k.items)
-                in_appear += appear_sub(h) >= 0;
-        }
-        logf("wardrobe: %zu catalog pieces read in %.0f ms - %zu known to the game (%zu are one piece, %zu of them themselves), %zu game pieces in all, %zu of them appearance pieces",
-             g_wd_kits.size(), spent, known, single, self, items, in_appear);
-    }
+    // Avoid a second full catalogue traversal for diagnostics on the final tick.
+    if (wd_kits_ready())
+        logf("wardrobe: %zu catalog pieces read, %zu unique game pieces", g_wd_read, g_wd_item_piece.size());
 }
 // ---- The place each of the game's pieces takes on a body (its slot, as the game's own list of loaded pieces keeps it):
 // a piece picked replaces what is worn in the same place, and nothing else. Read once, a part each tick, from the
@@ -177,7 +176,7 @@ void wd_refresh_equipped(const std::vector<Item>& worn)
             g_wd_refresh = true;
     if (g_wd_refresh) g_wd_slot_at = 0;
 }
-void wd_slots_tick(uint32_t budget)
+void wd_slots_tick(uint32_t budget, WdSlice slice = {})
 {
     if (g_wd_slots_done && !g_wd_refresh)
         return;
@@ -189,8 +188,10 @@ void wd_slots_tick(uint32_t budget)
         return;  // not there (yet)
     if (g_wd_slot_groups != ngroups)  // the table grew or moved: from the start
         g_wd_slot_groups = ngroups, g_wd_slot_at = 0;
+    if (g_wd_slot.empty() && g_wd_slot.bucket_count() < cnt)
+        g_wd_slot.reserve(cnt);
     uint8_t g[0xD0];
-    for (; budget > 0 && g_wd_slot_at < ngroups; --budget, ++g_wd_slot_at) {
+    for (; budget > 0 && g_wd_slot_at < ngroups && !slice.expired(); --budget, ++g_wd_slot_at) {
         if (!safe_read(groups + size_t(g_wd_slot_at) * 0xD0, g, sizeof g))
             continue;
         for (int k = 0; k < 16; ++k) {
@@ -206,13 +207,7 @@ void wd_slots_tick(uint32_t budget)
     if (g_wd_slot_at >= ngroups) {
         g_wd_slots_done = true;
         g_wd_refresh = false;
-        size_t cat_known = 0;
-        std::unordered_set<uint32_t> places;
-        for (const auto& p : wd::PIECES)
-            if (const auto it = g_wd_slot.find(p.h); it != g_wd_slot.end())
-                ++cat_known, places.insert(it->second);
-        logf("wardrobe: the places of %zu of the game's pieces read (%u groups) - %zu of the %zu catalog pieces among them, in %zu places", g_wd_slot.size(), ngroups,
-             cat_known, std::size(wd::PIECES), places.size());
+        logf("wardrobe: the places of %zu game pieces read (%u groups)", g_wd_slot.size(), ngroups);
     }
 }
 uint32_t wd_slot(uint32_t h)
@@ -278,60 +273,34 @@ void wd_more_places()
              0x1F1E163Bu, 0xFDE1C3B3u, 0xE9E4A2EBu, 0xC7950F0Fu})             // stomach, torso
         add(slot, 38);
 }
-void wd_places_build()
+void wd_places_build(WdSlice slice = {})
 {
     if (!g_wd_kind_slots.empty() || !g_wd_slots_done || !wd_kits_ready())
         return;
-    g_wd_kind_slots.assign(WD_N, {});
-    // a place belongs to the kind whose own pieces sit in it (a hair colour's place is Hair Colour's, though a
-    // hairstyle kit has a colour part there); a place only kit parts take belongs to the first of those kits' kinds
-    for (int pass = 0; pass < 2; ++pass)
-        for (const auto& p : wd::PIECES) {
-            if (p.cat >= WD_N)
-                continue;
+    // Other systems use a non-empty kind table as a readiness signal. Build
+    // privately in the original order, own slots first and then kit parts.
+    static decltype(g_wd_slot_kind) kinds;
+    static decltype(g_wd_kind_slots) slots(WD_N);
+    static int pass = 0;
+    static size_t next = 0;
+    for (; pass < 2; ++pass, next = 0) {
+        while (next < std::size(wd::PIECES)) {
+            if (slice.expired()) return;
+            const auto& p = wd::PIECES[next++];
+            if (p.cat >= WD_N) continue;
             const uint32_t own = wd_slot(p.h);
             for (uint32_t sl : wd_places(p.h)) {
-                if ((pass == 0) != (sl == own))
-                    continue;
-                g_wd_slot_kind.emplace(sl, p.cat);
-                auto& v = g_wd_kind_slots[p.cat];
-                if (std::find(v.begin(), v.end(), sl) == v.end())
-                    v.push_back(sl);
+                if ((pass == 0) != (sl == own)) continue;
+                kinds.emplace(sl, p.cat);
+                auto& v = slots[p.cat];
+                if (std::find(v.begin(), v.end(), sl) == v.end()) v.push_back(sl);
             }
         }
+    }
+    g_wd_slot_kind.swap(kinds);
+    g_wd_kind_slots.swap(slots);
     wd_more_places();
-    std::string l;
-    for (int k = 0; k < WD_N; ++k) {
-        if (k == 38) {  // tattoos: one place each
-            l += " Tattoos: " + std::to_string(g_wd_kind_slots[k].size()) + " places,";
-            continue;
-        }
-        l += std::string(" ") + wd::CATS[k].name + ":";
-        for (uint32_t sl : g_wd_kind_slots[k]) {
-            char b[12];
-            snprintf(b, sizeof b, "%08x,", sl);
-            l += b;
-        }
-    }
-    logf("wardrobe: places of each kind -%s", l.c_str());
-    {  // ui1 (12-11): makeup or nails sharing a place with tattoos (one would take the other off) - said once, for the record
-        std::string both;
-        int n = 0;
-        for (uint32_t sl : g_wd_kind_slots[38])
-            for (int k : {36, 37})
-                if (std::find(g_wd_kind_slots[k].begin(), g_wd_kind_slots[k].end(), sl) != g_wd_kind_slots[k].end()) {
-                    char b[40];
-                    snprintf(b, sizeof b, " %08x (%s)", sl, k == 36 ? "makeup" : "nails");
-                    both += b, ++n;
-                }
-        std::string tl;
-        for (uint32_t sl : g_wd_kind_slots[38]) {
-            char b[12];
-            snprintf(b, sizeof b, "%08x,", sl);
-            tl += b;
-        }
-        logf("ui1: places tattoos share with makeup or nails: %d%s; the tattoos' places: %s", n, both.c_str(), tl.c_str());
-    }
+    logf("wardrobe: %zu places classified", g_wd_slot_kind.size());
 }
 // the kind the Z-ROX appearance pages give a game piece (-1: none of the wardrobe's, or not on those pages)
 int wd_kind_by_page(uint32_t h)

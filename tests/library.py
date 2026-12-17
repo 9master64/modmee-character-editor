@@ -37,7 +37,7 @@ std::unordered_map<uint32_t,int> g_wd_slot_kind;
 std::vector<std::vector<uint32_t>> g_wd_kind_slots(WD_N);
 int appear_sub(uint32_t h){return h==19 ? 20 : -1;}
 ''' + part('wear.inc', 'uint32_t wd_slot(uint32_t h)', '// the catalog piece a worn') + part(
-    'wear.inc', 'void wd_more_places()', 'void wd_places_build()'
+    'wear.inc', 'void wd_more_places()', 'void wd_places_build('
 ) + part('wear.inc', 'int wd_kind_by_page(', '// A hair style the game') + r'''
 bool busy=false, held=false, reject=false;
 size_t releases=0;
@@ -64,10 +64,36 @@ std::string wd_lower(std::string);
 int wd_body_sex(){return 1;}
 #include "stock_rows.inc"
 ''' + part('wear_ui.inc', 'std::string wd_lower(', '// the body in the editor') + r'''
+''' + part('wear_ui.inc', 'struct WdExtraBuild {', 'void wd_extra_build(') + r'''
+static int remaining;
+double test_clock(){return --remaining <= 0 ? 1.0 : 0.0;}
 void build_search(){
-''' + part('wear_ui.inc', '    auto add = [&](uint32_t h, uint32_t v,', '    // Lucia\'s own hair:') + part(
-    'wear_ui.inc', '    const auto& lib = g_wd_library;', '    std::string l;'
-) + r'''
+    WdExtraBuild build;
+    build.reserve();
+    assert(g_wd_extra.empty() && g_wd_extra_of.empty());
+    g_wd_extra_done=false;
+    int yields=0;
+    while(true) {
+        remaining=37;
+        if(build.finish({test_clock,1.0})) break;
+        assert(!g_wd_extra_done && g_wd_extra.empty() && g_wd_extra_of.empty() && !held);
+        assert(++yields < 100000);
+    }
+    assert(yields>0);
+    build.publish();
+    assert(g_wd_extra_done);
+    for (const auto& bucket:g_wd_extra_kind) {
+        auto reference=bucket;
+        std::sort(reference.begin(),reference.end());
+        std::stable_sort(reference.begin(),reference.end(),[](auto a,auto b){
+            const auto& x=g_wd_extra[a]; const auto& y=g_wd_extra[b];
+            if(x.featured!=y.featured) return x.featured && (!y.featured || x.featured<y.featured);
+            if(bool(x.model)!=bool(y.model)) return x.model!=0;
+            return x.label<y.label;
+        });
+        assert(reference==bucket);
+    }
+    printf("PASS private rows and stable order after %d forced yields\n",yields);
 }
 struct {bool on=false;} g_pe;
 bool wd_garment(int);
@@ -273,7 +299,19 @@ int main(){
                {17,0x485EE834u},{18,0x9AB1C4DEu},{19,13},{WD_LUCIA_HAIR,11},{0x7FE398DAu,0xCB9390D3u},
                {zt::BODY_UPPER[0],14},{pp::PIECES[0].h,11}};
     for(uint32_t j=0;j<2500;++j) g_wd_slot[0x100000+j]=11;
-    while(!wd_library_tick(100)) assert(lib.next%100==0 && !held);
+    bool grew=false;
+    for(int ticks=0;;++ticks){
+        remaining=31;
+        const bool complete=wd_library_tick(100,{test_clock,1.0});
+        assert(!held && releases==lib.next && ticks<5000);
+        if(complete) break;
+        if(!grew && lib.resume) {
+            g_wd_slot[0x125001]=12;
+            g_wd_slot.rehash(10000);
+            grew=true;
+        }
+    }
+    assert(grew && probes.count(0x125001));
     build_search();
     assert(!probes.count(WD_LUCIA_HAIR) && !probes.count(pp::PIECES[0].h));
     assert(!probes.count(14) && !probes.count(15) && releases==lib.next);
@@ -344,7 +382,8 @@ int main(){
     const auto* shirt=wd_find(0x0300020bu);
     g_wd_kits[shirt-wd::PIECES].items={shirt->h};
     g_wd_slot[shirt->h]=11;
-    wd_stock_build();
+    WdStockBuild progress;
+    assert(wd_stock_step(progress,{},g_wd_extra,g_wd_extra_of,g_wd_states));
     assert(g_wd_extra.size()==2);
     auto a=wd_arg_item(WD_XARG),b=wd_arg_item(WD_XARG+1);
     assert(a.h==shirt->h && b.h==a.h && a.v==0x3e73c25e && b.v==0xd0e9dcbf);

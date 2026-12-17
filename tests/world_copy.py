@@ -132,12 +132,19 @@ H me{1,1},dany{};
 const uint64_t story=0x6B13B6B43F959856ull;
 std::vector<uint64_t> models{story};
 H actor{2,1};
-bool ambiguous,missing;
+bool ambiguous,missing,lateTwin;
 std::vector<std::pair<uintptr_t,H>> peds_of_model(uint64_t,H){
     if(missing)return {};
-    if(ambiguous)return {{2,actor},{3,{3,1}}};
+    if(ambiguous || lateTwin)return {{2,actor},{3,{3,1}}};
     return {{2,actor}};
 }
+struct {
+    auto find(uint64_t m,H skip) const {
+        auto result=peds_of_model(m,skip);
+        if(lateTwin)result.resize(1); // duplicate not yet in the last completed scan
+        return result;
+    }
+} g_lead_scan;
 bool cut,editing;
 bool g_gt_test,g_game_cut,g_hl_transition,g_story_editor_hide,unsafe,npc,fade,unreadable;
 uint32_t g_story_manual,g_cc_who=PERSCHAR_JASON;
@@ -188,7 +195,7 @@ int main(){
         other=who;g_who_played=who==PERSCHAR_LUCIA?PERSCHAR_JASON:PERSCHAR_LUCIA;
         requests=applies=0;g_other_dresses.seq=0;g_src_items=look;
         appearance.clear();g_src_active=g_cfg.src_model=123;
-        missing=invalidId=false;g_cc_made.clear();g_cc_orphans.clear();
+        lateTwin=missing=invalidId=false;g_cc_made.clear();g_cc_orphans.clear();
         saving=unsafe=fade=wrong=npc=ambiguous=unreadable=g_load_screen=g_cc.open=g_pe.on=false;
         mine=1;alpha=255;accept=alive=true;
         g_cfg.enabled=true;cut=editing=false;ready=fresh=true;
@@ -332,6 +339,7 @@ int main(){
     cancel("invalid actor",[]{alive=false;});
     cancel("wrong model",[]{wrong=true;});
     cancel("actor ambiguous",[]{ambiguous=true;});
+    cancel("duplicate appeared after discovery",[]{lateTwin=true;});
     cancel("switch",[]{unsafe=true;});
     cancel("cut status unknown",[]{unreadable=true;});
     cancel("fade",[]{fade=true;});

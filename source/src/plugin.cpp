@@ -94,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.0"
+#define CORE_VERSION "0.38.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -235,7 +235,7 @@ void tk_lap(const char* name)
     while (i < g_tkp.n && g_tkp.part[i].name != name)
         ++i;
     if (i == g_tkp.n) {
-        if (g_tkp.n >= 64)
+        if (g_tkp.n >= int(std::size(g_tkp.part)))
             return;
         g_tkp.part[g_tkp.n++] = TkPart{name, 0, 0};
     }
@@ -281,6 +281,14 @@ void tk_game_sample()
         g_tkp.ticks,g_tkp.tick_sum/g_tkp.ticks,g_tkp.tick_max,g_tkp.long_ticks,
         g_tkp.wait_max,peak.name,peak.max,total.name,total.sum/g_tkp.ticks,g_tkp.over16,g_tkp.over33);
     tk_game_summary=line;
+    // Aggregate only at report time. Include costs even when another section wins.
+    for (int i=0; i<g_tkp.n; ++i) {
+        const auto& part=g_tkp.part[i];
+        if (strncmp(part.name,"wardrobe ",9) && strncmp(part.name,"rig ",4) &&
+            strncmp(part.name,"lead ",5) && strcmp(part.name,"hair hit")) continue;
+        snprintf(line,sizeof line,"\n  %s avg %.3f max %.2f ms",part.name,part.sum/g_tkp.ticks,part.max);
+        tk_game_summary+=line;
+    }
 }
 void tk_reset()
 {
@@ -1597,6 +1605,7 @@ struct Config {
     // while a whole look is on (the look machines take the look's head for the look itself).
     bool fc_on_looks = false;
 #endif
+    bool rig_check = false;       // opt-in skeleton measurements and logging only
     bool hair_hit = true;         // hairhit.inc: hair collides with the played character's own size; hair_hit=0 leaves the game's collision as it is
 };
 Config g_cfg;
@@ -1969,6 +1978,7 @@ void load_cfg(bool force)
         else if (k == "close_unfreeze") c.close_unfreeze = on;
         else if (k == "pad_lock") c.pad_lock = on;
         else if (k == "body_swap") c.body_swap = on;
+        else if (k == "rig_check") c.rig_check = on;
         else if (k == "hair_hit") c.hair_hit = on;
         else if (k == "stock") {
             c.stock.clear();
@@ -5334,9 +5344,11 @@ void VISE_CALL on_tick(void*, double dt)
     live_tick();
     tk_lap("editor: the rest");
     hh_tick();  // after the editor has resolved the current preview, actor and file
-    rigcheck::tick();
-    rig::tick();
     tk_lap("hair hit");
+    if (g_cfg.rig_check) rigcheck::tick();
+    tk_lap("rig check");
+    rig::tick();
+    tk_lap("rig fit");
     if (!activity_holds_target(g_who_played)) ol_tick();  // Jason: a person's whole look
     tk_lap("whole look");
     surface::tick();

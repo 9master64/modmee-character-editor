@@ -954,8 +954,9 @@ void add(const std::string& arg, int mode = 0, bool f5_ok = false)
         g_add_why = why;
         return;
     }
-    wd_places_build();
-    wd_extra_build();
+    const WdSlice slice{wd_ms, wd_ms()+2.0};
+    wd_places_build(slice);
+    if (!slice.expired()) wd_extra_build(slice);
     if (!g_wd_slots_done || g_wd_kind_slots.empty() || !g_wd_extra_done) {
         logf("additem: refused - the wardrobe has not read the game's pieces yet (a minute after the game starts; open and close F5 once, then add again)");
         g_add_why = "the wardrobe has not read the game's pieces yet (open and close F5 once)";

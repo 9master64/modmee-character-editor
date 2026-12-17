@@ -5822,7 +5822,16 @@ void wself_height(WorldHeight& state, uint32_t who, uintptr_t p, vise::NativeHan
         who,reinterpret_cast<void*>(p),own,size,want,g_cfg.stand);
 }
 bool gt_preview_piece(const Item& i);
+#include "lead_scan.inc"
 extern bool g_gt_on, g_gt_test, g_game_cut, g_story_editor_hide;
+// A cached discovery list cannot prove that a second actor has not just
+// spawned. Require a fresh uniqueness check for the rare story repair.
+bool wself_unique(uint64_t model, vise::NativeHandle me, uintptr_t p, vise::NativeHandle h)
+{
+    const auto live = peds_of_model(model, me);
+    return live.size() == 1 && live.front().first == p &&
+           live.front().second.lo == h.lo && live.front().second.hi == h.hi;
+}
 extern int g_gt_pend;
 const char* gt_why_not(uint32_t who, bool activity);
 const char* bs_unsafe(vise::NativeHandle me, bool start);
@@ -5942,6 +5951,11 @@ struct WorldIncoming {
 void wself_tick()
 {
     static double next = 0, live = 0;
+    if (!g_lead_scan.ready) {
+        g_wself_peds.clear();
+        next = 0;
+        return;
+    }
     if (g_now < next)
         return;
     next = g_now + 0.25;
@@ -6023,7 +6037,7 @@ void wself_tick()
     const bool editing = g_subj.on && g_subj.who == other && doll && subj_pieces_ready();
     const bool stock = story_body::own(other,story_body::inspect(w.items));
     for (uint64_t m : models)
-        for (const auto actors=peds_of_model(m,me); const auto& [p,h]:actors) {
+        for (const auto actors=g_lead_scan.find(m,me); const auto& [p,h]:actors) {
             if (!p || p == doll || p == mine || p == g_doll_leaving || p == g_tw_ptr || (g_subj.on && p == g_subj.ptr) || (dany.valid() && h.lo == dany.lo && h.hi == dany.hi))
                 continue;
             Seen& sn = seen[p];
@@ -6081,7 +6095,7 @@ void wself_tick()
             auto& gap=sn.gap;
             if (sn.dress.update(w.gen,editing,event,cut) ||
                 (gap.event && (event!=gap.event || gap.player!=mine || actors.size()!=1 ||
-                    g_now-gap.last>0.75 || (cut && !gap.want.empty())))) {
+                    g_now-gap.last>0.75 || (cut && !gap.want.empty()) || !wself_unique(m,me,p,h)))) {
                 gap={};
                 if (coll_valid(sn.pending)) coll_release(sn.pending);
                 sn.pending = 0xffffffff;
@@ -6089,7 +6103,7 @@ void wself_tick()
             }
             // A stale serial on a newly spawned handle is not a witnessed dress.
             if (cut && incoming && tracked && other==PERSCHAR_LUCIA && actors.size()==1 &&
-                !editing && !sn.dress.repaired) {
+                !editing && !sn.dress.repaired && wself_unique(m,me,p,h)) {
                 gap.event=event;
                 gap.player=mine;
                 gap.model=g_cfg.enabled ? g_src_active : 0;
@@ -6263,7 +6277,7 @@ const float* fs_vals_of(uint32_t who, float* size)
 void fs_copies_tick()
 {
     static double next = 0;
-    if (g_now >= next) {
+    if (g_lead_scan.ready && g_now >= next) {
         next = g_now + 0.5;
         const uint32_t real = g_who_played;
         const uintptr_t mine = real_player_ptr();
@@ -6286,7 +6300,7 @@ void fs_copies_tick()
                         models.push_back(g_lucia_model);
                 }
                 for (const uint64_t m : models)
-                    for (const auto& [p, h] : peds_of_model(m, me)) {
+                    for (const auto& [p, h] : g_lead_scan.find(m, me)) {
                         if (!p || p == mine || p == doll || p == g_doll_leaving || p == g_tw_ptr || (dany.valid() && h.lo == dany.lo && h.hi == dany.hi))
                             continue;
                         if (const auto it = g_editor_peds.find(p); it != g_editor_peds.end() && (it->second <= 0 || g_now < it->second))
@@ -13847,14 +13861,19 @@ void cc_tick()
     // wd_slots_tick checks the game's catalog ready flag and walks its
     // table in batches. Do not classify clothes against a partial table.
     if ((!g_wd_slots_done || !g_wd_extra_done || g_wd_refresh) && g_cc.loaded && !g_load_screen && g_who_played && real_player_ptr()) {
-        wd_slots_tick(g_cc.open ? 400 : 96);
-        if (g_wd_slots_done) wd_kits_tick(g_cc.open ? 150 : 48, g_cc.open ? 2.0 : 0.75);
-        wd_places_build();
-        wd_extra_build();  // people's own pieces, offered besides the catalog (wear_ui.inc)
+        // One deadline for the entire pipeline, including transitions between phases.
+        const WdSlice slice{wd_ms, wd_ms() + (g_cc.open ? 2.0 : 0.5)};
+        wd_slots_tick(g_cc.open ? 400 : 96, slice);
+        tk_lap("wardrobe slots");
+        if (g_wd_slots_done && !slice.expired()) wd_kits_tick(g_cc.open ? 150 : 48, slice);
+        tk_lap("wardrobe kits");
+        if (!slice.expired()) wd_places_build(slice);
+        tk_lap("wardrobe places");
+        if (!slice.expired()) wd_extra_build(slice);
     }
     // Resolve once on outfit/lead changes, after the catalogue is complete.
     if(g_cc.loaded && (g_cc.open==g_subj.on) && !g_cc.cmp && !g_pe.on && !g_wear_cross &&
-       !importedBody && !g_load_screen && !g_npc_browse && g_wd_slots_done && wd_kits_ready() &&
+       !importedBody && !g_load_screen && !g_npc_browse && g_wd_slots_done && wd_kits_ready() && !g_wd_kind_slots.empty() &&
        !g_wd_refresh && g_cc_who && g_cc_who==g_who_played && !su_tryon_on() && !g_wd_bake_saved){
         static uint32_t lead=0,load=0,gen=0;
         if(lead!=g_cc_who || load!=g_load_over_gen || gen!=g_wd_gen){
@@ -13872,7 +13891,10 @@ void cc_tick()
     hl_switch_tick(story_player, story_player && bs_native_switching());
     if (!g_bs_on) hl_tick();
     tk_lap("hairstyle keep");
+    g_lead_scan.tick();
+    tk_lap("lead discovery");
     wself_tick();
+    tk_lap("lead updates");
     wself_follow_tick();
     tk_lap("outfit follow");
     hl_others_tick();

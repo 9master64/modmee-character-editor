@@ -16,32 +16,44 @@ int wd_library_group(uint32_t sl)
 }
 struct WdLibrary {
     bool started = false;
-    size_t next = 0;
+    size_t next = 0, owner = 0, candidate = 0, liveSize = 0;
+    uint32_t resume = 0;
+    bool scanning = false, prepared = false;
+    std::unordered_set<uint32_t> skip, protectedSlots;
     std::vector<WdLibraryEntry> pending, accepted;
     size_t counts[4] = {};  // original mask and pigment groups only
 };
 WdLibrary g_wd_library;
-bool wd_library_tick(int budget)
+bool wd_library_tick(int budget, WdSlice slice = {})
 {
     auto& r = g_wd_library;
-    if (!r.started) {
-        r.started = true;
-        std::unordered_set<uint32_t> skip;
-        for (const auto& p : pp::PIECES)
-            skip.insert(p.h);  // named people still need the owner and adult checks
-        skip.insert(WD_LUCIA_HAIR);
-        skip.insert(0x764295ABu);  // the empty parent for the mascot family
-        std::unordered_set<uint32_t> protected_slots;
-        auto protect = [&](const auto& ids) {
-            for (const auto h : ids)
-                if (const auto sl = wd_slot(h))
-                    protected_slots.insert(sl);
-        };
-        protect(zt::HEADS);
-        protect(zt::BODY_UPPER);
-        protect(zt::BODY_LOWER);
-        protect(zt::BARE_LAYERS);
-        protect(zt::PUBIC);
+    if (!r.prepared) {
+        auto& skip = r.skip;
+        auto& protected_slots = r.protectedSlots;
+        if (!r.started) {
+            r.started = true;
+            const size_t n = g_wd_slot.size() + std::size(WD_LIBRARY);
+            skip.reserve(n + std::size(pp::PIECES));
+            r.pending.reserve(n);
+            skip.insert(WD_LUCIA_HAIR);
+            skip.insert(0x764295ABu);  // empty parent for the mascot family
+        }
+        while (r.owner < std::size(pp::PIECES)) {
+            if (slice.expired()) return false;
+            skip.insert(pp::PIECES[r.owner++].h);
+        }
+        if (!r.scanning) {
+            auto protect = [&](const auto& ids) {
+                for (const auto h : ids)
+                    if (const auto sl = wd_slot(h)) protected_slots.insert(sl);
+            };
+            protect(zt::HEADS);
+            protect(zt::BODY_UPPER);
+            protect(zt::BODY_LOWER);
+            protect(zt::BARE_LAYERS);
+            protect(zt::PUBIC);
+            r.scanning = true;
+        }
         auto consider = [&](WdLibraryEntry e) {
             if (!e.h || !e.slot || protected_slots.count(e.slot) || skip.count(e.h) || wd_find(e.h) ||
                 g_wd_item_piece.count(e.h) || in(zt::CHILD_ITEMS, e.h) || in(zt::HEADS, e.h) ||
@@ -66,9 +78,20 @@ bool wd_library_tick(int budget)
             }
             r.pending.push_back(e);
         };
-        for (const auto& e : WD_LIBRARY)
-            consider(e);
-        for (const auto& [h, sl] : g_wd_slot) {
+        while (r.candidate < std::size(WD_LIBRARY)) {
+            if (slice.expired()) return false;
+            consider(WD_LIBRARY[r.candidate++]);
+        }
+        // Retain a key, never an iterator across ticks. A slot refresh can
+        // rehash the table. Revisit on growth and deduplicate with skip.
+        auto it = r.resume && r.liveSize == g_wd_slot.size() ? g_wd_slot.find(r.resume) : g_wd_slot.begin();
+        r.liveSize = g_wd_slot.size();
+        for (; it != g_wd_slot.end(); ++it) {
+            const auto [h, sl] = *it;
+            if (slice.expired()) {
+                r.resume = h;
+                return false;
+            }
             // Only use these labels when the current game supplies the matching item and slot.
             const char* name = nullptr;
             if (h == 0x7FE398DAu && sl == 0xCB9390D3u) name = "Chase Fox tail";
@@ -76,8 +99,15 @@ bool wd_library_tick(int budget)
             if (h == 0x8C896B7Au && sl == 0xD7C6BADDu) name = "Apex Lioness feet";
             consider({h, sl, name});
         }
+        r.prepared = true;
+        r.accepted.reserve(r.pending.size());
     }
-    while (budget-- > 0 && r.next < r.pending.size()) {
+    // Retire the large temporary set in slices too.
+    while (!r.skip.empty()) {
+        if (slice.expired()) return false;
+        r.skip.erase(r.skip.begin());
+    }
+    while (budget-- > 0 && r.next < r.pending.size() && !slice.expired()) {
         const auto& e = r.pending[r.next];
         const uint32_t c = coll_new();
         if (!coll_valid(c))

@@ -999,9 +999,11 @@ struct Trial {
             if(!stable)stable=ms;
             static bool readyLogged=false;
             if(!readyLogged){logf("CATALOGUE people=%zu",g_people.size());readyLogged=true;}
-            wd_slots_tick(400);
-            if(g_wd_slots_done)wd_kits_tick(150);
-            wd_places_build();wd_extra_build();
+            const WdSlice slice{wd_ms, wd_ms()+2.0};
+            wd_slots_tick(400,slice);
+            if(g_wd_slots_done && !slice.expired())wd_kits_tick(150,slice);
+            if(!slice.expired())wd_places_build(slice);
+            if(!slice.expired())wd_extra_build(slice);
             if(!g_wd_extra_done||ms-stable<((reuse||waitingAssets||mg::leg11)?350:2500)||!cur_script_key()||!prog_frequent())return;
             std::string why;
             lead=g_who_played;me=real_player_ped();player=real_player_ptr();generation=g_load_over_gen;
