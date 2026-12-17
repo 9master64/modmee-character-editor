@@ -39,12 +39,19 @@ bool g_load_screen=false,g_load_now=false,allow=true;
 unsigned probes=0,bulk=0;
 double g_now=0,clock_ms=0,cost=0;
 double wd_ms(){return clock_ms;}
-bool readable(uintptr_t,size_t){return allow;}
-bool safe_read(uintptr_t at,void* dst,size_t size){
+using SIZE_T=size_t;
+int GetCurrentProcess(){return 1;}
+bool short_read=false;
+bool ReadProcessMemory(int,const void* at,void* dst,size_t size,size_t* got){
+    if(!allow)return false;
     bulk+=size/4;
-    memcpy(dst,(void*)at,size);
+    *got=size-short_read;
+    memcpy(dst,at,*got);
     return true;
 }
+''' + plugin[plugin.index("bool read_pool_states("):plugin.index("bool readable(",plugin.index("bool read_pool_states("))] + r'''
+''' + plugin[plugin.index("struct TkLead {"):plugin.index("// Count device searches")] + r'''
+struct { TkLead lead; } g_tkp;
 template<class T>bool rd(uintptr_t at,T& out){
     if(at>=uintptr_t(peds)&&at<uintptr_t(peds+n)){++probes;clock_ms+=cost;}
     memcpy(&out,(void*)at,sizeof out);
@@ -59,6 +66,11 @@ int main(){
     auto& scan=g_lead_scan;
     raw.capacity=n; raw.mask=1; raw.slots=uintptr_t(states);
     raw.storage=uintptr_t(peds); raw.stride=sizeof(Ped);
+    uint32_t one=0;
+    assert(!read_pool_states(raw,n,&one,1) && !read_pool_states(raw,n-1,&one,2));
+    assert(!read_pool_states(raw,0,nullptr,1) && !read_pool_states(raw,0,&one,0));
+    auto bad=raw;bad.slots=UINTPTR_MAX-2;
+    assert(!read_pool_states(bad,1,&one,1) && bulk==0);
     for(unsigned i=0;i<n;i++){
         states[i]=1;
         peds[i].arch=uintptr_t(arch+i);
@@ -81,6 +93,7 @@ int main(){
         step(); ++ticks; assert(ticks<=342);
     }while(!scan.ready);
     assert(ticks==342 && peak==48 && scan.find(LeadScan::lucia,me)==before);
+    assert(g_tkp.lead.reads==342 && g_tkp.lead.passes==1 && !g_tkp.lead.failed);
     printf("PASS dense %u occupied slots, old peak %u model probes, new peak %u, %u ticks\n",n,n,peak,ticks);
     for(auto m:{CC_DOLL_JASON,g_lucia_model})
         assert(scan.find(m,me)==peds_of_model(m,me));
@@ -107,7 +120,11 @@ int main(){
     g_load_screen=true; step();assert(!scan.ready);
     g_load_screen=false;cost=.14;step();assert(scan.cursor==2);
     allow=false;step();assert(!scan.ready && !scan.cursor);
-    allow=true;cost=0;g_load_now=true;step();assert(!scan.ready);
+    allow=true;cost=0;step();assert(scan.ready);
+    g_now+=1;short_read=true;step();
+    assert(!scan.ready && !scan.cursor && !probes && scan.published.empty());
+    assert(g_tkp.lead.failed==2);
+    short_read=false;g_load_now=true;step();assert(!scan.ready);
     g_load_now=false;raw.capacity=n;g_lucia_model=44;
     for(unsigned i=0;i<n;i++)states[i]=i%137==0 || i==n-1;
     ticks=0;

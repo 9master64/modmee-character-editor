@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.1
+Modmee Character Editor 0.38.2
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -18,6 +18,12 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    close the VISE menu, then press F5 in free roam.
 
 New in this build
+
+Character discovery skips a costly memory check during gameplay.
+The local diagnostic report shows table reads and controller searches.
+Existing 0.38.1 colour and wardrobe observations remain compatible.
+
+From 0.38.0 and 0.38.1
 
 Clothing starts in Classic unless you saved another mode. Click a card
 to try it on. Choose Keep before closing F5 to apply your choice.

@@ -2,6 +2,30 @@
 // No core initialization, plugin registration, game calls or window.
 #include "plugin.cpp"
 
+static bool pool_read_test() {
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const auto page=info.dwPageSize;
+    auto* mem=static_cast<unsigned char*>(VirtualAlloc(nullptr,2*page,MEM_RESERVE|MEM_COMMIT,PAGE_READWRITE));
+    if(!mem)return false;
+    RawPool pool{};
+    pool.slots=uintptr_t(mem+page)-sizeof(uint32_t);
+    pool.capacity=2;
+    uint32_t data[2]={17,28}, copy[2]{};
+    memcpy(reinterpret_cast<void*>(pool.slots),data,sizeof data);
+    DWORD old=0;
+    MEMORY_BASIC_INFORMATION mbi{};
+    const bool ok=read_pool_states(pool,0,copy,2) && copy[0]==17 && copy[1]==28 &&
+        VirtualProtect(mem+page,page,PAGE_NOACCESS,&old) &&
+        !read_pool_states(pool,0,copy,2) && read_pool_states(pool,0,copy,1) &&
+        VirtualProtect(mem+page,page,PAGE_READWRITE|PAGE_GUARD,&old) &&
+        !read_pool_states(pool,0,copy,2) && VirtualQuery(mem+page,&mbi,sizeof mbi) &&
+        (mbi.Protect&PAGE_GUARD);
+    VirtualFree(mem,0,MEM_RELEASE);
+    if(ok) puts("PASS exact pool reads, partial access refused and guard intact");
+    return ok;
+}
+
 // Exercise a real card, event binding and atomic file save in an isolated
 // directory. No game, active profile, thumbnail pack or player is required.
 static bool favorite_test() {
@@ -84,7 +108,9 @@ static bool editor_tools_test() {
     std::ifstream stream(path);
     std::string data((std::istreambuf_iterator<char>(stream)),{});
     stream.close();
-    if (data.find("Outfit layout mismatch")==data.npos || data.find("editor camera")!=data.npos ||
+    if (data.find(CORE_VERSION)==data.npos || data.find("lead table")==data.npos ||
+        data.find("Windows device searches")==data.npos ||
+        data.find("Outfit layout mismatch")==data.npos || data.find("editor camera")!=data.npos ||
         data.find("wardrobe reads")==data.npos || data.find("diagnostics-test")!=data.npos) return false;
     std::filesystem::remove(path);
     std::filesystem::remove(g_dir);
@@ -142,6 +168,7 @@ static bool shape_library_test() {
 }
 
 int main(int argc,char** argv) {
+    if(!pool_read_test())return 70;
     if (!shape_library_test()) return 25;
     if (!editor_tools_test()) return 24;
     if(!favorite_test())return 23;

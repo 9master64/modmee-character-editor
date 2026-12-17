@@ -1,4 +1,12 @@
-# Rebuilding Modmee 0.38.1
+# Rebuilding Modmee 0.38.2
+
+## 0.38.2 verification
+
+Repeat the same drive and mouse pans on 0.38.1 and 0.38.2 with F5 closed, the same runner, controller settings, save, frame cap and warmed wardrobe. After each drive, open F5 and save a local diagnostic report. Compare lead discovery per tick, lead table time per read, failed reads, completed passes, input and profile, and Windows controller searches. A pass can span multiple ticks. The table read is included in discovery. The controller search runs on a separate thread. Neither timing measures mouse delivery.
+
+If the mouse still skips, repeat with only Modmee's `pad=0` setting changed in `plugins/modmee.ini`. Restore its previous value and repeat. The controller line reports the last source and the number of searches during the sample. Check both leads after switching or a cutscene. Run `panel_test --soak` for the Windows range and guard checks.
+
+## 0.38.1 verification
 
 Run `python -B tools/check_editor.py lead_scan world_copy wardrobe_slices library tick_timing` for the performance changes. The wardrobe pipeline shares a soft deadline of 0.5 ms in gameplay and 2 ms in F5. A single operation can overrun it. Lead discovery examines up to 48 occupied slots or 2,048 slot flags per tick with a 0.25 ms time target. Only complete passes become visible. Rare post-cutscene repairs still check for duplicate actors in the live pool before proceeding.
 

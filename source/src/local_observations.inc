@@ -2,8 +2,9 @@
 namespace local_obs {
 using View = std::string_view;
 constexpr size_t limit = 2 * 1024 * 1024;
-constexpr View skinTag = "MM1 " CORE_VERSION " 1.0.2.1 skin ";
-constexpr View stateTag = "MM1 " CORE_VERSION " 1.0.2.1 states ";
+// File format version, shared with tools/local_observations.py. Keep 0.38.1 files readable.
+constexpr View skinTag = "MM1 0.38.1 1.0.2.1 skin ";
+constexpr View stateTag = "MM1 0.38.1 1.0.2.1 states ";
 
 // The checksum catches accidental damage. It cannot authenticate observations.
 uint32_t checksum(View data)

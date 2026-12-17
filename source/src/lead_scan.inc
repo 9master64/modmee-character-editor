@@ -52,9 +52,10 @@ struct LeadScan {
         uint32_t states[slotLimit];
         const auto first = cursor;
         const auto count = std::min(slotLimit, pool.capacity - first);
-        const auto at = pool.slots + first * sizeof(uint32_t);
-        if (!readable(at, count * sizeof(uint32_t)) ||
-            !safe_read(at, states, count * sizeof(uint32_t))) return clear();
+        const double start = wd_ms();
+        const bool ok = read_pool_states(pool, first, states, count);
+        g_tkp.lead.sample(wd_ms() - start, ok);
+        if (!ok) return clear();
         uint32_t live = 0;
         while (cursor < first + count) {
             const auto i = cursor++;
@@ -66,6 +67,7 @@ struct LeadScan {
             if (++live >= liveLimit || wd_ms() >= deadline) break;
         }
         if (cursor == pool.capacity) {
+            ++g_tkp.lead.passes;
             published.swap(pending);
             pending.clear();
             cursor = 0;

@@ -2948,6 +2948,7 @@ DWORD WINAPI cc_pad_thread(LPVOID)
             continue;
         }
         if (slot < 0 && !sony.active() && GetTickCount64() >= scan) {
+            g_pad_searches.fetch_add(1, std::memory_order_relaxed);
             for (DWORD s = 0; get && s < 4 && !g_cpad.quit.load(); ++s) {
                 if (get(s, &st) == ERROR_SUCCESS) {
                     slot = static_cast<int>(s);
@@ -3016,6 +3017,7 @@ CcPadHit cc_pad_tick(bool front,bool model=false)
     const double dt = std::clamp(g_now - g_cpad.last, 0.0, 0.1);
     g_cpad.last = g_now;
     if (!g_cfg.pad) {
+        g_tkp.pad_source = "disabled";
         cc_pad_release();
         g_cpad.want.store(false);
         g_cpad.was = g_cpad.mute = 0;
@@ -3031,6 +3033,7 @@ CcPadHit cc_pad_tick(bool front,bool model=false)
     const int source = g_cpad.xs.load();
     const char* device = source == CcPad::PlayStation ? "PlayStation HID" :
                          source == CcPad::Xbox ? "XInput" : "none";
+    g_tkp.pad_source = pg ? "trainer page" : device;
     static int last_source = CcPad::Waiting;
     if (!pg && source != last_source) {
         logf("pad: Windows controller source = %s", device);
@@ -8641,7 +8644,7 @@ void cc_cam_tick(uintptr_t custom=0)  // open: every tick the point the camera c
                  g_cvl.title_slot.load(), g_cvl.lazy_ok.load(), g_cvl.lazy.load(), g_cvl.missing.load(), g_cvl.unready.load());
             // game4 12-11: what the ticks cost meanwhile (pictures no tick falls on: a tick too long, or none asked)
             if (g_tkp.ticks > 0 && g_tkp.since >= 0 && g_now - g_tkp.since < 6.5) {
-                int ord[40];
+                int ord[std::size(g_tkp.part)];
                 const int pn = g_tkp.n;
                 for (int i = 0; i < pn; ++i)
                     ord[i] = i;
@@ -13470,7 +13473,7 @@ void pool_each(uint32_t rva, F&& f)
         raw.stride > 0x4000 || !raw.capacity || raw.capacity > 16384 || !raw.mask)
         return;
     std::vector<uint32_t> st(raw.capacity);
-    if (!readable(raw.slots, st.size() * 4) || !safe_read(raw.slots, st.data(), st.size() * 4))
+    if (!read_pool_states(raw, 0, st.data(), st.size()))
         return;
     for (size_t i = 0; i < st.size(); ++i)
         if ((st[i] & raw.mask) == raw.mask)

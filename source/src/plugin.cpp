@@ -94,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.1"
+#define CORE_VERSION "0.38.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -200,7 +200,23 @@ struct TkPart {
     const char* name;
     double sum, max;
 };
+// One script-thread sample per discovery slice, including unsuccessful reads.
+struct TkLead {
+    uint32_t reads = 0, failed = 0, passes = 0;
+    double sum = 0, peak = 0;
+    void sample(double ms, bool ok) {
+        ++reads;
+        failed += !ok;
+        sum += ms;
+        peak = std::max(peak, ms);
+    }
+};
+// Count device searches on the pad worker without recording input.
+std::atomic<uint32_t> g_pad_searches{0};
 struct TkProf {
+    TkLead lead;
+    uint32_t pad_start = 0;
+    const char* pad_source = "unknown";
     double freq = 0;
     int64_t t_last = 0, t_start = 0, t_prev_start = 0;
     bool in = false;
@@ -285,13 +301,23 @@ void tk_game_sample()
     for (int i=0; i<g_tkp.n; ++i) {
         const auto& part=g_tkp.part[i];
         if (strncmp(part.name,"wardrobe ",9) && strncmp(part.name,"rig ",4) &&
-            strncmp(part.name,"lead ",5) && strcmp(part.name,"hair hit")) continue;
+            strncmp(part.name,"lead ",5) && strcmp(part.name,"hair hit") &&
+            strcmp(part.name,"input and profile") && strcmp(part.name,"people of the world")) continue;
         snprintf(line,sizeof line,"\n  %s avg %.3f max %.2f ms",part.name,part.sum/g_tkp.ticks,part.max);
         tk_game_summary+=line;
     }
+    const auto& lead = g_tkp.lead;
+    snprintf(line, sizeof line, "\n  lead table %u reads (%u failed), avg %.3f max %.3f ms/read, %u complete passes"
+             "\n  controller last source %s, %u Windows device searches",
+             lead.reads, lead.failed, lead.reads ? lead.sum / lead.reads : 0., lead.peak, lead.passes,
+             g_tkp.pad_source, g_pad_searches.load(std::memory_order_relaxed) - g_tkp.pad_start);
+    tk_game_summary+=line;
 }
 void tk_reset()
 {
+    g_tkp.lead = {};
+    g_tkp.pad_start = g_pad_searches.load(std::memory_order_relaxed);
+    g_tkp.pad_source = "unknown";
     const int n = g_tkp.n;
     for (int i = 0; i < n; ++i)
         g_tkp.part[i].sum = g_tkp.part[i].max = 0;
@@ -958,6 +984,20 @@ struct RawPool {
 };
 static_assert(sizeof(RawPool) == 0x38);
 
+// VirtualQuery can walk a large resident region just to validate a few KiB.
+// Ask Windows to copy exactly this range instead. Never consume a short read.
+bool read_pool_states(const RawPool& pool, uint32_t first, uint32_t* dst, size_t count)
+{
+    if (!dst || !count || pool.slots < 0x10000 || pool.capacity > 16384 ||
+        first >= pool.capacity || count > pool.capacity - first ||
+        pool.slots > UINTPTR_MAX - pool.capacity * sizeof(*dst))
+        return false;
+    const auto at = pool.slots + first * sizeof(*dst);
+    const size_t bytes = count * sizeof(*dst);
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(at), dst, bytes, &got) && got == bytes;
+}
+
 bool readable(uintptr_t a, size_t n)
 {
     if (a < 0x10000 || !n)
@@ -1200,7 +1240,7 @@ void visit_ped_pool(Visit visit)
         raw.stride < 0x40 || raw.stride > 0x4000 || !raw.capacity || raw.capacity > 16384 || !raw.mask)
         return;
     std::vector<uint32_t> st(raw.capacity);
-    if (!readable(raw.slots, st.size() * 4) || !safe_read(raw.slots, st.data(), st.size() * 4))
+    if (!read_pool_states(raw, 0, st.data(), st.size()))
         return;
     for (size_t i = 0; i < st.size(); ++i) {
         if ((st[i] & raw.mask) != raw.mask)
@@ -1245,7 +1285,7 @@ uintptr_t ped_ptr_by_handle(vise::NativeHandle h)
         raw.stride < 0x40 || raw.stride > 0x4000 || !raw.capacity || raw.capacity > 16384 || !raw.mask)
         return 0;
     std::vector<uint32_t> st(raw.capacity);
-    if (!readable(raw.slots, st.size() * 4) || !safe_read(raw.slots, st.data(), st.size() * 4))
+    if (!read_pool_states(raw, 0, st.data(), st.size()))
         return 0;
     for (size_t i = 0; i < st.size(); ++i) {
         if ((st[i] & raw.mask) != raw.mask)
@@ -3915,7 +3955,7 @@ void log_new_models(vise::NativeHandle player)
         raw.stride < 0x40 || raw.stride > 0x4000 || !raw.capacity || raw.capacity > 16384 || !raw.mask)
         return;
     std::vector<uint32_t> st(raw.capacity);
-    if (!readable(raw.slots, st.size() * 4) || !safe_read(raw.slots, st.data(), st.size() * 4))
+    if (!read_pool_states(raw, 0, st.data(), st.size()))
         return;
     std::string l;
     for (size_t i = 0; i < st.size(); ++i) {
@@ -4538,7 +4578,7 @@ bool nearest_person(vise::NativeHandle player, uintptr_t& p_out, vise::NativeHan
         raw.stride < 0x40 || raw.stride > 0x4000 || !raw.capacity || raw.capacity > 16384 || !raw.mask)
         return false;
     std::vector<uint32_t> st(raw.capacity);
-    if (!readable(raw.slots, st.size() * 4) || !safe_read(raw.slots, st.data(), st.size() * 4))
+    if (!read_pool_states(raw, 0, st.data(), st.size()))
         return false;
     const auto me = coords_of(player);
     float best = reach;

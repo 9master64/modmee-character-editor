@@ -8,7 +8,7 @@ from collections import defaultdict
 from pathlib import Path
 
 BUILD = "1.0.2.1"
-VERSION = "0.38.1"
+VERSION = "0.38.1"  # Observation file format, independent of editor patch releases.
 
 
 def require(ok, why):

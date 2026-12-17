@@ -27,9 +27,15 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.1 · Wardrobe and character performance
+## 0.38.2 · Faster character discovery
 
-**[Download 0.38.1 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.1)**
+**[Download 0.38.2 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.2)**
+
+Modmee now reads just the character slots it needs when looking for Jason and Lucia. This removes a costly memory check that could run every script tick, even with F5 closed. Existing 0.38.1 colour and wardrobe observations still work.
+
+The local diagnostic report shows the time per table read, completed scans, failed reads and controller searches. If the mouse still skips, save a report after driving with F5 closed and include your runner version. The performance fix passed offline tests. Its effect on mouse movement still needs in-game confirmation.
+
+## 0.38.1 · Wardrobe and character performance
 
 Wardrobe indexing and sorting now run in small batches. The full list can take longer to appear after loading. Body and face updates share a scan of Jason and Lucia's world copies. New copies may take several ticks to appear in a busy scene.
 

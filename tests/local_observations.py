@@ -58,10 +58,10 @@ def state(i):
 with tempfile.TemporaryDirectory() as temp:
     root = Path(temp)
     src = project / "source/src"
-    version = next(x for x in (src/"plugin.cpp").read_text().splitlines() if x.startswith("#define CORE_VERSION "))
+    assert obs.VERSION == "0.38.1"  # Keep existing observation files readable on upgrade.
     exe = root / "reader"
     subprocess.run(["clang++", "-std=c++20", "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
-                    "-I", src, "-x", "c++", "-", "-o", exe], input=version+"\n"+host, text=True, check=True)
+                    "-I", src, "-x", "c++", "-", "-o", exe], input=host, text=True, check=True)
     env = dict(os.environ, LOCALAPPDATA=temp)
     path = root / "Modmee/observations"
     config = root / "observations.json"

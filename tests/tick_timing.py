@@ -10,6 +10,7 @@ start = source.index('    hh_tick();  // after the editor')
 stop = source.index('    if (!activity_holds_target', start)
 code = r'''
 #include <algorithm>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -34,7 +35,13 @@ void step(){
     tk_game_sample();
 }
 int main(){
+    g_tkp.lead.sample(.002,true);
+    g_tkp.lead.sample(.004,false);
+    g_tkp.pad_source="none";
+    g_pad_searches+=3;
     step();
+    assert(tk_game_summary.find("lead table 2 reads (1 failed), avg 0.003 max 0.004")!=std::string::npos);
+    assert(tk_game_summary.find("controller last source none, 3 Windows device searches")!=std::string::npos);
     assert(hair==1 && fits==1 && !checks);
     assert(tk_game_summary.find("peak wardrobe slots 0.45")!=std::string::npos);
     assert(tk_game_summary.find("hair hit avg 0.100")!=std::string::npos);
@@ -48,6 +55,8 @@ int main(){
     g_cfg.rig_check=false;
     step();
     assert(g_tkp.ticks==1 && hair==3 && fits==3 && checks==1);
+    assert(tk_game_summary.find("lead table 0 reads (0 failed), avg 0.000")!=std::string::npos);
+    assert(tk_game_summary.find("0 Windows device searches")!=std::string::npos);
     assert(tk_game_summary.find("rig check avg 0.000 max 0.00")!=std::string::npos);
     puts("PASS independent hair and rig timings, opt-in measurement, reset and active correction");
 }
