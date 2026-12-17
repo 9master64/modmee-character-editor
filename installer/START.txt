@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.2
+Modmee Character Editor 0.38.3
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -18,6 +18,18 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    close the VISE menu, then press F5 in free roam.
 
 New in this build
+
+F5 > Outfits > Save to GTA wardrobe checks for a free slot for the
+character you are playing. Confirm within six seconds to add the
+current clothes and accessories. Use Classic fit. Modmee presets stay
+separate. Custom dyes and extra layers do not carry over.
+
+This feature is experimental. Back up your saves before testing.
+Persistence after reloading the game is unverified. Check the outfit
+in the game wardrobe before your next story save. An interrupted
+write may leave a partial slot.
+
+From 0.38.2
 
 Character discovery skips a costly memory check during gameplay.
 The local diagnostic report shows table reads and controller searches.

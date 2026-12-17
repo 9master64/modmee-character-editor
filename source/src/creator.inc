@@ -10580,8 +10580,19 @@ void finish_rows(CcView& v) {
     const auto status=finish_status();
     if (!status.empty()) cc_row(v,4,status);
 }
+#ifndef MODMEE_CHARACTER
+namespace gtaward {
+constexpr int Check=921, Confirm=922;
+void row(CcView&);
+void press(int,int);
+void cancel();
+}
+#endif
 void cc_build(CcView& v)
 {
+#ifndef MODMEE_CHARACTER
+    if (!g_cc.open || g_cc.page!=P_OUTFITS || g_pe.on || g_cc.cmp) gtaward::cancel();
+#endif
     {
         static int was = -1, was_page = 1;  // 1: no page yet
         const int mode = g_cc.page == P_PELOOK ? 2 : cc_people_edit() ? 1 : 0;
@@ -10965,11 +10976,14 @@ void cc_build(CcView& v)
         cc_row(v, 2, "OUTFITS - " + cc_upper(who));
         cc_defaults_row(v);
         wd_clothes_filter_row(v);
-        cc_row(v, 4, "An outfit is what the Clothes and the Jewellery and accessories pages show: save it once, put it on again any time, on anyone with the same body (a woman's or a man's).");
-        cc_row(v, 0, "Save what " + who + " wears now as a new outfit", A_OUTFIT_NEW);
+#ifndef MODMEE_CHARACTER
+        gtaward::row(v);
+#endif
+        cc_row(v, 2, "MODMEE PRESETS");
+        cc_row(v, 0, "Save what " + who + " wears now as a Modmee preset", A_OUTFIT_NEW);
         cc_row(v, 0, "Surprise me", A_SURPRISE_WD, 3, "a random outfit");
         su_outfit_rows(v,body,who);
-        cc_row(v, 4, "An outfit is one small text file in the modmee_saved folder (outfit_<number>.txt): it can be copied and shared.");
+        cc_row(v, 4, "Modmee presets are shareable files in modmee_saved. Use them on characters with the same body type.");
         // issue #16: the people's own clothes, one pick each ("Hitman's outfit")
         su_pp_build();
         cc_row(v, 2, "People's outfits");
@@ -12195,6 +12209,9 @@ void cc_toggle()
         g_cc_opening_outfit.begin();
     }
     live_cancel();
+#ifndef MODMEE_CHARACTER
+    gtaward::cancel();
+#endif
     g_cc.open = !g_cc.open;
     cc_menu_controls();  // claim the opening frame and release the trainer page on close
     if (g_cc.open) {
@@ -12714,6 +12731,9 @@ void wd_offer_outer(int kind){
 }
 void cc_press(const CcRow& r, int chip)
 {
+#ifndef MODMEE_CHARACTER
+    if (r.act!=gtaward::Check && r.act!=gtaward::Confirm) gtaward::cancel();
+#endif
     clothing_rgb::cancelCard();
     // copy modes: Clothes, Hair, Makeup & tattoos from a person (or their own part back) are wardrobe changes too
     const bool cmw = !g_pe.on && !g_cc.cmp && g_cc.page == P_PEOPLE && !cc_people_edit() && !body_preset::browsing && !g_cc_head_pick &&
@@ -13184,6 +13204,9 @@ void cc_press_do(const CcRow& r, int chip)
     case A_SURPRISE_ALL:
         su_surprise_all();
         break;
+#ifndef MODMEE_CHARACTER
+    case gtaward::Check: case gtaward::Confirm: gtaward::press(r.act,r.arg); return;
+#endif
     case A_OUTFIT:
         su_outfit_load(r.arg);
         break;

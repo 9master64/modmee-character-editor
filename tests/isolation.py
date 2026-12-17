@@ -187,6 +187,7 @@ void cc_slot_new(){assert(false);}
 #include "import_switch.hpp"
 appearance::ImportSwitch importSwitch;
 void live_cancel() {} // no in-flight story pick in this NPC world fixture
+namespace gtaward { bool armed=false; void cancel(){armed=false;} }
 struct { int st=0; } g_ccm;
 void cc_meas_end(const char*) { assert(false); } // NPC editing cannot run a lead slider scan.
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
@@ -241,7 +242,9 @@ void switches(){
         if(choice) cc_who_ask(choice);
         else {
             const auto released=iris_live::surface::closed;
+            gtaward::armed=true;
             cc_toggle();
+            assert(!gtaward::armed);
             assert(iris_live::surface::closed == released+1);
             save(old);
             assert(!g_cc.open && bystander()==prior && contents()==before);

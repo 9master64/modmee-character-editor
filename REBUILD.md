@@ -1,4 +1,10 @@
-# Rebuilding Modmee 0.38.2
+# Rebuilding Modmee 0.38.3
+
+## 0.38.3 verification
+
+Run `python -B tools/check_editor.py native_wardrobe isolation wardrobe_dispatch library garment` and the Windows panel test. The fixture uses simulated game collections and the real F5 confirmation code. It tests every occupancy pattern for both protagonists. The game writes the collection, number and label separately. A failed readback after any of these can leave a partial slot.
+
+For live verification use a disposable story profile with known existing outfits and a free slot. Cancel once and check for no change. Save a distinct outfit. Check the new entry, previous slots and active outfit before equipping the new entry. Verify it again after a normal save and reload. Repeat for the other lead.
 
 ## 0.38.2 verification
 

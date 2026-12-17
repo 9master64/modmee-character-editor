@@ -232,6 +232,41 @@ int main(int argc,char** argv) {
             printf("height %d grid %d mean ms %.4f\n",height,grid,ms/30);
             if (height==1080 && !std::filesystem::exists(grid ? L"grid.png" : L"panel.png") && !su_save_png(grid ? L"grid.png" : L"panel.png")) return 6;
         }
+        // Render both states without calling the game or opening any wardrobe.
+        {
+            auto prior=v;
+            auto state=g_cc;
+            const auto who=g_cc_who, player=g_who_played;
+            g_cc.open=true;
+            g_cc.page=P_OUTFITS;
+            for(int lead:{1,2}){
+                g_cc_who=g_who_played=lead==1?PERSCHAR_LUCIA:PERSCHAR_JASON;
+                v.who=lead;v.base=lead==1?"Lucia":"Jason";v.tab=3;v.tabs[3]="Outfits";
+                CcEv check{editor_input::Press,3};
+                for(bool confirm:{false,true}){
+                    if(confirm){
+                        gtaward::Book b;
+                        b.who=g_cc_who;b.load=g_load_over_gen;b.copy=g_doll.ptr;b.gen=g_wd_gen;
+                        b.clothes.resize(6);
+                        gtaward::pending={g_now,8,b};
+                    }
+                    v.rows.clear();v.sel=3;v.ver=++ver;w.scroll=0;
+                    cc_row(v,2,lead==1?"OUTFITS - LUCIA":"OUTFITS - JASON");
+                    wd_clothes_filter_row(v);
+                    gtaward::row(v);
+                    cc_row(v,2,"MODMEE PRESETS");
+                    cc_row(v,0,"Save what "+v.base+" wears now as a Modmee preset",A_OUTFIT_NEW);
+                    if(v.rows.size()!=7 || v.rows[3].act!=(confirm?gtaward::Confirm:gtaward::Check))return 86;
+                    if(!confirm && (!check.bind(v)||!check.matches_row(v)))return 87;
+                    if(confirm && (check.matches_row(v)||v.rows[3].arg!=8))return 88;
+                    if(!su_render(v,w,width,height))return 89;
+                    if(lead==1 && height==1080 && !su_save_png(confirm?L"confirm.png":L"wardrobe.png"))return 90;
+                }
+                gtaward::cancel();
+            }
+            g_cc=state;g_cc_who=who;g_who_played=player;v=prior;
+            puts("PASS GTA wardrobe and confirmation on both leads, stale click blocked");
+        }
         // Retain a frequently used card across 2,554 synthetic local loads.
         // Use real Direct2D references and the live cache hit and eviction paths.
         {

@@ -94,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.2"
+#define CORE_VERSION "0.38.3"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -5051,6 +5051,7 @@ bool sync_story_actor()
 #include "characters/model_pose.inc"
 #include "imported.inc"
 #include "garment_visual.inc"
+#include "wardrobesave.inc"
 // A previous core can leave a clothing-only doll attached if its creator
 // is not running at shutdown. Never assume ownership or delete a stranger.
 // Check once per load, only on the real player with a known saved pair.

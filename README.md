@@ -27,9 +27,20 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.2 · Faster character discovery
+## 0.38.3 · Save outfits to the GTA wardrobe
 
-**[Download 0.38.2 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.2)**
+**[Download 0.38.3 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.3)**
+
+**Experimental.** Back up your saves before trying this. The slot checks passed offline. In-game saving and persistence after a reload still need confirmation.
+
+1. Play as Lucia or Jason. In F5, choose **Clothes → Clothing fit → Classic**. Put on an outfit or load a Modmee preset. Keep the clothes you want and wait for the fitting to finish.
+2. Open **Outfits → Save to GTA wardrobe**. This first press checks the ten personal slots for the character you are playing. It leaves the wardrobe unchanged.
+3. Check the character and slot, then choose **Confirm GTA wardrobe save** within six seconds. Leave the page to cancel. A full wardrobe, duplicate outfit or changed selection stops the save.
+4. Check the outfit at the in-game wardrobe before your next normal story save. Modmee checks the slot immediately after writing and never forces a story save. An interruption may leave a partial slot. If verification fails, Modmee blocks further wardrobe writes for the session.
+
+The slot stores supported game clothes, accessories and their variants. Imported models, extra layers, custom dyes and body edits are excluded. Modmee presets remain separate shareable files.
+
+## 0.38.2 · Faster character discovery
 
 Modmee now reads just the character slots it needs when looking for Jason and Lucia. This removes a costly memory check that could run every script tick, even with F5 closed. Existing 0.38.1 colour and wardrobe observations still work.
 
@@ -548,7 +559,7 @@ The full list is in the [release notes](https://github.com/Modmee/modmee-charact
 | **Every character their own** | Lucia and Jason each keep their own settings and files. Switching character in the game loads the right one. |
 | **Surprise me** | One click for a random pick on every page: a hairstyle with its colours, tattoos, a whole outfit that goes together, accessories, a body part's sliders. "Surprise me: everything" (or the SURPRISE ME button at the top) makes a whole random character: another person's look, face, body, size, skin tone and clothes. One Undo takes it back. |
 | **Saved characters** | Save a whole character (person, body, face) under a name and put it back on later. |
-| **Outfits** | Save what the character wears (clothes, jewellery and accessories) as an outfit and put it on again later, on anyone with the same kind of body, people of the world too. Each outfit is a small file you can share. |
+| **Outfits** | Save supported clothing and accessories to a free GTA wardrobe slot for the active story character. Save a Modmee preset to share an outfit or reuse it on another character with the same body type. |
 | **Naked switch** | One click takes the clothes off while you adjust the body, one click puts them back. |
 | **Bounce** | Breast and butt bounce on springs, with softness and settling. Clothes swing along. |
 | **Clothes fit** | Move the clothes outward or inward at chest, waist, hips, legs and shoulders, in centimetres. |
@@ -647,7 +658,7 @@ are at the bottom right.
 | **6 Tattoos** | Tattoos (they stack). |
 | **7 Clothes** | Tops, shirts, hoodies, jackets, dresses, trousers, shorts, skirts, swimwear, shoes, socks, gloves, bags and more. |
 | **8 Jewellery and accessories** | Necklaces, watches, bracelets, rings, piercings, grills, hats, helmets, masks, glasses and headphones. |
-| **9 Outfits** | Save what is worn now (the Clothes and Jewellery pages) as an outfit, put a saved one on again with <kbd>Enter</kbd>, remove one with <kbd>Del</kbd> (it asks twice and moves the file into `modmee_saved\removed`), or "Surprise me" for a random outfit. Only outfits for the kind of body you edit are listed. They are kept as `modmee_saved\outfit_1.txt` and so on. |
+| **9 Outfits** | **Save to GTA wardrobe** checks for a free slot and asks for confirmation. Manage those outfits at the in-game wardrobe. Under **Modmee presets**, use <kbd>Enter</kbd> to wear a saved outfit or <kbd>Del</kbd> to move the preset file to `modmee_saved\removed` after confirmation. Presets are stored as `modmee_saved\outfit_1.txt` and so on. |
 | **10 Fit, naked and motion** | Walking style, anatomy, bounce, clothes fit and build. |
 | **11 Saved characters** | Save what is on now as a character (person, body and face together), put a saved one back on, or remove it (it asks twice and moves the file into `modmee_saved\removed`). Lucia and Jason each have their own list. |
 | **More sliders** | Body controls the game has no public name for yet. Their names are guessed from the bones they moved when the list was measured, so expect some wrong ones. |
