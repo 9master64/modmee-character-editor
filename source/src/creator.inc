@@ -894,7 +894,6 @@ void cc_groups()
         if (!cc_hidden(c) && std::find(g_cc_groups.begin(), g_cc_groups.end(), c.group) == g_cc_groups.end())
             g_cc_groups.push_back(c.group);
     // sliders: More stays while it has any control that may be offered, even all hidden - it holds "Show all controls"
-    // and "Measure the body sliders"
     if (std::find(g_cc_groups.begin(), g_cc_groups.end(), CC_UNNAMED) == g_cc_groups.end() &&
         std::any_of(g_cc_ctls.begin(), g_cc_ctls.end(), [](const CcCtl& c) { return c.group == CC_UNNAMED && !cc_never(c.id); }))
         g_cc_groups.emplace_back(CC_UNNAMED);
@@ -10385,11 +10384,13 @@ void cc_more_top(CcView& v, bool cross)
 {
     cc_row(v, 4, "More: the body controls without a page of their own, by body area from head to feet. Ones nobody could name are "
                  "listed by id under Unsorted; ones that move nothing visible are hidden.");
+#ifdef MODMEE_SLIDER_DIAGNOSTICS
     if (!cross && !g_pe.on)
-        cc_row(v, 0, g_ccm.st ? "Measuring the body sliders" : "Measure the body sliders", A_MEASURE, 0,
-               g_ccm.st ? "press again to stop" : jg_any() ? "Bounce off first (it keeps the body moving); about 8 min, stand still"
+        cc_row(v, 0, g_ccm.st ? "Stop measuring body sliders" : "Measure the body sliders", A_MEASURE, 0,
+               g_ccm.st ? "Click to stop, or press Esc or B" : jg_any() ? "Bounce off first (it keeps the body moving); about 8 min, stand still"
                                                      : "names them anew: about 8 min, stand still",
                g_ccm.st != 0);
+#endif
     int hidden = 0;
     for (const auto& c : g_cc_ctls)
         hidden += c.group == CC_UNNAMED && c.dead && !cc_never(c.id);
@@ -12150,6 +12151,7 @@ void cc_toggle()
     if (!g_cc.open)
         cc_unfreeze_mark_open();
     if (g_cc.open) {
+        if (g_ccm.st) cc_meas_end("the editor closed");
         iris_live::surface::close_copy();
         clothing_rgb::processLive(true);
         motion_preview::stop();
@@ -13239,6 +13241,7 @@ void cc_press_do(const CcRow& r, int chip)
         else
             hv_start();
         break;
+#ifdef MODMEE_SLIDER_DIAGNOSTICS
     case A_MEASURE:
         g_cc_note.clear();
         if (g_ccm.st)
@@ -13248,6 +13251,7 @@ void cc_press_do(const CcRow& r, int chip)
         else
             cc_meas_start();
         break;
+#endif
     case A_MORE_ALL:  // sliders: the hidden ones of More listed too, or not (values untouched either way)
         g_cc_more_all = !g_cc_more_all;
         cc_groups();
@@ -14017,8 +14021,15 @@ void cc_tick()
                 cc_toggle();
             return;
         }
-        if (g_ccm.st)
-            continue;  // measuring: hands off
+        if (g_ccm.st) {
+            // Only the bound stop row may interrupt a measurement. Drop queued edits.
+            if (e.type == 4 && row_ok(e.a) && now.rows[e.a].act == A_MEASURE) {
+                cc_meas_end("stopped on the panel");
+                cc_publish();
+                return;
+            }
+            continue;
+        }
         if (e.type == 17) {
             cc_cmp(false);
             cc_build(now);
@@ -14217,6 +14228,11 @@ void cc_tick()
         // The selected strand, preset or character can change before key-up. Never repaint it.
         su_hc_recent_push(g_hc_keys.t, g_hc_keys.h, g_hc_keys.s, g_hc_keys.v);
         g_hc_keys.dirty = false;
+    }
+    if (front && g_ccm.st && (bk || (en && row_ok(g_cc.sel) && now.rows[g_cc.sel].act == A_MEASURE))) {
+        cc_meas_end("stopped on the panel");
+        cc_publish();
+        return;
     }
     if (front && !g_ccm.st && !g_cc.cmp && star && row_ok(g_cc.sel) && now.rows[g_cc.sel].favorite_key) {
         wd_toggle_favorite(now.rows[g_cc.sel]);

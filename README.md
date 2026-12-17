@@ -218,7 +218,7 @@ Press **Ctrl+Z** to undo the last copy. Use the character's own row to restore o
 
 - **Skin match** follows the head and body you actually wear. Choose **Body to head**, **Head to body** or **Off**. Adjust **Match strength** if the neck still shows a seam. Skin match adjusts brightness, so undertones can still differ.
 - **Face → Teeth** adds automatic fitting for a copied head and manual position controls.
-- **Body → More** corrects the head-size label and lets you measure additional controls. Stand still with Bounce off during measurement.
+- **Body → More** uses the included slider lists or an existing personal list. The editor loads these automatically.
 - **Fit, naked and motion** adds adult anatomy options and lower hair colour. Use the clothing filter to limit the wardrobe to matching cuts.
 - **Walking style** uses speed settings by default. Full walk animations are experimental and off by default. Combat transitions still need in-game verification.
 

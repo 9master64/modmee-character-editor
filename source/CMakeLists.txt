@@ -12,6 +12,10 @@ set_target_properties(modmee PROPERTIES PREFIX "" SUFFIX ".asi")
 add_library(modmee_core MODULE src/plugin.cpp src/thumbcap.cpp)
 set_target_properties(modmee_core PROPERTIES PREFIX "" SUFFIX ".dll")
 target_compile_definitions(modmee_core PRIVATE LOOK_ONLY MODMEE_ANATOMY)
+option(MODMEE_SLIDER_DIAGNOSTICS "Enable the developer body slider measurement tool" OFF)
+if(MODMEE_SLIDER_DIAGNOSTICS)
+  target_compile_definitions(modmee_core PRIVATE MODMEE_SLIDER_DIAGNOSTICS)
+endif()
 
 # One independent runtime per installed character. The importer installs a
 # numbered copy only when its model and texture pack have been verified.

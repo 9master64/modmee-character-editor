@@ -4,6 +4,10 @@ The VISE entry point requires the VISE 1.1 table through `resolve_native_name`, 
 
 Character imports use one request for both modes. The requested mode is fixed when the slot is armed. The editor waits for the outgoing copy to release the player before starting, verifies two views, and drains cancelled requests. The regular wardrobe skips imported bodies. The visual mode mirrors the mapped joints onto a disposable copy. The separate-body mode returns the change in health points after a swap. The packer checks the catalogue at installation and selection. Standalone asset conversion remains independent of the game installation.
 
+## Developer slider diagnostics
+
+Normal builds load the included slider lists or an existing personal list. For a diagnostic build only, configure CMake with `-DMODMEE_SLIDER_DIAGNOSTICS=ON`. **Body → More** then offers a scan of unnamed controls. Back up personal slider lists before scanning. A completed scan writes the current character’s local list. Stand still with Bounce off. Click the stop row, press Esc or B, or close F5 to cancel without saving the scan.
+
 ## 0.38.0 verification
 
 Start once without a configuration file and once with an older configuration missing `layered_clothing`. Check that Settings shows Off and Clothing fit shows Classic. Try on a single item and cancel, then keep it and close F5. Check the result after reopening. Confirm that a custom model starts in Classic. Enable layering explicitly for the following tests. Turn it off again and confirm that the base outfit remains visible and the mode persists after reloading.

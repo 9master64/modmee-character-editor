@@ -94,6 +94,13 @@ check("CC_MORE_NAMES: 0b8484e2 = Head size, verified in game + Jason's list, nev
       and re.search(r"bool cc_never\(uint32_t id\)[^}]*CC_HEAD_SIZE_2", creator, re.S) is not None)
 
 # wiring
+check("diagnostics are opt-in and stale events cannot start a scan in release builds",
+      re.search(r'option\(MODMEE_SLIDER_DIAGNOSTICS "[^"]+" OFF\)', (SRC.parent / 'CMakeLists.txt').read_text()) is not None
+      and '#ifdef MODMEE_SLIDER_DIAGNOSTICS\n    case A_MEASURE:' in creator
+      and creator.count('cc_meas_start();') == 1)
+check("a scan accepts Stop, Esc/B and editor close",
+      "e.type == 4 && row_ok(e.a) && now.rows[e.a].act == A_MEASURE" in creator
+      and "front && g_ccm.st && (bk ||" in creator and 'if (g_ccm.st) cc_meas_end("the editor closed")' in creator)
 check("wiring: More's top rows (help line, Measure, Show all) and the actions",
       "cc_more_top(v, cross);" in creator and "case A_MORE_ALL:" in creator and '"Measure the body sliders"' in creator
       and "cc_meas_end(\"stopped on the panel\")" in creator and "A_MORE_ALL  //" in creator)
@@ -322,6 +329,18 @@ int new_measure(const std::filesystem::path& dir, int lag, int blend, bool fidge
 int main(int argc, char** argv)
 {
     const std::filesystem::path plugins = argv[1], tmp = argv[2];
+    {
+        CcView normal, diagnostics, cross, npc;
+        g_cc_more_all = true;
+        cc_more_top(normal, false);
+        diagnostics_top(diagnostics, false);
+        diagnostics_top(cross, true);
+        g_pe.on = true;
+        diagnostics_top(npc, false);
+        g_pe.on = g_cc_more_all = false;
+        CHECK(!normal.measure && normal.showAll, "More retains Show all without the scan");
+        CHECK(diagnostics.measure && diagnostics.showAll && !cross.measure && !npc.measure, "developer scan limited to the lead");
+    }
     // 1. the old measurement on the stub: the delay longer than its 3 fixed ticks and an idle fidget
     {
         game_reset(); G_LAG = 6; G_BLEND = 3; G_FIDGET = true;
@@ -467,9 +486,19 @@ int main(int argc, char** argv)
 }
 '''
 
+top = part(creator, "void cc_more_top(", "void cc_defaults_row(")
+menu = r'''
+struct CcView {bool measure=false,showAll=false;};
+enum { A_MEASURE=1, A_MORE_ALL };
+bool jg_any(){ return false; }
+void cc_row(CcView& v,int,const std::string&,int act=0,int=0,const std::string& = {},bool=false) {
+    v.measure |= act == A_MEASURE;
+    v.showAll |= act == A_MORE_ALL;
+}
+''' + top + '\n#define MODMEE_SLIDER_DIAGNOSTICS\n' + top.replace('cc_more_top(', 'diagnostics_top(')
 code = (STUB + part(plugin, "std::string trim(", "uint64_t parse_hex(") + part(creator, "struct CcCtl {", "bool g_cc_dirty")
         + part(creator, "bool cc_other()", "// the size the slider") + part(creator, "std::string cc_lower(", "// ---- the panel:")
-        + GAME + part(creator, "constexpr int CC_MEAS_NOISE", "// ---- the pages and the keys") + OLD + MAIN)
+        + GAME + part(creator, "constexpr int CC_MEAS_NOISE", "// ---- the pages and the keys") + OLD + menu + MAIN)
 with tempfile.TemporaryDirectory() as tmp:
     exe = Path(tmp) / "sliders"
     (Path(tmp) / "sliders.cpp").write_text(code)
