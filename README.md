@@ -27,9 +27,17 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.4 · Bounce recovery when bones load late
+## 0.38.5 · Barber, eyes, face sliders and gameplay performance
 
-**[Download 0.38.4 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.4)**
+**[Download 0.38.5 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.5)**
+
+- Barber previews on swapped characters can now show compatible haircuts and dyes while keeping the selected body. Leave `dress_gate=1` enabled and set Hair to **Follow game hairstyle**. Explicit F5 choices still take priority.
+- The editor recognises additional renderer layouts for iris colour and facial edits, including jaw adjustments. F5 warns when the renderer cannot refresh the face.
+- Modmee skips redundant script lookups with F5 closed and waits for the game image during startup. Diagnostics now separate script lookup, body layers, menu controls and ViceNet.
+
+The regression suite checks barber previews, face updates and camera release offline. Mouse smoothness while driving and in-game barber purchases still need confirmation.
+
+## 0.38.4 · Bounce recovery when bones load late
 
 If Bounce is enabled and finds no bones, Modmee now checks again once a second. When the bones load, Bounce can start without a slider change. This fix covers empty bindings only. It passed offline tests and still needs in-game verification.
 

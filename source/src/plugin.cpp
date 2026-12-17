@@ -94,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.4"
+#define CORE_VERSION "0.38.5"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -302,7 +302,10 @@ void tk_game_sample()
         const auto& part=g_tkp.part[i];
         if (strncmp(part.name,"wardrobe ",9) && strncmp(part.name,"rig ",4) &&
             strncmp(part.name,"lead ",5) && strcmp(part.name,"hair hit") &&
-            strcmp(part.name,"input and profile") && strcmp(part.name,"people of the world")) continue;
+            strcmp(part.name,"input and profile") && strcmp(part.name,"people of the world") &&
+            strcmp(part.name,"script program") && strcmp(part.name,"body layers") &&
+            strcmp(part.name,"menu controls") && strcmp(part.name,"ViceNet") &&
+            strcmp(part.name,"editor: gone, lost, orphans")) continue;
         snprintf(line,sizeof line,"\n  %s avg %.3f max %.2f ms",part.name,part.sum/g_tkp.ticks,part.max);
         tk_game_summary+=line;
     }
@@ -1028,6 +1031,16 @@ uintptr_t call_getter(uintptr_t fn, uintptr_t ctx)
         return 0;
     }
 }
+// Only the first 24 bytes are needed to validate a script table. VirtualQuery
+// can walk a large resident region here, even with the editor closed.
+bool script_table_readable(uintptr_t tab)
+{
+    uint8_t entry[24];
+    if (tab < 0x10000 || tab > UINTPTR_MAX - sizeof entry) return false;
+    SIZE_T got = 0;
+    return ReadProcessMemory(GetCurrentProcess(), reinterpret_cast<const void*>(tab),
+                             entry, sizeof entry, &got) && got == sizeof entry;
+}
 // The script program running this tick (its task-type table gives the ped task token).
 uintptr_t program_at(int slot)
 {
@@ -1042,13 +1055,19 @@ uintptr_t program_at(int slot)
     const uintptr_t prog = call_getter(fn4, ctx);
     uint32_t count = 0;
     uintptr_t tab = 0;
-    if (prog < 0x10000 || !rd(prog + 0x144, count) || count == 0 || count > 64 || !rd(prog + 0x148, tab) || !readable(tab, 24))
+    if (prog < 0x10000 || !rd(prog + 0x144, count) || count == 0 || count > 64 || !rd(prog + 0x148, tab) || !script_table_readable(tab))
         return 0;
     return prog;
 }
 int g_tls_slot = -1;
 uintptr_t current_program(int& slot)
 {
+    // The first tick runs before find_image. No script can pass the image
+    // checks yet, so leave thread-local storage alone until it is available.
+    if (!g_base) {
+        slot = -1;
+        return 0;
+    }
     if (g_tls_slot >= 0)
         if (const uintptr_t p = program_at(g_tls_slot)) {
             slot = g_tls_slot;
@@ -1063,42 +1082,62 @@ uintptr_t current_program(int& slot)
     return 0;
 }
 uintptr_t g_last_prog = 0;
-uint32_t task_token(uint64_t type_hash, int& slot)
+uint32_t program_token(uintptr_t prog, uint64_t type_hash)
 {
-    const uintptr_t prog = current_program(slot);
-    g_last_prog = prog;
     uintptr_t tab = 0;
     uint32_t count = 0;
-    if (!prog || !rd(prog + 0x148, tab) || !rd(prog + 0x144, count))
+    if (!prog || !rd(prog + 0x148, tab) || !rd(prog + 0x144, count) ||
+        !count || count > 64 || tab < 0x10000 || tab > UINTPTR_MAX - count * 24ull)
         return 0;
-    static uintptr_t cached_prog = 0;
-    static uint32_t cached_token = 0;
-    if (prog == cached_prog && cached_token)
-        return cached_token;
     constexpr uint32_t STRIDE = 136;
-    for (uint32_t i = 0; i < count && i < 64; ++i) {
-        struct {
-            uintptr_t mod;
-            uint64_t reserved;
-            uint32_t base_token, end_token;
-        } e{};
+    // Cache a location only. Recheck the table and the hash even when a
+    // previously seen program address is reused after a load.
+    static uintptr_t cached_prog = 0;
+    static uint32_t cached_row = 0, cached_token = 0;
+    struct Row {
+        uintptr_t mod;
+        uint64_t reserved;
+        uint32_t base_token, end_token;
+    };
+    static_assert(sizeof(Row)==24);
+    auto row = [&](uint32_t i, Row& e, uintptr_t& recs) {
         if (!rd(tab + i * 24ull, e) || e.mod < 0x10000 || e.end_token <= e.base_token || e.end_token - e.base_token > 200000)
-            continue;
+            return false;
+        return e.mod <= UINTPTR_MAX - 0x38 && rd(e.mod + 0x30, recs) && recs >= 0x10000 &&
+               recs <= UINTPTR_MAX - uint64_t(e.end_token - e.base_token) * STRIDE;
+    };
+    if (cached_prog == prog && cached_row < count) {
+        Row e{};
         uintptr_t recs = 0;
-        if (!rd(e.mod + 0x30, recs) || recs < 0x10000)
-            continue;
+        if (row(cached_row, e, recs) && cached_token >= e.base_token && cached_token < e.end_token) {
+            uint64_t h = 0;
+            if (rd(recs + uint64_t(cached_token - e.base_token) * STRIDE + 0x10, h) && h == type_hash)
+                return cached_token;
+        }
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        Row e{};
+        uintptr_t recs = 0;
+        if (!row(i, e, recs)) continue;
         for (uint32_t t = e.base_token; t < e.end_token; ++t) {
             uint64_t h = 0;
             if (!rd(recs + uint64_t(t - e.base_token) * STRIDE + 0x10, h))
                 break;
             if (h == type_hash) {
                 cached_prog = prog;
+                cached_row = i;
                 cached_token = t;
                 return t;
             }
         }
     }
     return 0;
+}
+uint32_t task_token(uint64_t type_hash, int& slot)
+{
+    // The actual spawn must always resolve its own current script.
+    g_last_prog = current_program(slot);
+    return program_token(g_last_prog, type_hash);
 }
 bool task_pin(uint64_t holder[4], uintptr_t task)
 {
@@ -1401,8 +1440,7 @@ void prog_note()
         }
         if (it != g_progs.end()) {
             ++it->n;
-            int sl = -1;
-            it->can = task_token(PED_TASK_TYPE_HASH, sl) != 0;
+            it->can = program_token(p, PED_TASK_TYPE_HASH) != 0;
             g_prog_cur = it->rate;
             g_prog_can = it->can;
         }
@@ -5190,7 +5228,9 @@ void VISE_CALL on_tick(void*, double dt)
             wc_at = g_now;
         }
     }
+    tk_lap("tick setup");
     prog_note();
+    tk_lap("script program");
 #ifdef MODMEE_ANATOMY
     // bare.inc / anatomy.inc (inside the gate's lock: the gate's callback builds outfits with the same state)
     bn_tick();  // the lower layer's content tag off again after the tick that asked for it (held while it is worn)
@@ -5198,10 +5238,12 @@ void VISE_CALL on_tick(void*, double dt)
         bn_hold();  // the models that own the body layers, in memory before a look or Naked needs them
     bn_redress_tick();  // a new anatomy choice goes on
 #endif
+    tk_lap("body layers");
     cc_release_tick();  // FIX3: the pad owner can tick outside the stand-in's program / twin thread
     cc_menu_controls();  // frame-scoped input protection also runs outside the preview script
+    tk_lap("menu controls");
     vn::tick();  // vn.inc: ViceNet, when it runs in the same game
-    tk_lap("start + ViceNet");
+    tk_lap("ViceNet");
     if (g_subj.on) {
         // (12-11, the owner's fight at 02:14 local) The copy's script stopped running the mod for 10 s and came back
         // (the same program 0000002F0D800000 showed him and deleted the copy at 02:14:23.37): it paused, it did not end.

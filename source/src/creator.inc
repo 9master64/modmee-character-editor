@@ -10728,6 +10728,8 @@ void cc_build(CcView& v)
                              ". They rest while a person nearby wears the same head, so nobody else's face changes.");
         }
         cc_row(v, 0, "Surprise me: a random face shape", A_RANDOM_FACE);
+        if (g_ml_direct < 0)
+            cc_row(v, 4, "Face refresh unavailable on this renderer. Jaw, chin, cheek, nose and lip changes may stay hidden.");
         const char* sect = "";
         for (int c = 0; c < FS_N; ++c) {
             const FsCtl& k = FS_CTLS[c];
@@ -13511,13 +13513,13 @@ void cc_gone_tick()
     // moment); newcomers are looked for while the copy stands
     const bool keep = g_cc_gone_on && g_cc.open;
     const bool scan = keep && d.st == CcDoll::On && d.h.valid();
+    if (!keep && g_cc_gone.empty()) {
+        let_go = -1;
+        return;
+    }
     int slot = -1;
     const uintptr_t prog = current_program(slot);
     if (!keep) {
-        if (g_cc_gone.empty()) {
-            let_go = -1;
-            return;
-        }
         if (let_go < 0)
             let_go = g_now;
         const bool same = prog && prog == g_cc_gone_prog;

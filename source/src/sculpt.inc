@@ -546,6 +546,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
         next_find = 0;
         return;
     }
+    if (check) face_display::check_layout();
     const FaceBackend1021 backend(h);
     if (check && (h.mine || !h.applied.empty())) {  // still what we left there?
         std::vector<uint64_t> now(h.n);
@@ -576,7 +577,7 @@ void fs_mesh_tick(FsSharedHead shared = nullptr)
     const auto present = [&](const std::vector<uint64_t>& words) {
         h.display.record(context,backend.submit(h, words));
     };
-    if (check && want == h.applied && h.display.due(context)) {
+    if (check && g_ml_direct >= 0 && want == h.applied && h.display.due(context)) {
         const bool changed = !(context == h.display.owner);
         present(h.mine ? h.cur : h.orig);
         if (changed)

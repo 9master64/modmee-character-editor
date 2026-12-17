@@ -214,6 +214,9 @@ std::vector<Item> dv2_copy_want(uint32_t who, const std::vector<Item>& game)
     for (const auto& i : want)
         if (gt_preview_piece(i) && !contains(out, i.h))
             out.push_back(i);
+    // Keep the actor's body and the shop's verified preview, without
+    // changing the cached outfit that a cancellation must restore.
+    gt_whole_hair(who, game, out, &want);
     if (out.size() > GT_MAX || !story_ok(who, out))
         return want;
     dv2_invariant_say(who, "(the game re-dressed the copy)", out, m->items);

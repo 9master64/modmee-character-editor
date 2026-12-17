@@ -343,6 +343,7 @@ bool gt_preview_piece(const Item& i) { return i.h >= 400 && i.h < 600; }
 bool story_ok(uint32_t, const std::vector<Item>& l) { return contains(l, 100); }
 uintptr_t PLAYER = 0x5000;
 uintptr_t real_player_ptr() { return PLAYER; }
+void gt_whole_hair(uint32_t,const std::vector<Item>&,std::vector<Item>&,const std::vector<Item>*){} // see barber_swaps.py
 std::vector<Item> COPY_WANT;
 std::vector<Item> gt_copy_want(uint32_t, const std::vector<Item>&) { return COPY_WANT; }
 struct CcDoll { uintptr_t ptr = 0x6000; uint32_t who = PERSCHAR_LUCIA; };

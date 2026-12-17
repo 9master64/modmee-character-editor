@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.4
+Modmee Character Editor 0.38.5
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -18,6 +18,12 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    close the VISE menu, then press F5 in free roam.
 
 New in this build
+
+Barber previews can keep the selected body on swapped characters.
+Iris colour and face sliders support additional renderer layouts.
+Gameplay skips redundant script lookups when the editor is closed.
+
+From 0.38.4
 
 If Bounce is enabled and finds no bones, Modmee checks again once a
 second so Bounce can start when the bones load. This passed offline

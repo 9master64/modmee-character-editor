@@ -1,4 +1,4 @@
-# Rebuilding Modmee 0.38.4
+# Rebuilding Modmee 0.38.5
 
 ## 0.38.4 verification
 
@@ -9,6 +9,32 @@ Run `python -B tools/check_editor.py bounce_retry` with Clang and the address an
 Run `python -B tools/check_editor.py native_wardrobe isolation wardrobe_dispatch library garment` and the Windows panel test. The fixture uses simulated game collections and the real F5 confirmation code. It tests every occupancy pattern for both protagonists. The game writes the collection, number and label separately. A failed readback after any of these can leave a partial slot.
 
 For live verification use a disposable story profile with known existing outfits and a free slot. Cancel once and check for no change. Save a distinct outfit. Check the new entry, previous slots and active outfit before equipping the new entry. Verify it again after a normal save and reload. Repeat for the other lead.
+
+## Renderer and closed-editor regressions
+
+Run `python -B tools/check_editor.py` for the default checks and `python -B tools/check_editor.py --all` before packaging.
+`face_refresh` drives all 17 mesh controls on two synthetic heads through the production sculptor and display code.
+Its second buffer changes only when the simulated renderer accepts a submission. The independent samples in
+`tests/face_layouts.txt` keep one example per distinct layout from nine Windows hosts, including Vodka 0.7.7.
+Pairs of dots mark relocations. Keep previously supported fixtures when adding a layout. Test a new host against
+the old build first and keep a failing case. Run the Windows panel soak and simulated host with the intended loader.
+
+`gameplay_idle` checks that startup waits for the game image before looking for a script.
+`camera_release` calls the production camera and input functions with simulated frames. It proves that the
+controls and camera change while editing, then checks the original camera bytes and look actions after closing.
+It covers the regular and imported panels, both controller sources, and held buttons or stale samples on close.
+
+Use `python -B tools/check_live_editor.py PATH_TO_MODMEE_LOG --version VERSION` to check the newest core load.
+Use the exact version in the load marker, including any private suffix. The default checks require the face and
+iris layout messages. Exit 1 indicates a failure or wrong session. Exit 2 indicates missing evidence.
+
+For an in-game check, use a fixed close-up angle. Try jaw width first, then reset it. Apply an iris colour and
+close F5. Drive for at least a minute with F5 closed. Compare smooth mouse pans and right-stick pans on the
+same route, with the same settings. Repeat on foot. Run the log check again with
+`--require face-layout iris-layout jaw iris-apply timing`, adding `--lead jason` for Jason.
+The log only reports a refresh when the status changes. A previous successful upload cannot verify a later
+edit. Mark missing evidence as unverified. Check the face, reset, eyes and camera visually. A logged renderer
+submission alone cannot prove a frame changed or that the mouse moved smoothly.
 
 ## 0.38.2 verification
 

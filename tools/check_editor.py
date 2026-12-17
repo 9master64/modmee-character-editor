@@ -8,7 +8,8 @@ import time
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = ("core", "file_contracts", "runtime", "mesh_delivery", "rebuild", "wheel", "jason_wardrobe", "bed_body", "world_copy", "persistence", "garment", "preview_trace", "appearance_session", "import_switch", "jason_retry", "jason_timeline", "lucia_style", "tryon", "surprise",
+CHECKS = ("core", "file_contracts", "runtime", "mesh_delivery", "face_refresh", "iris_renderer", "iris_any", "barber_swaps",
+          "gameplay_idle", "camera_release", "tick_timing", "live_editor", "lead_scan", "wardrobe_slices", "rebuild", "wheel", "jason_wardrobe", "bed_body", "world_copy", "persistence", "garment", "preview_trace", "appearance_session", "import_switch", "jason_retry", "jason_timeline", "lucia_style", "tryon", "surprise",
           "palettes", "isolation", "editor_pose", "clothcolour", "face_copy", "copy_modes", "bodysteal", "bodyback", "body_tabs", "sliders")
 
 

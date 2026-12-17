@@ -1673,6 +1673,71 @@ bool keep_whole_layers(uint32_t who, const std::vector<Item>& look, const std::v
     }
     return true;
 }
+// The barber can send the outfit already wearing a whole look. In that
+// case the normal native-body preview in gt_want cannot see the cut.
+// Keep only the incoming hair and dye on the verified look, including
+// when its keeper compares the equipped outfit. Never record a purchase.
+void gt_whole_hair(uint32_t who, const std::vector<Item>& game, std::vector<Item>& selected,
+                   const std::vector<Item>* preview = nullptr)
+{
+    if (!g_full_model || !g_cfg.custom_looks || who != g_cc_who || who != g_who_played ||
+        g_game_cut || g_load_now || g_load_screen || g_story_manual || g_story_editor_hide ||
+        g_cc.open || g_subj.on || g_pe.on || g_bs_on || g_gt_test || g_wear_cross ||
+        g_wd_bake_saved || full_pending(who) || orig_due_for(who) || story_saving() ||
+        selected.size() > GT_MAX || (preview && !game_layers(who))) return;
+    const bool jason = who == PERSCHAR_JASON;
+    if (!full_pick(who, jason ? g_ol.model : g_cfg.src_model)) return;
+    const auto actor = real_player_ptr();
+    if (!actor || gt_who_of(actor) != who || !body_preset::complete(game) || !story_ok(who, game)) return;
+    const int body = jason ? 2 : 1;
+    const bool native = story_body::own(who, story_body::inspect(game));
+    // Baseline::preview decides native catalogue changes. An unlisted
+    // cut in a native request must also differ from the initial outfit.
+    if (native && (g_native_style.actor != actor || g_native_style.who != who ||
+                   g_native_style.load != g_load_over_gen)) return;
+    auto follow = [](int k) { return !g_wear.has(k) && !g_wear.was.count(k); };
+    auto permitted = [&](Item i) {
+        // The second composer may only retain an exact variant already
+        // accepted by the first one. Never borrow a cached player's haircut.
+        return i.h && !g_cfg.skip.count(i.h) && !g_cfg.remove.count(i.h) &&
+               (!preview || std::find(preview->begin(),preview->end(),i)!=preview->end()) &&
+               std::find(selected.begin(),selected.end(),i)==selected.end();
+    };
+    if (follow(story_style::cut)) {
+        // Tints and ties can share a kit with a cut. Check the primary
+        // slot, preferring live placement over the baked fallback.
+        auto primary = [](Item i) {
+            if (const auto slot = wd_slot(i.h)) return slot == story_body::hair;
+            if (const auto* p = wd_find(i.h)) return p->cat == story_style::cut;
+            return appearance_slots::baked_slot(i.h) == story_body::hair;
+        };
+        Item cut{};
+        for (auto i : game) if (primary(i)) {
+            if (cut.h && cut != i) { cut = {}; break; }
+            cut = i;
+        }
+        if (permitted(cut)) {
+            // An unlisted shop cut is already present in this request.
+            // Never request its owner, register it, or copy it into a save.
+            const bool catalog = wd_piece_of_item(cut.h) != nullptr;
+            const bool valid = catalog
+                ? (!native || preview) && story_style::allowed(cut,story_style::cut,body)
+                : wd_extra_usable(cut.h) && (!native || (!contains(g_native_style.initial,cut.h) &&
+                  cut.h!=WD_LUCIA_HAIR && cut.h!=0xc3705dc9));
+            if (valid && (selected.size()<GT_MAX || std::any_of(selected.begin(),selected.end(),primary))) {
+                std::erase_if(selected,primary);
+                selected.push_back(cut);
+            }
+        }
+    }
+    if ((!native || preview) && follow(story_style::dye)) {
+        const Item dye = story_style::single(game,story_style::dye);
+        if (permitted(dye) && story_style::allowed(dye,story_style::dye,body) &&
+            (selected.size()<GT_MAX || std::any_of(selected.begin(),selected.end(),
+                [](Item i){return wd_kind_of(i.h)==story_style::dye;})))
+            story_style::put(selected,dye,story_style::dye);
+    }
+}
 std::vector<Item> companion_clothes(const std::vector<Item>& row) {
     std::vector<Item> clothes;
     for (const auto& i:row) if (gt_preview_piece(i)) clothes.push_back(i);
@@ -1712,6 +1777,7 @@ std::vector<Item> retain_layers(uint32_t who, std::vector<Item> look, const std:
             return {};
         return merged;
     }
+    gt_whole_hair(who, game, merged);
     if (merged.size()<=GT_MAX && story_ok(who,merged)) return merged;
     return story_ok(who,game) ? game : look;
 }

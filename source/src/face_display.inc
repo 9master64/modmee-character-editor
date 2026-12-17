@@ -64,6 +64,20 @@ static constexpr uint16_t updateWithR15[] = {
     0x00, 0x00
 };
 
+// Vodka 0.7.7 still submits (windows, memory, len) through the same caller.
+// The new range layout spills memory to the stack and later reloads it
+// to compute the end. Require both null checks and the complete range setup.
+static constexpr uint16_t update077[] = {
+    0x55, 0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x81, 0xEC, 0xB8,
+    0x00, 0x00, 0x00, 0x48, 0x8D, 0xAC, 0x24, 0x80, 0x00, 0x00, 0x00, 0x48, 0xC7, 0x45, 0x30, 0xFE,
+    0xFF, 0xFF, 0xFF, 0x48, 0x89, 0x55, 0x20, 0x48, 0x85, 0xD2, 0x0F, 0x84, 0x5D, 0x01, 0x00, 0x00,
+    0x4C, 0x89, 0xC6, 0x4D, 0x85, 0xC0, 0x0F, 0x84, 0x51, 0x01, 0x00, 0x00, 0xE8, any, any, any,
+    any, 0x48, 0x8B, 0x05, any, any, any, any, 0x48, 0x85, 0xC0, 0x0F, 0x84, 0x3C, 0x01, 0x00,
+    0x00, 0xE8, any, any, any, any, 0x24, 0x01, 0x48, 0x83, 0x3D, any, any, any, any, 0xFF,
+    0x0F, 0x84, 0x3B, 0x01, 0x00, 0x00, 0x88, 0x45, 0x2F, 0x48, 0x8B, 0x55, 0x20, 0x48, 0x01, 0xD6,
+    0x48, 0x8D, 0x4D, 0xB0, 0x48, 0x89, 0x75, 0xD0, 0x49, 0x89, 0xF0, 0xE8, any, any, any, any
+};
+
 // Some builds inline streamed::filled in the vertex-copy callback. After
 // both null checks they call note_windows(&windows), then pieces::filled
 // (memory in RCX, length in RDX). Never call the latter with the combined ABI.
@@ -181,7 +195,8 @@ bool ml_direct_ok()
     const uintptr_t filled = target(hook, v, combined ? 0x82 : 0x96);
     uintptr_t note = 0;
     if (combined) {
-        if (!matchesUpdate(filled, update) && !matchesUpdate(filled, updateWithRbx) && !matchesUpdate(filled, updateWithR15))
+        if (!matchesUpdate(filled, update) && !matchesUpdate(filled, updateWithRbx) &&
+            !matchesUpdate(filled, updateWithR15) && !matchesUpdate(filled, update077))
             return no("renderer range update has a different calling sequence");
     } else {
         note = target(hook, v, 0x8a);
@@ -215,11 +230,12 @@ int ml_call_filled(uintptr_t note, uintptr_t fn, const MlWindows* w, uintptr_t m
     }
 }
 
-// 1 delivered, 0 temporarily unavailable or unsupported, -1 fault. Never retry a fault.
-int ml_direct_refresh(uintptr_t mem, size_t len)
+// Resolve capability separately from submitting a face. A supported layout
+// alone cannot establish that an edit was sent or displayed.
+static int ml_refresh_ready()
 {
     using namespace face_display;
-    if (fault || !mem || !len || len > (256u << 20) || mem + len < mem) return 0;
+    if (fault) return 0;
     if (!checked) {
         checked = true;
         const auto host = GetModuleHandleW(nullptr);
@@ -236,6 +252,15 @@ int ml_direct_refresh(uintptr_t mem, size_t len)
             if (ok > 0) api = fn;
         }
     }
+    return api || ml_direct_ok() ? 1 : 0;
+}
+// 1 submitted, 0 unavailable, -1 fault. Never retry a fault.
+int ml_direct_refresh(uintptr_t mem, size_t len)
+{
+    using namespace face_display;
+    if (!mem || !len || len > (256u << 20) || mem + len < mem) return 0;
+    const int ready = ml_refresh_ready();
+    if (ready != 1) return ready;
     if (api) {
         const int result = refresh(api, mem, len);
         if (result < 0) {
@@ -246,7 +271,6 @@ int ml_direct_refresh(uintptr_t mem, size_t len)
         if (!result) g_ml_direct_why = "renderer API declined the range, retry pending";
         return result;
     }
-    if (!ml_direct_ok()) return 0;
     MlWindows w{};
     if (!safe_read(g_base + ML_RVA_WIN_A, &w.cpu, 8) || !safe_read(g_base + ML_RVA_WIN_SIZE, &w.size, 8) || !safe_read(g_base + ML_RVA_WIN_B, &w.gpu, 8) || !w.size) {
         g_ml_direct_why = "waiting for the renderer memory window";
@@ -286,6 +310,16 @@ static void report(const std::string& detail, bool mesh = true)
     logf("%s", line.c_str());
     g_host.log(VISE_LOG_INFO, "[modmee] " + line);
 }
+// Probe once the first compatible head is present. No mesh writes or
+// renderer submissions are needed to diagnose a new host build.
+static void check_layout()
+{
+    if (checked) return;
+    if (ml_refresh_ready() == 1)
+        report(api ? "layout ready (renderer API)" : g_ml_note_fn ? "layout ready (split)" : "layout ready (combined)");
+    else
+        report(std::string(g_ml_direct < 0 ? "refresh disabled: " : "refresh pending: ") + g_ml_direct_why);
+}
 } // namespace face_display
 
 // Forward only the position stream just written by the face editor. The
@@ -306,5 +340,5 @@ bool fm_present(const FmHead& h, const std::vector<uint64_t>& words)
         face_display::report(status);
         reported = status;
     }
-    return r == 1 || g_ml_direct < 0;
+    return r == 1;
 }

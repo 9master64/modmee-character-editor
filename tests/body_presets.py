@@ -219,6 +219,7 @@ List gt_game_cloth(uint32_t){return {};}
 bool g_load_screen,g_load_now,g_gt_test,g_wheel_picked,g_src_force,g_ol_kick_force;
 uint64_t g_ol_real_model;
 story_body::WornLook g_played_look;
+void gt_whole_hair(uint32_t,const List&,List&){}  // No catalogue in this fixture. See barber_swaps.py.
 List retain_layers(uint32_t,List,const List&,const List* = nullptr);
 constexpr unsigned GT_MAX=255;
 std::vector<int> g_wd_kind_slots{1};

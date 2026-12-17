@@ -8,6 +8,7 @@ assert 'bool rig_check = false;' in source
 assert 'else if (k == "rig_check") c.rig_check = on;' in source
 start = source.index('    hh_tick();  // after the editor')
 stop = source.index('    if (!activity_holds_target', start)
+early = source[source.index('    tk_lap("tick setup");'):source.index('    tk_lap("ViceNet");')+len('    tk_lap("ViceNet");')]
 code = r'''
 #include <algorithm>
 #include <atomic>
@@ -25,6 +26,16 @@ int checks=0, fits=0, hair=0;
 namespace rigcheck {void tick(){++checks; clock_us+=1200;}}
 namespace rig {void tick(){++fits; clock_us+=300;}}
 void hh_tick(){++hair; clock_us+=100;}
+#define MODMEE_ANATOMY
+bool g_bn_state=true,g_wear_ok=true,g_base=true;
+double g_now=1;
+void prog_note(){clock_us+=1750;}
+void bn_tick(){clock_us+=15;}
+void bn_hold(){}
+void bn_redress_tick(){clock_us+=5;}
+void cc_release_tick(){clock_us+=30;}
+void cc_menu_controls(){clock_us+=20;}
+namespace vn {void tick(){clock_us+=2;}}
 ''' + source[source.index('struct TkPart {'):source.index('// nopoll counters')] + r'''
 void step(){
     tk_begin(clock_us);
@@ -58,7 +69,16 @@ int main(){
     assert(tk_game_summary.find("lead table 0 reads (0 failed), avg 0.000")!=std::string::npos);
     assert(tk_game_summary.find("0 Windows device searches")!=std::string::npos);
     assert(tk_game_summary.find("rig check avg 0.000 max 0.00")!=std::string::npos);
-    puts("PASS independent hair and rig timings, opt-in measurement, reset and active correction");
+    tk_reset();
+    tk_begin(clock_us);
+''' + early + r'''
+    tk_end();
+    tk_game_sample();
+    assert(tk_game_summary.find("peak script program 1.75")!=std::string::npos);
+    assert(tk_game_summary.find("body layers avg 0.020")!=std::string::npos);
+    assert(tk_game_summary.find("menu controls avg 0.050")!=std::string::npos);
+    assert(tk_game_summary.find("ViceNet avg 0.002")!=std::string::npos);
+    puts("PASS separated script, input, ViceNet, hair and rig timings, reset and active correction");
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:

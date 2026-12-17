@@ -64,6 +64,7 @@ List gt_game_cloth(uint32_t){return {};}
 bool ol_clothing(uint32_t h){return h==clothes[0].h || h==clothes[1].h;}
 bool ol_cross(){return false;}
 List orig_appearance(uint32_t who){List ret;for(auto p:story_body::jason)ret.push_back({p.h,p.variant});return ret;}
+void gt_whole_hair(uint32_t,const List&,List&){}  // No catalogue in this fixture. See barber_swaps.py.
 List retain_layers(uint32_t,List,const List&,const List* = nullptr);
 """ + part(gate,'struct ShowerOutfit {','ShowerOutfit g_shower;') + fn(gate,'bool gt_preview_piece(const Item& i)\n{') + \
 part(gate,'std::vector<Item> companion_clothes(const std::vector<Item>& row) {','// Sample the played actor') + \
