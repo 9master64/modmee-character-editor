@@ -10,7 +10,7 @@ namespace Modmee.Setup
 {
     public sealed class Installation
     {
-        public const string Upgrade = "0.6.2";
+        public const string Upgrade = "0.8.0";
         public readonly string Root, Kind, VersionText;
         public readonly bool CanUpgrade, IsLmb, HasSlots;
         public readonly int SlotCount;
@@ -39,9 +39,13 @@ namespace Modmee.Setup
                 throw new IOException("VISE was not found. Select the folder containing vise_core.dll and plugins.");
             var parent = Directory.GetParent(Root);
             string outer = parent.FullName;
-            IsLmb = File.Exists(Path.Combine(outer, "mods", "vise_loader.dll")) ||
-                (Paths.Equals(Path.GetFileName(Root), "vise") && Paths.Equals(parent.Name, "bin")
-                 && parent.Parent != null && File.Exists(Path.Combine(parent.Parent.FullName, "launcher.cmd")));
+            bool lmbTree = Paths.Equals(Path.GetFileName(Root), "vise") && Paths.Equals(parent.Name, "bin");
+            string loader = Path.Combine(outer, "mods", "vise_loader.dll");
+            IsLmb = File.Exists(loader);
+            if (IsLmb) Files.NoLinks(loader);
+            if (lmbTree && !IsLmb && parent.Parent != null &&
+                File.Exists(Path.Combine(parent.Parent.FullName, "launcher.cmd")))
+                throw new IOException(@"LMB is missing bin\mods\vise_loader.dll. Restore the LMB loader first.");
             bool vodka = File.Exists(Path.Combine(Root, "vodka.exe")) ||
                 (Paths.Equals(Path.GetFileName(Root), "bin") && File.Exists(Path.Combine(outer, "vodka.exe")));
             Kind = IsLmb ? "LMB" : vodka ? "Vodka" : "VISE";
@@ -195,6 +199,8 @@ namespace Modmee.Setup
                 if (key.StartsWith("runtime/"))
                 {
                     if (!upgrade) continue;
+                    if (target.IsLmb && name.Equals("plugins/vise-mnk.asi", StringComparison.OrdinalIgnoreCase))
+                        continue;
                     // Keep custom input, launcher and optional plugin choices.
                     if (name.StartsWith("plugins/") && !File.Exists(Files.At(target.Root, name))) continue;
                 }

@@ -85,12 +85,20 @@ constexpr int STORY_SAME_REPAIRS = 3;
 // gate cannot read the game's outfit) while she still shows her clothes. After 10 s of empty reads with the outfit id 0
 // and the ped visible in free roam, the game's stored outfit (stored appearance + wardrobe, orig_game_baseline) is put
 // on once per actor and load - logged; never again in that load.
+// The game adapter supplies a strict native read, including success flags.
+bool (*g_story_empty_probe)(vise::NativeHandle)=nullptr;
 struct StoryEmpty {
     uint32_t who = 0, load = 0;
     uintptr_t ptr = 0;
     double since = 0, next = 0;
     bool tried = false;
+    vise::NativeHandle on{};
+    uint32_t serial=0, wardrobe=0;
     WdPut put;
+    void cancel() {
+        if (put.st) put.drop();
+        since=g_now;
+    }
 } g_story_empty;
 bool story_saving();
 void story_empty_tick(uint32_t who, uintptr_t ptr)
@@ -102,9 +110,26 @@ void story_empty_tick(uint32_t who, uintptr_t ptr)
         e.who = who, e.load = g_load_over_gen, e.ptr = ptr, e.since = g_now;
     }
     const auto me = real_player_ped();
-    if (!me.valid() || !exists(me))
+    if (!me.valid() || !exists(me)) {
+        e.cancel();
         return;
+    }
+    const auto eligible=[&] {
+        return who_fresh() && story_model(who,ptr) && !story_saving() && !bs_is_body(me) &&
+            !*bs_unsafe(me,false) && bs_q(bsn::IS_ENTITY_DEAD,me)==0 &&
+            !orig_due_for(who) && !coll_valid(g_pending) && !g_wd_keep.st && g_gt_pend<0 &&
+            (who==PERSCHAR_LUCIA ? !g_cfg.enabled && !g_own_back_real && !g_was_enabled :
+                !ol_busy() && !ol_on() && !g_ol_back_real && !g_ol_backing_real) &&
+            bs_q(bsn::IS_ENTITY_VISIBLE,me)==1 &&
+            (g_story_empty_probe ? g_story_empty_probe(me) : (equipped_outfit(me)==0 && capture(me).empty()));
+    };
     if (e.put.st == 1) {
+        // A delayed request must not overwrite natural recovery, a newly
+        // selected outfit or a recycled actor, even at the same address.
+        if (!bs_same(me,e.on) || !eligible() || e.serial!=g_story_dresses.load() || e.wardrobe!=g_wd_gen) {
+            e.cancel();
+            return;
+        }
         if (const int r = e.put.poll(me))
             logf("body repair: %s's outfit record put back once %s", orig_name(who),
                  r > 0 ? "- applied" : "- FAILED; nothing more is asked in this load");
@@ -113,8 +138,13 @@ void story_empty_tick(uint32_t who, uintptr_t ptr)
     if (e.tried || g_now < e.next)
         return;
     e.next = g_now + 1.0;  // a read once a second (the outfit id first), never a write but the one below
-    if (!who_fresh() || !story_model(who, ptr) || story_saving() || bs_is_body(me) || *bs_unsafe(me, false) ||
-        equipped_outfit(me) != 0 || bs_q(bsn::IS_ENTITY_VISIBLE, me) != 1 || !capture(me).empty()) {
+    if (!bs_same(e.on,me) || e.serial!=g_story_dresses.load() || e.wardrobe!=g_wd_gen) {
+        e.on=me;
+        e.serial=g_story_dresses.load();
+        e.wardrobe=g_wd_gen;
+        e.since=g_now;
+    }
+    if (!eligible()) {
         e.since = g_now;
         return;
     }
@@ -185,7 +215,9 @@ bool story_collection_ok(vise::NativeHandle ped, uint32_t c)
     const uint32_t who = g_who_played;
     if (who != PERSCHAR_LUCIA && who != PERSCHAR_JASON) return true;
     if (g_subj.on || !who_fresh() || !story_model(who, real_player_ptr())) return false;
-    const auto actual = coll_items(c);
+    bool complete=false;
+    const auto actual = coll_items(c,&complete);
+    if (!complete) return false;
     // The selected donor is still valid for ordinary look requests. Only
     // the requested native body with every garment may complete a fallback.
     const auto& f = g_story_fix;
@@ -221,6 +253,7 @@ void story_repair_tick()
     // No writes while the editor or the body swap owns a hide, or an outfit is in flight.
     if (g_subj.on || g_cc.open || g_pe.on || g_bs.st != BodySwap::Off || ch_hold() || g_story_editor_hide ||
         un_manual_on() || !orig_slot(who) || g_cc_who != who) {
+        g_story_empty.cancel();
         if (!f.blocked) f.arm(1.0);
         f.blocked = true;
         return;
@@ -228,6 +261,7 @@ void story_repair_tick()
     const auto ptr = real_player_ptr();
     if (ptr && g_bp_back_on && g_bp_back_on())
         story_empty_tick(who, ptr);  // bodyback GUESS T-BB10: an outfit record that stays empty while she shows clothes
+    else g_story_empty.cancel();
     const auto seq = g_story_dresses.load();
     const uint64_t source = who == PERSCHAR_LUCIA ? g_cfg.src_model : g_ol.model;
     const uint64_t head = who == PERSCHAR_LUCIA ? g_cfg.head_model : 0;

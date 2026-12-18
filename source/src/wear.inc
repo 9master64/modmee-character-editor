@@ -853,7 +853,9 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     // checked and its owner is in memory - until then the body keeps the head it has (never a body without one).
     if (w.face.on())
         out = wd_face_on(out, w.face);
-    else
+    // NPCs share skin and teeth with the leads. Only a story wardrobe
+    // can request the native-head fallback after clearing a copied face.
+    else if (stock)
         out = wd_head_guard(out);
     if(stock && !bare && g_stack_clothes && g_wd_outer.count)g_wd_outer.native(out,w0);
     return out;
@@ -875,7 +877,7 @@ bool wd_same(const std::vector<Item>& a, const std::vector<Item>& b)
 bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare, bool player_hair = false, bool stock = true)
 {
     if (w.empty())  // (12-15: an empty set still wants a head on a story body - wd_head_guard)
-        return wd_same(wd_head_guard(cur), cur);
+        return !stock || wd_same(wd_head_guard(cur), cur);
     return wd_same(wd_merge(cur, w, bare, player_hair, stock), cur);
 }
 // what a body wears in kind k now

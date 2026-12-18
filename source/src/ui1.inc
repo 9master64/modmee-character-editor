@@ -139,7 +139,7 @@ void su_who_build(CcView& v)
     if (g_pe.on || hit(anyone) || hit("people") || hit("nearest")) {
         cc_row(v, 2, "People of the world");
         if (g_pe.on)
-            su_who_card(v, 4, g_pe.label, "In the editor now - a person of the world" + std::string(g_pe.dirty ? ", not saved yet" : g_pe.saved ? ", saved" : ""),
+            su_who_card(v, 4, g_pe.label, "In the editor now - a person of the world" + std::string(g_pe.dirty ? ", private draft" : g_pe.saved ? ", applied to world" : ""),
                         A_WHO_CARD, 3, true), ++shown;
         if (hit(anyone) || hit("people")) {
             if (g_people.empty())
@@ -187,6 +187,7 @@ void su_who_build(CcView& v)
                 else
                     snprintf(b, sizeof b, "%s - %s", who.c_str(), s.label.c_str());
                 su_who_card(v, 3, ix::slot_title(s.custom,s.n), b, A_SLOT, s.n, false), ++shown;
+                v.rows.back().transaction=g_cc_who;
             }
         }
     }

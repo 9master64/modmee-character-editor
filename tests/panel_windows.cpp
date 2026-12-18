@@ -1,6 +1,8 @@
 // Offline Direct2D check. Use the real editor types, layout and painter.
 // No core initialization, plugin registration, game calls or window.
+#define MODMEE_SHARING_TEST
 #include "plugin.cpp"
+#include "sharing_windows.inc"
 
 static bool pool_read_test() {
     SYSTEM_INFO info{};
@@ -168,6 +170,7 @@ static bool shape_library_test() {
 }
 
 int main(int argc,char** argv) {
+    if(argc==3 && !strcmp(argv[1],"--sharing")) return sharing_test(argv[2]);
     if(!pool_read_test())return 70;
     if (!shape_library_test()) return 25;
     if (!editor_tools_test()) return 24;
@@ -230,6 +233,32 @@ int main(int argc,char** argv) {
             state=variants::Browser{};
             v=previous;
             printf("PASS NPC outfit rows, stale click rejection and partial preview at %d pixels\n",height);
+        }
+        {
+            const auto previous=v;
+            const auto savedDir=g_dir;
+            g_dir=std::filesystem::temp_directory_path()/L"sharing-paint";
+            mockDocs=g_dir/L"Documents";
+            g_pe.on=g_pe.base_ok=true;
+            g_pe.session=21;
+            v.tab=1;v.tabs={"Character","Saved characters"};v.tab_changed.resize(2);
+            v.who=3;v.npc="NPC";v.npc_session=21;
+            v.ver=++ver;
+            sharing::rows(v);
+            if (v.rows.size()<4 || v.rows[0].act!=sharing::SaveNPC || v.rows[1].act!=A_IX_PASTE) return 97;
+            cc_row(v,6,"NPC / Élodie 東京  [ab42ce]",sharing::Person,0);
+            v.rows.back().shareable=true;
+            v.rows.back().transaction=122;
+            v.sel=int(v.rows.size())-1;
+            CcEv click{editor_input::Press,v.sel};
+            if (!click.bind(v) || !click.matches_row(v) || !su_render(v,w,width,height)) return 98;
+            ++v.rows.back().transaction;
+            if (click.matches_row(v)) return 99;
+            v.rows.back().naming=true;
+            v.ver=++ver;
+            if(!su_render(v,w,width,height))return 100;
+            g_pe={};g_dir=savedDir;v=previous;
+            printf("PASS private Save, Import, Share, naming and stale draft click at %d pixels\n",height);
         }
         for (int grid:{0,1}) {
             v.tab=grid ? 3 : 2;

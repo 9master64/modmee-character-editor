@@ -95,7 +95,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.39.0-rc.2"
+#define CORE_VERSION "0.39.0-rc.3"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -4986,6 +4986,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
 #include "garment.inc"
 #include "story_repair.inc"
+#include "visibility_records.inc"
 #include "body_presets.inc"
 #include "bed_body.inc"
 #include "cat_reset.inc"  // ui2: a category's Default card (reads orig.inc's lists)
@@ -5451,8 +5452,10 @@ void VISE_CALL on_tick(void*, double dt)
     bed_body::tick();
     if (!shower_active(g_who_played)) {
         orig_tick();
+        g_story_empty_probe=visibility_records::verified_empty;
         story_repair_tick();
     } else {
+        g_story_empty.cancel();
         if (g_story_fix.put.st || !g_story_fix.observed.empty()) g_story_fix.arm(0.75);
         g_story_fix.blocked = true;
     }

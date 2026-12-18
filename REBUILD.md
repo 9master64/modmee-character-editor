@@ -1,12 +1,16 @@
-# Rebuilding Modmee 0.39.0-rc.2
+# Rebuilding Modmee 0.39.0-rc.3
 
 ## Experimental checks
 
+Run `python -B tools/check_editor.py character_sharing companion_fit skin_definition npc_head_owner world_authority` for the focused offline cases. On Windows, use a fresh temporary profile directory and keep it across the six separate invocations of `panel_test --sharing MODE`. Run write, restart, import, blocked, unresolved and both in that order. See [Sharing and recovery](CHARACTER-SHARING.md) for the file formats and preview limits.
+
+Compile `tests/lmb_layout.cs` with `installer/Installation.cs`, reference System.Web.Extensions.dll and embed the staged payload manifest as the resource `files`. Pass the staged payload folder, fixture directory and a new scratch directory to the executable. Both LMB fixtures need their loader markers. These checks cover installer behaviour only.
+
 Run `python -B tests/npc_variants.py` for stock selection, capture, sharing and replay with synthetic actors. See [NPC variants](NPC-VARIANTS.md) for limitations and pending in-game checks.
 
-Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. To check downgrade refusal and editor rollback, pass a disposable extracted VISE 0.8.0 Windows runtime folder as the optional second argument to InstallerTests.exe after the standard fixtures directory. Never pass a live installation.
+Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. To check a current runtime and editor rollback, pass a disposable extracted VISE 0.8.0 Windows runtime folder as the optional second argument to InstallerTests.exe after the standard fixtures directory. Never pass a live installation.
 
-The SDK changed for building the editor. The optional Universal runtime stays pinned to 0.6.2. No pose service, overlay text extension or shop integration is required.
+The SDK changed for building the editor. The optional Universal runtime is pinned to 0.8.0. No pose service, overlay text extension or shop integration is required.
 
 ## 0.38.4 verification
 
@@ -123,10 +127,10 @@ Run `python -B tools/check_editor.py --all -j 5` for offline replays.
 
 Build from a clean Git checkout or the extracted source archive. Use Python 3.11+ for packaging and the Windows x64 .NET Framework 4.8 compiler for the installer. The GUI and installation logic are in [installer](installer/). Editor installation runs offline. The optional [local picture builder](tools/previews/README.md) fetches pinned tools on first use. It needs neither Python nor an elevated terminal for a user-writable installation.
 
-Download the official [VISE 0.6.2 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.6.2). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
+Download the official [VISE 0.8.0 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.8.0). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
 
 ```powershell
-$vise = "VISE-Runner-Bundle-0.6.2-windows-x64.zip"
+$vise = "VISE-Runner-Bundle-0.8.0-windows-x64.zip"
 python -B tools/package_universal.py stage out/Release $vise out/Universal
 installer\build.cmd out\Universal test
 python -B tools/package_universal.py finish out/Release $vise out/Universal Modmee-Universal.zip
@@ -144,7 +148,7 @@ The earlier LMB packer is retained for testing the LMB layout in isolation.
 
 ```text
 python tools/package_lmb.py out/Release Modmee-LMB.zip
-python tools/package_lmb.py out/Release Modmee-LMB-full.zip --vise VISE-Runner-Bundle-0.6.2-windows-x64.zip
+python tools/package_lmb.py out/Release Modmee-LMB-full.zip --vise VISE-Runner-Bundle-0.8.0-windows-x64.zip
 ```
 
 The second command verifies the official archive and includes selected runtime files with their licenses. It omits the standalone input proxy, settings, scripts and mouse plugin. Both packages exclude personal slots and game files.

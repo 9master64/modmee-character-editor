@@ -141,7 +141,7 @@ void rows(CcView& v)
             if (ui.entries[i].look.model==ui.model) row(v,Record,i,"Saved "+ui.entries[i].id,"Preview");
     } else if (ui.page==Browser::Library) {
         row(v,Refresh,0,"Refresh from disk",std::to_string(ui.invalid)+" rejected or unreadable");
-        cc_row(v,4,"Put .mmnpc files in modmee_variants/import. Preview, then Save to keep.");
+        cc_row(v,4,"Use Saved characters for Ctrl+V import and Ctrl+C sharing.");
         for (int i=0;i<int(ui.entries.size());++i) {
             const auto& e=ui.entries[i];
             row(v,Record,i,label(e.look.model)+" "+e.id,e.incoming?"Import preview":"Saved");
@@ -157,7 +157,7 @@ void rows(CcView& v)
         cc_row(v,4,"Stock hair colour IDs checked only. Independent palette overrides unavailable.");
         if (g_pe.base_ok && ui.equipped) row(v,Keep,ui.session,"Use in NPC editor","No world change");
         row(v,Save,ui.session,"Save variant","Original snapshot");
-        row(v,Export,ui.session,"Export for sharing","modmee_variants/export");
+        row(v,Export,ui.session,"Export original only","For edits use Saved characters");
     }
 }
 bool press(const CcRow& r)
@@ -205,7 +205,7 @@ bool press(const CcRow& r)
         g_pe.changed();
         ui.show(Browser::Closed);
         g_cc.page=P_BODY;
-        g_cc_note="Variant draft only. Apply to all twice updates every NPC of this model.";
+        g_cc_note="Private draft. Save edits in Saved characters. Apply to all twice changes the world.";
     }
     return true;
 }

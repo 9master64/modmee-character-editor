@@ -546,12 +546,14 @@ std::atomic<uintptr_t> g_gt_copy_missed{0};  // a copy the game dressed while th
 // closed): anyone it has not checked yet, or an outfit with pieces it has not read yet, is left to the tick.
 struct GtPerson {
     uintptr_t ptr = 0;
-    uint64_t lo = 0, model = 0;
+    uint64_t lo = 0, model = 0, hi = 0, event = 0;
+    uint32_t load = 0, edit = 0;
     int cur = -1, pend = -1;  // ours on them now; ours waiting for its files
     double pend_at = 0, seen = 0;
     uint32_t done = 0;
 };
 std::vector<GtPerson> g_gt_people;
+OtherDresses g_person_dresses; // separate bounded event history for edited NPCs
 GtPerson* gt_person_of(uintptr_t ped, uint64_t lo, uint64_t model, bool add)
 {
     for (auto& x : g_gt_people)
@@ -2305,9 +2307,15 @@ const char* gt_person_why_not()
     return "";
 }
 // One request of the game's to dress a changed person of the world (the mod's tick not running: its lock is held).
-void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token, uintptr_t ped)
+void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token, uintptr_t ped, uint64_t incoming)
 {
-    if (*gt_person_why_not() || !gt_ped_live(ped) || gt_copy_skip(ped))
+    // A later game thread can get the gate lock first. Never cancel
+    // its request or label an older one with its event number.
+    if (!incoming || incoming!=g_person_dresses.last(ped)) return;
+    // Even a refused or unreadable new outfit supersedes the old request.
+    for (auto& previous:g_gt_people) if (previous.ptr==ped) previous.pend=-1;
+    if (g_game_cut || g_load_now || g_bs_on || story_saving() || *gt_person_why_not() ||
+        !gt_ped_live(ped) || gt_copy_skip(ped) || ped==real_player_ptr())
         return;  // (the editor: its copy of the person is never touched; the tick looks at everyone afterwards)
     uintptr_t arch = 0;
     uint64_t m = 0;
@@ -2390,6 +2398,13 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
         sn->defer = true;
         return;
     }
+    if (gp->hi!=g.hi || gp->model!=m || gp->load!=g_load_over_gen || gp->edit!=e->gen)
+        gp->cur=-1;
+    gp->hi=g.hi;
+    gp->model=m;
+    gp->load=g_load_over_gen;
+    gp->edit=e->gen;
+    gp->event=incoming;
     gp->seen = g_now;
     int hit = gt_out_find(want);
     const bool fresh = hit < 0;
@@ -2408,6 +2423,7 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
     o.used = g_now;
     uint64_t rec_token = 0;
     const int fits = gt_fits_raw(o.look, token, &rec_token);
+    if (incoming!=g_person_dresses.last(ped)) return;
     if (fits == 1) {  // ours is in: handed over in place of the game's
         gt_hand(r, o.look);
         gp->cur = hit;
@@ -2434,7 +2450,8 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
     gp->pend = hit;
     gp->pend_at = g_now;
     sn->gate_at = g_now;
-    if (gp->cur >= 0 && gp->cur != hit && gt_fits_raw(g_gt_outs[static_cast<size_t>(gp->cur)].look, token, &rec_token) == 1) {
+    if (gp->cur >= 0 && gp->cur != hit && gt_fits_raw(g_gt_outs[static_cast<size_t>(gp->cur)].look, token, &rec_token) == 1 &&
+        incoming==g_person_dresses.last(ped)) {
         gt_hand(r, g_gt_outs[static_cast<size_t>(gp->cur)].look);
         ++g_gt_done;
         gt_say("the game dresses a changed person (model %016llx, ped %p) in its outfit %08x:%08x - kept in ours on them now while the new one (%zu pieces) loads",
@@ -2446,13 +2463,13 @@ void gt_person_body(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t t
     gt_say("the game dresses a changed person (model %016llx, ped %p) in its outfit %08x:%08x (%u pieces) - ours (%zu pieces) follows when its files are in",
            static_cast<unsigned long long>(m), reinterpret_cast<void*>(ped), *reinterpret_cast<const uint32_t*>(look), *reinterpret_cast<const uint32_t*>(look + 4), n, want.size());
 }
-void gt_person_body_safe(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token, uintptr_t ped)
+void gt_person_body_safe(GtRegs* r, const uint8_t* look, uintptr_t caller, uint64_t token, uintptr_t ped, uint64_t incoming)
 {
     if (g_gt_inside)
         return;
     g_gt_inside = true;
     try {
-        gt_person_body(r, look, caller, token, ped);
+        gt_person_body(r, look, caller, token, ped, incoming);
     } catch (...) {
         g_gt_faults.fetch_add(1);
     }
@@ -2743,12 +2760,15 @@ void gt_cb(GtRegs* r)
                 return;
         }
         uint8_t look[12];
-        if (r->rdx < 0x10000 || !safe_read(r->rdx, look, 12))
+        if (r->rdx < 0x10000 || !safe_read(r->rdx, look, 12)) {
+            if (person) g_person_dresses.note(ped);
             return;
+        }
         if ((look[8] & 0xF) == 1)
             return;  // one piece the game adds on top (a bag, armour, a parachute): left to it
         // No natives or repair in the callback. Include missed reads and writes while the tick is busy.
         const uint32_t event = ped == me ? g_story_dresses.fetch_add(1) + 1 : 0;
+        const uint64_t person_event=person ? g_person_dresses.note(ped) : 0;
         if (other) {  // #17: cancel stale editor requests on the tick
             const auto serial = g_other_dresses.note(ped);
             if (TryAcquireSRWLockExclusive(&g_gt_mx)) {
@@ -2819,7 +2839,7 @@ void gt_cb(GtRegs* r)
             if (copy)
                 gt_copy_body_safe(r, look, caller >= g_base ? caller - g_base : caller, token, ped);
             else if (person)
-                gt_person_body_safe(r, look, caller >= g_base ? caller - g_base : caller, token, ped);
+                gt_person_body_safe(r, look, caller >= g_base ? caller - g_base : caller, token, ped, person_event);
             else
                 gt_body_safe(r, look, caller >= g_base ? caller - g_base : caller, token);
             g_gt_inside_tid.store(0);
@@ -3447,23 +3467,33 @@ void gt_tick()
         vise::NativeHandle g{};
         if (keep) {
             g = entity_guid(gp.ptr);  // a person in a used slot of the pool: safe to ask
-            keep = g.valid() && g.lo == gp.lo && exists(g);
+            keep = g.valid() && g.lo == gp.lo && g.hi == gp.hi && exists(g) && gp.load==g_load_over_gen;
         }
         if (!keep) {
             g_gt_people.erase(g_gt_people.begin() + static_cast<long>(i));
             continue;
         }
         if (gp.pend >= 0) {
+            // The pointer and low word alone survive some actor transitions.
+            // A ready request must still belong to this exact edit and outfit.
+            const auto seen=g_pg_seen.find(gp.ptr);
+            if (g_game_cut || g_load_now || g_bs_on || story_saving() || *gt_person_why_not() ||
+                g_now<gp.pend_at || g_now-gp.pend_at>5.0 || gp.ptr==real_player_ptr() ||
+                gp.event!=g_person_dresses.last(gp.ptr) || g_pg_missed.load()==gp.ptr ||
+                gt_copy_skip(gp.ptr) || entity_model(g)!=gp.model || seen==g_pg_seen.end() ||
+                seen->second.ok<=0 || seen->second.lo!=g.lo || seen->second.hi!=g.hi ||
+                seen->second.gen!=gp.edit || std::none_of(g_npc_edits.begin(),g_npc_edits.end(),
+                    [&](const NpcEdit& e){return e.model==gp.model && e.gen==gp.edit && e.look==seen->second.look;})) {
+                gp.pend=-1;
+                ++i;
+                continue;
+            }
             const int pend = gp.pend;
             const GtOut& o = g_gt_outs[static_cast<size_t>(pend)];
             uint64_t tok = 0;
             const int f = gt_fits_raw(o.look, 0, &tok);
             const double waited = g_now - gp.pend_at;
-            const char* why_not = gt_person_why_not();
-            if (f == 1 && *why_not) {
-                if (waited > 5.0)
-                    gp.pend = -1;
-            } else if (f == 1) {
+            if (f == 1) {
                 std::pair<uint64_t, uint64_t> req{};
                 memcpy(&req.first, o.look, 8);
                 uint32_t k = 0;
@@ -3471,7 +3501,7 @@ void gt_tick()
                 req.second = k;
                 const size_t pieces = o.want.size();
                 gp.pend = -1;
-                const bool ok = apply_request(g, req);  // the gate sees it as the mod's own
+                const bool ok = gp.event==g_person_dresses.last(gp.ptr) && apply_request(g, req);
                 if (ok) {
                     gp.cur = pend;
                     ++gp.done;

@@ -17,7 +17,9 @@ uint32_t dv2_h_slot(uint32_t h) { return dv2_slot(h); }
 bool dv2_h_stack(uint32_t h) { return wd_stack(dv2_kind(h)); }
 bool dv2_h_essential(uint32_t h)
 {
-    return story_body::essential(story_body::place(h)) || in(zt::HEADS, h) || in(zt::BODY_UPPER, h) || in(zt::BODY_LOWER, h);
+    // The live catalog may not have seen this model yet.
+    return story_body::essential(story_body::place(h)) || story_body::essential(dv2_slot(h)) ||
+           in(zt::HEADS, h) || in(zt::BODY_UPPER, h) || in(zt::BODY_LOWER, h);
 }
 bool dv2_h_child(uint32_t h) { return in(zt::CHILD_ITEMS, h); }
 uint64_t dv2_h_owner(uint32_t h)

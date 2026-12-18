@@ -3,7 +3,7 @@
 // on bones of its own (GM_...), set in rings around the chest, waist, hips, legs and shoulders. Each time
 // the game poses the skeleton, those bones are moved outward (or inward) from the body bone they hang on,
 // by so many centimetres per region. The offset goes on top of the game's own value. 0 = the game's fit.
-// Only the character the player plays is touched.
+// Each story actor owns its held pose across swaps. The editor has its own binding.
 // ------------------------------------------------------------------------------------------------
 struct CfCtl {
     const char *key, *label;
@@ -212,7 +212,19 @@ struct CfEnt {
     float bt[3] = {}, lt[3] = {};
     bool seen = false, release = false;
 };
+struct CfIdentity {
+    uintptr_t actor=0;
+    uint64_t lo=0, hi=0;
+    uint32_t load=0, owner=0;
+    uintptr_t pool=0, storage=0, slots=0;
+    uint32_t state=0, index=0, stride=0;
+    uint64_t model=0;
+    bool (*current)(const CfIdentity&)=nullptr;
+    bool operator==(const CfIdentity&) const = default;
+};
 struct CfSet {
+    CfIdentity key{};
+    uintptr_t map=0;
     uintptr_t skel = 0;
     uintptr_t actor = 0;
     int n = 0, slots = 0, count = 0;
@@ -220,10 +232,26 @@ struct CfSet {
     float off[CF_N] = {};  // metres
     CfEnt e[std::size(CF_BONES)];
 };
-CfSet g_cf_sets[2];
-std::atomic<CfSet*> g_cf_live{nullptr};
+struct CfTrack {
+    CfSet sets[2];
+    std::atomic<CfSet*> live{nullptr};
+    std::atomic<bool> enabled{false};
+    std::atomic_flag busy{};
+    // Script-only cache. Never read the mutable pose history without busy.
+    finish::Settings shape;
+    bool primary=false;
+    double retry=0;
+};
+CfTrack g_cf_tracks[3]; // preview/legacy, Lucia and Jason
+auto& g_cf_live=g_cf_tracks[0].live;
 std::atomic<uint32_t> g_cf_hits{0}, g_cf_wrote{0};
-void cf_fault() { g_cf_live.store(nullptr, std::memory_order_release); }
+void cf_pause() {
+    for(auto& t:g_cf_tracks) t.enabled.store(false);
+}
+void cf_fault() {
+    cf_pause();
+    for(auto& t:g_cf_tracks) t.live.store(nullptr);
+}
 // Which jiggle spring a garment bone lies over: 0/1 left/right breast, 2/3 left/right butt; -1 none.
 int cf_follow(const char* n, float& w)
 {
@@ -267,14 +295,14 @@ bool cf_mapping(const CfSet& set, int count, const int16_t* map)
     return true;
 }
 // Called by the pose hook on whatever thread posed this skeleton.
-void cf_pose(uintptr_t skel)
+void cf_write(CfTrack& track,uintptr_t skel)
 {
-    CfSet* S = g_cf_live.load(std::memory_order_acquire);
-    if (!S || S->skel != skel)
+    CfSet* S = track.live.load(std::memory_order_acquire);
+    if (!track.enabled.load() || !S || S->skel != skel || (S->key.current && !S->key.current(S->key)))
         return;
     const uintptr_t buf = *reinterpret_cast<uintptr_t*>(skel);
     const int n = *reinterpret_cast<int32_t*>(skel + 0x1D8);
-    if (!buf || n != S->slots || !cf_mapping(*S, *reinterpret_cast<int32_t*>(skel + 0x1D4),
+    if (!buf || n != S->slots || S->map!=buf+size_t(2*n+1)*48 || !cf_mapping(*S, *reinterpret_cast<int32_t*>(skel + 0x1D4),
             reinterpret_cast<const int16_t*>(buf + size_t(2*n + 1)*48)))
         return;
     uint32_t wrote = 0;
@@ -358,7 +386,20 @@ void cf_pose(uintptr_t skel)
         reinterpret_cast<void (*)(uintptr_t)>(g_base + S_SKEL_UPDATE.rva)(skel);
     g_cf_wrote.store(wrote, std::memory_order_relaxed);
     g_cf_hits.fetch_add(1, std::memory_order_relaxed);
-    if (S->retire) g_cf_live.compare_exchange_strong(S, nullptr);
+    if (S->retire) track.live.compare_exchange_strong(S, nullptr);
+}
+void cf_pose(uintptr_t skel)
+{
+    for(auto& t:g_cf_tracks) {
+        if(!t.enabled.load() || t.busy.test_and_set(std::memory_order_acquire)) continue;
+#ifdef _MSC_VER
+        __try { cf_write(t,skel); }
+        __finally { t.busy.clear(std::memory_order_release); }
+#else
+        cf_write(t,skel);
+        t.busy.clear(std::memory_order_release);
+#endif
+    }
 }
 bool cf_any()
 {
@@ -369,23 +410,21 @@ bool cf_any()
 }
 double g_cf_proof_at = 0;
 uint32_t g_cf_proof_hits = 0;
-void cf_bind(bool say)
+void cf_build(CfTrack& track,const CfIdentity& key,StSkel& s,const finish::Settings& shape,bool primary,bool say)
 {
-    CfSet* live = g_cf_live.load();
-    const bool need = cf_need();
+    CfSet* live=track.live.load();
+    const bool need=primary ? cf_need() : shape.scaled();
     if (!need && !live) return;
-    StSkel s;
-    const uintptr_t pp = player_ptr();
-    if (!pp || !site_ok(S_BONE_ID_TO_IDX) || !st_open(pp, s)) {
-        cf_fault();
-        return;
-    }
-    CfSet* S = live == &g_cf_sets[0] ? &g_cf_sets[1] : &g_cf_sets[0];
-    *S = {};
+    const uintptr_t pp=key.actor;
+    CfSet* S=live==&track.sets[0] ? &track.sets[1] : &track.sets[0];
+    *S={};
+    S->key=key;
+    S->map=s.slot_tab();
     S->actor = pp, S->skel = s.obj, S->slots = s.n, S->count = int(s.count);
-    for (int c = 0; c < CF_N; ++c)
+    if(primary) for(int c=0;c<CF_N;++c)
         S->off[c] = std::isfinite(g_cf_v[c]) ? std::clamp(g_cf_v[c], CF_CTLS[c].lo, FIT_HI) * 0.01f : 0.f;
-    const bool reuse = live && live->actor == pp && live->skel == S->skel && live->count == S->count && live->slots == S->slots;
+    const bool reuse=live && live->key==key && live->map==S->map && live->skel==S->skel &&
+        live->count==S->count && live->slots==S->slots;
     bool taken[2048] = {};
     int per[CF_N] = {};
     int followers = 0;
@@ -393,12 +432,12 @@ void cf_bind(bool say)
         const bool scaling=b.field>=0;
         float extra=0;
         if (scaling) {
-            if (!g_finish_allowed || g_finish.v[b.field]==100) continue;
-            extra=float(g_finish.v[b.field])*.01f;
-        } else if (g_finish_allowed && g_finish.scaled()) extra=g_finish.offset(b.name,b.grp);
+            if (shape.v[b.field]==100) continue;
+            extra=float(shape.v[b.field])*.01f;
+        } else if (shape.scaled()) extra=shape.offset(b.name,b.grp);
         float fw = 0;
         int fol = cf_follow(b.name, fw);
-        if (fol >= 0 && !jg_active(fol / 2))
+        if (fol >= 0 && (!primary || !jg_active(fol / 2)))
             fol = -1;
         if (!scaling && !extra && S->off[b.grp] == 0 && fol < 0)
             continue;
@@ -411,7 +450,7 @@ void cf_bind(bool say)
             fol = -1, pslot = -1;
         if (!scaling && !extra && S->off[b.grp] == 0 && fol < 0)
             continue;
-        if (taken[slot]) { cf_fault(); return; } // two named bones alias the same transform
+        if (taken[slot]) return; // two named bones alias the same transform
         taken[slot] = true;
         CfEnt& e = S->e[S->n++];
         e.slot = slot, e.grp = b.grp, e.bone = bi;
@@ -437,19 +476,24 @@ void cf_bind(bool say)
         }
     }
     S->retire = !need;
-    if (!need && !S->n) { cf_fault(); return; }
+    if (!S->n) { if (!need) track.live.store(nullptr); return; }
     static int said_fol = -1;
-    if (followers != said_fol) {
+    if (primary && followers != said_fol) {
         said_fol = followers;
         logf("clothes fit: %d garment bones go along with the bounce", followers);
     }
-    g_cf_live.store(S, std::memory_order_release);
+
     if (const std::string why = st_hook_install(); !why.empty()) {
         if (say)
             logf("clothes fit: cannot be applied - %s", why.c_str());
         return;
     }
     st_hook_attach();
+    track.shape=shape;
+    track.primary=primary;
+    track.retry=g_now+1;
+    track.live.store(S,std::memory_order_release);
+    track.enabled.store(true);
     if (say) {
         static double said_at = -10;
         if (g_now - said_at > 0.5)  // not on every step of a drag
@@ -460,6 +504,58 @@ void cf_bind(bool say)
         g_cf_proof_at = g_now + 2.0;
         g_cf_proof_hits = g_cf_hits.load();
     }
+}
+// Binding never races a pose. Contention drops this frame, never waits on a game thread.
+void cf_sync(CfTrack& t,const CfIdentity& key,const finish::Settings& shape,bool primary,bool dirty,bool say=false)
+{
+    const bool need=primary ? cf_need() : shape.scaled();
+    if(!key.actor || (!need && !t.live.load())) { t.enabled.store(false); return; }
+    if(t.busy.test_and_set(std::memory_order_acquire)) { t.enabled.store(false); return; }
+    struct Release { CfTrack& t; ~Release(){ t.busy.clear(std::memory_order_release); } } release{t};
+    StSkel s;
+    const bool active=t.enabled.exchange(false);
+    if(!site_ok(S_BONE_ID_TO_IDX) || (key.current && !key.current(key)) || !st_open(key.actor,s)) return;
+    auto* old=t.live.load();
+    if(!dirty && active && old && old->key==key && t.primary==primary && old->skel==s.obj &&
+       old->map==s.slot_tab() && old->slots==s.n && old->count==int(s.count) &&
+       t.shape==shape && g_now<t.retry && g_now>=t.retry-1.) {
+        t.enabled.store(true);
+        return;
+    }
+    cf_build(t,key,s,shape,primary,say);
+}
+void cf_bind(bool say){
+    cf_sync(g_cf_tracks[0],{player_ptr()},g_finish_allowed?g_finish:finish::Settings{},true,true,say);
+}
+void cf_frame(CfIdentity player,CfIdentity other,const finish::Settings& shape,bool blocked)
+{
+    g_cf_tracks[0].enabled.store(false);
+    if(blocked || !player.actor || player.owner>1) { cf_pause();return; }
+    auto& p=g_cf_tracks[1+player.owner];
+    auto& c=g_cf_tracks[2-player.owner];
+    if(!other.actor || other.actor==player.actor || other.owner==player.owner ||
+       (player.lo==other.lo && player.hi==other.hi)) other={};
+    if(!other.actor) c.enabled.store(false);
+    else {
+        StSkel a,b;
+        if(!st_open(player.actor,a) || !st_open(other.actor,b) || a.obj==b.obj || a.slot_tab()==b.slot_tab()) {
+            cf_pause();
+            return;
+        }
+    }
+    static bool springs[2]{};
+    bool dirty=g_cf_dirty;
+    for(int i=0;i<2;++i){
+        const bool active=jg_active(i);
+        if(active!=springs[i]) dirty=true;
+        springs[i]=active;
+    }
+    cf_sync(p,player,g_finish_allowed?g_finish:finish::Settings{},true,dirty,g_cf_dirty);
+    g_cf_dirty=false;
+    if(other.actor)cf_sync(c,other,shape,false,false);
+    const auto* a=p.live.load();
+    const auto* b=c.live.load();
+    if(a && b && p.enabled.load() && c.enabled.load() && (a->skel==b->skel || a->map==b->map))cf_pause();
 }
 void cf_tick()
 {
@@ -514,8 +610,6 @@ void cf_tick()
 }
 void cf_shutdown()
 {
-    if (g_cf_live.load()) {
-        g_cf_live.store(nullptr, std::memory_order_release);
-        Sleep(40);
-    }
+    cf_fault();
+    Sleep(40);
 }

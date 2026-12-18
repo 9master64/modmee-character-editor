@@ -4,9 +4,9 @@ import hashlib
 from pathlib import Path
 import zipfile
 
-# Official Windows runner bundle, https://github.com/letilav0/VISE/releases/tag/v0.6.2
-VISE_SHA256 = "55b56d9967b983a8c5e0f09a433e051b9914887eb33e6e427603b5f421fc5cb2"
-VISE_ROOT = "VISE-Runner-Bundle-0.6.2-windows-x64/"
+# Official Windows runner bundle, https://github.com/letilav0/VISE/releases/tag/v0.8.0
+VISE_SHA256 = "307b6ffc63b6cdb5e80cef568051075104ba65164b2d52c5b6fd64345b084982"
+VISE_ROOT = "VISE-Runner-Bundle-0.8.0-windows-x64/"
 # LMB has its own bootstrap, input, configuration and scripts.
 RUNTIME = (
     "vise_core.dll", "vise-bundle.json", "ViceHook.dll",
@@ -27,7 +27,7 @@ def package(build, output, vise=None):
     if vise:
         with vise.open("rb") as f:
             if hashlib.file_digest(f, "sha256").hexdigest() != VISE_SHA256:
-                raise ValueError("Expected the unmodified VISE 0.6.2 Windows runner bundle")
+                raise ValueError("Expected the unmodified VISE 0.8.0 Windows runner bundle")
             f.seek(0)
             with zipfile.ZipFile(f) as bundle:
                 for path in RUNTIME:
@@ -57,6 +57,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("build", type=Path, help="CMake Release directory")
     parser.add_argument("output", type=Path, help="New output ZIP")
-    parser.add_argument("--vise", type=Path, help="Include the VISE 0.6.2 runtime from its official Windows ZIP")
+    parser.add_argument("--vise", type=Path, help="Include the VISE 0.8.0 runtime from its official Windows ZIP")
     args = parser.parse_args()
     package(args.build, args.output, args.vise)

@@ -1,7 +1,10 @@
 // Script thread only. Render and dress callbacks consume projections, never
 // open files. One immutable read supplies the unplayed character's features.
+#include "core/body_finish.hpp"
 struct ProfileMirror {
     modmee::Document document;
+    modmee::finish::Settings proportions;
+    bool validFinish=true;
     std::unordered_map<uint32_t,float> values;
     std::filesystem::file_time_type modified{};
     double next=0;
@@ -29,7 +32,16 @@ struct ProfileMirror {
         if (retry && !changed) return;
         document=std::move(staged);
         values.clear();
+        proportions={};
+        validFinish=!retry;
+        bool found=false;
         for (const auto& row:document.lines) {
+            if (row.starts_with("finish1 ")) {
+                validFinish=validFinish && !found &&
+                    proportions.parse(std::string_view(row).substr(8),who==PERSCHAR_JASON);
+                found=true;
+                continue;
+            }
             unsigned id=0;
             float v=0;
             if (sscanf(row.c_str(),"c %x %f",&id,&v)==2 && std::isfinite(v) &&

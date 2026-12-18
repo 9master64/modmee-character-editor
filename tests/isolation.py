@@ -28,6 +28,7 @@ skin_code = ''.join(extract(start, end, skin) for start, end in [
 code = r'''
 #include <algorithm>
 #include <cassert>
+namespace sharing {bool closing(){return true;} bool guard(){return true;} bool worldBackup(){return true;}} // storage exercised by character_sharing.py
 namespace clothing_rgb {void processLive(bool){}}
 namespace iris_live::surface { int closed=0; void close_copy(){ ++closed; } }
 void wd_finish_fitting(){}

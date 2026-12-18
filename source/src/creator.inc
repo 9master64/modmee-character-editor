@@ -300,7 +300,16 @@ bool cc_save_to(const std::filesystem::path& file, bool slot, bool replace=true)
     fc_cancel("the character is being saved");  // Copy face: a preview is never written (Keep makes it the character's)
     auto tmp = file;
     tmp += ".pending";
-    if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
+    FILE* stream=nullptr;
+    if (slot) {
+        for (int attempt=0;attempt<16 && !stream;++attempt) {
+            tmp=file;
+            tmp+="."+std::to_string(attempt)+".pending";
+            stream=_wfopen(tmp.c_str(),L"wbx");
+            if (!stream && errno!=EEXIST) return false;
+        }
+    } else stream=_wfopen(tmp.c_str(),L"wb");
+    if (FILE* f = stream) {
         fprintf(f, "%s\n", modmee::Document::header);
         fprintf(f, "# Modmee character creator: what you chose on F5. Delete this file to go back to the base look.\n");
         if (slot) {
@@ -4005,6 +4014,18 @@ void cc_pick_person(int k)
 }
 
 // ---- saved characters: the sliders and the person they sit on, one file each, per story character ----
+namespace sharing {
+bool backup(const std::filesystem::path&,uint32_t);
+bool beforeLoad();
+bool guard();
+bool closing();
+bool worldBackup();
+bool rename(const std::string&);
+void rows(CcView&);
+bool press(const CcRow&,int);
+void tick();
+void importBytes(const std::string&,const std::filesystem::path&);
+}
 struct CcSlot {
     int n = 0;
     uint64_t body = 0;
@@ -4106,12 +4127,16 @@ void cc_slot_new()
         return;
     }
     if (ec || !cc_save_to(cc_slot_file(n), true, false)) {
-        g_cc_note = "Could not save this character.";
+        g_cc_note = "Save failed. Check modmee_saved write access, disk space and active previews.";
         return;
     }
     cc_slots_scan();
     if (std::none_of(g_cc_slots.begin(),g_cc_slots.end(),[n](const CcSlot& s){return s.n==n;})) {
-        g_cc_note = "Could not save this character.";
+        g_cc_note = "Save failed. Check modmee_saved write access, disk space and active previews.";
+        return;
+    }
+    if (!sharing::backup(cc_slot_file(n),g_cc_who)) {
+        g_cc_note="Character "+std::to_string(n)+" saved locally. Backup failed. Check modmee_saved/recovery.";
         return;
     }
     g_cc_note = "Saved as character " + std::to_string(n) + ". Use Rename in Saved characters to name it.";
@@ -4122,8 +4147,10 @@ void cc_slot_new()
 void cc_slot_load(int n)
 {
     std::error_code ec;
-    if (!std::filesystem::exists(cc_slot_file(n), ec))
+    if (!std::filesystem::exists(cc_slot_file(n), ec)) {
+        g_cc_note="Saved character missing. Reopen Saved characters or restore a recovery copy.";
         return;
+    }
     modmee::Document document;
     if (!document.read(_wfopen(cc_slot_file(n).c_str(), L"rb"),WD_N)) {
         g_cc_note = "Incomplete saved character. Current character unchanged.";
@@ -4146,7 +4173,7 @@ void cc_slot_load(int n)
         gn_put(c);
 #endif
     cc_touch();
-    g_cc_note = "Character " + std::to_string(n) + " is on.";
+    g_cc_note = "Loaded character " + std::to_string(n) + ". Appearance may still be streaming.";
     // the person the character sits on: asked for when it is not the one worn now
     std::string head;
     if (const auto tab = look.find('\t'); tab != std::string::npos) {
@@ -4165,6 +4192,7 @@ void cc_slot_load(int n)
             if (g_people[i].first == look)
                 want = static_cast<int>(i);
     }
+    if (want==-3) g_cc_note="Partial load. Base look unavailable. Check the people list.";
     uint64_t hm = 0;  // the person its head comes from (Lucia only; a name that is not on the list: no mixed head)
     if (!cc_other() && want != -1 && want != -3)
         for (const auto& p : g_people)
@@ -4183,6 +4211,7 @@ void cc_slot_load(int n)
 }
 void cc_slot_del(int n)
 {
+    if (!sharing::backup(cc_slot_file(n),g_cc_who)) return;
     // one key press took a saved character for good (12-10). It goes into modmee_saved\removed instead, with the time in its name.
     std::error_code ec;
     const std::filesystem::path f = cc_slot_file(n), bin = f.parent_path() / L"removed";
@@ -4721,7 +4750,7 @@ std::unordered_map<uint32_t, uint8_t> g_pg_place;  // place -> the same
 uint8_t pg_cls(uint32_t h)  // memory only (the gate uses it too): 0 not known yet
 {
     // Incomplete appearance reads can make an identity part look like clothing.
-    if (in(zt::HEADS,h) || is_body_mesh(h)) return 2;
+    if (in(zt::HEADS,h) || is_body_mesh(h) || story_body::essential(story_body::model_slot(h))) return 2;
     if (const auto it = g_pg_cls.find(h); it != g_pg_cls.end())
         return it->second;
     const uint32_t sl = wd_slot(h);
@@ -4787,7 +4816,8 @@ bool pg_learn(vise::NativeHandle h, const std::vector<Item>& worn)
     if (own < 3)
         return false;  // not a whole appearance: nothing learnt
     for (const auto& i : worn) {
-        const uint8_t c = (in(zt::HEADS,i.h) || is_body_mesh(i.h) || contains(app, i.h)) ? 2 : 1;
+        const uint8_t c = (in(zt::HEADS,i.h) || is_body_mesh(i.h) ||
+                           story_body::essential(story_body::model_slot(i.h)) || contains(app, i.h)) ? 2 : 1;
         if (g_pg_cls.size() < 50000) {
             auto [it, fresh] = g_pg_cls.try_emplace(i.h, c);
             if (fresh || it->second != c)
@@ -5250,6 +5280,7 @@ bool pe_apply_all(int session)
     }
     e.wear = s.wear;
     const bool clear = e.ctl.empty() && e.size <= 0 && !e.skin && !e.look && e.wear.empty();
+    if (!sharing::guard() || !sharing::worldBackup()) return false;
     if (!pe_persist(e, s.label, clear)) {
         g_cc_note = "Could not save " + s.label + ". The world is unchanged. Your preview is still open.";
         logf("person edit: %s - file %s failed, keeping previous world edit", s.label.c_str(), clear ? "removal" : "update");
@@ -5308,6 +5339,7 @@ bool pe_apply_all(int session)
 }
 void pe_reset()
 {
+    if (!sharing::guard()) return;
     PeSession& s = g_pe;
     if (!s.on)
         return;
@@ -5367,6 +5399,7 @@ void pe_set_row(int act, int c, bool have_frac, float frac, int step, bool reset
 // Both pass the adult check: the person in the editor got in through it, the look's person through their saved record.
 void pe_look_pick(int i)
 {
+    if (!sharing::guard()) return;
     PeSession& s = g_pe;
     if (!s.on)
         return;
@@ -5493,6 +5526,7 @@ void pe_put_saved(int idx)
         g_cc_note = "Still putting the last look on: try again in a moment.";
         return;
     }
+    if (!sharing::guard()) return;
     const PeSlot ps = g_pe_slots[idx];
     modmee::Document document;
     if (!document.read(_wfopen(ps.file.c_str(), L"rb"),WD_N)) {
@@ -5574,67 +5608,7 @@ void pe_put_saved(int idx)
     logf("person edit: %s gets the saved character %ls - look '%s', %d of %zu sliders, size %.3f, skin %d, %zu wardrobe kinds", s.label.c_str(), ps.file.filename().c_str(), look.c_str(), put,
          ctl.size(), s.size, s.skin, s.wear.kinds.size());
 }
-// The person as they are in the editor, saved as a character for the story character of their sex.
-void pe_slot_new()
-{
-    if (!g_pe.variant.empty()) {
-        g_cc_note="Story slots store a model only. Use Save variant in the variant preview.";
-        return;
-    }
-    PeSession& s = g_pe;
-    if (!s.on || !s.base_ok)
-        return;
-    const uint32_t who = s.sex == 2 ? PERSCHAR_JASON : PERSCHAR_LUCIA;
-    const uint64_t lm = s.look ? s.look : s.model;  // the person the character sits on: whose look they wear, or they themselves
-    std::string key;
-    const auto& hashes = cc_people_hashes();
-    for (size_t i = 0; i < g_people.size() && i < hashes.size(); ++i)
-        if (hashes[i] == lm)
-            key = g_people[i].first;
-    if (key.empty() || model_child(lm)) {
-        g_cc_note = s.label + " is not on the list of people a look can come from: no character can be made of them.";
-        return;
-    }
-    std::error_code ec;
-    std::filesystem::create_directories(g_dir / L"modmee_saved", ec);
-    std::filesystem::path file;
-    int n = 1;
-    for (; n <= 40; ++n) {
-        wchar_t fn[64];
-        swprintf(fn, 64, L"character_%08x_%d.txt", who, n);
-        file = g_dir / L"modmee_saved" / fn;
-        if (!std::filesystem::exists(file, ec))
-            break;
-    }
-    if (n > 40) {
-        g_cc_note = std::string(who == PERSCHAR_JASON ? "Jason" : "Lucia") + " has all 40 saved characters taken: remove one first.";
-        return;
-    }
-    // An occupied slot is never a replacement target. Another save could
-    // have claimed the number since the scan.
-    const bool saved=publish_file(file,false,[&](FILE* f) {
-        fprintf(f,"%s\n",modmee::Document::header);
-        fprintf(f, "# Modmee character creator: saved from %s, a person of the world.\n", s.label.c_str());
-        fprintf(f, "look %s\n", key.c_str());
-        fprintf(f, "size %.4f\n", s.size);
-        if (s.skin) fprintf(f, "skin %d\n", s.skin);
-        for (const auto& [id,v]:s.over) fprintf(f,"c %08x %.4f\n",id,v);
-        wd_write(f, s.wear);
-        return fprintf(f,"%s\n",modmee::Document::trailer)>0;
-    },[](const auto& path) {
-        modmee::Document staged;
-        return staged.read(_wfopen(path.c_str(),L"rb"),WD_N);
-    });
-    if (!saved) {
-        g_cc_note="Could not save the character. Existing slots are unchanged.";
-        return;
-    }
-    g_pe_slots_at = -1e9;
-    g_cc_slots_at = -1e9;
-    const std::string whose = who == PERSCHAR_JASON ? "Jason" : "Lucia";
-    g_cc_note = s.label + " is saved as " + whose + "'s character " + std::to_string(n) + ": put it on " + whose + " on their 'Saved characters' page.";
-    logf("person edit: %s saved as character %d of %08x (look %s, %zu sliders, %zu wardrobe kinds)", s.label.c_str(), n, who, key.c_str(), s.over.size(), s.wear.kinds.size());
-}
+// Private NPC saves use the shared library and preserve the original model and overrides.
 uintptr_t cc_doll_ptr();
 vise::NativeHandle cc_doll_handle();
 vise::NativeHandle cc_doll_any();
@@ -6183,6 +6157,25 @@ void wself_tick()
                     wself_safe(gap.player,p,h) && gap.event==g_other_dresses.last(p);
             };
             if (coll_valid(sn.pending)) {
+                // A normal mirror request can also outlive a save, a recycled
+                // actor or the streaming deadline. A loaded ID alone is stale
+                // evidence. Recheck after the two collection reads as well.
+                const auto deliverable = [&] {
+                    if (story_saving() || g_load_screen || g_game_cut || g_hl_transition || g_bs_on ||
+                        g_now < sn.at || g_now-sn.at > 15 || sn.load != g_load_over_gen ||
+                        !gt_ped_live(p) || pg_listed(p) || bs_is_body(h) || wself_standin(p,h) ||
+                        (g_gt_on && gt_who_of(p)!=other) || sk_model_of(p)!=m ||
+                        !bs_same(entity_guid(p),h) || !exists(h)) return false;
+                    vise::NativeCall scene{};
+                    return call(0x5729033625EDA6F2ULL,scene) && !scene.return_bool();
+                };
+                if (!deliverable()) {
+                    coll_release(sn.pending);
+                    sn.pending=0xffffffff;
+                    sn.baseline.clear();
+                    gap={};
+                    continue;
+                }
                 // A transient recovery or outfit change invalidates the request
                 // even if both reads match again when streaming finishes.
                 if (gap.event && (!current() || g_now-sn.at>15 || (!sn.id.first && !sn.id.second) ||
@@ -6205,7 +6198,7 @@ void wself_tick()
                         logf("world copy: %08x skipped request, loaded=%zu wanted=%zu exact=%d valid=%d repair=%d",
                              other,built.size(),wanted.size(),int(exact),int(valid),int(sn.repair));
                     } else if (now == sn.baseline && (!sn.dress.native || sn.repair) && who_fresh() &&
-                        real_player_ptr()!=p && event == g_other_dresses.last(p)) {
+                        real_player_ptr()!=p && deliverable() && event == g_other_dresses.last(p)) {
                         const bool ok = stream_apply(h,sn.pending,sn.id);
                         logf("world copy: %08x actor=%llu load=%u event=%llu loaded=%zu apply returned=%d after %.1f s",
                              other,(unsigned long long)sn.actor,sn.load,(unsigned long long)event,built.size(),int(ok),g_now-sn.at);
@@ -6500,6 +6493,10 @@ struct NpcPoolIndex {
 };
 void npc_world_tick()
 {
+    // The periodic path also applies streamed NPC edits and restores.
+    // Let normal handle, load, time, live outfit and completeness checks
+    // revalidate pending requests after the game gives control back.
+    if (g_game_cut || g_load_now || g_load_screen || story_saving()) return;
     if (!g_npc_loaded)
         npc_load_all();
     pg_models_sync();
@@ -6699,7 +6696,7 @@ void npc_world_tick()
                         for (const auto& w : worn)
                             theirs += pg_cls(w.h) == 2 && !contains(e.look_id, w.h) && !g_stuck.count(w.h) && !in_set(w.h) ? 1 : 0;
                         off = have * 2 < static_cast<int>(e.look_id.size()) || theirs >= 3 ||
-                              (sn.tries < 3 && !story_body::retains_model(e.look_items,worn));
+                              (sn.tries < 3 && !story_body::retains_listed_meshes(e.look_items,worn));
                         off = off || !wd_satisfied(worn, e.wear, false, false, false);
                     } else if (!e.look_items.empty())
                         off = !(converged(worn, pg_want(e, worn, nullptr)) && wd_satisfied(worn, e.wear, false, false, false)) && sn.tries < 6;  // whole look: as before
@@ -7733,10 +7730,10 @@ void cc_doll_tick()
                 cc_save();
             pe_begin();
             g_ccam.held = false;
-            if (!d.mirror.empty() && !npc_worn_foreign())
+            if (!d.mirror.empty() && !npc_worn_foreign() && story_body::retains_model(g_npc.fresh,d.mirror))
                 d.mir = 1;  // the person's own pieces go onto the copy (not what is left of someone's look)
             g_cc.page = P_BODY, g_cc.sel = 0, g_cc.top = 0;
-            g_cc_note = g_pe.label + ": preview only. Closing discards the preview. Apply to all updates matching NPCs.";
+            g_cc_note = g_pe.label + ": preview only. Recovery copies keep edited drafts. Apply to all updates matching NPCs.";
             if (g_npc.variant) variants::attach();
         } else if (d.ptr && d.who) {
             // F5 can open before the player has a verified base. Keep this
@@ -7908,8 +7905,8 @@ void cc_doll_tick()
             editor_pose::stop();
             su_prev_back("the copy leaves");  // shop-ui (review): given back while its owner is still in place, before anything is saved
             if (g_pe.on) {  // Closing F5 or changing character never commits a draft to the world.
-                if (g_pe.dirty)
-                    logf("person edit: discarded preview of %s; saved world edits unchanged", g_pe.label.c_str());
+                if (g_pe.dirty && g_pe.session>0 && !sharing::guard())
+                    logf("person edit: recovery failed on forced departure of %s",g_pe.label.c_str());
                 if (coll_valid(g_pe.look_coll))
                     coll_release(g_pe.look_coll);
                 // the look's person (or theirs) with their outfit stays asked for: the people of the world who now wear
@@ -8082,7 +8079,7 @@ void pe_look_step(CcDoll& d)
     }
     if (s.look_apply == 4) {
         const std::vector<Item>& items = s.look ? s.look_items : npc_own();
-        if (items.empty()) {
+        if (items.empty() || (!s.look && !story_body::retains_model(g_npc.fresh,items))) {
             s.look_apply = 0;
             return;
         }
@@ -8867,6 +8864,7 @@ void su_prev_back(const char* why);  // (below)
 extern bool g_su_reselect;
 void cc_who_ask(int who)
 {
+    if (!sharing::guard()) return;
     su_prev_back("another character chosen");  // shop-ui: while the set it was made on is still the one in place
     if (who == 3) {  // anyone: the list of everybody opens
         g_cc.search.clear();  // shop-ui: another character is another shop visit: no search carried over
@@ -9965,7 +9963,7 @@ void su_outfit_load(int n)
     uint32_t fp=0;
     if (!su_outfit_read(n, o, sex, label, &fp) || !fp || fp!=su_outfit_listed(n)) {
         su_outfits_scan(true);
-        g_cc_note="Outfit changed. Select it again.";
+        g_cc_note="Outfit changed, missing or unreadable. Reselect it on Outfits.";
         return;
     }
     const int body = wd_clothing_body();
@@ -9973,6 +9971,7 @@ void su_outfit_load(int n)
         g_cc_note = "Outfit " + std::to_string(n) + " was made for a " + (sex == 1 ? "woman's" : "man's") + " body, so it does not go on this one.";
         return;
     }
+    if (!sharing::guard()) return;
     g_su_outfit_last={n,fp};
     su_prev_back("outfit");
     WearSet& w = wd_cur();
@@ -9984,7 +9983,7 @@ void su_outfit_load(int n)
             else
                 w.kinds.erase(k);  // not in the outfit: the character's own again
         }
-    wd_changed("Outfit " + std::to_string(n) + " is on: " + label + ".");
+    wd_changed("Loaded outfit " + std::to_string(n) + " (clothes and accessories only): " + label + ".");
     if (!g_pe.on && g_cc.open && !g_cc.cmp && !g_wear_cross && g_cc_who == g_game_open_who &&
         g_cc_who == g_who_played && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
         (!g_subj.on || wd_played_copy(g_doll))) {
@@ -10772,7 +10771,7 @@ void cc_build(CcView& v)
     v.tab = cc_tab_of(g_cc.page);
     const int look = cc_look_now();
     const std::string who = g_pe.on ? g_pe.label : !cc_other() ? "Lucia" : g_cc_who == PERSCHAR_JASON ? "Jason" : "This character";
-    v.base = g_pe.on ? g_pe.label + ": a person of the world" + (g_pe.dirty ? " - not saved yet" : g_pe.saved ? " - saved" : "")
+    v.base = g_pe.on ? g_pe.label + ": a person of the world" + (g_pe.dirty ? " - private draft" : g_pe.saved ? " - saved" : "")
                      : who + (look == -1 ? ": own look" : look >= 0 ? ": the look of " + g_people[look].second : ": someone's look");
     v.keys = "Up/Down choose   Left/Right move a slider   Delete: back to its start   PgUp/PgDn page   Ctrl+Z undo   Esc or F5 close";
     // shop-ui: the copy is the body of the look's own person (g_subj.cross): body, face and fit sliders rest on it, as on the
@@ -10860,7 +10859,7 @@ void cc_build(CcView& v)
         // Anyone in the game: picked here, edited on the editor's copy, kept for them in the world.
         v.keys = "Type to search   Up/Down choose   Enter: bring them into the editor   Left/Right on a row of choices   PgUp/PgDn page   Esc or F5 close";
         cc_row(v, 2, "CHOOSE WHO TO EDIT");
-        cc_row(v, 4, "This list picks who is in the editor. Pick anyone in the game: what you change (body, size) stays on them in the world.");
+        cc_row(v, 4, "This list picks who is in the editor. Pick anyone in the game: Save keeps a private copy. Only confirmed Apply to all changes the world.");
         cc_row(v, 4, "It puts nobody's look on Lucia or Jason: for that, press 'Lucia' or 'Jason' at the top.");
         cc_row(v, 3, g_cc.search, A_SEARCH, 0, "Search who to edit, e.g. bartender");
         cc_row(v, 7, "Show\x1f" "Everyone|Women|Men", A_FSEX, 0, cc_flags(3, g_cc.f_sex));
@@ -10949,7 +10948,7 @@ void cc_build(CcView& v)
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Everyone', 'Any age' and 'Any skin'.");
     } else if (g_cc.page == P_PELOOK && g_pe.on) {
         // whose look this person of the world gets: a list of its own, apart from the list of who to edit
-        v.keys = "Type to search   Up/Down choose   Enter: put that look on   PgUp/PgDn page   Esc or F5 close (discard preview)";
+        v.keys = "Type to search   Up/Down choose   Enter: put that look on   PgUp/PgDn page   Esc or F5 close (back up draft)";
         cc_row(v, 2, "PUT SOMEONE'S LOOK ON " + cc_upper(g_pe.label));
         cc_defaults_row(v);
         cc_row(v, 4, "The head, hair, skin and clothes of the person you pick go onto " + g_pe.label + ". Apply to all updates every " + g_pe.label + " in the world.");
@@ -10983,7 +10982,7 @@ void cc_build(CcView& v)
             cc_row(v, 4, "Nobody fits. Clear the search box or choose 'Any age' and 'Any skin'.");
     } else if (g_cc.page == P_BODY && g_pe.on) {
         // a person of the world: only what is kept for them (their size and body), and an explicit Save
-        v.keys = "Up/Down choose   Left/Right move a slider   Delete: back to their own   PgUp/PgDn page   Esc or F5 close (discard preview)";
+        v.keys = "Up/Down choose   Left/Right move a slider   Delete: back to their own   PgUp/PgDn page   Esc or F5 close (back up draft)";
         cc_row(v, 2, cc_upper(g_pe.label) + " - A PERSON OF THE WORLD");
         if (g_pe.base_ok)
             cc_defaults_row(v);
@@ -11139,7 +11138,9 @@ void cc_build(CcView& v)
     } else if (g_cc.page == P_SETTINGS) {  // shop-ui: the trainer menu's pages, one row per choice
         su_settings_rows(v);
     } else if (g_cc.page == P_SAVED && g_pe.on) {  // a person of the world: saved characters put on them
-        v.keys = "Up/Down choose   Enter: put that saved character on   PgUp/PgDn page   Esc or F5 close (discard preview)";
+        v.keys = "Enter: load   F2: name copy   Ctrl+C: share   Ctrl+V: import";
+        cc_row(v,2,"Saved characters");
+        sharing::rows(v);
         if (g_now - g_pe_slots_at > 3.0)
             pe_slots_scan();
         cc_row(v, 2, "PUT A SAVED CHARACTER ON " + cc_upper(g_pe.label));
@@ -11155,14 +11156,9 @@ void cc_build(CcView& v)
             snprintf(b, sizeof b, "%d change%s", ps.changes, ps.changes == 1 ? "" : "s");
             cc_row(v, 6, ps.label, A_PE_SLOT, static_cast<int>(i), b);
         }
-        if (g_pe_slots.empty())
-            cc_row(v, 4, "No saved characters yet. Make one on Lucia's or Jason's 'Saved characters' page, or put a saved character's .txt file into the modmee_saved folder.");
-        cc_row(v, 2, "The other way round");
-        cc_row(v, 0, "Save " + g_pe.label + ", as they are now, as a new character for " + (g_pe.sex == 2 ? "Jason" : "Lucia"), A_PE_SLOT_NEW);
-        cc_row(v, 0, "Export " + g_pe.label + " to share", A_IX_EXPORT, 0, g_pe.saved && !g_pe.dirty ? "one file, everything saved" : "apply to all first");
         ix_rows(v);
     } else if (g_cc.page == P_SAVED) {
-        v.keys = "Enter: wear   Ctrl+F: copy face   F2: rename   Ctrl+C: share file   Ctrl+V: import file   Delete: remove";
+        v.keys = "Enter: load   Ctrl+F: copy face   F2: rename   Ctrl+C: share file   Ctrl+V: import file   Delete: remove";
         if (g_now - g_cc_slots_at > 3.0)
             cc_slots_scan();
         cc_row(v, 2, who + "'s saved characters");
@@ -11170,8 +11166,7 @@ void cc_build(CcView& v)
         cc_row(v, 0, "Restore last checked appearance", A_RESTORE_ENTRY, 0, cc_entry().ready() ? "Before F5" : "Unavailable");
         cc_row(v, 0, "Save local diagnostic report", A_LOCAL_REPORT, 0, "No upload");
         cc_row(v, 0, "Save current character", A_SLOT_NEW, 0, "Give it a name");
-        cc_row(v, 0, "Import copied file", A_IX_PASTE, 0, "Ctrl+V");
-        cc_row(v, 0, g_ix_last.empty() ? "Open shared folder" : "Show last export", A_IX_REVEAL, 0, g_ix_last.empty() ? "Browse files" : ix_u8(g_ix_last.filename().wstring()));
+        sharing::rows(v);
         cc_row(v,7,"Load from saved character\x1f" "All|Face|Body|Hair|Clothes|Accessories|Cosmetics",
                A_SAVED_PART,0,cc_flags(saved_part::Count,cc_options().part));
         for (const CcSlot& s : g_cc_slots) {
@@ -11183,10 +11178,11 @@ void cc_build(CcView& v)
             std::string title = s.custom.empty() ? "Character " + std::to_string(s.n) + " - " + s.label : s.custom;
             if (naming) title = g_slot_edit.name.empty() ? "Type a name..." : g_slot_edit.name + (g_slot_edit.replace ? "" : "|");
             cc_row(v, 6, title, A_SLOT, s.n, naming ? "Editing" : saved_part::labels[cc_options().part]);
+            v.rows.back().transaction=g_cc_who;
             v.rows.back().shareable = true;
             v.rows.back().naming = naming;
             v.rows.back().copyFace = s.face && !naming && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON);  // Copy face
-            if (g_cc.sel == static_cast<int>(v.rows.size()) - 1) v.enter = naming ? "Save name" : "Wear";
+            if (g_cc.sel == static_cast<int>(v.rows.size()) - 1) v.enter = naming ? "Save name" : "Load";
         }
         cc_row(v,2,"Surprise me locks");
         static constexpr const char* sections[]={"Face","Body and skin","Hair and beard","Makeup and nails","Tattoos","Clothes","Accessories"};
@@ -11195,13 +11191,13 @@ void cc_build(CcView& v)
         cc_row(v, 0, cc_options().keepLook() ? "Surprise me: unlocked parts" : "Surprise me: a whole random character", A_SURPRISE_ALL, 0,
                cc_options().keepLook() ? "Keep base look" : "save it if you like it");
         if (g_cc_slots.empty())
-            cc_row(v, 4, "Nothing saved yet. What is on now is kept anyway: it comes back after every load and restart.");
+            cc_row(v,4,"No story slots for this character yet. Save current character or import a copied file.");
         ix_rows(v);
         cc_row(v, 2, "Tools");
         cc_row(v, 0, hv_on() ? "Stop reading everyone" : "Read everyone once", A_READ_ALL, 0, hv_on() ? hv_status() : g_ol.st != OlState::Off ? std::string("own look first") : std::string("for faster looks"), hv_on());
         cc_row(v, 4, "Reading everyone takes some minutes; you can keep playing. Nothing is put on anyone. After that every look goes on in about a second.");
     } else if (g_pe.on) {  // a person of the world, part by part: every control of this page their body has
-        v.keys = "Up/Down choose   Left/Right move a slider   Delete: back to their own   PgUp/PgDn page   Esc or F5 close (discard preview)";
+        v.keys = "Up/Down choose   Left/Right move a slider   Delete: back to their own   PgUp/PgDn page   Esc or F5 close (back up draft)";
         if (!g_pe.base_ok)
             cc_row(v, 4, "Reading " + g_pe.label + "'s body ...");
         else {
@@ -11290,7 +11286,8 @@ void cc_build(CcView& v)
         g_cc.sel = (g_cc.sel + 1) % n;
     v.sel = g_cc.sel;
     if (material_rgb::garmentActive()) v.dye_session = clothing_rgb::session;
-    v.note = cc_file_blocked ? "Profile unreadable. Autosave paused. Save to a new slot." : g_cc_note;
+    v.note = cc_file_blocked ? (g_cc.page==P_SAVED && !g_cc_note.empty() ?
+        "Autosave paused. "+g_cc_note : "Profile unreadable. Autosave paused. Save to a new slot.") : g_cc_note;
     v.open = g_cc.open;
     v.grab = CC_GRAB && !g_pe.on && !(g_subj.on && g_subj.cross) ? (g_cg_on ? 1 : 0) : -1;  // the dots move the played character's sliders: never on a person
     v.can_undo = !g_pe.on && !g_cc_undo.empty();
@@ -11914,7 +11911,7 @@ void cc_publish()
             if (r.act == A_WD_PIECE && r.arg == g_sup.piece)
                 r.value = "trying on", r.on = false;
     if (g_pe.on && g_sup.committed(su_owner()) && !g_sup.pe_dirty) {  // a person's try-on is only looked at: the head does not say "not saved yet"
-        const std::string tag = " - not saved yet";
+        const std::string tag = " - private draft";
         if (const auto at = v.base.find(tag); at != std::string::npos)
             v.base.replace(at, tag.size(), g_pe.saved ? " - saved" : "");
     }
@@ -11941,7 +11938,8 @@ void cc_publish()
         }
         note_seen = g_cc_note;
     }
-    v.note = cc_file_blocked ? "Profile unreadable. Autosave paused. Save to a new slot." : g_cc_note;
+    v.note = cc_file_blocked ? (g_cc.page==P_SAVED && !g_cc_note.empty() ?
+        "Autosave paused. "+g_cc_note : "Profile unreadable. Autosave paused. Save to a new slot.") : g_cc_note;
     tb_fill(v);  // ui2: the pictures' keys and states, the bake's curtain
     for (auto& r : v.rows)  // a reset waiting for its second press says so
         if (r.kind == 0 && su_conf_pending(r))
@@ -12294,6 +12292,7 @@ void cc_toggle()
     if (!g_cc.open)
         cc_unfreeze_mark_open();
     if (g_cc.open) {
+        if (!sharing::closing()) return;
         if (g_ccm.st) cc_meas_end("the editor closed");
         iris_live::surface::close_copy();
         clothing_rgb::processLive(true);
@@ -13106,9 +13105,7 @@ void cc_press_do(const CcRow& r, int chip)
     case A_PE_SLOT:
         pe_put_saved(r.arg);
         break;
-    case A_PE_SLOT_NEW:
-        pe_slot_new();
-        break;
+    case A_PE_SLOT_NEW: break;
     case A_PE_LOOK:
         pe_look_pick(r.arg);
         break;
@@ -13378,6 +13375,17 @@ void cc_press_do(const CcRow& r, int chip)
         cc_local_report();
         break;
     case A_SLOT:
+        if (g_pe.on || (r.transaction && r.transaction!=g_cc_who)) {
+            g_cc_note="Target changed. Select the intended character and retry Load.";
+            break;
+        }
+        if (g_cc.page==P_WHO) {
+            g_cc.page=P_SAVED;
+            g_cc.search.clear();
+            g_focus_slot=r.arg;
+            cc_options().part=saved_part::All;
+        }
+        if (!cc_saved_ready() || !sharing::beforeLoad()) break;
         cc_load_part(r.arg);
         break;
     case A_RESET_ALL:
@@ -13959,6 +13967,7 @@ void ch_tick()
     g = CloseHold{};
 }
 bool bs_native_switching();  // bodyswap.inc
+#include "companion_fit.inc"
 void cc_tick()
 {
     cc_who_sync();
@@ -13999,6 +14008,7 @@ void cc_tick()
     pe_tick();
     cc_vis_test();
     variants::tick();
+    sharing::tick();
     tk_lap("people edit, tests");
     // wd_slots_tick checks the game's catalog ready flag and walks its
     // table in batches. Do not classify clothes against a partial table.
@@ -14092,7 +14102,7 @@ void cc_tick()
         if (g_finish.scaled()) g_cf_dirty=true;
         g_finish_allowed=allowFinish;
     }
-    cf_tick();
+    cf_world_tick();
     tk_lap("fit");
 #ifdef MODMEE_ANATOMY
     if (static double gn_next = 0; !g_bs_on && g_now >= gn_next && std::any_of(std::begin(g_gn_v), std::end(g_gn_v), [](float x) { return x != 0; })) {
@@ -14161,7 +14171,7 @@ void cc_tick()
     cg_tick();
 #endif
     tk_lap("input and profile");
-    if (!g_cc.open || g_cc.page != P_SAVED || g_pe.on || g_slot_edit.who != g_cc_who)
+    if (!g_cc.open || g_cc.page != P_SAVED || (g_pe.on && g_slot_edit.n>0) || g_slot_edit.who != g_cc_who)
         g_slot_edit = {};
     if (!g_cc.open) {
         g_focus_slot = 0;
@@ -14419,7 +14429,7 @@ void cc_tick()
         cc_publish();
         return;
     }
-    if (front && !g_ccm.st && !g_cc.cmp && g_cc.page == P_SAVED && !g_pe.on) {
+    if (front && !g_ccm.st && !g_cc.cmp && g_cc.page == P_SAVED) {
         if (nameAction || g_slot_edit.n) {
             if (!nameAction && bk) {
                 g_slot_edit = {};
@@ -14453,6 +14463,7 @@ void cc_tick()
         }
         if (paste) { ix_paste(); cc_publish(); return; }
         if ((copy || f2) && row_ok(g_cc.sel) && now.rows[g_cc.sel].shareable) {
+            if (sharing::press(now.rows[g_cc.sel],f2?101:102)) { cc_publish(); return; }
             if (f2) cc_start_name(now.rows[g_cc.sel].arg);
             else ix_share(now.rows[g_cc.sel].arg);
             cc_publish();
@@ -14696,6 +14707,7 @@ void cc_shutdown()
     lc_cancel();
     fc_cancel("the mod is being reloaded");
     su_prev_back("the mod is being reloaded");
+    if (!sharing::guard()) logf("NPC draft could not be backed up on shutdown");
     if (g_cc_dirty)
         cc_save();
     fs_shutdown();

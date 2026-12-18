@@ -1,4 +1,4 @@
-# NPC variants in Experimental 0.39.0-rc.2
+# NPC variants in Experimental 0.39.0-rc.3
 
 For game build 1.0.2.1. Keep the usual people file, editor data and loader layout. Back up your saves and profiles. Gameplay testing is pending.
 
@@ -8,8 +8,8 @@ Open F5 → Character → Any person → NPC variants before entering an NPC edi
 
 * **Direct selection** requests the chosen outfit and passes its ID to the existing stand-in spawn. The editor checks the equipped ID before revealing a new stock selection. A missing or mismatched selection fails. There is no loop spawning random people. The first verified snapshot for that ID is reused within this F5 visit. Save it for other visits. A model plus outfit can still produce more than one face or body.
 * **Capture nearest adult** reads the closest eligible candidate within 4 m of the played character. The original person's appearance is never written by capture. Check the label and preview. On a failed preview the last successful read can still be saved from the model list. “Partial” means some fields could not be read or did not match. No face seed or full list of procedural combinations is assumed.
-* **Save variant** keeps the original snapshot in `modmee_variants/saved` beside the plugin. **Export for sharing** writes a standalone `.mmnpc` to `modmee_variants/export`. Share that file alone. Copy a received file into `modmee_variants/import`, open **Saved variants and imports**, refresh, select it and press **Save variant** to keep it. Import only files from trusted people. Matching game content is required.
-* **Cancel preview** or Esc returns to the browser. Esc clears a search first. F5 closes the editor. **Use in NPC editor** keeps a draft on the copy. Only the existing **Apply to all** double confirmation changes the world. It affects every eligible NPC of that model, including the encountered person if still present. Keep a separate save of the snapshot before further editing. Story-character slots cannot represent a variant. Their normal save command is blocked on a variant draft to avoid losing the appearance.
+* **Save variant** and **Export original only** keep the original capture. Legacy `.mmnpc` files remain supported. Use **Use in NPC editor** to edit a draft, then [Saved characters](CHARACTER-SHARING.md) to save the edits with that capture and share them as a single file.
+* **Cancel preview** or Esc returns to browsing. Only double-confirming **Apply to all** updates matching NPCs. Use Saved characters → Recovery copies to restore an earlier draft privately.
 
 ## Format and limits
 

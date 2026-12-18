@@ -1,4 +1,4 @@
-Modmee Character Editor 0.39.0-rc.2   |   EXPERIMENTAL
+Modmee Character Editor 0.39.0-rc.3   |   EXPERIMENTAL
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -7,7 +7,7 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    Python. Check the destination. If your runner is elsewhere, drop its
    folder into the window or click Browse. Select one result if prompted.
 3. Leave the VISE checkbox clear to install only Modmee. Check it to
-   update an older supported VISE installation to 0.6.2. Review the exact
+   update an older supported VISE installation to 0.8.0. Review the exact
    files and confirm. Keep this folder if you might want to undo changes.
 4. Optional. Use Build pictures before launching. Select the game data
    folder containing packs.rpf and AppxManifest.xml. Confirm to download
@@ -19,14 +19,19 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 New in this experiment
 
-F5 > Character > Any person > NPC variants
-Select an outfit or capture a nearby adult within 4 m. Save variant and
-Export for sharing keep the original snapshot, excluding later edits.
-Share the .mmnpc file in modmee_variants/export beside the plugin.
-Place trusted files in modmee_variants/import and refresh Saved variants
-and imports. Preview before saving. Apply to all affects the whole model.
-Partial means unavailable or different fields. Hidden face details may
-vary and hair colour IDs are only compared. Gameplay checks are pending.
+The installer checks for the LMB loader and keeps custom input on upgrade.
+Startup and missing clothing reports remain open. Outfit checks can still
+return incomplete records. Back up profiles before trying this version.
+
+F5 > Saved characters
+Save current character, type a name and press Enter. Share with Ctrl+C.
+Copy one received file and use Ctrl+V to import it. Select the local row
+and press Enter to load on the indicated lead or preview the NPC privately.
+For a nearby adult, use NPC variants > Use in NPC editor before editing.
+Share the saved .mmchar to keep both the snapshot and supported edits.
+The older .mmnpc export keeps only the original. Recovery copies restore
+separately. See CHARACTER-SHARING.md inside Modmee-source.zip.
+Partial previews can differ. Gameplay checks are pending.
 
 Jason can keep his own torso and legs with a compatible Everything
 look and body_meshes=0. His height slider starts at his native size
@@ -174,4 +179,4 @@ Modmee-source.zip contains the editor, installer, importer, build scripts
 and tests. See REBUILD.md there and REVISION.txt here. License texts
 are under Licenses and payload\runtime\licenses.
 https://github.com/Modmee/modmee-character-editor
-https://github.com/letilav0/VISE/tree/v0.6.2
+https://github.com/letilav0/VISE/tree/v0.8.0

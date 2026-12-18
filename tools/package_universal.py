@@ -41,7 +41,7 @@ def payload(build, vise):
     data = {}
     with vise.open("rb") as f:
         if hashlib.file_digest(f, "sha256").hexdigest() != lmb.VISE_SHA256:
-            raise ValueError("Use the official VISE 0.6.2 Windows runner bundle")
+            raise ValueError("Use the official VISE 0.8.0 Windows runner bundle")
         f.seek(0)
         with ZipFile(f) as z:
             for name in RUNTIME:

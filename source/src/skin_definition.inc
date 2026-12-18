@@ -24,10 +24,8 @@ bool unavailable=false,waiting=false;
 double refreshAt=0;
 uintptr_t pendingActor=0;
 void pause(){
-    if(g_finish_allowed && g_finish.scaled()) {
-        cf_fault();
-        g_cf_dirty=true;
-    }
+    cf_pause();
+    g_cf_dirty=true;
     g_finish_allowed=false;
     sampledWho=0;
     selection.store(0);
@@ -52,7 +50,10 @@ void normalLookup(uint64_t* args){
     using Lookup=uintptr_t(*)(uint32_t,uint32_t,uint32_t,uint32_t);
     auto lookup=reinterpret_cast<Lookup>(normalSite->tramp);
     auto test=[&](uint32_t tag){return lookup(uint32_t(args[3]),uint32_t(args[2]),tag,uint32_t(args[0]))!=0;};
-    args[1]=finish::selectTag(tier,uint32_t(args[1]),test);
+    const auto selected=finish::selectTag(tier,uint32_t(args[1]),test);
+    // An outfit request may complete while the script changes leads or pauses.
+    if(selection.load()!=state) return;
+    args[1]=selected;
     if (args[1]==finish::tags[tier] || (tier>finish::Heavy && args[1]==finish::tags[finish::Abs]))
         observed.store(state);
 }

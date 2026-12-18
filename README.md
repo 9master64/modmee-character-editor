@@ -27,11 +27,15 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## Experimental 0.39.0-rc.2
+## Experimental 0.39.0-rc.3
 
-**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.2)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
+**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.3)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
-- **[NPC variants](NPC-VARIANTS.md)** — Open F5 → Character → Any person → NPC variants. Preview a stock outfit or capture a nearby adult. Save multiple looks for the same model and outfit. Share the original snapshot as a `.mmnpc` file. Later NPC editor changes stay separate.
+- **[Sharing and recovery](CHARACTER-SHARING.md)** — Save an edited NPC as one `.mmchar` file with its original snapshot and supported edits. Import adds a local copy. Press Enter on that copy to preview it. Recovery copies let you restore earlier versions.
+- **NPC outfits** — Wardrobe edits keep the NPC's head and eyes when a shared item would have triggered the player fallback. The editor checks actor identity and outfit reads again before applying queued changes.
+- **Companions and skin** — Each lead keeps separate saved proportions across switches. Scaling pauses when the companion is ambiguous. The editor discards late skin results if the selection changed.
+- **LMB installer** — Checks for the loader and preserves custom input on upgrade. Startup and missing clothing reports remain open ([#75](https://github.com/Modmee/modmee-character-editor/issues/75), [#76](https://github.com/Modmee/modmee-character-editor/issues/76), [#85](https://github.com/Modmee/modmee-character-editor/issues/85)).
+- **[NPC variants](NPC-VARIANTS.md)** — Open F5 → Character → Any person → NPC variants. Preview a stock outfit or capture a nearby adult. Save multiple looks for the same model and outfit. Use [Saved characters](CHARACTER-SHARING.md) to share the original and private edits together.
 - **Match limits** — Hidden face data can vary. Hair colour IDs are compared only. Partial means some fields were unavailable or different. Check the preview before applying a look to the whole model.
 - **Jason's whole look.** With `body_meshes=0`, Everything keeps Jason's verified native torso and legs for same-rig looks, with or without donor clothes. Incompatible rigs are refused. The saved donor and default `body_meshes=1` stay unchanged.
 - **Height.** Jason's slider now uses his native lower limit (at least 0.942). With a base of 1.000 the midpoint is 1.125. Saved heights remain absolute.
@@ -40,9 +44,9 @@
 
 **Already included** from stable are Bounce recovery, barber previews, iris and face compatibility, wardrobe tools and closed-editor performance improvements.
 
-**Limits.** Offline checks cover both leads and simulated VISE hosts. Live rendering, barber purchases, cutscenes and police radio descriptions remain unverified. This build adds no dispatch changes, separate head on a Jason whole look, or extra chest or definition controls.
+**Limits.** In 110 of 540 simulated cases, outfit records were still incomplete. Those records cannot tell us whether a part disappeared on screen. Native weight and strength levels have no verified mapping to body presets. Offline checks cover both leads and simulated VISE hosts. Live rendering, barber purchases, cutscenes and police radio descriptions remain unverified. This build adds no dispatch changes, separate head on a Jason whole look, or extra chest or definition controls.
 
-**Install and undo.** Use game build 1.0.2.1 on Windows x64. Close the game and launcher, back up saves and profiles, and extract the whole Universal ZIP into a fresh folder. Run **Install Modmee.exe**, check the destination and leave the optional VISE box clear. Its bundled upgrade is still 0.6.2. Keep the extracted folder. To revert, close the game and launcher and choose **Undo last install** in the same installer. This restores installer changes only. See **START HERE.txt** for recovery and backup details.
+**Install and undo.** Use game build 1.0.2.1 on Windows x64. Close the game and launcher, back up saves and profiles, and extract the whole Universal ZIP into a fresh folder. Run **Install Modmee.exe**, check the destination and leave the optional VISE box clear. The optional upgrade includes VISE 0.8.0. Keep the extracted folder. To revert, close the game and launcher and choose **Undo last install** in the same installer. This restores installer changes only. See **START HERE.txt** for recovery and backup details.
 
 ## 0.38.5 · Barber, eyes, face sliders and gameplay performance
 
@@ -188,14 +192,14 @@ This is a test build. Keep a separate save. The editor uses existing profiles an
 
 1. Close the game and extract the whole **Universal** ZIP into its own folder. Run **Install Modmee.exe**. The installer works offline with an existing Windows x64 VISE installation.
 2. Check the detected folder. If needed, drag a runner folder onto the installer or choose **Browse**. Pick one destination when several are found.
-3. The default installs only Modmee. Select **Also update VISE to 0.6.2** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, configuration, saves and numbered character slots in place.
+3. The default installs only Modmee. Select **Also update VISE to 0.8.0** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, configuration, saves and numbered character slots in place.
 4. Start the game, check F4, then try F5 in free roam. For a manual editor-only copy, merge `payload\editor\plugins` into the folder containing `vise_core.dll`. Manual copies have no automatic backup.
 
 To undo, close the game and reopen the same installer. Choose the same folder and **Undo last install**. Backups are under `Modmee-backups`. **Recover** resumes an interrupted rollback. Later edits are protected. The ZIP includes the complete Modmee source in `Modmee-source.zip`.
 
 ### Larp More Better (LMB)
 
-LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The optional upgrade uses [VISE 0.6.2](https://github.com/letilav0/VISE/releases/tag/v0.6.2).
+LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The optional upgrade uses [VISE 0.8.0](https://github.com/letilav0/VISE/releases/tag/v0.8.0).
 
 1. Select the LMB folder containing `launcher.cmd` in the universal installer. For custom characters on stock LMB, select the VISE upgrade.
 2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
@@ -888,7 +892,7 @@ restart the character is dressed. It works on the played adult character only.
 
 Click **Any person** at the top of the panel, then pick someone from the list (or the adult standing
 nearest to you). They are edited on a copy of them: **Their look** (another adult's whole look),
-the five wardrobe pages, the body sliders and the skin tone. Save a private copy under **Saved characters**. To change all NPCs of the same model, choose **Apply to all** and confirm. Closing the preview discards unconfirmed edits.
+the five wardrobe pages, the body sliders and the skin tone. Save a private copy under **Saved characters**. To change all NPCs of the same model, choose **Apply to all** and confirm. Closing the editor backs up eligible edited drafts locally.
 
 When the game dresses them anew (a cutscene, a mission, a change of clothes), they keep the chosen person's
 face, hair, skin and body in the clothes the game gave them, with your wardrobe picks on top. The mod tells a
@@ -935,15 +939,9 @@ look's clothes from its body the way the game does, by reading a body wearing it
 
 ## Import / export
 
-Open **F5 → Saved characters**.
+Open **F5 → Saved characters**. Choose **Save current character**, name it and press Enter. Highlight the saved row and press Ctrl+C to share one file. Copy a received file in Explorer and press Ctrl+V to import it. Select the local row and press Enter to load. Choose the indicated story lead and All for a whole story character. NPCs open in a private preview.
 
-1. Choose **Save current character**, type a name and press Enter. On an existing card, click **Rename** or press F2. Esc keeps the previous name. Names use English letters, numbers, spaces, apostrophes, periods and hyphens.
-2. Click **Share** on a card or highlight it and press Ctrl+C. Paste into chat with Ctrl+V. You can also choose **Show last export** and drag the selected file into chat. Nothing is sent automatically.
-3. To import, download the attachment and copy the single local .txt file in Explorer. Click **Import copied file** or press Ctrl+V in Saved characters. Press Enter on the new card to wear it. The name travels inside the file even when the filename changes.
-
-**Open shared folder** opens Documents\Modmee\Characters. You can also put files there and choose them under **Shared characters**. Open a shared world character in the NPC editor to preview it. To update everyone who uses the model, confirm **Apply to all**. Use **Export** to share an applied NPC record.
-
-The editor checks imported data before use. It skips unavailable pieces and lists them in modmee.log. Previous outfit references can be retained as comments for re-export. Only verified pieces are applied.
+See [character sharing and recovery](CHARACTER-SHARING.md) for original captures, edited NPCs, outfit presets, export fallback paths and backup restoration.
 
 ## The menu (F4)
 
