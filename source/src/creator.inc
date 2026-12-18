@@ -183,11 +183,15 @@ float cc_size_base()
         return g_other_size > 0 ? g_other_size : 1.f;
     return g_cfg.enabled && g_src_frame > 0 ? g_src_frame : CC_MIN_SIZE;
 }
+float cc_size_floor()
+{
+    return cc_other() ? std::max(cc_size_base(), CC_MIN_SIZE) : CC_MIN_SIZE;
+}
 float cc_size_now()
 {
     const float base = cc_size_base();
     if (cc_other())
-        return g_cc_size > 0 ? std::clamp(g_cc_size, std::max(base, CC_MIN_SIZE), CC_MAX_SIZE) : base;
+        return cc_other_frame(base);
     return cc_frame(base);
 }
 std::string cc_look_name();
@@ -10902,7 +10906,9 @@ void cc_build(CcView& v)
         cc_row(v, 2, "The whole body");
         const float base = cc_size_base(), size = cc_size_now();
         snprintf(b, sizeof b, "%.3f", size);
-        cc_row_slider(v, "Height and build", b, size, CC_MIN_SIZE, CC_MAX_SIZE, base, g_cc_size > 0, A_SIZE, 0);
+        const float floor = cc_size_floor();
+        cc_row_slider(v, "Height and build", b, std::max(size, floor), floor, CC_MAX_SIZE,
+                      std::max(base, floor), g_cc_size > 0, A_SIZE, 0);
         for (int a : {A_FAT, A_MUSCLE})
             if (cc_macro_n(a)) {
                 const float m = cc_macro(a), lo = CC_MACRO_LO[a - A_FAT], hi = CC_MACRO_HI[a - A_FAT];
@@ -12467,8 +12473,10 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
         if (reset)
             g_cc_size = 0;
         else {
-            const float nv = have_frac ? CC_MIN_SIZE + frac * (CC_MAX_SIZE - CC_MIN_SIZE) : cc_size_now() + step * 0.005f;
-            g_cc_size = std::clamp(std::round(nv * 1000.f) / 1000.f, cc_other() ? std::max(cc_size_base(), CC_MIN_SIZE) : CC_MIN_SIZE, CC_MAX_SIZE);  // never below Lucia's own size, and never below the character's own
+            const float lo = cc_size_floor();
+            if (lo > CC_MAX_SIZE) break;
+            const float nv = have_frac ? lo + frac * (CC_MAX_SIZE - lo) : cc_size_now() + step * 0.005f;
+            g_cc_size = std::clamp(std::round(nv * 1000.f) / 1000.f, lo, CC_MAX_SIZE);
         }
         break;
     case A_WARMTH: {

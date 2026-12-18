@@ -1703,6 +1703,20 @@ void gt_whole_hair(uint32_t who, const std::vector<Item>& game, std::vector<Item
                (!preview || std::find(preview->begin(),preview->end(),i)!=preview->end()) &&
                std::find(selected.begin(),selected.end(),i)==selected.end();
     };
+    // A valid mirror memo can predate an F5 edit. Restore only an exact
+    // single selection already admitted on this same Jason look. The rest
+    // of the memo, including other cosmetics, still belongs to the player.
+    if (preview && jason && wd_main_sex(who)==body && (g_wear.has(story_style::cut) || g_wear.has(story_style::dye)) &&
+        story_body::selected(story_body::inspect(selected),selected,g_ol.items,g_cfg.body_meshes,who) &&
+        story_body::selected(story_body::inspect(*preview),*preview,g_ol.items,g_cfg.body_meshes,who)) {
+        for (int k : {story_style::cut, story_style::dye}) {
+            const auto pin = g_wear.kinds.find(k);
+            if (pin == g_wear.kinds.end() || pin->second.size() != 1) continue;
+            const Item i = pin->second.front();
+            if (permitted(i) && story_style::single(*preview,k) == i && story_style::allowed(i,k,body))
+                story_style::put(selected,i,k);
+        }
+    }
     if (follow(story_style::cut)) {
         // Tints and ties can share a kit with a cut. Check the primary
         // slot, preferring live placement over the baked fallback.
@@ -3339,8 +3353,9 @@ void gt_tick()
                 (who == PERSCHAR_LUCIA || (who == PERSCHAR_JASON && g_ol.loaded && g_ol.who == who))) {
                 if (g_cfg.shape && g_shape_ok) do_shape(cp.ptr, true, who);
                 if (g_cfg.frame && g_cc_size > 0) {
-                    const float floor_size = who == PERSCHAR_JASON ? std::max(g_other_size, CC_MIN_SIZE) : CC_MIN_SIZE;
-                    frame_set(cp.ptr, std::clamp(g_cc_size, floor_size, CC_MAX_SIZE) - 1.f);
+                    const float size = who == PERSCHAR_JASON ? cc_other_frame(g_other_size > 0 ? g_other_size : 1.f)
+                                                            : cc_frame(CC_MIN_SIZE);
+                    frame_set(cp.ptr, size - 1.f);
                 }
                 if (!cp.shaped) {
                     cp.shaped = true;

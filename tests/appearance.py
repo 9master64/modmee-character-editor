@@ -38,6 +38,10 @@ parts = {
                 part('wear_ui.inc','struct MarkPlace {','bool look_places_known(') +
                 part('plugin.cpp','float cc_frame(', 'double g_frame_check_at') +
                 ui('float cc_size_base()', 'std::string cc_look_name();'),
+    'heightRow': ui('void cc_row_slider(', '// the skin tone slider') +
+        'CcRow heightRow(){CcView v;char b[64];\n' +
+        ui('        const float base = cc_size_base(), size = cc_size_now();','        for (int a : {A_FAT, A_MUSCLE})') +
+        'return v.rows.at(0); }\n',
     'sliders': ui('    case A_CF: {','    case A_HC: {') +
                ui('    case A_PAIR: {','    default:') +
                ui('    case A_MARKS: {','    case A_SETTING:'),

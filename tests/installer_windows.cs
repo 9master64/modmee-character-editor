@@ -197,6 +197,8 @@ class InstallerTests
         Exercise(c,"LMB","0.3.1",true); Exercise(d,"LMB","0.3.1",true);
         Exercise(e,"Vodka","0.5.2",true); Exercise(recent,"VISE","0.6.2",false);
 
+        if(args.Length>1) Exercise(Copy("external",Path.GetFullPath(args[1])),"VISE","0.8.0",false);
+
         string error;
         Expect(Installation.Find(work,out error).Count==0,"search beyond known directories");
         var two=Fresh("both","stock031");

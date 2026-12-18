@@ -27,6 +27,21 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
+## Experimental 0.39.0-rc.1
+
+**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.1)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
+
+- **Jason's whole look.** With `body_meshes=0`, Everything keeps Jason's verified native torso and legs for same-rig looks, with or without donor clothes. Incompatible rigs are refused. The saved donor and default `body_meshes=1` stay unchanged.
+- **Height.** Jason's slider now uses his native lower limit (at least 0.942). With a base of 1.000 the midpoint is 1.125. Saved heights remain absolute.
+- **Barber mirror.** A compatible F5 haircut or dye can survive a stale preview when the mirror and player match the same look. Mixed or incompatible previews are still rejected.
+- **VISE.** Built against the [0.8.0 SDK](https://github.com/letilav0/VISE/releases/tag/v0.8.0). The editor still supports ABI 1.1 with script ticks and natives. Imported characters require ABI 1.6 or later, the hooks capability and both hook functions. If a hook is missing, the editor remains available.
+
+**Already included** from stable are Bounce recovery, barber previews, iris and face compatibility, wardrobe tools and closed-editor performance improvements.
+
+**Limits.** Offline checks cover both leads and simulated VISE hosts. Live rendering, barber purchases, cutscenes and police radio descriptions remain unverified. This build adds no dispatch changes, separate head on a Jason whole look, or extra chest or definition controls.
+
+**Install and undo.** Use game build 1.0.2.1 on Windows x64. Close the game and launcher, back up saves and profiles, and extract the whole Universal ZIP into a fresh folder. Run **Install Modmee.exe**, check the destination and leave the optional VISE box clear. Its bundled upgrade is still 0.6.2. Keep the extracted folder. To revert, close the game and launcher and choose **Undo last install** in the same installer. This restores installer changes only. See **START HERE.txt** for recovery and backup details.
+
 ## 0.38.5 · Barber, eyes, face sliders and gameplay performance
 
 **[Download 0.38.5 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.5)**

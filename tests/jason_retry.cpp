@@ -33,7 +33,7 @@ void init(){
     record={123,1,1,A,sliders,true};
     record.items.insert(record.items.end(),clothes.begin(),clothes.end());
     cc_pick_person(0);run();
-    assert(ol_on() && wearing(A) && g_ol.items==A);
+    if(!everything) assert(ol_on() && wearing(A) && g_ol.items==A);
     (void)person_cloth(123);
     nearby=B;nearby.push_back({clothes[1].h,99});
     record={123,1,1,nearby,{{1,.8f}},true};
@@ -46,6 +46,62 @@ void retry_pending(){
     native();run(1);waiting=true;run(2);
 }
 int main(){
+    // A contains one exact shared accessory. The donor's meshes must survive
+    // in the source for future settings changes, never on the actor when off.
+    for(bool meshes:{true,false}) for(bool game:{false,true}){
+        everything=staging=true; layers=game; g_cfg.body_meshes=meshes;
+        init();
+        auto confirmed=[&]{
+            return ol_on() && pinned() && selected(inspect(worn),worn,A,meshes,J) &&
+                body_preset::complete(worn) && story_ok(J,worn) && contains(worn,clothes[1].h) &&
+                (contains(worn,clothes[0].h)==!game);
+        };
+        printf("Everything meshes=%d layers=%d head=%x torso=%x legs=%x\n",
+            meshes,game,inspect(worn).h.h,inspect(worn).u.h,inspect(worn).l.h);
+        check("full pick selected, exact pair and clothes",confirmed());
+        staging=false;
+        if(!confirmed()) continue;
+        const auto saved=bytes(ol_file(J));
+        native();run(48,true);
+        check("redress retry keeps exact parts and controls",confirmed() && !scans);
+        ++g_load_over_gen;ol_load(J);native();run(52,true);
+        check("saved choice reloads without borrowing a stranger",confirmed() && !scans);
+        const auto before=worn;
+        g_who_played=g_cc_who=L;model=g_lucia_model;worn.clear();
+        for(auto p:lucia)worn.push_back({p.h,p.variant});
+        const auto other=worn;run(20);
+        check("switch leaves Lucia untouched",worn==other && g_ol.who==L);
+        g_who_played=g_cc_who=J;model=CC_DOLL_JASON;worn=before;run(36);
+        check("switch back keeps selection",confirmed() && bytes(ol_file(J))==saved);
+        List mixed=before; mixed.insert(mixed.begin(),{0x492eee75,base});
+        check("hidden foreign torso rejected",!story_ok(J,mixed));
+        auto wrong=before;
+        for(auto& i:wrong)if(place(i.h)==lower)i.v++;
+        check("wrong leg variant rejected",!story_ok(J,wrong));
+        auto differentHead=before;
+        for(auto& i:differentHead)if(place(i.h)==head)i=B.front();
+        check("second catalog head is not proof of the saved look",
+              in(zt::HEADS,B.front().h) && !in(zt::CHILD_ITEMS,B.front().h) &&
+              body_preset::complete(differentHead) && !story_ok(J,differentHead));
+        if (!meshes) {
+            check("foreign torso never repaired into a request",ol_want(mixed).empty());
+            g_who_played=L;
+            check("no Jason composition after handoff",ol_want(before).empty());
+            g_who_played=J;
+            g_ol.own.clear();
+            check("missing native proof refuses composition",ol_want(before).empty());
+            g_ol.own=original;
+            g_ol.items={A.front(),A.back()}; // old saved source with no donor pair
+            auto legacy=ol_want(before);
+            check("old filtered source uses verified return kit",
+                  body_preset::complete(legacy) && selected(inspect(legacy),legacy,A,false,J));
+            g_ol.items=A;
+            g_cfg.body_meshes=true;
+            ol_load(J);native();run(52,true);
+            check("reenabling meshes after reload uses original donor",pinned() && wearing(A) && !scans);
+        }
+    }
+    everything=staging=false;layers=g_cfg.body_meshes=true;
     init();
     {
         const auto file=ol_file(J);

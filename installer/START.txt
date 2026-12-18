@@ -1,4 +1,4 @@
-Modmee Character Editor 0.38.5
+Modmee Character Editor 0.39.0-rc.1   |   EXPERIMENTAL
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -17,7 +17,20 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
 5. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
    close the VISE menu, then press F5 in free roam.
 
-New in this build
+New in this experiment
+
+Jason can keep his own torso and legs with a compatible Everything
+look and body_meshes=0. His height slider starts at his native size
+or 0.942, whichever is higher. A compatible F5 cut or dye can now
+survive a stale barber mirror preview. These changes have offline
+coverage only. Police radio descriptions remain unverified.
+
+Tested against the VISE 0.8.0 SDK. The editor still supports ABI 1.1.
+Imported characters need ABI 1.6 with both hook functions. Leave the
+VISE checkbox clear for this experiment. To roll back, close the game
+and launcher, then use Undo last install in this installer.
+
+Included from 0.38.5
 
 Barber previews can keep the selected body on swapped characters.
 Iris colour and face sliders support additional renderer layouts.

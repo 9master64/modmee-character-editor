@@ -1,4 +1,10 @@
-# Rebuilding Modmee 0.38.5
+# Rebuilding Modmee 0.39.0-rc.1
+
+## Experimental checks
+
+Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. To check downgrade refusal and editor rollback, pass a disposable extracted VISE 0.8.0 Windows runtime folder as the optional second argument to InstallerTests.exe after the standard fixtures directory. Never pass a live installation.
+
+The SDK changed for building the editor. The optional Universal runtime stays pinned to 0.6.2. No pose service, overlay text extension or shop integration is required.
 
 ## 0.38.4 verification
 
@@ -107,7 +113,7 @@ For live verification, use a separate save on 1.0.2.1. Record the character, loo
 
 ## Build and verify
 
-Use the build instructions in README with the VISE 0.6.2 SDK for the editor. Use the 0.5.2 SDK for `CHARACTER_SDK` to retain ABI 1.6 compatibility. Set `VISE_TEST_SDK` to the 0.6.2 headers and `MODMEE_PANEL_TEST=ON`. Build `vise_test`, `file_contracts` and `panel_test` in Release. Run them in a new disposable directory. Pass `--soak` to the panel test. The optional argument to `vise_test` is a verified slot 2 data folder. It uses only the newly built plugin binaries.
+Use the build instructions in README with the VISE 0.8.0 SDK for the editor. Use the 0.5.2 SDK for `CHARACTER_SDK` to retain ABI 1.6 compatibility. Set `VISE_TEST_SDK` to the 0.8.0 headers and `MODMEE_PANEL_TEST=ON`. Build `vise_test`, `file_contracts` and `panel_test` in Release. Run them in a new disposable directory. Pass `--soak` to the panel test. The optional argument to `vise_test` is a verified slot 2 data folder. It uses only the newly built plugin binaries.
 
 Run `python -B tools/check_editor.py --all -j 5` for offline replays.
 

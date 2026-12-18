@@ -390,7 +390,8 @@ void ol_fail(const char* why)
     g_ol.was_on = false;
     ol_prev_drop();
 }
-// The pieces of a person that go onto him: no clothes, body meshes only when the setting says so.
+// The pieces of a person stay independent of body_meshes so a reload can change the
+// setting without rereading another instance. Filter the applied list in ol_want.
 // lookfilter (12-11): and only the pieces look_off (wear_ui.inc) lets through - a piece no table knows that sits in no
 // place of the body's own stays off (a woman's look came with a goatee line and a chin tuft), as does facial and chest
 // hair when the look gives him a woman's body.
@@ -401,8 +402,6 @@ std::vector<Item> ol_pieces(const std::vector<Item>& all, uint64_t model)
     std::string lf;
     for (const auto& i : all) {
         if (ol_clothing(i.h))
-            continue;
-        if (is_body_mesh(i.h) && !g_cfg.body_meshes)
             continue;
         if (const int why = look_off(i.h, woman)) {
             char b[64];
@@ -610,6 +609,28 @@ std::vector<Item> ol_want(const std::vector<Item>& cur)
             w.push_back(i);
     }
     marks_note("on Jason", marks);
+    if (!g_cfg.body_meshes) {
+        // Only a verified Jason kit can supply the pair. During replay the
+        // actor can already be wearing the donor head, so check the saved
+        // return kit too. Never strip foreign anatomy to make a proof pass.
+        const auto native = [](const auto& row) {
+            return body_preset::complete(row) &&
+                   story_body::own(OL_JASON,story_body::inspect(row));
+        };
+        if (g_ol.who != OL_JASON || g_who_played != g_ol.who || ol_cross() ||
+            story_body::foreign_anatomy(g_ol.who,cur) ||
+            story_body::foreign_anatomy(g_ol.who,g_ol.items) ||
+            (!native(cur) && !native(g_ol.own))) return {};
+        std::erase_if(w, [](Item i) {
+            const auto slot = story_body::place(i.h);
+            return slot == story_body::upper || slot == story_body::lower ||
+                   in(zt::BODY_UPPER,i.h) || in(zt::BODY_LOWER,i.h);
+        });
+        const auto pair = body_preset::storyPair(body_preset::jasonBody);
+        w.push_back(pair.u);
+        w.push_back(pair.l);
+        if (!story_body::selected(story_body::inspect(w), w, g_ol.items, false, g_ol.who)) return {};
+    }
     if (g_ol_bare) {  // Naked is on: the look goes on without the clothes
         auto bare = wd_on_main(std::move(w), g_ol.who, true);
 #ifdef MODMEE_ANATOMY
@@ -1262,6 +1283,10 @@ void ol_tick()
             if (!theirs_on)
                 o.own_cloth = std::move(mine);
         }
+        if (!g_cfg.body_meshes && (hers || ol_cross())) {
+            ol_fail("This look needs the donor body. Enable body_meshes first.");
+            return;
+        }
         const auto want = ol_want(cur);
         if (want.empty()) {
             if (g_now - o.at > 8)
@@ -1295,7 +1320,7 @@ void ol_tick()
         o.delivery.begin(owner(),story_body::LookProof::from(want));
         o.check_selected = !hers && story_body::selected(story_body::inspect(want), want, o.items,
                                                          g_cfg.body_meshes, o.who);
-        if (!hers && !o.check_selected && (full_pending(o.who) ||
+        if (!hers && !o.check_selected && (!g_cfg.body_meshes || full_pending(o.who) ||
             (g_cfg.body_meshes && story_body::inspect(o.items).u.h &&
              story_body::selected(story_body::inspect(want),want,o.items,false,o.who)))) {
             ol_fail("the composed outfit lost the selected body");

@@ -19,12 +19,19 @@ inline vise_status_t editor(const vise_host_api_v1* host) {
         return VISE_ERR_NOT_SUPPORTED;
     return VISE_OK;
 }
+inline constexpr unsigned model_minor = 6;
 inline bool models(const vise_host_api_v1* host) {
-    constexpr unsigned hooks_bytes = 232; // through unregister_hook in x64 ABI 1.6
 #if VISE_ABI_MINOR >= 6
-    static_assert(offsetof(vise_host_api_v1, unregister_hook) + sizeof(vise_host_api_v1::unregister_hook) == hooks_bytes);
+    constexpr auto hooks_bytes =
+        offsetof(vise_host_api_v1, unregister_hook) + sizeof(vise_host_api_v1::unregister_hook);
+    static_assert(hooks_bytes == 232);
+    // A capability flag alone cannot guarantee that a hook can be removed.
+    // Read neither slot until the host has supplied the entire pair.
+    return editor(host) == VISE_OK && host->abi_minor >= model_minor && host->size >= hooks_bytes &&
+           host->register_hook && host->unregister_hook && vise::Host(host).has_capability("hooks");
+#else
+    (void)host;
+    return false;
 #endif
-    return editor(host) == VISE_OK && host->abi_minor >= 6 && host->size >= hooks_bytes &&
-           vise::Host(host).has_capability("hooks");
 }
 }

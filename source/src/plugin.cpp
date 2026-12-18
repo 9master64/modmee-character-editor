@@ -94,7 +94,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.38.5"
+#define CORE_VERSION "0.39.0-rc.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1565,7 +1565,7 @@ struct Config {
     bool picked = false;       // a person was picked at least once (the look switch needs one)
     bool picked_seen = false;  // the ini has the key
     bool enabled = false;      // false: Lucia stays herself (the default); true: she wears the chosen person's look
-    bool body_meshes = true;   // take the person's plain body parts too (false: keep Lucia's)
+    bool body_meshes = true;   // take the person's plain body parts too (false: keep native meshes)
     bool bare_copies = true;   // anatomy.inc: a person's look wears that body's anatomy
     int anatomy[2] = {0, 0};   // anatomy.inc: lower anatomy of Lucia [0] and Jason [1]: 0 as the body, 1 penis, 2 vulva
     bool shape = true;         // copy the person's body controls
@@ -1834,7 +1834,7 @@ const char* DEFAULT_INI =
     "# " MM_NAME ".ini - read again whenever it changes (no restart needed)\n"
     "# 0: Lucia stays herself. 1: she wears the look of the person chosen in the menu or in the editor\n"
     "enabled=0\n"
-    "# take the person's plain body parts (arms, torso, legs) too; 0 keeps Lucia's\n"
+    "# 1 uses donor meshes. 0 keeps native meshes (Jason needs a same-rig look)\n"
     "body_meshes=1\n"
     "# copy the person's body controls (shape, weight, height ...)\n"
     "shape=1\n"
@@ -3169,6 +3169,12 @@ bool who_fresh()
     return played_character() == g_who_played && story_model(g_who_played,real_player_ptr());
 }
 float cc_frame(float base) { return g_cc_size > 0 ? std::clamp(g_cc_size, CC_MIN_SIZE, CC_MAX_SIZE) : base; }
+// A measured native frame can exceed the editor ceiling. Leave it
+// untouched instead of clamping against an inverted interval.
+float cc_other_frame(float base) {
+    return g_cc_size > 0 && base <= CC_MAX_SIZE
+        ? std::clamp(g_cc_size, std::max(base, CC_MIN_SIZE), CC_MAX_SIZE) : base;
+}
 double g_frame_check_at = 0;
 bool wr_float(uintptr_t a, float v)
 {
@@ -5463,7 +5469,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
     if (g_other_frame_ped) {  // the other character's size from the creator: the game copies its own back when he moves
         if (player_ptr() == g_other_frame_ped && g_other_size > 0)
-            frame_set(g_other_frame_ped, g_cc_size > 0 ? std::clamp(g_cc_size, std::max(g_other_size, CC_MIN_SIZE), CC_MAX_SIZE) - 1.f : g_other_want);
+            frame_set(g_other_frame_ped, g_cc_size > 0 ? cc_other_frame(g_other_size) - 1.f : g_other_want);
         else
             g_other_frame_ped = 0;
     }
@@ -5968,7 +5974,7 @@ void VISE_CALL on_tick(void*, double dt)
             do_shape(op);
             g_shape_hold = op;
             if (g_cfg.frame && g_other_size > 0) {  // the creator's size: only upward from his own
-                const float want = (g_cc_size > 0 ? std::clamp(g_cc_size, std::max(g_other_size, CC_MIN_SIZE), CC_MAX_SIZE) : g_other_size) - 1.f;
+                const float want = cc_other_frame(g_other_size) - 1.f;
                 // Also when nothing of ours is held on him: a size left on this body earlier (set in the editor on its
                 // copy and then put back, or written before a reload) goes back to his own.
                 float pm0[16];
