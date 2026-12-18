@@ -4159,6 +4159,7 @@ void cc_slot_new()
     logf("creator: saved as character %d (%ls)", n, cc_slot_file(n).filename().c_str());
     tb_after_slot_save(n);  // ui2: its portrait
 }
+void cc_slot_wardrobe(int n);
 void cc_slot_load(int n)
 {
     std::error_code ec;
@@ -4187,8 +4188,7 @@ void cc_slot_load(int n)
     for (int c = 0; c < GN_N; ++c)
         gn_put(c);
 #endif
-    cc_touch();
-    g_cc_note = "Loaded character " + std::to_string(n) + ". Appearance may still be streaming.";
+    cc_slot_wardrobe(n);
     // the person the character sits on: asked for when it is not the one worn now
     std::string head;
     if (const auto tab = look.find('\t'); tab != std::string::npos) {
@@ -6917,8 +6917,8 @@ struct OutfitPick {
                load == g_load_over_gen && revision == g_wd_gen && actor == real_player_ptr() &&
                !g_wear_cross && (!g_subj.on || (!g_subj.cross && w == g_subj.real_who));
     }
-} g_outfit_pick, g_hair_pick;
-void clear_outfit_pick() { g_outfit_pick = {}; g_hair_pick = {}; }
+} g_outfit_pick, g_style_pick;
+void clear_outfit_pick() { g_outfit_pick = {}; g_style_pick = {}; }
 bool wardrobe_edited(uint32_t who)
 {
     return g_game_open_who==who && g_cc_who==who &&
@@ -7977,7 +7977,7 @@ void cc_doll_tick()
                     g_ol_own_asked = false;
                 }
                 if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj &&
-                    g_game_open_who == real && (g_outfit_pick.current(real) || g_hair_pick.current(real) || g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
+                    g_game_open_who == real && (g_outfit_pick.current(real) || g_style_pick.current(real) || g_game_open_set != g_wear.kinds || g_game_open_tattoo_off != g_wear.tattoo_off ||
                                                 g_game_open_fit != wd_hair_fitted() || g_game_open_face != g_wear.face || full_look_edited())) {
                     // a changed set goes on the played one at once (12-09: it took ~30 s, until something else changed him)
                     // Without the gate the keeper can mistake the player's pre-close
@@ -9979,6 +9979,49 @@ void su_outfit_before(std::map<int, std::vector<Item>>& picks)
     }
     if (found) picks = std::move(next);
 }
+// Both saved outfits and full characters can reselect the file's existing
+// picks while the game is showing a different outfit on the same player.
+void su_mark_outfit(const WearSet& picks)
+{
+    if (!g_pe.on && g_cc.open && !g_cc.cmp && !g_wear_cross && g_cc_who == g_game_open_who &&
+        g_cc_who == g_who_played && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
+        (!g_subj.on || wd_played_copy(g_doll))) {
+        g_outfit_pick = {real_player_ptr(), g_cc_who, g_load_over_gen, g_wd_gen};
+        // Style-only retries need the keeper too, but leave game clothing in control.
+        g_style_pick = g_outfit_pick;
+        for (const auto& [k, row] : picks.kinds) {
+            if (k < 0 || k >= 64) continue;
+            auto& pick = su_outfit_kind(k) ? g_outfit_pick : g_style_pick;
+            pick.kinds |= 1ull << k;
+        }
+        g_wd_copy_settled = {};  // the same saved picks may have settled in a native outfit
+    }
+}
+void cc_slot_wardrobe(int n)
+{
+    const auto note = "Loaded character " + std::to_string(n) + ". Appearance may still be streaming.";
+    // A body-only slot must not authorize replacing unrelated live layers
+    // with an incomplete preview.
+    if (g_wear.kinds.empty() && g_game_open_set.empty() && g_game_open_face == g_wear.face &&
+        g_game_open_tattoo_off == g_wear.tattoo_off) {
+        // Loading another slot in the same visit supersedes a pending refit.
+        if (g_outfit_pick.current(g_cc_who) || g_style_pick.current(g_cc_who)) {
+            clear_outfit_pick();
+            ++g_wd_gen;
+            g_wd_copy_settled = {};
+        }
+        cc_touch();
+        g_cc_note = note;
+        return;
+    }
+    wd_changed(note);
+    su_mark_outfit(g_wear);
+    // A slot's old shop history predates this explicit selection. Include
+    // today's worn pieces so only a subsequent game choice can override it.
+    if (g_outfit_pick.current(g_cc_who) || g_style_pick.current(g_cc_who))
+        for (const auto& [k, row] : g_wear.kinds)
+            gt_note_pick(g_wear, k, g_cc_who);
+}
 void su_outfit_load(int n)
 {
     WearSet o;
@@ -10008,14 +10051,7 @@ void su_outfit_load(int n)
                 w.kinds.erase(k);  // not in the outfit: the character's own again
         }
     wd_changed("Loaded outfit " + std::to_string(n) + " (clothes and accessories only): " + label + ".");
-    if (!g_pe.on && g_cc.open && !g_cc.cmp && !g_wear_cross && g_cc_who == g_game_open_who &&
-        g_cc_who == g_who_played && (g_cc_who == PERSCHAR_LUCIA || g_cc_who == PERSCHAR_JASON) &&
-        (!g_subj.on || wd_played_copy(g_doll))) {
-        g_outfit_pick = {real_player_ptr(), g_cc_who, g_load_over_gen, g_wd_gen};
-        for (const auto& [k, row] : o.kinds)
-            if (k >= 0 && k < 64 && su_outfit_kind(k)) g_outfit_pick.kinds |= 1ull << k;
-        g_wd_copy_settled = {};  // the same saved picks may have settled in a native outfit
-    }
+    su_mark_outfit(o);
     logf("creator: outfit %d put on (%s)", n, label.c_str());
 }
 // ---- People's outfits (issue #16, 12-11: "Hitman's clothes for Jason ... if already added can't find them anywhere"):
@@ -12947,7 +12983,7 @@ void cc_press(const CcRow& r, int chip)
     if (retryCut && !su_tryon_on() && gt_main_set(g_cc_who).has(31)) {
         g_wd_copy_settled = {};
         wd_changed("Haircut selected again.");
-        g_hair_pick = {real_player_ptr(), g_cc_who, g_load_over_gen, g_wd_gen, 1ull << 31};
+        g_style_pick = {real_player_ptr(), g_cc_who, g_load_over_gen, g_wd_gen, 1ull << 31};
     }
     if (keepPreset) g_outfit_pick.revision = g_wd_gen;
     if(fitKind>=0 && wd_additive(fitKind) && r.on && !su_tryon_on() &&

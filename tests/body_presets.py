@@ -11,6 +11,7 @@ plugin = (src/'plugin.cpp').read_text()
 catalog = (src/'wear.inc').read_text()
 wear = (src/'wear_ui.inc').read_text()
 other = (src/'other_look.inc').read_text()
+outfits = (src/'outfitlib.inc').read_text()
 gate = (src/'dressgate.inc').read_text()
 
 
@@ -29,7 +30,7 @@ fixture = fixture.replace('struct WdExact {};','struct WdExact {uint32_t who=0,g
 fixture = fixture.replace('body_meshes=true;', 'body_meshes=true,dress_gate=true,custom_looks=true,look_clothes=true,copy_any_sex=false,body_keep=true,body_back=true,f5_session_yield=false,glasses=true,skip_noise=false,source_clothes=false;int body_align=1,skin_match=1,skin_match_gain=100;unsigned source_kit=0;std::set<unsigned> skip,remove,look_drop;')
 fixture = fixture.replace('List items; uint64_t model=0;', 'List items,settled,own,own_cloth; uint64_t model=0,cloth_model=0; bool loaded=true,kill=false;struct {uintptr_t actor; unsigned load; List source;} played;')
 fixture = fixture.replace('uint32_t real_who=0;', '''uint32_t real_who=0,who=0;
-    bool tick=true,cross=false,look_in=true; double since=1;''')
+    void changed(){assert(false);} bool tick=true,cross=false,look_in=true; double since=1;''')
 fixture = fixture.replace('Off, Apply, On','Off, Apply, On, Hold')
 fixture = fixture.replace('bool open=false;', 'bool open=false,cmp=false; int page=0,sel=0,top=0;std::string search;')
 fixture = fixture.replace('c!=0;', 'c!=0 && c!=0xffffffff;')
@@ -130,7 +131,9 @@ struct HcSpec{}g_cc_hair;
 struct CmVals{};
 std::map<uint64_t,CmVals> g_cm_v;
 void hc_write(FILE*){} void cm_write(FILE*){} void wd_write_both(FILE*,const WearSet&){} const WearSet& su_wear_for_file(){return g_wear;}
-bool wd_read_line(const char*,WearSet&){return false;}
+constexpr uint32_t WD_BASE=0x44e21c90;
+bool wd_item_in(const List&,unsigned);
+""" + fn(catalog,'bool wd_read_line(') + r"""
 bool cm_read_line(const char*){return false;} bool hc_read_line(const char*){return false;}
 struct Controls{std::set<unsigned> manual;};
 Controls* f5_controls(uint64_t){return nullptr;}
@@ -186,6 +189,7 @@ struct CcView{uint64_t view_session=0;std::vector<CcRow> rows;std::string keys; 
 #include "core/menu.hpp"
 using CcEv = editor_input::Event;
 constexpr int P_PEOPLE=-2;
+void cc_slot_wardrobe(int);
 std::filesystem::path cc_slot_file(int){return "slot.txt";}
 """ + fn(plugin,'std::string trim(std::string s)') + fn(editor,'std::string cc_lower(') + \
     part(editor,'enum CcAct {','struct CcState {') + fn(editor,'void cc_row(CcView& v, int kind,') + \
@@ -194,7 +198,6 @@ std::filesystem::path cc_slot_file(int){return "slot.txt";}
     part(editor,'namespace body_preset {','void cc_load()') + \
     'constexpr unsigned WD_BASE_HISTORY=0x44e21c90u;\n'+part(catalog,'bool wd_restore_cut(', 'bool wd_salon_cut(' if 'bool wd_salon_cut(' in catalog else 'Item wd_salon_cut(').replace('WD_BASE','WD_BASE_HISTORY')+part(editor,'struct CutHistory {','CcSnap g_cc_cmp_keep') + fn(editor,'void cc_slot_load(int n)') + r"""
 List wd_merge(const List& w,const WearSet&,bool,bool=false){assert(false);return w;}
-constexpr uint32_t WD_BASE=0x44e21c90;
 namespace hairwear {
 constexpr uint32_t choppy=0x5063c02a;
 bool played(uint32_t){return false;}
@@ -227,7 +230,11 @@ constexpr unsigned GT_MAX=255;
 std::vector<int> g_wd_kind_slots{1};
 int wd_main_sex(uint32_t){return sex;}
 struct {
-    bool keep(uint32_t,uintptr_t,uint32_t)const{return true;}
+    bool edited=false,style=false;
+    bool same(uint32_t w,uintptr_t p,uint32_t gen)const{return w==g_who_played && p==real_player_ptr() && gen==g_load_over_gen;}
+    int close=0;
+""" + part(gate,'    void commit(uint32_t w, uintptr_t p, uint32_t gen, bool clothing', "    // The editor's outfit is a single change") + r"""
+    bool keep(uint32_t,uintptr_t,uint32_t)const{return !edited;}
 } g_game_layers;
 """ + fn(gate,'bool game_layers(uint32_t who)\n{') + fn(gate,'const char* gt_why_not(') + r"""
 bool gt_preview_piece(Item){return false;}
@@ -287,6 +294,77 @@ bool wd_bare_for(unsigned){return false;}
 List wd_places(uint32_t){assert(false);}
 bool wd_share_place(const List&,const List&){assert(false);}
 """ + fn(editor,'void wd_close_player(const CcDoll& d)\n{') + r"""
+facecopy::Face g_game_open_face;
+bool wd_played_copy(const decltype(g_doll)&){return g_subj.on && !g_subj.cross && g_subj.real_who==g_cc_who;}
+int g_wd_copy_settled=0;
+void gt_note_pick(WearSet& w,int k,unsigned){w.base[k]={{123,WD_BASE}};}
+""" + fn(wear,'void wd_changed(') + part(catalog,'struct WdPage {','constexpr int WD_NPAGES') + \
+    part(outfits,'constexpr int SU_OUTFIT_PAGES','constexpr int A_OUTFIT_PAGE') + fn(outfits,'bool su_outfit_kind(') + \
+    part(editor,'void su_mark_outfit(', 'void su_outfit_load(') + r"""
+struct {unsigned who=0;}g_wd_yield;
+void choose_after_sleep(unsigned){}
+bool g_game_open_fit=false;
+bool wd_hair_fitted(){return false;}
+""" + fn(gate,'void commit_outfit(uint32_t who)') + r"""
+void close_visit(uint32_t real){
+    const bool relook=false,gone=false;
+    g_cc.open=false;
+""" + part(editor,'                if (!relook && !gone && g_subj.who == real && g_cc_who == real && g_wd_changed_in_subj', '                // Note 7i') + r"""
+    g_subj.on=false;
+}
+void saved_wardrobe(){
+    for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA})for(int same:{0,1}){
+        g_cc_who=g_who_played=g_game_open_who=g_subj.real_who=g_subj.who=who;
+        g_cc.open=g_subj.on=true;g_subj.cross=g_wear_cross=false;
+        g_gt_on=true;g_game_layers={};g_wd_changed_in_subj=false;clear_outfit_pick();
+        sex=who==PERSCHAR_JASON?2:1;
+        g_wd_copy_settled=1;
+        g_game_open_full=g_full_model=0;g_wear={};
+        const unsigned shirt=who==PERSCHAR_JASON?0x6be78b02u:0xc2896a70u;
+        std::ofstream("slot.txt")<<"wear 0 "<<std::hex<<shirt<<":44e21c90\n";
+        if(same)g_wear.kinds[0]={{shirt,WD_BASE}};
+        g_game_open_set=g_wear.kinds;g_game_open_clothes=wardrobe_clothes();
+        assert(game_layers(who));
+        // Match a double activation as well as a fresh selection.
+        for(int i=0;i<2;++i){
+            cc_slot_load(1);
+            assert(g_wear.has(0)&&g_wear.kinds.at(0).front().h==shirt);
+            assert(g_outfit_pick.current(who) && g_outfit_pick.includes(0) && !g_outfit_pick.includes(31));
+            assert(!g_wd_copy_settled && contains(g_wear.base.at(0),123));
+        }
+        close_visit(who);
+        assert(g_game_layers.edited && !game_layers(who));
+        // Repeating a saved style must not take ownership of native clothes.
+        g_cc.open=g_subj.on=true;g_wd_changed_in_subj=false;clear_outfit_pick();
+        g_game_layers={};g_wear={};
+        g_wear.kinds[38]={{0x384ff72eu,WD_BASE}};
+        g_game_open_set=g_wear.kinds;g_game_open_clothes=wardrobe_clothes();
+        std::ofstream("slot.txt")<<"wear 38 384ff72e:44e21c90\n";
+        cc_slot_load(1);
+        assert(g_style_pick.current(who) && !g_outfit_pick.current(who));
+        close_visit(who);
+        assert(g_game_layers.style && game_layers(who));
+        // An empty replacement must invalidate a prior selection in this visit.
+        g_cc.open=g_subj.on=true;g_wd_changed_in_subj=false;clear_outfit_pick();
+        g_game_layers={};g_wear={};g_game_open_set.clear();g_game_open_clothes.clear();
+        cc_slot_load(1);
+        assert(g_style_pick.current(who));
+        std::ofstream("slot.txt")<<"skin 9\n";
+        cc_slot_load(1);
+        assert(g_wear.kinds.empty() && !g_style_pick.current(who));
+        close_visit(who);
+        assert(!g_game_layers.style && game_layers(who));
+        // A rejected load must not grant a fresh wardrobe edit.
+        g_cc.open=g_subj.on=true;g_wd_changed_in_subj=false;clear_outfit_pick();
+        g_game_layers={};g_game_open_set=g_wear.kinds;g_game_open_clothes=wardrobe_clothes();
+        std::ofstream("slot.txt")<<"# Modmee profile 2\nwear 0 00000001:00000001\n";
+        cc_slot_load(1);
+        assert(!g_wd_changed_in_subj && !g_outfit_pick.current(who) && !g_style_pick.current(who) && g_wear.kinds==g_game_open_set);
+        close_visit(who);
+        assert(game_layers(who));
+    }
+    puts("PASS full saved character wardrobe at F5 close, changed and reselected, both leads");
+}
 namespace bp=body_preset;
 using namespace story_body;
 List parts(int n){
@@ -667,6 +745,7 @@ int main(){
         step(4);assert(!bp::job.put.st && worn==start);
         ++routes;
     }
+    saved_wardrobe();
     printf("PASS %d delayed slot handoffs and %d missing or duplicate mesh refusals\n",routes,4*routes);
     printf("Whole-look control (game layers off, no preset) omitted %d unrelated entries across 8 compositions\n",dropped);
     printf("After body changes, %d/%d whole-look rebuilds differ from exact live items\n",missed,protected_cases);
