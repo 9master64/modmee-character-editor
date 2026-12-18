@@ -5,7 +5,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
-from PIL import Image
+
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools/previews'))
 import generate
@@ -25,17 +25,22 @@ def run(cmd,**kwargs):
         return SimpleNamespace(returncode=1)
     (dest/'complete.json').write_text('{"failed":[],"rendered":{"A":1}}')
     if browser=='chrome':
-        Image.new('RGBA',(192,192),(30,140,190,255)).save(output)
+        output.write_bytes(b'fixture')
     return SimpleNamespace(returncode=0)
+
+def validate(data,fmt):
+    assert (data,fmt)==(b'fixture','png')
 
 def attempt():
     origin=Path.cwd()
-    with TemporaryDirectory() as folder,patch.object(generate.sp,'run',run):
+    with TemporaryDirectory() as folder,patch.object(generate.sp,'run',run),patch.object(generate,'image',validate):
         try:
             os.chdir(folder)
             return generate.render_cards(a,'story',rows)
         finally:
             os.chdir(origin)
+server=(generate.HERE/'serve.mjs').read_text(encoding='utf8')
+assert "mode==='software'" in server and '--use-angle=swiftshader' in server
 assert attempt()==Path('retry-2')
 assert calls==[('edge','default'),('edge','software'),('chrome','default')]
 calls.clear()

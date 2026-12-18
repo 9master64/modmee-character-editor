@@ -254,3 +254,7 @@ The following projects informed separate tests and decisions. No external execut
 ## Offline validation
 
 Run `python -B tools/check_editor.py --all -j 5` with the project dependencies. The standalone suite runs with synthetic values and the baked adult table. When available, the separate local capture at `../deepdive-places/a/modmee_places.txt` also exercises complete outfits. Do not distribute that capture.
+
+## Offline picture check
+
+Base new builds on the patched main or current experimental branch. Run `python -I -B tests/preview_retry.py` before packaging. Universal staging and final assembly also run this test. Keep the matched preview scripts and installer manifest together. Check a 64-card batch on a machine with the game and launcher closed, including a software retry, before reporting real wardrobe coverage.
