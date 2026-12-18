@@ -1,6 +1,7 @@
 """Build an LMB-root test ZIP without changing an installation."""
 import argparse
 import hashlib
+import release_pe
 from pathlib import Path
 import zipfile
 
@@ -36,6 +37,7 @@ def package(build, output, vise=None):
         data = (build / name).read_bytes()
         if data[:2] != b"MZ":
             raise ValueError(f"Missing Windows build for {name}")
+        release_pe.verify(name, data)
         payload["plugins/" + dest] = data
     # Only shipped data. Never include personal settings, models or saves.
     for pattern in ("modmee_controls_default*.txt", "modmee_people.txt",
@@ -45,12 +47,15 @@ def package(build, output, vise=None):
     with zipfile.ZipFile(output, "x", zipfile.ZIP_DEFLATED) as archive:
         for name, data in payload.items():
             archive.writestr("bin/vise/" + name, data)
-        for name in ("README.md", "REBUILD.md", "LICENSE", "NOTICE.md",
-                     "NOTICE-Z-ROX.md", "NOTICE-wardrobe.md"):
+        for name in ("EDITOR-GUIDE.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md", "README.md", "REBUILD.md", "LICENSE", "NOTICE.md",
+                     "NOTICE-Z-ROX.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md"):
             archive.write(ROOT / name, "Modmee-docs/" + name)
         archive.writestr("Modmee-docs/SHA256SUMS.txt", "".join(
             f"{hashlib.sha256(data).hexdigest()}  bin/vise/{name}\n"
             for name, data in payload.items()))
+    with zipfile.ZipFile(output) as archive:
+        for name, dest in BINARIES.items():
+            release_pe.verify(name, archive.read("bin/vise/plugins/" + dest))
 
 
 if __name__ == "__main__":

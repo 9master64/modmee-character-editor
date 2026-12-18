@@ -103,7 +103,7 @@ void wd_press(int act,int arg,int chip){
 // Random previews have no explicit saved-outfit click.
 struct { uint32_t revision=0; bool current(int) const { return false; } } g_outfit_pick;
 ''' + part('creator.inc','void su_wd_touched()', '// shop logic: a wardrobe page'
-) + part('creator.inc', '// shop-ui: a reset waiting for its second press', 'void cc_publish()') + r'''
+) + part('creator.inc', '// shop-ui: a reset waiting for its second press', '#include "finder.inc"') + r'''
 // ---- the game around the Surprise: the look machines, the editor's copy, the view cover ----
 namespace vise::game {
 uint64_t model_hash64(const char* s){uint64_t h=1469598103934665603ull;while(*s)h=(h^uint8_t(*s++))*1099511628211ull;return h;}

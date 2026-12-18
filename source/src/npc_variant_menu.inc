@@ -1,5 +1,5 @@
 namespace variants {
-enum Action { Open=1810, Model, Kit, Nearby, Library, Record, Save, Export, Keep, Back, Refresh };
+enum Action { Open=1810, Model, Kit, Nearby, Library, Record, Save, Export, Keep, Back, Refresh, Find, SelectAdult, ConfirmAdult };
 std::string label(uint64_t model)
 {
     const auto& hashes=cc_people_hashes();
@@ -45,6 +45,71 @@ bool start(Look x)
     g_cc_note="Loading one private copy. Waiting for outfit readback.";
     return true;
 }
+// The final camera can see through a wall. Angle is a hint only.
+void freeze()
+{
+    ui.crowd.clear();
+    ui.selected=ui.suggested=-1;
+    if(ui.page==Browser::Models)ui.search=g_cc.search;
+    ui.load=g_load_over_gen;
+    ui.observer=real_player_ptr();
+    ui.show(Browser::Crowd);
+    auto me=real_player_ped();
+    ui.observerId=me;
+    if (!available() || !me.valid() || !ui.observer) return;
+    vise::NativeCall pos{},rot{};
+    rot.push_i32(2);
+    bool camera=call(0x13D4BE90ACAD1FDAULL,pos) && call(0x7A22D9359FD97A42ULL,rot);
+    vise::Vec3 origin{},angle{};
+    if (camera) origin=pos.return_vec3(),angle=rot.return_vec3();
+    float k=g_cg_rad?1.f:0.0174532925f, pitch=angle.x*k,yaw=angle.z*k;
+    float best=.94f;
+    auto skip=g_near_skip;
+    auto model=g_near_skip_model;
+    g_near_skip={cc_doll_ptr()};
+    g_near_skip_model=CC_DOLL_JASON;
+    for (int n=0;n<12 && ui.crowd.size()<8;++n) {
+        Candidate c;
+        uint64_t m=0;
+        if (!nearest_person(me,c.ptr,c.id,m,c.distance,4.f)) break;
+        g_near_skip.push_back(c.ptr);
+        if (c.ptr==ui.observer || g_editor_peds.count(c.ptr) || !read(c.id,c.ptr,m,c.snapshot)) continue;
+        if (camera) {
+            auto v=coords_of(c.id);
+            float x=v.x-origin.x,y=v.y-origin.y,z=v.z-origin.z;
+            float distance=std::sqrt(x*x+y*y+z*z);
+            if (distance>.05f)
+                c.alignment=((y*std::cos(yaw)-x*std::sin(yaw))*std::cos(pitch)+z*std::sin(pitch))/distance;
+            if (c.alignment>best) best=c.alignment,ui.suggested=int(ui.crowd.size());
+        }
+        ui.crowd.push_back(std::move(c));
+    }
+    g_near_skip=std::move(skip);
+    g_near_skip_model=model;
+}
+void confirm(int i)
+{
+    if (i<0 || i!=ui.selected || i>=int(ui.crowd.size())) return;
+    const auto& c=ui.crowd[i];
+    auto me=real_player_ped();
+    Look x;
+    if (available() && ui.load==g_load_over_gen && ui.observer==real_player_ptr() &&
+        me.valid() && me.lo==ui.observerId.lo && me.hi==ui.observerId.hi &&
+        !g_editor_peds.count(c.ptr) && c.ptr!=cc_doll_ptr() &&
+        ped_ptr_by_handle(c.id)==c.ptr && read(c.id,c.ptr,c.snapshot.model,x) && x==c.snapshot) {
+        auto a=coords_of(me),b=coords_of(c.id);
+        float dx=a.x-b.x,dy=a.y-b.y,dz=a.z-b.z;
+        if ((b.x || b.y || b.z) && dx*dx+dy*dy+dz*dz<16.f &&
+            ui.load==g_load_over_gen && start(x)) {
+            ui.captured=x;
+            return;
+        }
+    }
+    ui.crowd.clear();
+    ui.selected=ui.suggested=-1;
+    ui.show(Browser::Crowd);
+    g_cc_note="Person changed or left. Scan again. Nobody captured.";
+}
 void nearby()
 {
     auto me=real_player_ped();
@@ -77,7 +142,7 @@ void back()
         ui.show(ui.parent);
         ui.session=0;
         g_cc_note="Preview cancelled. World edits unchanged.";
-    } else if (ui.page==Browser::Library || ui.page==Browser::Outfits) {
+    } else if (ui.page==Browser::Crowd || ui.page==Browser::Library || ui.page==Browser::Outfits) {
         ui.show(Browser::Models);
         g_cc.search=ui.search;
     } else ui.show(Browser::Closed);
@@ -88,6 +153,7 @@ void tick()
         if (ui.page!=Browser::Closed || ui.returning || ui.lead) ui=Browser{};
         return;
     }
+    if (ui.page==Browser::Crowd && (g_load_now || g_load_screen || ui.load!=g_load_over_gen)) back();
     if (ui.returning && g_doll.st==CcDoll::Off) {
         ui.returning=false;
         g_npc=CcNpc{};
@@ -118,6 +184,7 @@ void rows(CcView& v)
     row(v,Back,0,ui.page==Browser::Preview?"Cancel preview":"Back");
     if (ui.returning) { cc_row(v,4,"Leaving preview ..."); return; }
     if (ui.page==Browser::Models) {
+        row(v,Find,0,"Choose nearby adult","Camera hint / 4 m");
         row(v,Nearby,0,"Capture nearest adult","Within 4 m");
         if (ui.captured.model) {
             row(v,Record,-1,"Last capture",label(ui.captured.model));
@@ -129,6 +196,17 @@ void rows(CcView& v)
         const auto models=cc_face_people();
         for (int i:models) row(v,Model,i,g_people[i].second,g_people[i].first);
         if (models.empty()) cc_row(v,4,"No matching models. Check the search and people list.");
+    } else if (ui.page==Browser::Crowd) {
+        row(v,Find,0,"Scan again","Up to 8 adults");
+        cc_row(v,4,"Camera hint only. Walls and people may block the view.");
+        if (ui.crowd.empty()) cc_row(v,4,"No readable adults within 4 m.");
+        for (int i=0;i<int(ui.crowd.size());++i) {
+            const auto& c=ui.crowd[i];
+            int d=int(c.distance*10+.5f);
+            row(v,SelectAdult,i,std::string(i==ui.suggested?"Camera  ":"")+std::to_string(i+1)+"  "+label(c.snapshot.model),
+                std::to_string(d/10)+"."+std::to_string(d%10)+" m / "+hex(c.snapshot.kit));
+            if (ui.selected==i) row(v,ConfirmAdult,i,"Confirm #"+std::to_string(i+1),"Private preview");
+        }
     } else if (ui.page==Browser::Outfits) {
         cc_row(v,2,label(ui.model));
         row(v,Refresh,0,"Refresh outfit IDs",std::to_string(ui.kits.size())+" outfits");
@@ -162,7 +240,7 @@ void rows(CcView& v)
 }
 bool press(const CcRow& r)
 {
-    if (r.act<Open || r.act>Refresh) return false;
+    if (r.act<Open || r.act>ConfirmAdult) return false;
     if (g_cc.page!=P_PEOPLE || !g_npc_browse || ui.returning || g_cc.cmp) return true;
     if (r.act==Open && !g_pe.on && ui.page==Browser::Closed) {
         ui.lead=g_subj.on?g_subj.who:g_who_played;
@@ -173,6 +251,11 @@ bool press(const CcRow& r)
     }
     if (r.transaction!=ui.revision || ui.page==Browser::Closed) return true;
     if (r.act==Back) back();
+    else if (r.act==Find && (ui.page==Browser::Models || ui.page==Browser::Crowd)) freeze();
+    else if (ui.page==Browser::Crowd && r.act==SelectAdult && r.arg>=0 && r.arg<int(ui.crowd.size())) {
+        ui.selected=r.arg;
+        ui.refreshBinding();
+    } else if (ui.page==Browser::Crowd && r.act==ConfirmAdult) confirm(r.arg);
     else if (r.act==Nearby && ui.page==Browser::Models) nearby();
     else if (r.act==Record && r.arg==-1 && ui.captured.model) start(ui.captured);
     else if (r.act==Record && r.arg>=0 && r.arg<int(ui.entries.size())) start(ui.entries[r.arg].look);

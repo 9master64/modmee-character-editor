@@ -12,6 +12,7 @@ def section(file,start,stop):
 code=r"""
 #include <algorithm>
 #include <cassert>
+#include <sstream>
 #include <cmath>
 #include <cctype>
 #include <cstdint>
@@ -153,6 +154,7 @@ uint32_t g_who_played=11,g_cc_who=11,g_load_over_gen=0,g_wd_gen=1;
 std::atomic<uint32_t> g_outfit_epoch{0},g_story_dresses{0};
 uintptr_t actor=123;
 uintptr_t real_player_ptr(){return actor;}
+#include "layer_trace.inc"
 struct Handle {int lo=1,hi=2;bool valid() const{return lo!=0;}};
 Handle real_player_ped(){return {};}
 WearSet g_wear;
@@ -175,7 +177,7 @@ Stage g_stage=Stage::Ready;
 uint32_t g_pending=0,PERSCHAR_LUCIA=11;
 using Outfit=std::vector<Item>;
 Outfit worn,queue,g_wd_seen;
-Outfit playerList; Outfit capture(Handle h){return h.lo==1&&!playerList.empty()?playerList:worn;}
+Outfit playerList; Outfit capture(Handle h,bool* ok=nullptr){if(ok)*ok=true;return h.lo==1&&!playerList.empty()?playerList:worn;}
 namespace layer1021 {
 bool enabled=false;
 int calls=0;
@@ -4446,6 +4448,26 @@ void lucia_cosmetics(){
     assert(wd_exact_same(on,{head,saved,tint,b,extra}));
     assert(wd_exact_same(companion.companion(on,on),on));
     assert(wd_exact_same(companion.companion({head,before,a,cap},{}),chosen));
+    LayerTrace trace;
+    WearSet first;first.kinds[38]={a};
+    trace.record("A",1,Handle{},1,1,1,first,{head,a},true);
+    first.kinds[38].clear();first.tattoo_off={a};
+    trace.record("clear",1,Handle{},1,2,2,first,{head},true);
+    assert(trace.lines.back().find("cleared=")!=std::string::npos);
+    Outfit coat=on;coat.push_back(cap);
+    trace.record("coat",1,Handle{},1,3,3,settings,coat,true,coat);
+    trace.record("sleep",1,Handle{},1,3,4,settings,{},false,coat);
+    assert(trace.lines.back().find("incomplete")!=std::string::npos && trace.lines.back().find("missing")==std::string::npos);
+    auto awake=companion.companion({head},incoming);
+    assert(contains(awake,b.h)&&!contains(awake,a.h)&&contains(awake,extra.h)&&!contains(awake,cap.h));
+    trace.record("wake",1,Handle{},2,3,5,settings,awake,true,coat);
+    assert(trace.lines.back().find("missing=")!=std::string::npos);
+    for(auto& i:awake)if(i.h==b.h)++i.v;
+    trace.record("alternate",1,Handle{2},2,3,5,settings,awake,true);
+    assert(trace.lines.back().find("variant=")!=std::string::npos);
+    for(int n=0;n<80;++n)trace.record("reload",1,Handle{},3,n,5,settings,on,true);
+    assert(trace.lines.size()==32 && companion.companion({head},incoming)==on);
+    puts("PASS tattoo clear, stacked B, coat, sleep, reload, alternate actor, recolour and bounded diagnostic trace");
     companion.picks.kinds[38]={};companion.picks.tattoo_off.clear();
     assert(wd_exact_same(companion.companion({head,b},incoming),{head,saved,tint}));
     companion.read(nullptr);

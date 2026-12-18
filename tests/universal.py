@@ -9,6 +9,16 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import package_universal as u
 
+from _pe_fixture import image
+
+version = "0.39.0-rc.5"
+for path in ("installer/START.txt", "installer/Window.cs", "installer/Pictures.cs", "source/src/plugin.cpp",
+             "EDITOR-GUIDE.md", "README.md", "REBUILD.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md"):
+    assert version in (root/path).read_text(encoding="utf-8"), path
+assert 'AssemblyVersion("0.39.0.5")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
+for path in ("EDITOR-GUIDE.md", "README.md", "installer/START.txt", "source/src/creator.inc"):
+    assert b"worldsmith by worldsmithh" in (root/path).read_bytes(), path
+
 with tempfile.TemporaryDirectory() as tmp:
     base = Path(tmp)
     build = base / "Release"
@@ -18,7 +28,7 @@ with tempfile.TemporaryDirectory() as tmp:
         for name in (*u.RUNTIME, "xinput1_4.dll", "vise.ini", "plugins/vise-menu-settings.json"):
             z.writestr(u.lmb.VISE_ROOT+name, name.encode())
     for k in u.lmb.BINARIES:
-        (build / k).write_bytes(b"MZ"+bytes(58)+(64).to_bytes(4,"little")+b"PE\0\0d\x86"+k.encode())
+        (build / k).write_bytes(image(k))
     for name in ("modmee_character_1.asi", "modmee.ini", "modmee.log", "save.dat", "model.glb"):
         (build / name).write_bytes(b"private")
     folder = base / "stage"
@@ -53,4 +63,17 @@ with tempfile.TemporaryDirectory() as tmp:
         pass
     else:
         raise AssertionError("unverified Windows architecture")
-print("PASS single payload, Windows x64, VISE pin, licenses, portable paths and private-file exclusion")
+    print("PASS single payload, Windows x64, VISE pin, licenses, portable paths and private-file exclusion")
+
+    (build/"modmee.asi").write_bytes(image("modmee.asi"))
+    core = image("modmee_core.dll")
+    for broken in (core.replace(b"core_tick", b"core_tock"), image("character.bin"),
+                   core.replace(b"kernel32.dll", b"injected.dll"), core[:-1],
+                   core.replace(b"PE\0\0d\x86", b"PE\0\0L\x01"), core[:96]):
+        (build/"modmee_core.dll").write_bytes(broken)
+        try:
+            u.payload(build, host)
+        except ValueError:
+            continue
+        raise AssertionError("bad core accepted")
+    print("PASS export, module substitution, dependency, section truncation, architecture and short header rejection")

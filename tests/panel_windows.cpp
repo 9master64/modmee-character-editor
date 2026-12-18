@@ -3,6 +3,7 @@
 #define MODMEE_SHARING_TEST
 #include "plugin.cpp"
 #include "sharing_windows.inc"
+#include "finder_windows.inc"
 
 static bool pool_read_test() {
     SYSTEM_INFO info{};
@@ -170,6 +171,7 @@ static bool shape_library_test() {
 }
 
 int main(int argc,char** argv) {
+    if(argc==2 && !strcmp(argv[1],"--finder"))return finder_test();
     if(argc==3 && !strcmp(argv[1],"--sharing")) return sharing_test(argv[2]);
     if(!pool_read_test())return 70;
     if (!shape_library_test()) return 25;
@@ -192,6 +194,38 @@ int main(int argc,char** argv) {
         v.tabs={"Character","Face","Body","Clothes","Hair","Settings"};
         v.tab_changed.resize(v.tabs.size());
         v.keys="Keyboard";
+        {
+            auto previous=v;
+            v.tab=5;
+            su_settings_rows(v);
+            v.ver=++ver;
+            for(int j=0;j<int(v.rows.size());++j)
+                if(v.rows[j].act==A_SETTING){v.sel=j;break;}
+            if(v.rows.size()<4 || v.rows[1].text!="worldsmith by worldsmithh" ||
+               v.rows[3].text!="Research by KLVS and Z-ROX" || !su_render(v,w,width,height))return 119;
+            const auto creditArea=su_lay();
+            if(!g_su.fmt[SF_HELPW] || w.scroll!=0 || su_row_hh(v,1)<=0 ||
+               su_row_top(v,3)+su_row_hh(v,3)>creditArea.bot-creditArea.top)return 120;
+            printf("PASS Settings credits visible at %d pixels: %s, %s\n",height,v.rows[1].text.c_str(),v.rows[3].text.c_str());
+            v=previous;
+            auto& b=finder_ui::box;
+            b.active=true;
+            b.index.push_back({P_FACE,A_FS,1,-1,"Nose bridge","Face","Nose","nose bridge 鼻梁"});
+            b.query="鼻梁";b.refresh();finder_ui::draw(v);v.ver=++ver;
+            if(v.sel!=2||!su_render(v,w,width,height))return 116;
+            v=previous;b.numeric=true;b.row.text="Nose bridge";b.range={-5,5,"mm"};b.query="-1,5";
+            finder_ui::draw(v);v.ver=++ver;
+            if(v.rows.size()!=4||!su_render(v,w,width,height))return 117;
+            b={};v=previous;
+            variants::ui.page=variants::Browser::Crowd;
+            variants::ui.crowd.resize(2);
+            variants::ui.selected=1;variants::ui.suggested=0;
+            g_people={{"fixture","Alex"}};
+            variants::rows(v);v.ver=++ver;
+            if(v.rows.back().act!=variants::ConfirmAdult||!su_render(v,w,width,height))return 118;
+            variants::ui={};g_people.clear();v=previous;
+            printf("PASS search, decimal and nearby confirmation panels at %d pixels\n",height);
+        }
         {
             const auto previous=v;
             v.who=3;

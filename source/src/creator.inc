@@ -402,6 +402,7 @@ void cc_apply_profile(const modmee::Document& document, std::string* look, int p
     }
     if (all || part==saved_part::Body) {
         if (look) body_preset::select({}); else body_preset::forget();
+        g_regions={};
         g_cc_over.clear();
         g_cc_size = 0;
         g_cc_skin = 0;
@@ -1181,6 +1182,9 @@ struct UiLanguage {
     }
 };
 thread_local UiLanguage g_ui_language;
+// Move an immutable language snapshot to the drawing thread on Settings changes.
+std::mutex ui_pack_lock;
+std::shared_ptr<const UiLanguage> ui_pack_pending;
 // The language the ini asks for. Without the key, the older single file still wins, as before.
 void ui_lang_init()
 {
@@ -1493,6 +1497,9 @@ int cc_type_char(int vk, bool shift, bool ctrl)
         return shift ? 0 : '-';
     case VK_OEM_7:
         return shift ? 0 : 39;
+    case VK_OEM_COMMA: return shift?0:',';
+    case VK_DECIMAL: return '.';
+    case VK_SUBTRACT: return '-';
     case VK_OEM_PERIOD:
         return shift ? 0 : '.';
     }
@@ -1527,7 +1534,7 @@ void cc_type_poll(bool active)
         key(vk);
     for (int vk = VK_NUMPAD0; vk <= VK_NUMPAD9; ++vk)
         key(vk);
-    for (int vk : {VK_SPACE, VK_BACK, VK_OEM_MINUS, VK_OEM_7, VK_OEM_PERIOD})
+    for (int vk : {VK_SPACE, VK_BACK, VK_OEM_MINUS, VK_OEM_7, VK_OEM_PERIOD, VK_OEM_COMMA, VK_DECIMAL, VK_SUBTRACT})
         key(vk);
 }
 HHOOK g_ty_hook = nullptr;
@@ -2023,6 +2030,10 @@ DWORD WINAPI cc_ui_thread(void*)
             if (!g_ty_hook) {
                 g_ty_shift = g_ty_ctrl = false;  // a Shift let go while nothing listened is not held
                 g_ty_hook = SetWindowsHookExW(WH_KEYBOARD_LL, &cc_ty_ll, GetModuleHandleW(nullptr), 0);
+            }
+            {
+                std::lock_guard<std::mutex> lock(ui_pack_lock);
+                if(ui_pack_pending){g_ui_language=*ui_pack_pending;ui_pack_pending.reset();}
             }
             g_ty_active = g_ty_hook && front;
             cc_type_poll(!g_ty_hook && front);  // the key-state way only when the hook could not be set
@@ -3332,6 +3343,7 @@ struct CutHistory {
     }
 };
 struct CcSnap {
+    regional::State regions{};
     finish::Settings finishValues;
     CutHistory cut;
     body_preset::Choice preset;
@@ -3406,6 +3418,7 @@ CcSnap cc_snap_take()
     s.wet = g_cc_wet;
     s.marks = g_cc_marks;
     s.hair = g_cc_hair;
+    s.regions=g_regions;
     s.over = g_cc_over;
     s.fs.assign(g_fs_v, g_fs_v + FS_N);
     s.jg.assign(g_jg_v, g_jg_v + JG_N);
@@ -3452,6 +3465,7 @@ void cc_snap_put(const CcSnap& s, bool save)
                     controls->manual.erase(id);
     }
     g_finish=s.finishValues;
+    g_regions=s.regions;
     g_cc_over = s.over;
     g_cc_size = s.size;
     g_cc_skin = s.skin;
@@ -9101,6 +9115,10 @@ int su_setting_now(const SuSet& s)
 void su_settings_rows(CcView& v)
 {
     v.keys = "Up/Down choose   Left/Right change   Enter: the next choice, or do it   PgUp/PgDn page   Esc or F5 close";
+    cc_row(v,2,"Credits");
+    cc_row(v,4,"worldsmith by worldsmithh");
+    cc_row(v,4,"Thanks to the WorldSmith contributors");
+    cc_row(v,4,"Research by KLVS and Z-ROX");
     const auto all = su_settings();
     std::string head;
     for (size_t i = 0; i < all.size(); ++i) {
@@ -9118,6 +9136,7 @@ void su_settings_rows(CcView& v)
     }
     if (all.empty())
         cc_row(v, 4, "Nothing to set here in this build.");
+    cc_row(v,4,"Ctrl+K find   F3 number   F6 slider step");
 }
 // a setting chosen: chip = which choice (-1: the next one, or do it)
 void su_setting_press(int idx, int chip)
@@ -9181,6 +9200,7 @@ std::string cc_flags(int n, int on)
     return s;
 }
 #include "wardrobe_favorites.inc"
+#include "layer_trace.inc"
 #include "wear_ui.inc"
 #include "garment_rgb.inc"
 #include "garment_live.inc"
@@ -10596,6 +10616,7 @@ void cc_defaults(int arg)
         if (n)
             g_fs_dirty = true;
     } else if (pg == P_BODY) {
+        g_regions={};
         for (const auto& c : g_cc_ctls)
             if (c.group != CC_UNNAMED && g_cc_over.erase(c.id))
                 cc_retry_slider(c.id), ++n;
@@ -10657,6 +10678,7 @@ void cc_defaults(int arg)
 }
 #include "editor_tools.inc"
 #include "shape_library.inc"
+#include "regional.inc"
 bool g_finish_open=false;
 std::string finish_status();
 namespace surface { int automatic(); }
@@ -10692,6 +10714,7 @@ void cancel();
 #endif
 void cc_build(CcView& v)
 {
+    if(g_ui_language.packs.empty())ui_lang_init();
     if (variants::ui.page==variants::Browser::Preview) g_cc.page=P_PEOPLE;
 #ifndef MODMEE_CHARACTER
     if (!g_cc.open || g_cc.page!=P_OUTFITS || g_pe.on || g_cc.cmp) gtaward::cancel();
@@ -11018,6 +11041,7 @@ void cc_build(CcView& v)
                 cc_row_slider(v, a == A_FAT ? "Body fat (all parts together)" : "Muscle (all parts together)", std::fabs(m) < 0.005f ? "as is" : b, std::clamp(m, lo, hi), lo, hi, 0,
                               std::fabs(m) >= 0.005f, a, 0);
             }
+        if (!cross) regional_ui::rows(v);
         cc_row_skin(v, g_cc_skin, A_SKIN, "as made");
         snprintf(b,sizeof b,"%s %d %%", g_cc_warmth<0 ? "cooler" : "warmer",std::abs(g_cc_warmth));
         cc_row_slider(v,"Skin warmth",g_cc_warmth ? b : "as made",float(g_cc_warmth),-100.f,100.f,0.f,g_cc_warmth!=0,A_WARMTH,0);
@@ -11843,6 +11867,7 @@ void su_open_on_worn(CcView& v)
                 return;
             }
 }
+#include "finder.inc"
 void cc_publish()
 {
     cc_auto_frame();
@@ -11862,7 +11887,14 @@ void cc_publish()
     if (g_cfg.f5_reveal && g_sul.on && g_subj.on && !g_subj.cross && g_now - g_sul.t0 < 3.0 && !subj_body_ready())
         g_sul.ready_at = 0;
     su_load_fill(v);  // ui1: a character coming into the editor - the curtain's steps
-    su_open_on_worn(v);
+    if(finder_ui::quietPage!=g_cc.page || finder_ui::quietRow!=g_cc.sel)finder_ui::quietRow=-1;
+    if(finder_ui::quietRow<0)su_open_on_worn(v);
+    else if(cc_is_wd(g_cc.page)){
+        // Consume the rack transition without replacing the requested focus.
+        int chosen=g_cc.sel;
+        su_open_on_worn(v);
+        v.sel=g_cc.sel=chosen;
+    }
 #ifdef MODMEE_LOCAL_GARMENTS
     if(!g_pe.on && !g_cc.cmp && !g_wear_cross)iu_select(v);
 #endif
@@ -11881,7 +11913,7 @@ void cc_publish()
     tk_lap("editor: before pictures");
     tb_tick(v);  // ui2: pictures - a tried-on piece's, the page's bake (thumbs.inc)
     tk_lap("pictures (bake)");
-    if (!tb_busy())  // (the bake puts the pieces on itself: no try-on meanwhile)
+    if (!tb_busy() && !finder_ui::box.active && finder_ui::quietRow<0)  // (the bake puts the pieces on itself: no try-on meanwhile)
         su_preview_layers(v);
     if (g_sup.committed(su_owner()))  // a try-on is only looked at: the marks say what is worn
         for (auto& r : v.rows) {                                               // (as a shop keeps "equipped" on yours meanwhile)
@@ -11960,6 +11992,11 @@ void cc_publish()
         if (v.rows[v.sel].arg >= 0 && v.rows[v.sel].arg < static_cast<int>(all.size()))
             v.desc = all[v.rows[v.sel].arg].desc;
     }
+    if(v.sel>=0&&v.sel<int(v.rows.size())&&v.rows[v.sel].kind==1&&!g_pe.on){
+        auto limits=finder_ui::bounds(v.rows[v.sel]);
+        if(limits.high>limits.low)v.keys="F3 number   F6 step x"+std::to_string(finder_ui::stride)+"   Ctrl+K find   Ctrl+Z undo";
+    }
+    finder_ui::draw(v);
     std::lock_guard<std::mutex> lk(g_ccui.mx);
     if (!g_ccui.view.import_id) {
         const bool opening=v.open && !g_ccui.view.open;
@@ -12325,6 +12362,7 @@ void cc_toggle()
 #ifndef MODMEE_CHARACTER
     gtaward::cancel();
 #endif
+    finder_ui::box={};finder_ui::quietRow=-1;
     g_cc.open = !g_cc.open;
     cc_menu_controls();  // claim the opening frame and release the trainer page on close
     if (g_cc.open) {
@@ -12406,6 +12444,7 @@ void cc_original()
 void cc_random_body()
 {
     cc_mark(-3);
+    g_regions={};
     const float fat = cc_rand(-0.45f, 0.7f), mus = cc_rand(-0.1f, 0.6f);
     for (const CcPair& p : CC_PAIRS)
         if (cg_has(p.m)) {
@@ -12423,6 +12462,7 @@ void cc_random_body()
 void cc_reset_body()
 {
     cc_mark(-4);
+    g_regions={};
     // what a click on it took away is in the log (12-10: a character's 33 sliders and skin tone were gone and nothing said why)
     const size_t had = g_cc_over.size();
     const float size_was = g_cc_size;
@@ -12479,6 +12519,7 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     if (r.act == A_FS && cc_face_wait()) return;
     if (r.kind != 1 || g_cc.cmp)
         return;
+    if (r.act==regional_ui::adjust) return regional_ui::set(r,have_frac,frac,step,reset);
     if (r.act == material_rgb::slider) {
         material_rgb::channel(r.arg, have_frac, frac, step, reset);
         return;
@@ -12622,6 +12663,7 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     }
     case A_FAT:
     case A_MUSCLE: {
+        g_regions[r.act-A_FAT]={};
         const float lo = CC_MACRO_LO[r.act - A_FAT], hi = CC_MACRO_HI[r.act - A_FAT];
         const float nv = reset ? 0.f : have_frac ? lo + frac * (hi - lo) : cc_macro(r.act) + step * 0.05f;
         cc_macro_set(r.act, std::clamp(std::round(nv * 100.f) / 100.f, lo, hi));
@@ -12660,6 +12702,7 @@ void cc_set_row(const CcRow& r, bool have_frac, float frac, int step, bool reset
     }
     cc_touch();
 }
+void finder_ui::cc_set_bridge(const CcRow& r,float f){cc_set_row(r,true,f,0,false);}
 void hv_start();
 void hv_stop(const char* why);
 // a button, a line of a list or one of a row of choices (chip: which one; -1: the next)
@@ -13050,6 +13093,10 @@ void cc_press_do(const CcRow& r, int chip)
     }
     case A_SETTING:
         su_setting_press(r.arg, chip);
+        {
+            std::lock_guard<std::mutex> lock(ui_pack_lock);
+            ui_pack_pending=std::make_shared<UiLanguage>(g_ui_language);
+        }
         break;
     case A_GRID_STYLE:
         cycle(g_grid_style,3);
@@ -14188,6 +14235,11 @@ void cc_tick()
     cc_build(now);
     tk_lap("editor: rows");
     auto row_ok = [&](int i) { return i >= 0 && i < static_cast<int>(now.rows.size()); };
+    if (finder_ui::input(now,evs,front,ph,kent,kesc,kup,kdn)){
+        g_cpad.slider_reset={};
+        cc_publish();
+        return;
+    }
     bool nameAction = false;
     for (const CcEv& e : evs) {
         if (!e.matches_row(now))
@@ -14622,7 +14674,7 @@ void cc_tick()
             g_cc.sel = 0;
         } else if (g_cc.sel < n && now.rows[g_cc.sel].kind == 1) {
             if (lf || rt)
-                cc_set_row(now.rows[g_cc.sel], false, 0, rt ? 1 : -1, false);
+                cc_set_row(now.rows[g_cc.sel], false, 0, (rt ? 1 : -1)*finder_ui::increment(now.rows[g_cc.sel]), false);
             if (del)
                 cc_set_row(now.rows[g_cc.sel], false, 0, 0, true);
         } else if (g_cc.sel < n && (now.rows[g_cc.sel].kind == 5 || now.rows[g_cc.sel].kind == 7) && (lf || rt || en)) {

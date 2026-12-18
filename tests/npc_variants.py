@@ -64,15 +64,23 @@ int model_id_of(uint64_t m){return m==10?-1:7;}
 bool src_adult(const std::vector<Item>& items,uintptr_t,uint64_t,std::string&,float size=1.4){
     return size>=1.3 && std::none_of(items.begin(),items.end(),[](auto i){return i.h==666;});
 }
-L source,copy;
+L source,copy,other;
 bool unstable=false,refuse=false,incomplete=false,loaded=true;
 std::map<uint32_t,std::vector<Item>> pool;
 int serial=0,writes=0;
-L& actor(H h){assert(h.lo==2||h.lo==3);return h.lo==2?source:copy;}
+L& actor(H h){if(h.lo==4)return other;assert(h.lo==2||h.lo==3);return h.lo==2?source:copy;}
 bool exists(H h){return h.valid();}
 uint64_t entity_model(H h){return actor(h).model;}
 uintptr_t ped_ptr_by_handle(H h){return h.lo*1000;}
-H entity_guid(uintptr_t p){return {p/1000};}
+uint64_t generation=1;
+H entity_guid(uintptr_t p){return {p/1000,generation};}
+namespace vise {
+struct Vec3 {float x=0,y=0,z=0;};
+struct NativeCall {void push_i32(int){} Vec3 return_vec3(){return {};}};
+}
+bool g_cg_rad=false,cross=false;
+bool call(uint64_t,vise::NativeCall&){return true;}
+vise::Vec3 coords_of(H h){return {0,h.lo==1?0.f:((h.lo==2)!=cross?1.f:2.f),0};}
 uint32_t coll_new(){pool[++serial]={};return serial;}
 bool coll_valid(uint32_t c){return c!=0xffffffff;}
 void coll_release(uint32_t c){assert(pool.erase(c)==1);}
@@ -149,9 +157,12 @@ uint64_t g_near_skip_model=0;
 std::vector<uintptr_t> g_near_skip;
 std::map<uintptr_t,int> g_editor_peds;
 uintptr_t cc_doll_ptr(){return 3000;}
-bool nearest_person(H,uintptr_t& p,H& h,uint64_t& m,float&,float reach){
+bool nearest_person(H,uintptr_t& p,H& h,uint64_t& m,float& d,float reach){
     assert(reach==4 && g_near_skip.at(0)==3000);
-    p=2000;h={2};m=source.model;return true;
+    for(auto id:{2u,4u}) {
+        p=id*1000;if(std::find(g_near_skip.begin(),g_near_skip.end(),p)!=g_near_skip.end())continue;
+        h={id};m=actor(h).model;d=coords_of(h).y;return true;
+    } return false;
 }
 std::vector<NpcEdit> g_npc_edits;
 bool hc_variant_ids(uintptr_t p,std::vector<Item>& ids){
@@ -245,6 +256,22 @@ int main(){
     click(Back);
     printf("PASS catalogue and stock preview including non-first ID, wrong kit, replay and back (%d checks)\n",checks);
     L a=sample(3),b=sample(7);
+    source=a;other=b;click(Find);
+    CHECK(ui.suggested==0 && ui.crowd.size()==2 && !ui.captured.model);
+    click(SelectAdult,1);CHECK(!ui.captured.model);
+    CcView staleView; rows(staleView);click(Find);
+    for(auto r:staleView.rows)if(r.act==ConfirmAdult)press(r);
+    CHECK(!ui.captured.model);
+    click(SelectAdult,0);generation++;click(ConfirmAdult,0);generation--;
+    CHECK(ui.crowd.empty()&&!ui.captured.model);
+    click(Find);click(SelectAdult,0);source=b;click(ConfirmAdult,0);
+    CHECK(ui.crowd.empty()&&!ui.captured.model);
+    source.model=8;click(Find);CHECK(ui.crowd.size()==1 && ui.crowd.front().ptr==4000);
+    click(SelectAdult,0);++g_load_over_gen;click(ConfirmAdult,0);
+    CHECK(!ui.captured.model);source=a;
+    click(Find);cross=true;click(SelectAdult,1);click(ConfirmAdult,1);
+    CHECK(ui.captured==b && ui.page==Browser::Preview);cancel();click(Back);
+    printf("PASS frozen crowd, collinear occlusion, stale row, slot generation, outfit, eligibility, load, crossing\n");
     for(const auto& x:{a,b}){
         source=x;click(Nearby);
         CHECK(ui.captured==x);

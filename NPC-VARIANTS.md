@@ -1,4 +1,4 @@
-# NPC variants in Experimental 0.39.0-rc.4
+# NPC variants in Experimental 0.39.0-rc.5
 
 For game build 1.0.2.1. Keep the usual people file, editor data and loader layout. Back up your saves and profiles. Gameplay testing is pending.
 
@@ -24,3 +24,5 @@ Replay streams the stored pieces to one stand-in and verifies the equipped set i
 Run `python -B tests/npc_variants.py` with Clang C++20 and the sanitizers. Run `python -B tools/check_editor.py --all` with the normal editor dependencies. Build and test on Windows as described in REBUILD.md. The Windows panel test renders synthetic variant rows and rejects a stale selection. No game is required for these checks.
 
 Live checks remain pending. With a disposable profile, verify two non-first outfits on the same adult model and check the front, profile, hair, skin, clothes and size. Check cancel during loading, after reveal and on close. Capture two nearby adults of one model and kit with different appearances. Verify the originals stay unchanged. Save and export both, restart with an empty library and import both. Compare each to the original under the same lighting. Check the draft, double-confirmed model-wide edit, reload and reset. Repeat on VISE 0.5.2 and a newer host. Verify Jason and Lucia, including wardrobe changes, barber, game save and cutscene transitions.
+
+Choose nearby adult freezes a numbered list. The camera label is an angle hint, with no visibility test. Select the number and confirm to reread that specific adult. A changed handle, load, outfit, appearance or range cancels the selection. See [the editor guide](EDITOR-GUIDE.md). Workflow credit **worldsmith by worldsmithh**.

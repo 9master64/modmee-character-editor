@@ -27,9 +27,15 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## Experimental 0.39.0-rc.4
+## Experimental 0.39.0-rc.5
 
-**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.4)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
+**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.5)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
+
+**Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included. See the [full notice](NOTICE-worldsmith.md) and **F5 → Settings → Credits**.
+
+[Read the editor guide](EDITOR-GUIDE.md) for Ctrl+K search, F3 numeric entry, F6 step size, regional shaping, nearby adult selection, wardrobe diagnostics and package checks.
+
+**LMB performance warning.** As in rc.4, installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
 
 - **[Sharing and recovery](CHARACTER-SHARING.md)** — Save an edited NPC as one `.mmchar` file with its original snapshot and supported edits. Import adds a local copy. Press Enter on that copy to preview it. Recovery copies let you restore earlier versions.
 - **NPC outfits** — Wardrobe edits keep the NPC's head and eyes when a shared item would have triggered the player fallback. The editor checks actor identity and outfit reads again before applying queued changes.
@@ -1198,6 +1204,7 @@ their files over.
 
 GPL-3.0-or-later, source in [`source/`](source). Made by **Modmee**.
 
+- **[worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI)** and the WorldSmith contributors inspired the six rc.5 improvements. See [NOTICE-worldsmith.md](NOTICE-worldsmith.md).
 - **KLVS and Z-ROX**: the research and data this mod is built on (see [`NOTICE.md`](NOTICE.md) and
   [`NOTICE-Z-ROX.md`](NOTICE-Z-ROX.md)).
 - **SixNG** by holdmysocks and **OpenVI** by TheoBIET (GPL-3.0): the names of the game's body

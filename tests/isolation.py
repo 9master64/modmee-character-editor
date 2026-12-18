@@ -191,6 +191,7 @@ void live_cancel() {} // no in-flight story pick in this NPC world fixture
 namespace gtaward { bool armed=false; void cancel(){armed=false;} }
 struct { int st=0; } g_ccm;
 void cc_meas_end(const char*) { assert(false); } // NPC editing cannot run a lead slider scan.
+namespace finder_ui {struct Dialog{} box;int quietRow=-1;}
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){
     struct {int type,a;} e{28,session};
@@ -303,6 +304,7 @@ struct {Grab p; bool dirty;} g_cgw;
 bool cc_face_wait(){return false;}
 namespace shape_library {bool regular(){return !g_pe.on;}}
 bool g_load_now=false,g_load_screen=false;
+namespace regional_ui {constexpr int adjust=1850;void set(const CcRow&,bool,float,int,bool){assert(false);}}
 namespace material_rgb {
     constexpr int slider=956;
     void channel(int,bool,float,int,bool){assert(false && "NPC input reached GLB colours");}

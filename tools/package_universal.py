@@ -4,6 +4,7 @@ from pathlib import Path
 from zipfile import ZipFile, ZIP_DEFLATED, ZipInfo
 import argparse
 import hashlib
+import release_pe
 import io
 import re
 import subprocess
@@ -51,6 +52,7 @@ def payload(build, vise):
         offset = int.from_bytes(binary[60:64], "little")
         if binary[:2] != b"MZ" or binary[offset:offset+6] != b"PE\0\0d\x86":
             raise ValueError(f"Missing Windows x64 release binary: {name}")
+        release_pe.verify(name, binary)
         data["editor/plugins/" + dest] = binary
     for name in EDITOR:
         data["editor/plugins/" + name] = (ROOT / "plugins" / name).read_bytes()
@@ -126,14 +128,19 @@ def finish(build, vise, folder, output):
     files.update({EXE: exe, MANIFEST: listing, "START HERE.txt": source["installer/START.txt"],
                   "REVISION.txt": (rev + "\n").encode()})
     for name, raw in source.items():
-        if name in ("LICENSE", "NOTICE.md", "NOTICE-wardrobe.md", "NOTICE-Z-ROX.md"):
+        if name in ("LICENSE", "NOTICE.md", "NOTICE-worldsmith.md", "NOTICE-wardrobe.md", "NOTICE-Z-ROX.md"):
             files["Licenses/" + name] = raw
         if name.startswith(("tools/characters/", "tools/clothing/")) or name in ("tools/TattooStudio.html", "tools/README.md", "tools/prepare_character.py", "tools/material_colours.py"):
             files[name] = raw
+    for name in ("EDITOR-GUIDE.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md", "REBUILD.md"):
+        files[name] = source[name]
     files["Modmee-source.zip"] = archive({
         **source, "REVISION.txt": files["REVISION.txt"], "SOURCE-SHA256.txt": manifest(source)})
     files["SHA256SUMS.txt"] = manifest(files)
     result = archive(files)
+    with ZipFile(io.BytesIO(result)) as packaged:
+        for name, dest in lmb.BINARIES.items():
+            release_pe.verify(name, packaged.read("payload/editor/plugins/" + dest))
     with output.open("xb") as f:
         f.write(result)
     print(f"{digest(result)}  {output.name}")

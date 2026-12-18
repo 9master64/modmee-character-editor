@@ -39,6 +39,8 @@ fixture = fixture.replace('int cc_look_now()', 'int cc_look_now(); void cc_pick_
 fixture = fixture.replace('void cc_pick_person(int)', 'void unused_pick(int)')
 code = fixture[:fixture.index('struct WdPut {')] + r"""
 #include <filesystem>
+#include "core/regional.hpp"
+regional::State g_regions{};
 #include "core/document.hpp"
 #include "core/body_finish.hpp"
 namespace finish=modmee::finish;

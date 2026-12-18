@@ -80,8 +80,18 @@ struct Entry {
     std::string id;
     bool incoming=false;
 };
+struct Candidate {
+    uintptr_t ptr=0;
+    vise::NativeHandle id{};
+    Look snapshot;
+    float distance=0, alignment=-1;
+};
 struct Browser {
-    enum Page { Closed, Models, Outfits, Library, Preview } page=Closed, parent=Models;
+    std::vector<Candidate> crowd;
+    int suggested=-1, selected=-1;
+    uintptr_t observer=0;
+    vise::NativeHandle observerId{};
+    enum Page { Closed, Models, Outfits, Library, Crowd, Preview } page=Closed, parent=Models;
     int modelIndex=-1, session=0;
     uint64_t model=0;
     uint32_t load=0;
@@ -97,9 +107,13 @@ struct Browser {
     unsigned revision=1;
     int invalid=0;
     bool loading() const { return page==Preview && !session; }
+    void refreshBinding() {
+        static unsigned sequence=1;
+        revision=++sequence;
+    }
     void show(Page p) {
         page=p;
-        ++revision;
+        refreshBinding();
         g_cc.sel=0;
         ++g_cc.top;
         g_cc.search.clear();

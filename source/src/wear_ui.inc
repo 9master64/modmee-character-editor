@@ -3377,7 +3377,11 @@ void wd_copy_tick(CcDoll& d)
     if (g_now < look_wait)
         return;
     g_wd_copy_next = g_now + 1.0;
-    const auto cur = capture(d.h);
+    bool completeRead=false;
+    const auto cur = capture(d.h,&completeRead);
+    g_layer_trace.record("preview",d.who,d.h,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+        wd_cur(),cur,completeRead,wd_awaiting_read() && g_wd_delivery.belongs_to(target) &&
+        g_wd_ticket.revision==g_wd_gen ? g_wd_delivery.expected() : std::vector<Item>{});
     // While closing, merge the pending edit in the close list only.
     if (!g_cc.open && g_wd_pending_preview.native_change && wd_previous_preview(d, cur)) return;
     if (cur.empty()) {
@@ -4313,7 +4317,10 @@ void wd_keep_tick()
         held("the owner of a person's piece in the set is still coming into memory");
         return;
     }
-    const auto cur = capture(me);
+    bool completeRead=false;
+    const auto cur = capture(me,&completeRead);
+    g_layer_trace.record("played",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                         g_wear,cur,completeRead);
     if (cur.empty()) {
         fresh_since.clear();
         return;
@@ -4361,6 +4368,8 @@ void wd_keep_tick()
         ++e.puts;
         asked_exact = true;
         asked = e.items, asked_on = me;
+        g_layer_trace.record("close-request",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                             g_wear,{},false,asked);
         fails = 0;
         // the set's pieces the copy did not show are not missed on her either (else the keeper would lay the set over
         // her base again once the list is done with, and the menu would not be what she wears)
@@ -4535,6 +4544,8 @@ void wd_keep_tick()
     else {
         asked = want;
         asked_on = me;
+        g_layer_trace.record("played-request",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                             g_wear,{},false,asked);
         asked_initial = initial;
         asked_mixed = eff.has(31) && std::any_of(cur.begin(), cur.end(), [&](Item i) {
             return !contains(want, i.h) && hairwear::mixed_cut(g_who_played, g_wear, cur, i);

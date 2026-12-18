@@ -16,6 +16,7 @@ code=r"""
 #include <atomic>
 #include <mutex>
 #include "core/model_body.hpp"
+#include "core/regional.hpp"
 #include "core/model_list.hpp"
 #include "core/panel.hpp"
 #include "core/view.hpp"
@@ -133,7 +134,7 @@ int main(){
     event(editor_input::Tab,pg);assert(page==pg&&!g_ccui.view.rows.empty());
     for(int i=0;i<int(g_ccui.view.rows.size());i++){
         auto r=g_ccui.view.rows[i];
-        if(r.kind!=1)continue;
+        if(r.kind!=1||r.act==Regional)continue;
         assert(!r.rest&&r.arg>=0&&r.arg<152);seen[r.arg]++;
         int end=fit::top(r.arg)?fit::top(r.arg):fit::bottom(r.arg);event(editor_input::Slider,i,end>0?1:0);assert(shape[r.arg]==end);
         event(editor_input::Undo);assert(shape[r.arg]==0);
@@ -150,7 +151,17 @@ int main(){
  int faces=0;for(auto& r:g_ccui.view.rows)if(r.kind==1)++faces;
  assert(faces==33);
  model_mesh::regions.mask=4094;
- event(editor_input::Tab,BodyPage);event(editor_input::Slider,3,1);
+ event(editor_input::Tab,BodyPage);
+ shape[10]=21;shape[11]=-4;update();
+ assert(g_ccui.view.rows[5].value.find("mixed")!=std::string::npos);
+ event(editor_input::Slider,5,1);assert(shape[10]==24&&shape[11]==16);
+ event(editor_input::Undo);assert(shape[10]==21&&shape[11]==-4&&regions[0].amount==0);
+ event(editor_input::Redo);shape[11]+=2;event(editor_input::Reset,5);
+ assert(shape[10]==21&&shape[11]==-2);
+ event(editor_input::Slider,6,1);assert(shape[20]!=shape[21]);
+ event(editor_input::Reset,6);assert(!shape[20]&&!shape[21]);
+ puts("PASS imported regional offsets, clamp, mixed, fine edits, zero, undo and redo");
+ event(editor_input::Slider,3,1);
  event(editor_input::Save);assert(shape[1]==24&&read(shape));
  for(int k:fit::fatSlots)assert(shape[k]==24);
  event(editor_input::Tab,ClothingPage);

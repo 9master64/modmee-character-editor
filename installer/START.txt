@@ -1,5 +1,9 @@
-Modmee Character Editor 0.39.0-rc.4   |   EXPERIMENTAL
+Modmee Character Editor 0.39.0-rc.5   |   EXPERIMENTAL
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
+
+See EDITOR-GUIDE.md for the six changes inspired by worldsmith by worldsmithh
+and the WorldSmith contributors. See F5 > Settings > Credits and
+Licenses/NOTICE-worldsmith.md. Research credits include KLVS and Z-ROX.
 
 1. Close the game and launcher. Back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.

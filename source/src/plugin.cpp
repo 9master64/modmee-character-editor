@@ -77,6 +77,8 @@
 #include "vise_compat.hpp"
 #include "core/model_motion.hpp"
 #include "core/model_body.hpp"
+#include "core/regional.hpp"
+#include "core/find_value.hpp"
 #include "core/return_health.hpp"
 #include "core/stream.hpp"
 #include "core/material.hpp"
@@ -95,7 +97,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.39.0-rc.4"
+#define CORE_VERSION "0.39.0-rc.5"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -2431,14 +2433,15 @@ void expand(std::vector<Item>&,bool);
 std::vector<Item> request(const std::vector<Item>&,const void*);
 }
 #endif
-std::vector<Item> capture(vise::NativeHandle ped)
+std::vector<Item> capture(vise::NativeHandle ped,bool* complete=nullptr)
 {
+    if (complete) *complete=false;
     const uint32_t c = coll_new();
     if (!coll_valid(c))
         return {};
     std::vector<Item> v;
     if (coll_capture(c, ped))
-        v = coll_items(c);
+        v = coll_items(c,complete);
     coll_release(c);
 #ifdef MODMEE_LOCAL_GARMENTS
     inkpair::observed(v,ped);
@@ -3175,6 +3178,7 @@ float g_src_frame = 0, g_lucia_frame = 0;
 // The character creator's choices (creator.inc), laid over the base look's size and body controls.
 // CC_MIN_SIZE is Lucia's own size: the creator never makes a body smaller than hers. Fixed here, not a setting.
 constexpr float CC_MIN_SIZE = 0.942f, CC_MAX_SIZE = 1.25f, CC_MIN_CTL = -0.5f, CC_MAX_CTL = 1.5f;
+regional::State g_regions{};
 std::unordered_map<uint32_t, float> g_cc_over;
 std::unordered_set<uint32_t> g_cc_retry;
 bool g_cc_retry_all = false;
