@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.40.0).
+// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.40.1).
 // Inspired by Vice City Studio's outfit editor (DVS-code, GPL-3.0): pick a garment file, choose its meshes, fit it to
 // Lucia or Jason, adjust it, see a private preview, save it by name and wear it - all inside F5.
 //  - The heavy work runs in modmee_core\modmee_garment.exe: no window, below normal priority, in a job object that

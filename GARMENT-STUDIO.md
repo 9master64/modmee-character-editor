@@ -1,6 +1,6 @@
-# Custom clothing (Garment Studio 0.40.0)
+# Custom clothing (Garment Studio 0.40.1)
 
-**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.40.0/NOTICE-vicecitystudio.md)).
+**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.40.1/NOTICE-vicecitystudio.md)).
 
 Fitting and saving have been tested offline. Live wear and rendering are unverified.
 
@@ -36,7 +36,7 @@ The carrier and Lucia's body are checked against the SHA-256 values the characte
 
 Custom clothing adds no setting. With an existing `modmee.ini`:
 
-| Key | 0.40.0 |
+| Key | 0.40.1 |
 | --- | --- |
 | `enabled=0` | The look switch: Lucia keeps her own look. Custom clothing does not use it. |
 | `layered_clothing=0` | Classic. Custom clothing fits and saves. **Wear** asks for Layered, see step 1. `1` is Layered, `2` is Solo. |

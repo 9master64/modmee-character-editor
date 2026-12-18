@@ -103,7 +103,7 @@
 #include "gtafits.hpp"
 #endif
 
-#define CORE_VERSION "0.40.0"
+#define CORE_VERSION "0.40.1"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"

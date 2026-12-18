@@ -9,9 +9,13 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
 
-## 0.40.0 · Find a look or make your own
+## 0.40.1 · Find a look or make your own
 
-**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.40.0/ModmeeCharacterEditor-0.40.0-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.40.0) · [Install or upgrade](#install)
+**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.40.1/ModmeeCharacterEditor-0.40.1-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.40.1) · [Install or upgrade](#install)
+
+**Fixed in 0.40.1**
+
+Loading a full character under **F5 → Saved characters** could show the saved look in the preview and leave the player in their previous clothes when F5 closed. The fix also covers selecting the same slot again. Existing saves keep their format. Tested offline with both story leads.
 
 Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like, or fit your own model to Lucia or Jason.
 
@@ -26,9 +30,9 @@ Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like
 
 **Bringing your own clothes?** Start with a self-contained GLB. Fit, preview and save locally. Wear needs Layered fit, free roam, a spare slot and matching files from your own game. FBX imports need local Blender. [Game file setup and format limits](GARMENT-STUDIO.md)
 
-**LMB users** should [review the launch settings](#more-in-0400) before installing. Setup disables three optimizations and FPS may drop.
+**LMB users** should [review the launch settings](#more-in-0401) before installing. Setup disables three optimizations and FPS may drop.
 
-**Upgrading from 0.38.5 or a preview?** Close the game and launcher, back up saves and profiles, and extract the whole ZIP to a new folder. Run **Install Modmee.exe** against the existing VISE folder. Install the complete editor so the garment helper and host list match the core. Keep the extracted folder for **Undo last install**. The picture builder can retry in software and switch between Edge and Chrome.
+**Upgrading from a previous version?** Close the game and launcher, back up saves and profiles, and extract the whole ZIP to a new folder. Run **Install Modmee.exe** against the existing VISE folder. Install the complete editor so the garment helper and host list match the core. Keep the extracted folder for **Undo last install**. The picture builder can retry in software and switch between Edge and Chrome.
 
 **Credits.** Public outfit listings and thumbnails come from [GTAFits](https://gtafits.com/) and its community. This is an independent integration with no implied endorsement. Garment fitting and colour work adapt [Vice City Studio by DVS-code](https://github.com/DVS-code/Vice-City-Studio) under GPLv3. [Adaptation notice](NOTICE-vicecitystudio.md)
 
@@ -50,7 +54,7 @@ Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## More in 0.40.0
+## More in 0.40.1
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included. See the [full notice](NOTICE-worldsmith.md) and **F5 → Settings → Credits**.
 
