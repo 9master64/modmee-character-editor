@@ -1,4 +1,4 @@
-Modmee Character Editor 0.39.0-rc.1   |   EXPERIMENTAL
+Modmee Character Editor 0.39.0-rc.2   |   EXPERIMENTAL
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
 1. Close the game and back up your saves. Check that VISE is already
@@ -18,6 +18,15 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    close the VISE menu, then press F5 in free roam.
 
 New in this experiment
+
+F5 > Character > Any person > NPC variants
+Select an outfit or capture a nearby adult within 4 m. Save variant and
+Export for sharing keep the original snapshot, excluding later edits.
+Share the .mmnpc file in modmee_variants/export beside the plugin.
+Place trusted files in modmee_variants/import and refresh Saved variants
+and imports. Preview before saving. Apply to all affects the whole model.
+Partial means unavailable or different fields. Hidden face details may
+vary and hair colour IDs are only compared. Gameplay checks are pending.
 
 Jason can keep his own torso and legs with a compatible Everything
 look and body_meshes=0. His height slider starts at his native size

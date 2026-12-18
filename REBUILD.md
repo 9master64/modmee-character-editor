@@ -1,6 +1,8 @@
-# Rebuilding Modmee 0.39.0-rc.1
+# Rebuilding Modmee 0.39.0-rc.2
 
 ## Experimental checks
+
+Run `python -B tests/npc_variants.py` for stock selection, capture, sharing and replay with synthetic actors. See [NPC variants](NPC-VARIANTS.md) for limitations and pending in-game checks.
 
 Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. To check downgrade refusal and editor rollback, pass a disposable extracted VISE 0.8.0 Windows runtime folder as the optional second argument to InstallerTests.exe after the standard fixtures directory. Never pass a live installation.
 

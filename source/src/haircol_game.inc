@@ -485,6 +485,26 @@ bool hc_walk(uintptr_t ped, std::vector<HcHair>& out, std::vector<HcHair>* bare 
     }
     return true;
 }
+// Identifiers only. Keep duplicate strand bindings and any readable subset.
+// The NPC path never exports palette bytes, instance pointers or handles.
+bool hc_variant_ids(uintptr_t ped,std::vector<Item>& ids)
+{
+    ids.clear();
+    if (!ped || g_hc_state!=1 || in_load() || g_now<g_hc_pause_until) return false;
+    std::vector<HcHair> strands;
+    if (!hc_walk(ped,strands)) return false;
+    bool complete=true;
+    for (const auto& piece:strands) {
+        uint32_t name=0;
+        if (ids.size()>=255) return false;
+        if (!piece.item || !rd(piece.inst+0x1F0,name) || !name || hc_is_ours(name)) {
+            complete=false;
+            continue;
+        }
+        ids.push_back({piece.item,name});
+    }
+    return complete;
+}
 // Start local edits from the actual preview, including the selected NPC colour.
 // Never seed one character from another, or use a half-loaded set.
 bool hc_read_palette(uintptr_t ped, HcMapColours& out)

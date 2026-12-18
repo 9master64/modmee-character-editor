@@ -27,10 +27,12 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## Experimental 0.39.0-rc.1
+## Experimental 0.39.0-rc.2
 
-**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.1)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
+**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.2)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
+- **[NPC variants](NPC-VARIANTS.md)** — Open F5 → Character → Any person → NPC variants. Preview a stock outfit or capture a nearby adult. Save multiple looks for the same model and outfit. Share the original snapshot as a `.mmnpc` file. Later NPC editor changes stay separate.
+- **Match limits** — Hidden face data can vary. Hair colour IDs are compared only. Partial means some fields were unavailable or different. Check the preview before applying a look to the whole model.
 - **Jason's whole look.** With `body_meshes=0`, Everything keeps Jason's verified native torso and legs for same-rig looks, with or without donor clothes. Incompatible rigs are refused. The saved donor and default `body_meshes=1` stay unchanged.
 - **Height.** Jason's slider now uses his native lower limit (at least 0.942). With a base of 1.000 the midpoint is 1.125. Saved heights remain absolute.
 - **Barber mirror.** A compatible F5 haircut or dye can survive a stale preview when the mirror and player match the same look. Mixed or incompatible previews are still rejected.

@@ -3640,8 +3640,12 @@ float cc_rand(float lo, float hi)
 // ---- the pages -------------------------------------------------------------------------------------
 // A person of the world in the editor (12-09 rebuild): see pe_begin below.
 struct PeSession {
+    std::string variant; // framed full look, independent of the per-model cache
+    uint32_t kit=0;
+    float variant_size=0;
     int session = 0;
     double apply_until = -1;
+    std::vector<Item> variant_outfit;
     bool on = false;
     uint64_t model = 0;
     uint32_t who = 0;  // the key their files go by (npc_who)
@@ -4644,6 +4648,7 @@ constexpr uint64_t CC_DOLL_JASON = 0xFBF1DAE41545B75Dull;  // his model as the g
 // stand-in like the main characters. What is chosen is kept per model and written onto the people of that model in the
 // world, whenever they are there (body sliders and size; nobody is made a mission person, nobody is switched).
 struct CcNpc {
+    bool variant=false;
     uint64_t model = 0;
     uint32_t who = 0;  // the key their files go by
     std::string label;
@@ -4680,6 +4685,10 @@ const std::vector<Item>& npc_own() { return npc_worn_foreign() ? g_npc.fresh : g
 uint32_t npc_own_kit() { return g_npc.ptr && g_npc.worn_kit && !npc_worn_foreign() ? g_npc.worn_kit : g_npc.fresh_kit; }
 bool g_npc_browse = false;  // the list of everyone is open to pick a person of the world
 struct NpcEdit {
+    std::string variant; // framed full look, independent of the per-model cache
+    std::vector<Item> variant_outfit;
+    uint32_t kit=0;
+    float variant_size=0;
     uint64_t model = 0;
     float size = 0;
     int skin = 0;  // skin tone (skin.inc puts it on everyone of this model)
@@ -5017,10 +5026,23 @@ std::filesystem::path npc_file(uint64_t m)
     swprintf(n, 64, L"modmee_npc_%016llx.txt", static_cast<unsigned long long>(m));
     return g_dir / n;
 }
+namespace variants {
+using Look=modmee::npc::Look<Item>;
+bool acceptable(const Look&);
+auto supported_controls(const Look&) -> std::vector<std::pair<uint32_t,float>>;
+}
 bool npc_read(const std::filesystem::path& f, NpcEdit& e)
 {
     modmee::Document document;
     if (!document.read(_wfopen(f.c_str(), L"rb"),WD_N)) return false;
+    bool frozen=false;
+    for (const auto& row:document.lines) {
+        if (row.starts_with("variant ")) {
+            if (frozen || row!="variant 1") return false;
+            frozen=true;
+        }
+        else if (row.starts_with("nv ")) e.variant+=row.substr(3)+"\n";
+    }
     for (const auto& row:document.lines) {
         const char* line=row.c_str();
         unsigned id = 0;
@@ -5038,6 +5060,17 @@ bool npc_read(const std::filesystem::path& f, NpcEdit& e)
             e.skin = std::clamp(sv, -100, 100);
         else if (sscanf(line, "ctl %x %f", &id, &v) == 2 && std::isfinite(v) && e.ctl.size() < 2000)
             e.ctl.emplace_back(id, v);
+    }
+    if (frozen || !e.variant.empty()) {
+        variants::Look x;
+        if (!frozen || e.look || !variants::Look::decode(e.variant,x) ||
+            x.model!=e.model || !variants::acceptable(x)) return false;
+        e.look=x.model;
+        e.kit=x.kit;
+        e.variant_size=x.size;
+        e.variant_outfit=x.outfit;
+        e.look_items=x.pieces();
+        e.look_dofs=variants::supported_controls(x);
     }
     return e.model != 0;
 }
@@ -5057,7 +5090,7 @@ void npc_load_all()
         NpcEdit e;
         if (!npc_read(it->path(), e) || model_child(e.model))
             continue;
-        if (e.look) {  // the look's person: their record, adult-checked again now; nothing is taken from one that fails
+        if (e.look && e.variant.empty()) {  // the look's person: their record, adult-checked again now; nothing is taken from one that fails
             PersonRead r;
             std::string why;
             if (model_child(e.look) || !person_load(e.look, r, &why) || !r.sure || r.items.size() < 3) {
@@ -5124,6 +5157,8 @@ void pe_begin()
             g_pe.wear = e.wear;
             g_pe.saved = true;
             if (e.look && !e.look_items.empty()) {
+                g_pe.variant=e.variant, g_pe.kit=e.kit, g_pe.variant_size=e.variant_size;
+                g_pe.variant_outfit=e.variant_outfit;
                 g_pe.look = e.look, g_pe.look_items = e.look_items, g_pe.look_dofs = e.look_dofs, g_pe.look_apply = 1;
                 for (const auto& [id, v] : e.look_dofs)
                     g_pe.look_of[id] = v;
@@ -5155,7 +5190,15 @@ bool pe_persist(const NpcEdit& e, const std::string& label, bool clear)
         return false;
     fprintf(f,"%s\n",modmee::Document::header);
     fprintf(f, "model %016llx\nlabel %s\nsize %.4f\n", static_cast<unsigned long long>(e.model), label.c_str(), e.size);
-    if (e.look)
+    if (!e.variant.empty()) {
+        fprintf(f,"variant 1\n");
+        for (size_t p=0;p<e.variant.size();) {
+            auto end=e.variant.find('\n',p);
+            if (end==std::string::npos) { fclose(f); DeleteFileW(tmp.c_str()); return false; }
+            fprintf(f,"nv %s\n",e.variant.substr(p,end-p).c_str());
+            p=end+1;
+        }
+    } else if (e.look)
         fprintf(f, "look %016llx\n", static_cast<unsigned long long>(e.look));
     if (e.skin)
         fprintf(f, "skin %d\n", e.skin);
@@ -5201,7 +5244,9 @@ bool pe_apply_all(int session)
     std::sort(e.ctl.begin(), e.ctl.end());
     if (s.look && !s.look_items.empty()) {
         e.look = s.look, e.look_items = s.look_items, e.look_dofs = s.look_dofs;
-        npc_look_split(e);
+        e.variant=s.variant, e.kit=s.kit, e.variant_size=s.variant_size;
+        if (e.variant.empty()) npc_look_split(e);
+        else e.variant_outfit=s.variant_outfit;
     }
     e.wear = s.wear;
     const bool clear = e.ctl.empty() && e.size <= 0 && !e.skin && !e.look && e.wear.empty();
@@ -5274,6 +5319,7 @@ void pe_reset()
     if (s.look) {
         for (const auto& [id, v] : s.look_dofs)
             s.back.insert(id);
+        s.variant.clear(), s.kit=0, s.variant_size=0;
         s.look = 0, s.look_label.clear(), s.look_items.clear(), s.look_dofs.clear(), s.look_of.clear();
         s.look_apply = 1;  // their own pieces go back on the copy
     }
@@ -5333,6 +5379,7 @@ void pe_look_pick(int i)
             return;
         for (const auto& [id, v] : s.look_dofs)
             s.back.insert(id);
+        s.variant.clear(), s.kit=0, s.variant_size=0;
         s.look = 0, s.look_label.clear(), s.look_items.clear(), s.look_dofs.clear(), s.look_of.clear();
         s.look_apply = 1;
         s.changed();
@@ -5357,6 +5404,7 @@ void pe_look_pick(int i)
     }
     for (const auto& [id, v] : s.look_dofs)
         s.back.insert(id);
+    s.variant.clear(), s.kit=0, s.variant_size=0;
     s.look = m, s.look_label = g_people[i].second, s.look_items = r.items, s.look_dofs = r.dofs, s.look_of.clear();
     for (const auto& [id, v] : s.look_dofs)
         s.look_of[id] = v;
@@ -5529,6 +5577,10 @@ void pe_put_saved(int idx)
 // The person as they are in the editor, saved as a character for the story character of their sex.
 void pe_slot_new()
 {
+    if (!g_pe.variant.empty()) {
+        g_cc_note="Story slots store a model only. Use Save variant in the variant preview.";
+        return;
+    }
     PeSession& s = g_pe;
     if (!s.on || !s.base_ok)
         return;
@@ -6514,7 +6566,7 @@ void npc_world_tick()
             request_model(e.look);
             keep[e.look] = g_now;
         }
-        const int hs = e.look && !peds.empty() ? hold_outfit(e.look) : 2;  // the look's person with their outfit, in memory while they are about
+        const int hs = e.look && !peds.empty() ? hold_outfit(e.look,e.kit) : 2;  // the look's person with their outfit, in memory while they are about
         const int hw = !peds.empty() && !e.wear.empty() ? wd_hold_set(e.wear) : 2;  // and the owners of people's own pieces in their set
         const bool dress = !e.look_items.empty() || !e.wear.empty();
         for (const auto& [p, h] : peds) {
@@ -6630,6 +6682,8 @@ void npc_world_tick()
                             }
                     bool off = false;
                     if (worn.empty()) {
+                    } else if (!e.variant.empty() && e.wear.empty()) {
+                        off=!variants::Look::same_items(worn,e.variant_outfit);
                     } else if (!e.look_items.empty() && !e.look_id.empty()) {
                         // the look is gone when most of its own pieces are, or pieces of a body's own that are not the
                         // look's show (their own head, skin, hair)
@@ -6713,6 +6767,10 @@ void npc_world_tick()
             if (e.size > 0 && sn.own > 0 && e.size > sn.own + 0.002f) {  // only upward from their own
                 frame_set(p, std::clamp(e.size, std::max(sn.own, CC_MIN_SIZE), CC_MAX_SIZE) - 1.f);
                 hl_want(p, sn.own, h);  // and straight legs at that size
+            } else if (!e.variant.empty() && e.size==0 && e.variant_size>=CC_MIN_SIZE &&
+                       e.variant_size<=CC_MAX_SIZE && e.variant_size>sn.own+0.002f && sn.own>0) {
+                frame_set(p,e.variant_size-1.f);
+                hl_want(p,sn.own,h);
             }
             if (!sn.said) {
                 sn.said = true;
@@ -7292,6 +7350,7 @@ void cc_unfreeze_tick()
     logf("close unfreeze: check %.1f s after the close - frozen %d%s", 1.0 * g_unfz_step + 1.0, fz, fz == 1 ? " (STILL FROZEN - left as it is)" : " (free)");
     g_unfz_at = -1;
 }
+#include "npc_variants.inc"
 void cc_doll_tick()
 {
     CcDoll& d = g_doll;
@@ -7555,7 +7614,20 @@ void cc_doll_tick()
             }
         }
         const uint64_t model = d.made_of();
-        const std::string why = (prog_frequent() || g_now - d.at > 2.0) ? spawn_ped(model, pos, 0.f, d.task) : std::string("waiting for a busy script");
+        const bool variant=d.model && g_npc.variant && d.model==g_npc.model;
+        const uint32_t kit=variant?g_npc.worn_kit:0;
+        if (variant && (!variants::ui.loading() || !variants::available() ||
+            (kit && hold_outfit(model,kit)!=2))) {
+            if (!variants::ui.loading() || g_now-d.at>10.0) d.want=false,d.st=CcDoll::Off;
+            return;
+        }
+        const bool attempt=prog_frequent() || g_now-d.at>2.0;
+        const std::string why=attempt?spawn_ped(model,pos,0.f,d.task,kit):std::string("waiting for a busy script");
+        if (variant && attempt && !why.empty() && !why.starts_with("no ped task token")) {
+            d.want=false;
+            d.st=CcDoll::Off;
+            return;
+        }
         if (why.empty()) {
             logf("stand-in: asked for a copy (model %016llx) at %.1f %.1f %.1f", (unsigned long long)model, pos.x, pos.y, pos.z);
             d.st = CcDoll::Wait;
@@ -7588,11 +7660,26 @@ void cc_doll_tick()
         return;
     if (d.st == CcDoll::Setup) {
         if (!exists(d.h)) {
+            if (coll_valid(d.coll)) coll_release(d.coll);
             logf("stand-in: the copy disappeared");
             d = CcDoll{};
             return;
         }
         ent_call(nat::FREEZE_ENTITY_POSITION, d.h, 1);
+        if (d.model && g_npc.variant && d.model==g_npc.model) {
+            auto result=variants::ui.loading()?variants::prepare(d):variants::Result::Failed;
+            if (result==variants::Result::Waiting) return;
+            if (result==variants::Result::Failed) {
+                if (coll_valid(d.coll)) coll_release(d.coll);
+                auto h=d.h;
+                auto p=ped_ptr_by_handle(h);
+                delete_ped(d.h);
+                cc_orphan_add(h,d.owner,d.model,0.5,true,p);
+                cc_env_sync({},0,0);
+                d=CcDoll{};
+                return;
+            }
+        }
         if (d.model && g_npc.model == d.model && !g_npc.checked) {  // someone never read: adults only, checked here, fail-closed
             const uintptr_t cp = ped_ptr_by_handle(d.h);
             std::string why = "the copy could not be read";
@@ -7635,7 +7722,7 @@ void cc_doll_tick()
         if (d.ptr && d.who && d.model && d.model == g_npc.model && d.who == g_npc.who) {
             // a person of the world: their own mode (pe_*). The one you play stays the played character: nothing of his
             // (files, look, size, body) is switched to the person and back.
-            {  // what a fresh copy of their model wears: their own look when what they wore is not their own body
+            if (!g_npc.variant) {  // what a fresh copy of their model wears: their own look when what they wore is not their own body
                 const auto fresh = capture(d.h);
                 g_npc.fresh = fresh.size() >= 3 ? fresh : std::vector<Item>{};
                 g_npc.fresh_kit = equipped_outfit(d.h);
@@ -7650,6 +7737,7 @@ void cc_doll_tick()
                 d.mir = 1;  // the person's own pieces go onto the copy (not what is left of someone's look)
             g_cc.page = P_BODY, g_cc.sel = 0, g_cc.top = 0;
             g_cc_note = g_pe.label + ": preview only. Closing discards the preview. Apply to all updates matching NPCs.";
+            if (g_npc.variant) variants::attach();
         } else if (d.ptr && d.who) {
             // F5 can open before the player has a verified base. Keep this
             // untouched copy's defaults local to this preview, before mirroring.
@@ -7760,7 +7848,7 @@ void cc_doll_tick()
                 logf("stand-in: mirror %s after %.2f s", seen ? "confirmed" : superseded ? "superseded" : "unconfirmed", elapsed);
             }
         }
-        if (!gone)
+        if (!gone && !(g_pe.on && variants::ui.page==variants::Browser::Preview))
             wd_copy_tick(d);  // what is picked in the wardrobe goes on at once
         if (!gone && d.veiled) {
             // The body of a look's own person, still unseen. Jason's is dressed by his look machine, which has taken
@@ -7971,7 +8059,7 @@ void pe_look_step(CcDoll& d)
             const uint32_t mid = model_id_of(want_model);
             const auto outfits = model_outfits(want_model);
             IdOut oid{};
-            if (mid != INVALID_MODEL_ID && !outfits.empty() && model_outfit_id(mid, outfits.front().first, oid)) {
+            if (mid != INVALID_MODEL_ID && !outfits.empty() && model_outfit_id(mid, s.kit && modmee::npc::listed(outfits,s.kit)?s.kit:outfits.front().first, oid)) {
                 const uint16_t w = request_model_wearing(mid, oid);
                 if (w & MODEL_REQUEST_INDEX_MASK) {
                     s.word = w, s.mid = mid, s.oid = oid;
@@ -8071,51 +8159,58 @@ void pe_tick()
         std::vector<std::pair<uint32_t, float>> body = read_body(p);
         if (body.size() < 20 && g_now - s.t0 < 4.0)
             return;
-        wchar_t fn[48];
-        swprintf(fn, 48, L"modmee_shape_%08x.txt", s.who);
-        std::vector<std::pair<uint32_t, float>> filed;
-        if (FILE* f = _wfopen((g_dir / fn).c_str(), L"rb")) {
-            unsigned id;
-            float v;
-            while (fscanf(f, "%x %f", &id, &v) == 2 && filed.size() < 2000)
-                if (std::isfinite(v))
-                    filed.emplace_back(id, v);
-            fclose(f);
-        }
-        if (filed.size() >= 20)
-            s.base = std::move(filed);  // the base their saved change was made against
-        else if (body.size() >= 20) {
-            s.base = body;
-            if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wb")) {
-                for (const auto& [id, v] : s.base)
-                    fprintf(f, "%08x %.6f\n", id, v);
+        if (!s.variant.empty() && g_npc.variant) {
+            // Never create or overwrite a model-wide base during preview.
+            s.base=body;
+            s.own=frame_of(p);
+            if (s.own<=0) return;
+        } else {
+            wchar_t fn[48];
+            swprintf(fn, 48, L"modmee_shape_%08x.txt", s.who);
+            std::vector<std::pair<uint32_t, float>> filed;
+            if (FILE* f = _wfopen((g_dir / fn).c_str(), L"rb")) {
+                unsigned id;
+                float v;
+                while (fscanf(f, "%x %f", &id, &v) == 2 && filed.size() < 2000)
+                    if (std::isfinite(v))
+                        filed.emplace_back(id, v);
                 fclose(f);
             }
-        }
-        swprintf(fn, 48, L"modmee_size_%08x.txt", s.who);
-        if (FILE* f = _wfopen((g_dir / fn).c_str(), L"rb")) {
-            float v = 0;
-            if (fscanf(f, "%f", &v) == 1 && v > 0.7f && v < 1.3f)
-                s.own = v;
-            fclose(f);
-        }
-        if (s.own <= 0) {
-            float pm[16];
-            if (safe_read(p + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && std::fabs(pm[7]) < 0.3f && std::fabs(pm[7] - pm[11]) < 1e-5f) {
-                s.own = 1.f + pm[7];
+            if (filed.size() >= 20)
+                s.base = std::move(filed);  // the base their saved change was made against
+            else if (body.size() >= 20) {
+                s.base = body;
                 if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wb")) {
-                    fprintf(f, "%.5f\n", s.own);
+                    for (const auto& [id, v] : s.base)
+                        fprintf(f, "%08x %.6f\n", id, v);
                     fclose(f);
                 }
             }
-        }
-        if (s.base.size() < 20 || s.own <= 0) {
-            if (g_now - s.t0 > 6.0) {
-                logf("person edit: %s - their body could not be read on the copy (%zu controls, size %.3f)", s.label.c_str(), s.base.size(), s.own);
-                g_cc_note = s.label + "'s body could not be read: pick them again.";
-                s.t0 = g_now;  // tried again, quietly
+            swprintf(fn, 48, L"modmee_size_%08x.txt", s.who);
+            if (FILE* f = _wfopen((g_dir / fn).c_str(), L"rb")) {
+                float v = 0;
+                if (fscanf(f, "%f", &v) == 1 && v > 0.7f && v < 1.3f)
+                    s.own = v;
+                fclose(f);
             }
-            return;
+            if (s.own <= 0) {
+                float pm[16];
+                if (safe_read(p + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && std::fabs(pm[7]) < 0.3f && std::fabs(pm[7] - pm[11]) < 1e-5f) {
+                    s.own = 1.f + pm[7];
+                    if (FILE* f = _wfopen((g_dir / fn).c_str(), L"wb")) {
+                        fprintf(f, "%.5f\n", s.own);
+                        fclose(f);
+                    }
+                }
+            }
+            if (s.base.size() < 20 || s.own <= 0) {
+                if (g_now - s.t0 > 6.0) {
+                    logf("person edit: %s - their body could not be read on the copy (%zu controls, size %.3f)", s.label.c_str(), s.base.size(), s.own);
+                    g_cc_note = s.label + "'s body could not be read: pick them again.";
+                    s.t0 = g_now;  // tried again, quietly
+                }
+                return;
+            }
         }
         for (const auto& [id, v] : s.base)
             s.base_of[id] = v;
@@ -8124,6 +8219,9 @@ void pe_tick()
         s.base_ok = true;
         logf("person edit: %s - %zu of their own body controls read on the copy, their own size %.3f", s.label.c_str(), s.base.size(), s.own);
     }
+    if (!s.variant.empty() && s.kit) hold_outfit(s.model,s.kit);
+    if (!s.variant.empty() && !s.size && s.variant_size>=CC_MIN_SIZE && s.variant_size<=CC_MAX_SIZE &&
+        s.variant_size>s.own+0.002f) s.size=s.variant_size;
     const uintptr_t st = store_of(p);
     if (!st)
         return;
@@ -8895,6 +8993,7 @@ void cc_row(CcView& v, int kind, const std::string& text, int act = A_NONE, int 
 }
 // clothmesh.inc: no shape is written while the editor works on another body than the played one's
 bool cm_rest() { return g_bs_on || g_pe.on || (g_subj.on && g_subj.cross); }
+#include "npc_variant_menu.inc"
 // "Shape of the clothes": the worn piece to change, a row per region it has, the piece back as made
 void cm_rows(CcView& v)
 {
@@ -10594,6 +10693,7 @@ void cancel();
 #endif
 void cc_build(CcView& v)
 {
+    if (variants::ui.page==variants::Browser::Preview) g_cc.page=P_PEOPLE;
 #ifndef MODMEE_CHARACTER
     if (!g_cc.open || g_cc.page!=P_OUTFITS || g_pe.on || g_cc.cmp) gtaward::cancel();
 #endif
@@ -10754,6 +10854,8 @@ void cc_build(CcView& v)
                 snprintf(b, sizeof b, "%+.1f mm", g_fs_v[c] * 1000.f);
             cc_row_slider(v, k.label, g_fs_v[c] == 0 ? "as is" : b, g_fs_v[c], k.lo, k.hi, 0, g_fs_v[c] != 0, A_FS, c);
         }
+    } else if (g_cc.page==P_PEOPLE && cc_people_edit() && variants::ui.page!=variants::Browser::Closed) {
+        variants::rows(v);
     } else if (g_cc.page == P_PEOPLE && cc_people_edit()) {
         // Anyone in the game: picked here, edited on the editor's copy, kept for them in the world.
         v.keys = "Type to search   Up/Down choose   Enter: bring them into the editor   Left/Right on a row of choices   PgUp/PgDn page   Esc or F5 close";
@@ -10766,6 +10868,7 @@ void cc_build(CcView& v)
         cc_row(v, 7, "Skin\x1f" "Any skin|White|Latin|Black|East Asian|Middle Eastern|South Asian", A_FSKIN, 0, cc_flags(7, g_cc.f_skin));
         const auto ppl = cc_face_people();
         const int leads=body_preset::lead_rows(v,A_WHO_CARD);
+        if (!g_pe.on) cc_row(v,6,"NPC variants",variants::Open,0,"Browse, capture or import");
         cc_row(v, 6, "The nearest person to you", A_NPC_NEAR, 0, "whoever stands closest");
         snprintf(b, sizeof b, "%zu %s", ppl.size(), ppl.size() == 1 ? "person" : "people");
         cc_row(v, 2, b);
@@ -11199,6 +11302,7 @@ void cc_build(CcView& v)
     v.can_redo = !g_pe.on && !g_cc_redo.empty();
     v.cmp = g_cc.cmp;
     v.can_cmp = !g_pe.on && !(g_subj.on && g_subj.cross);
+    if (variants::ui.page==variants::Browser::Preview) v.can_save=v.can_reset=false;
     v.who = (g_npc_browse || g_pe.on) ? 3 : g_who_played == PERSCHAR_LUCIA ? 1 : g_who_played == PERSCHAR_JASON ? 2 : 0;
     v.npc = g_pe.on ? g_pe.label : std::string();
     v.swap = cc_who_state();
@@ -12845,6 +12949,7 @@ void wd_layer_mode(int mode)
 }
 void cc_press_do(const CcRow& r, int chip)
 {
+    if (variants::press(r)) return;
     if ((r.act == A_FS_RESET || r.act == A_RANDOM_FACE || (r.act == A_DEFAULTS && g_cc.page == P_FACE)) && cc_face_wait()) return;
     if (g_cc.cmp)
         return;
@@ -13893,6 +13998,7 @@ void cc_tick()
     tk_lap("picture rack");
     pe_tick();
     cc_vis_test();
+    variants::tick();
     tk_lap("people edit, tests");
     // wd_slots_tick checks the game's catalog ready flag and walks its
     // table in batches. Do not classify clothes against a partial table.
@@ -14079,6 +14185,7 @@ void cc_tick()
                 cc_toggle();
             return;
         }
+        if (variants::ui.page==variants::Browser::Preview && (e.type==27 || e.type==28 || e.type==18)) continue;
         if (g_ccm.st) {
             // Only the bound stop row may interrupt a measurement. Drop queued edits.
             if (e.type == 4 && row_ok(e.a) && now.rows[e.a].act == A_MEASURE) {
@@ -14541,6 +14648,8 @@ void cc_tick()
                 g_cc.sel = 0;
                 su_prev_back("the search was emptied");  // (12-10 test: the piece tried on counted as worn and stayed on)
                 g_su_reselect = true;  // shop-ui: back on the worn row (the row at the old place would be tried on)
+            } else if (g_cc.page==P_PEOPLE && variants::ui.page!=variants::Browser::Closed) {
+                variants::back();
             } else {
                 if (ph.b) cc_pad_closing(cpad::B);
                 if(g_wd_close_fit.take(true))cc_toggle();

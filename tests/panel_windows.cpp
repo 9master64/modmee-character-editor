@@ -189,6 +189,48 @@ int main(int argc,char** argv) {
         v.tabs={"Character","Face","Body","Clothes","Hair","Settings"};
         v.tab_changed.resize(v.tabs.size());
         v.keys="Keyboard";
+        {
+            const auto previous=v;
+            v.who=3;
+            v.tab=1;
+            v.tabs={"Character","Choose who to edit"};
+            v.tab_changed.resize(2);
+            v.base="NPC variants";
+            auto& state=variants::ui;
+            state.page=variants::Browser::Outfits;
+            state.model=21;
+            state.kits={{5,true},{99,false},{101,true}};
+            v.ver=++ver;
+            variants::rows(v);
+            if (v.rows.size()!=7 || v.rows[5].act!=variants::Kit || v.rows[5].arg!=1) return 81;
+            v.sel=5;
+            CcEv queued;
+            queued.type=editor_input::Press;
+            queued.a=v.sel;
+            if (!queued.bind(v) || !queued.matches_row(v) || !su_render(v,w,width,height)) return 82;
+            ++state.revision;
+            v.rows.clear();
+            variants::rows(v);
+            if (queued.matches_row(v)) return 83;
+            state.page=variants::Browser::Preview;
+            state.session=27;
+            state.checked=state.equipped=true;
+            state.target.model=21;
+            state.target.kit=99;
+            state.target.frame=state.target.size=1;
+            state.target.outfit={{1,3},{2,4},{3,5}};
+            g_pe.base_ok=true;
+            v.rows.clear();
+            v.ver=++ver;
+            v.npc="Test NPC";
+            v.npc_session=state.session;
+            variants::rows(v);
+            if (v.rows.back().act!=variants::Export || !su_render(v,w,width,height)) return 84;
+            g_pe.base_ok=false;
+            state=variants::Browser{};
+            v=previous;
+            printf("PASS NPC outfit rows, stale click rejection and partial preview at %d pixels\n",height);
+        }
         for (int grid:{0,1}) {
             v.tab=grid ? 3 : 2;
             v.ver=++ver;

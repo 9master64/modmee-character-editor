@@ -25,6 +25,10 @@ int su_load_step()
         return 2;
     if (!d.ptr)
         return 2;
+    // Variant setup already streamed and verified the outfit on this copy.
+    // The normal wardrobe is suspended until the draft is accepted.
+    if (g_pe.on && variants::ui.page==variants::Browser::Preview)
+        return g_pe.base_ok && variants::ui.checked ? 4 : 3;
     if (wd_copy_asking() || g_wd_copy_gen != g_wd_gen)
         return 2;
     // its look: a copy kept unseen until it wears the look, the look machines at work on it, a person's look going on
@@ -62,7 +66,7 @@ void su_load_fill(CcView& v)
         if (d.model || g_pe.on) {
             L.slot = 3;
             L.who = g_npc.label.empty() ? std::string("This person") : g_npc.label;
-            L.how = "A person of the world - what you change stays on them in the world";
+            L.how = "NPC preview only. Apply to all requires confirmation.";
         } else if (who == PERSCHAR_JASON) {
             L.slot = 2, L.who = "Jason";
             L.how = "Story character, in the clothes he wears in the game";

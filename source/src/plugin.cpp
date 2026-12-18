@@ -60,6 +60,7 @@
 #include "core/appearance.hpp"
 #include "core/document.hpp"
 #include "core/snapshot.hpp"
+#include "core/npc_variant.hpp"
 #ifdef MODMEE_CHARACTER
 #include "characters/mesh_check.hpp"
 #endif
@@ -94,7 +95,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.39.0-rc.1"
+#define CORE_VERSION "0.39.0-rc.2"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -820,8 +821,9 @@ uint32_t model_id_of(uint64_t hash)
         return INVALID_MODEL_ID;
     return id;
 }
-std::vector<std::pair<uint32_t, bool>> model_outfits(uint64_t hash)
+std::vector<std::pair<uint32_t, bool>> model_outfits(uint64_t hash,bool* complete=nullptr)
 {
+    if (complete) *complete=false;
     std::vector<std::pair<uint32_t, bool>> out;
     auto f = reinterpret_cast<uintptr_t (*)(uint64_t)>(g_base + S_PED_OUTFIT_LIST.rva);
     const uintptr_t list = f(hash);
@@ -834,7 +836,8 @@ std::vector<std::pair<uint32_t, bool>> model_outfits(uint64_t hash)
         uint8_t pick = 0;
         if (!rd(data + 0x20 * size_t(i), h))
             break;
-        rd(data + 0x20 * size_t(i) + 0x18, pick);
+        if (!rd(data + 0x20 * size_t(i) + 0x18, pick) && complete) return {};
+        if (complete && i+1==n) *complete=true;
         if (h)
             out.emplace_back(h, pick != 0);
     }
@@ -1182,7 +1185,7 @@ struct SpawnTask {
 };
 uint32_t cur_script_key(uintptr_t* thr_out);  // below: the running script thread's id
 // Returns "" on success or why it could not start.
-std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTask& t)
+std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTask& t, uint32_t kit=0)
 {
     t = {};
     int slot = -1;
@@ -1200,7 +1203,7 @@ std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTa
     nc.push_u64(0);  // network object
     nc.push_u64(1);  // script host ped
     nc.push_u64(0);  // unread slot
-    nc.push_u64(0);  // outfit: the model's default
+    nc.push_u64(kit);  // zero preserves the ordinary model default
     nc.push_u64(static_cast<uint32_t>(-15793149));
     nc.push_u64(1);  // ground height offset
     nc.push_u64(0);  // meta tags
