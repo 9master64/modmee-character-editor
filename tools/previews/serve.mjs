@@ -7,7 +7,7 @@ import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
 import {setTimeout as delay} from 'node:timers/promises';
 const here=path.dirname(fileURLToPath(import.meta.url));
-const [browser,three,dir='cards',variant='both',limit='0',scope='story']=process.argv.slice(2);
+const [browser,three,dir='cards',variant='both',limit='0',scope='story',mode='default']=process.argv.slice(2);
 const root=path.resolve(dir);
 const dataDir='';
 const dataset=scope==='npc'?dataDir+'npc-map.json':'map.json';
@@ -31,7 +31,7 @@ const route='/'+randomUUID()+'/';
 const profile=fs.mkdtempSync(path.resolve('edge-'));
 fs.mkdirSync(root,{recursive:true});
 const log=(...a)=>console.log(new Date().toISOString(),...a);
-let done=false,err=false,last=Date.now(),writes=0;
+let done=false,err=false,last=Date.now(),writes=0,started=false;
 const server=http.createServer(async(req,res)=>{
     const finish=(code,data='')=>{res.writeHead(code);res.end(data)};
     try{
@@ -61,8 +61,11 @@ const server=http.createServer(async(req,res)=>{
             res.setHeader('Content-Security-Policy',"default-src 'self'; img-src 'self' blob:; object-src 'none'");
             return finish(200,'<!doctype html><script type="module" src="render.mjs"></script>');
         }
-        if(key==='job.json')return finish(200,JSON.stringify({rows:todo.slice(0,+limit||todo.length),
-            index,base:scope==='story'&&todo.some(x=>['hair','beard'].includes(x.slot))?read('base.json'):{},decor:read(prefix+'decor.json'),variant,scope,missing:read(prefix+'missing-decals.json')}));
+        if(key==='job.json'){
+            started=true;
+            return finish(200,JSON.stringify({rows:todo.slice(0,+limit||todo.length),
+                index,base:scope==='story'&&todo.some(x=>['hair','beard'].includes(x.slot))?read('base.json'):{},decor:read(prefix+'decor.json'),variant,scope,missing:read(prefix+'missing-decals.json')}));
+        }
         let file;
         if(key==='render.mjs'||key==='three.js'){
             res.setHeader('Content-Type','text/javascript');
@@ -78,17 +81,24 @@ const server=http.createServer(async(req,res)=>{
 });
 await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));
 const child=spawn(browser,['--headless=new','--no-first-run','--no-default-browser-check','--disable-sync',
+    ...(mode==='software'?['--use-gl=angle','--use-angle=swiftshader']:[]),
     '--disable-background-networking','--disable-extensions','--disable-component-update','--disable-background-timer-throttling',
     '--no-proxy-server','--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1',
     '--user-data-dir='+profile,'--remote-debugging-port=0','--remote-debugging-address=127.0.0.1',
     'http://127.0.0.1:'+server.address().port+route],{windowsHide:true,stdio:'ignore'});
-log('browser',child.pid,'available',todo.length,'total',rows.length);
+let launchError;
+child.once('error',e=>{launchError=e});
+const running=()=>!launchError&&child.exitCode===null&&child.signalCode===null;
+log('browser',child.pid,mode,'available',todo.length,'total',rows.length);
 try {
-    while(!done && child.exitCode===null && Date.now()-last<120000)await delay(500);
-    if(err||!done||!writes)throw Error('incomplete render');
+    while(!done && running() && Date.now()-last<(started?120000:30000))await delay(500);
+    if(launchError)throw Error('Browser launch failed: '+launchError.code);
+    if(!done)throw Error(!running()?'Browser exited before completion: '+(child.signalCode??child.exitCode):
+        started?'No renderer progress for 120 seconds':'Browser did not start the local renderer within 30 seconds');
+    if(err||!writes)throw Error('No complete preview batch');
 }finally{
     server.close();
-    if(child.exitCode===null){
+    if(running()){
         const [port,dev]=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').trim().split(/\r?\n/);
         const ws=new WebSocket('ws://127.0.0.1:'+port+dev);
         ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Browser.close'}));

@@ -1,5 +1,11 @@
-Modmee Character Editor 0.38.5
+Modmee Character Editor 0.38.5  /  Preview fix 1
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
+
+Already using 0.38.5? Close the game and runner. Extract this entire ZIP
+to a new folder, run Install Modmee.exe, select your existing VISE folder
+and choose Build pictures. You can skip installation. Keep your cache.
+The renderer retries in software and can switch between Edge and Chrome.
+It reuses verified indexes. Previously rendered pictures may rebuild.
 
 1. Close the game and back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.

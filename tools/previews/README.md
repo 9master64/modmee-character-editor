@@ -10,6 +10,10 @@ The installer processes watches, necklaces, earrings, bracelets and rings before
 
 On success, the tool publishes a checked pack to `plugins\modmee_thumbs\stock.msc` beside the installed editor. A previous pack is preserved as `stock-<sha256>.bak`. The installer’s plugin Undo leaves user-generated files alone. To restore an older pack, close the game, preserve the current file and copy the selected backup to `stock.msc`. Start the game and open F5. **Settings → Pictures → Local item pictures** controls display. The default `stock_cards=2` uses stock cards first. Use 1 for older body pictures first or 0 to ignore stock cards.
 
+## If rendering stops
+
+Preview fix 1 retries the same exported batch in software mode, then tries another detected browser if available. The next batch starts with the last working choice. An explicit `--browser` restricts retries to that executable. Browser profiles are temporary. If rendering still stops, record the browser, mode and first error shown in the installer. Keep your local cache. Updated scripts can cause pictures to rebuild while retaining the verified game index.
+
 ## If a download stops
 
 For a secure channel error at `Getting python.zip` in 0.37.1, extract the corrected installer package to a fresh folder. Close the game and launcher, open the new installer, select the existing VISE folder and choose **Build pictures**. You can keep your installed editor. The installer uses the Windows TLS defaults and retries a failed negotiation once with TLS 1.2. It verifies certificates and SHA-256 hashes. If it still fails, record the file name, host and error shown in the installer. Check the Windows clock, updates and HTTPS proxy settings.

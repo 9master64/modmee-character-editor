@@ -126,6 +126,45 @@ def mapped(a,root,scope,story=None):
         return rows,read('npc-multi.json')
 
 
+def render_cards(a,scope,rows):
+    # Never mix partial output between browsers. A retry shares only the
+    # already-exported meshes and textures, and stays in the supervised job.
+    choices=[(browser,mode) for browser in a.browsers for mode in ('default','software')]
+    preferred=getattr(a,'working_renderer',None)
+    if preferred in choices:
+        choices.remove(preferred)
+        choices.insert(0,preferred)
+    for attempt,(browser,mode) in enumerate(choices):
+        dest=Path('cards' if not attempt else f'retry-{attempt}')
+        label=f'{browser.name} ({mode})'
+        print('Trying' if not attempt else 'Retrying locally with',label,flush=True)
+        result=sp.run([str(a.node),str(HERE/'serve.mjs'),str(browser),str(a.three),
+                       str(dest),'A','0',scope,mode],creationflags=FLAGS,timeout=1800,
+                      stdout=sp.PIPE,stderr=sp.PIPE)
+        error=dest/'error.json'
+        complete=dest/'complete.json'
+        if error.is_file():
+            why=str(read(error).get('error') or 'Unknown renderer error').partition('\n')[0]
+        elif complete.is_file():
+            report=read(complete)
+            if not result.returncode and not report['failed'] and report['rendered']['A']==len(rows):
+                try:
+                    for r in rows.values():
+                        image((dest/'A'/r['body']/r['state']/(r['item']+'.png')).read_bytes(),'png')
+                except (ValueError,OSError,SyntaxError) as e:
+                    why=f"Invalid picture for {r['item']}: {type(e).__name__}"
+                else:
+                    a.working_renderer=(browser,mode)
+                    return dest
+            else:
+                why=f"Rendered {report['rendered']['A']}/{len(rows)}. First failures: {report['failed'][:2]}"
+        else:
+            lines=result.stderr.decode('utf8','replace').splitlines()
+            why=next((s for s in lines if re.match(r'^\w*Error[: ]',s)), 'No completion report')
+        print(f'{label} exited {result.returncode}: {why[:300]}',flush=True)
+    raise RuntimeError('No renderer completed the batch. Check the errors above. Keep your cache and retry.')
+
+
 def render(a,scope,rows,base):
     print('Exporting',len(rows),scope,'items')
     is_npc=scope=='npc'
@@ -152,12 +191,8 @@ def render(a,scope,rows,base):
         if needs and r['slot'] not in ('hair','beard') and key not in baked:
             raise ValueError('Missing colour override '+key)
     print('Rendering',len(rows),'cards')
-    sp.run([str(a.node),str(HERE/'serve.mjs'),str(a.browser),str(a.three),'cards','A','0',scope],
-           check=True,creationflags=FLAGS,timeout=1800)
-    report=read('cards/complete.json')
-    if report['failed'] or report['rendered']['A']!=len(rows):
-        raise ValueError('Incomplete render: '+str(report['failed'][:3]))
-    return read(prefix+'missing-decals.json')
+    cards=render_cards(a,scope,rows)
+    return cards,read(prefix+'missing-decals.json')
 
 
 def valid_card(path,fmt):
@@ -200,11 +235,11 @@ def fill(a,scope,rows,base,cache,paths,scratch,ready):
         space(scratch,8)
         batch={k:todo[k][0] for k in keys[i:i+(64 if not paths else 256)]}
         with tempfile.TemporaryDirectory(dir=scratch,ignore_cleanup_errors=True) as folder, cwd(folder):
-            misses=render(a,scope,batch,base)
+            cards,misses=render(a,scope,batch,base)
             if misses:
                 print(len(misses),'unresolved decal textures. Colours and logos are approximate.')
             for k,r in batch.items():
-                f=Path('cards/A',r['body'],r['state'],r['item']+'.png')
+                f=cards/'A'/r['body']/r['state']/(r['item']+'.png')
                 store_card(todo[k][1],f.read_bytes(),a.format)
                 paths[k]=todo[k][1]
         i+=len(batch)

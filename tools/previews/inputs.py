@@ -120,7 +120,7 @@ def game_key(a):
 
 def tool_key(a,include_catalog=True):
     import PIL
-    paths=[HERE/p for p in SCRIPTS]+[a.three,a.node,a.browser]
+    paths=[HERE/p for p in SCRIPTS]+[a.three,a.node,*a.browsers]
     if include_catalog:paths.extend(a.catalog)
     return digest(encode([PIL.__version__,sys.version,[(p.name,filehash(p)) for p in paths]]))
 
@@ -163,17 +163,19 @@ def setup(a):
         raise ValueError('Supply the standalone Three.js r169 module')
     browsers=[Path(os.environ[k])/name for k in ('ProgramFiles(x86)','ProgramFiles') if k in os.environ
               for name in ('Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe')]
-    browser=a.browser or next((p for p in browsers if p.is_file()),None)
-    if not browser:raise ValueError('Specify an installed Edge or Chrome with --browser')
-    a.browser=require(browser)
+    # Only try another browser for auto-discovery. Respect an explicit --browser.
+    found=[a.browser] if a.browser else [p for p in browsers if p.is_file()]
+    if not found:raise ValueError('Specify an installed Edge or Chrome with --browser')
+    a.browsers=list(dict.fromkeys(require(p) for p in found))
+    a.browser=a.browsers[0]
     os.environ['NoDefaultCurrentDirectoryInExePath']='1'
     node=shutil.which(a.node)
     if not node:raise ValueError('Specify an installed Node 22+ with --node')
     a.node=require(node)
-    if os.name=='nt' and any(p.suffix.lower()!='.exe' for p in (a.node,a.browser)):
+    if os.name=='nt' and any(p.suffix.lower()!='.exe' for p in (a.node,*a.browsers)):
         raise ValueError('Supply trusted local .exe files for Node and the browser')
     from previews import GAME
-    for p in (a.node,a.browser):
+    for p in (a.node,*a.browsers):
         if p.is_relative_to(a.game) or GAME.search(p.name) or p.stem.lower() in {x.lower().removesuffix('.exe') for x in a.runner}:
             raise ValueError('Invalid tool location or name')
     for k in list(os.environ):
