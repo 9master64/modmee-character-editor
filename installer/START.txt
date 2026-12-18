@@ -1,12 +1,12 @@
-Modmee Character Editor 0.39.0-rc.3   |   EXPERIMENTAL
+Modmee Character Editor 0.39.0-rc.4   |   EXPERIMENTAL
 Windows x64   |   Universal installer   |   GPL-3.0-or-later
 
-1. Close the game and back up your saves. Check that VISE is already
+1. Close the game and launcher. Back up your saves. Check that VISE is already
    installed. Extract this whole ZIP to its own folder.
 2. Run Install Modmee.exe. It is unsigned, works offline and requires no
    Python. Check the destination. If your runner is elsewhere, drop its
    folder into the window or click Browse. Select one result if prompted.
-3. Leave the VISE checkbox clear to install only Modmee. Check it to
+3. Leave the VISE checkbox clear to keep your runtime. Check it to
    update an older supported VISE installation to 0.8.0. Review the exact
    files and confirm. Keep this folder if you might want to undo changes.
 4. Optional. Use Build pictures before launching. Select the game data
@@ -14,14 +14,64 @@ Windows x64   |   Universal installer   |   GPL-3.0-or-later
    verified tools for local generation. Allow 20 GiB on the system drive
    and tens of minutes. Keep the game and launcher closed. Run again
    to resume. A previous stock.msc is backed up before replacement.
-5. On LMB, enable VISE in the launcher. Start the game. Check F4 first,
-   close the VISE menu, then press F5 in free roam.
+5. On LMB, enable VISE if the launcher has a switch. Check the path in
+   vise.log. If installed, the VISE menu normally uses Insert on new
+   installs and F4 on upgrades. Close it before using F5 in free roam.
+
+LMB before launch
+
+Select the folder with larp-launcher.exe. Use the active VISE location
+shown in vise.log. Install VISE first if needed. Supported Windows layouts
+are bin with xinput1_4.dll, or bin\vise with bin\mods\vise_loader.dll.
+Setup checks bin\larp.exe and bin\version.json. A folder name alone does
+not identify LMB. Check the destination and settings in the confirmation.
+
+On install, repair or optional VISE upgrade, setup turns off the LMB lock
+optimization for this runner. The change affects every launch from this
+folder until reverted. Queue and frame heap optimizations also turn off.
+Performance may change. No global environment changes or launcher patches.
+
+  0.6.0 or 0.6.3 desktop and stock launcher.cmd scripts
+  In env.ini beside bin, use LARP_TTAS_SPINFIX=0 without quotes.
+
+  0.7.0 experimental, hotfix1 or hotfix2 desktop, schema 1
+  In lmb.toml beside bin, use LARP_TTAS_SPINFIX = "0" under [overrides].
+  Finish any pending settings migration in LMB first. Close it and retry.
+  The hotfix package guides describe this format. Live behavior is untested.
+
+Setup updates a conflicting value in place. If the active config enables
+recomp sync via LARP_RECOMP or LARP_RECOMP_SYNC, setup also sets
+LARP_RECOMP_SYNC to zero with the same syntax. Other modules stay as set.
+If asked to resolve duplicate entries, back up the config and keep one
+active key and one [overrides] section. Use UTF-8 without BOM, LF or CRLF.
+For 0.6 use # for comments. Do not mix 0.6 scripts into a 0.7 installation.
+
+Start LMB normally after setup. The desktop launcher applies explicit
+overrides before starting the engine. Setup does not run on every launch.
+After changing launcher versions or resetting settings, rerun this installer
+even if the editor is current. Close the launcher before undoing. If LMB
+has rewritten the file, Undo keeps those later edits. Compare 0.bak in
+the indicated backup with the current config and restore only the affected
+keys. If the file was created, remove the added overrides to revert them.
+
+Manual plugin copies, direct engine starts, external wrappers and other
+versions or layouts have no guaranteed automatic adjustment. Check their
+own settings and inherited sync options. Never assume shell variables win.
+For manual changes, back up the active file, edit one key in place using
+the format above, then fully restart. Restore the backup to undo.
+
+If startup still fails, check plugins\modmee_diagnostics.txt in the active
+VISE folder. An enter mismatch can indicate TTAS or recomp sync. Check
+the runner log for LARP_TTAS_SPINFIX active or partial and surgical recomp
+[sync]. Leave mismatch can also indicate sync. Unreadable sites or lookup
+failures need separate investigation. All three checks remain mandatory.
+
+The wardrobe now retries incomplete reads within limits and retains known
+slots on failed refresh. A partial index may omit items. For missing clothes
+(#85), save diagnostics from Saved characters and include one missing item
+and your active filters. Startup and clothing outcomes remain unverified.
 
 New in this experiment
-
-The installer checks for the LMB loader and keeps custom input on upgrade.
-Startup and missing clothing reports remain open. Outfit checks can still
-return incomplete records. Back up profiles before trying this version.
 
 F5 > Saved characters
 Save current character, type a name and press Enter. Share with Ctrl+C.
@@ -164,9 +214,9 @@ preserved. Undo covers installer changes only. It does not restore saves,
 user settings or models installed separately.
 
 For a manual editor-only install, copy payload\editor\plugins into the
-folder containing vise_core.dll. On LMB this is normally bin\vise.
+folder containing vise_core.dll. On LMB check bin or bin\vise.
 Keep the launcher's own loader and input configuration. Never copy the
-runtime payload by hand. A manual copy has no installer backup.
+runtime payload by hand. A manual copy has no installer backup or LMB adjustment.
 
 This build has passed offline tests. Gameplay across runners remains
 unverified. For a menu failure, report your runner and VISE versions,

@@ -27,14 +27,14 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## Experimental 0.39.0-rc.3
+## Experimental 0.39.0-rc.4
 
-**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.3)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
+**[Download the Windows x64 experiment](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.39.0-rc.4)** · [Latest stable](https://github.com/Modmee/modmee-character-editor/releases/latest)
 
 - **[Sharing and recovery](CHARACTER-SHARING.md)** — Save an edited NPC as one `.mmchar` file with its original snapshot and supported edits. Import adds a local copy. Press Enter on that copy to preview it. Recovery copies let you restore earlier versions.
 - **NPC outfits** — Wardrobe edits keep the NPC's head and eyes when a shared item would have triggered the player fallback. The editor checks actor identity and outfit reads again before applying queued changes.
 - **Companions and skin** — Each lead keeps separate saved proportions across switches. Scaling pauses when the companion is ambiguous. The editor discards late skin results if the selection changed.
-- **LMB installer** — Checks for the loader and preserves custom input on upgrade. Startup and missing clothing reports remain open ([#75](https://github.com/Modmee/modmee-character-editor/issues/75), [#76](https://github.com/Modmee/modmee-character-editor/issues/76), [#85](https://github.com/Modmee/modmee-character-editor/issues/85)).
+- **LMB installer** — Applies local prelaunch lock settings on supported installations and preserves custom input on upgrade. Startup and missing clothing reports remain open ([#75](https://github.com/Modmee/modmee-character-editor/issues/75), [#76](https://github.com/Modmee/modmee-character-editor/issues/76), [#85](https://github.com/Modmee/modmee-character-editor/issues/85)).
 - **[NPC variants](NPC-VARIANTS.md)** — Open F5 → Character → Any person → NPC variants. Preview a stock outfit or capture a nearby adult. Save multiple looks for the same model and outfit. Use [Saved characters](CHARACTER-SHARING.md) to share the original and private edits together.
 - **Match limits** — Hidden face data can vary. Hair colour IDs are compared only. Partial means some fields were unavailable or different. Check the preview before applying a look to the whole model.
 - **Jason's whole look.** With `body_meshes=0`, Everything keeps Jason's verified native torso and legs for same-rig looks, with or without donor clothes. Incompatible rigs are refused. The saved donor and default `body_meshes=1` stay unchanged.
@@ -192,7 +192,7 @@ This is a test build. Keep a separate save. The editor uses existing profiles an
 
 1. Close the game and extract the whole **Universal** ZIP into its own folder. Run **Install Modmee.exe**. The installer works offline with an existing Windows x64 VISE installation.
 2. Check the detected folder. If needed, drag a runner folder onto the installer or choose **Browse**. Pick one destination when several are found.
-3. The default installs only Modmee. Select **Also update VISE to 0.8.0** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, configuration, saves and numbered character slots in place.
+3. The default keeps your current VISE runtime. Select **Also update VISE to 0.8.0** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, saves and numbered character slots in place. On supported LMB versions, review the local lock settings below.
 4. Start the game, check F4, then try F5 in free roam. For a manual editor-only copy, merge `payload\editor\plugins` into the folder containing `vise_core.dll`. Manual copies have no automatic backup.
 
 To undo, close the game and reopen the same installer. Choose the same folder and **Undo last install**. Backups are under `Modmee-backups`. **Recover** resumes an interrupted rollback. Later edits are protected. The ZIP includes the complete Modmee source in `Modmee-source.zip`.
@@ -201,9 +201,20 @@ To undo, close the game and reopen the same installer. Choose the same folder an
 
 LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The optional upgrade uses [VISE 0.8.0](https://github.com/letilav0/VISE/releases/tag/v0.8.0).
 
-1. Select the LMB folder containing `launcher.cmd` in the universal installer. For custom characters on stock LMB, select the VISE upgrade.
-2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
-3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
+1. Close LMB and select the folder containing `larp-launcher.exe`. Install VISE separately if necessary. Check the active location in `vise.log`. Supported layouts are [VISE directly in `bin`](https://github.com/letilav0/VISE/blob/v0.8.0/docs/launcher-integration.md) with `xinput1_4.dll` or `bin\vise` with `bin\mods\vise_loader.dll`. Setup also checks `bin\larp.exe` and `bin\version.json`.
+2. Review the confirmation. **Install Modmee** backs up and applies `LARP_TTAS_SPINFIX=0` before the next launch, including on a repair or optional VISE upgrade. If the active config opts into recomp sync, the installer also sets `LARP_RECOMP_SYNC=0` without changing other modules. Conflicting values are replaced. This disables queue and frame heap optimizations as well. Performance may change for all launches in this folder.
+3. Launch normally. Reopen the installer after resetting settings or changing LMB versions. Nothing runs in the background. Manual plugin copies, direct engine launches, external wrappers and unrecognized layouts are outside automatic support. Close the VISE menu before pressing F5.
+
+| Detected LMB | Settings beside `bin` |
+| --- | --- |
+| 0.6.0 and 0.6.3 | [Desktop](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/launcher/apps/larp-launcher/src/frontier.rs#L676-L685) and [stock launcher.cmd](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/packaging/frontier-launcher/bin/launch.ps1#L1488-L1513) apply `env.ini` overrides last. |
+| 0.7.0 experimental, hotfix1 and hotfix2 | Desktop reads [schema 1 lmb.toml](https://github.com/larp-more-better/larp-more-better/blob/v0.7.0-experimental/launcher/apps/larp-launcher/src/frontier.rs#L1603-L1616). Setup writes `LARP_TTAS_SPINFIX = "0"` in `[overrides]`. Finish any pending settings migration first. Hotfix support is based on package metadata and guides. |
+
+**Undo last install** restores unchanged settings or removes a file created by setup. If the launcher has since rewritten that file, Undo leaves the later edits intact and reports the path. Compare with the original in `0.bak` when present and restore only the affected keys. See [START HERE](installer/START.txt) for conflicts and manual recovery. No launcher or game binary is modified.
+
+If F5 fails after core initialization, check the active `plugins\modmee_diagnostics.txt`. An **enter mismatch** can result from [LMB's default lock optimization](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/apps/larp/src/hooks.rs#L3817-L3849). Check the matching runner log and follow the [reversible configuration steps](installer/START.txt) before launch. An optional [sync optimization](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/crates/larp-recomp/src/sync.rs#L1017-L1047) can also change either lock. The editor still stops on any failed validation. These settings need in-game confirmation.
+
+For a short list, save diagnostics under Saved characters after indexing. Include the version numbers, scan status, counts and one missing item. A partial scan retains verified rows. An unavailable scan provides no extra rows. Ready describes indexing health, not coverage of every pack or filter.
 
 With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Play as [name]** keeps the story player in control and mirrors the pose. **Switch bodies** switches control and has no story inventory or imported model sliders. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
 

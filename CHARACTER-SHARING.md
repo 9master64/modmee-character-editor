@@ -1,6 +1,6 @@
 # Saving and sharing characters
 
-Experimental 0.39.0-rc.3. Use the same build on both sides for edited NPCs. Tests used disposable profiles and simulated actors. Gameplay verification is pending.
+Experimental 0.39.0-rc.4. Use the same build on both sides for edited NPCs. Tests used disposable profiles and simulated actors. Gameplay verification is pending.
 
 ## F5 → Saved characters
 

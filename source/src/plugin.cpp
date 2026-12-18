@@ -95,7 +95,7 @@
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
 
-#define CORE_VERSION "0.39.0-rc.3"
+#define CORE_VERSION "0.39.0-rc.4"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -369,17 +369,49 @@ bool rd(uintptr_t a, T& v)
 {
     return a > 0x10000 && safe_read(a, &v, sizeof(T));
 }
-bool site_ok(const Site& s)
+enum class PoolResult { Ok, Unreadable, Mismatch };
+PoolResult site_result(const Site& s)
 {
     uint8_t buf[32] = {};
-    return g_base && safe_read(g_base + s.rva, buf, s.bytes.size()) && memcmp(buf, s.bytes.data(), s.bytes.size()) == 0;
+    if (!g_base || s.bytes.empty() || s.bytes.size() > sizeof buf ||
+        !safe_read(g_base + s.rva, buf, s.bytes.size()))
+        return PoolResult::Unreadable;
+    return memcmp(buf, s.bytes.data(), s.bytes.size()) == 0 ? PoolResult::Ok : PoolResult::Mismatch;
+}
+bool site_ok(const Site& s) { return site_result(s) == PoolResult::Ok; }
+
+// Capture only the first failure during final editor validation. No extra reads.
+const char* g_pool_note = "not checked";
+const char* pool_note() { return g_pool_note; }
+// A lock mismatch is consistent with a runner optimization, not proof of one.
+// This advice never affects validation and never changes the launcher.
+const char* pool_hint()
+{
+    if (strcmp(pool_note(), "enter mismatch") == 0)
+        return "On LMB check the runner log for LARP_TTAS_SPINFIX. See START HERE for LARP_TTAS_SPINFIX=0 and optional LARP_RECOMP_SYNC.";
+    if (strcmp(pool_note(), "leave mismatch") == 0)
+        return "On LMB check the runner log for surgical recomp [sync]. See START HERE for LARP_RECOMP_SYNC.";
+    return "";
+}
+bool editor_pool_ok()
+{
+    for (const Site* site : {&S_OUTFIT_LOOKUP, &S_LOCK_ENTER, &S_LOCK_LEAVE}) {
+        const auto result = site_result(*site);
+        if (result == PoolResult::Ok) continue;
+        const bool read = result == PoolResult::Mismatch;
+        if (site == &S_OUTFIT_LOOKUP) g_pool_note = read ? "lookup mismatch" : "lookup unreadable";
+        else if (site == &S_LOCK_ENTER) g_pool_note = read ? "enter mismatch" : "enter unreadable";
+        else g_pool_note = read ? "leave mismatch" : "leave unreadable";
+        return false;
+    }
+    g_pool_note = "ok";
+    return true;
 }
 
 // The game's image: found by its PE header when the runner keeps one (whatever size the header says: runners map the
 // game their own way), else by the outfit look-up's code in executable memory, else the biggest image in the process
-// is taken as the game. The mod never stops over it: each part checks its own addresses before it uses them
-// (site_ok), and a part whose code is not 1.0.2.1's stays off and says so in the log.
-int g_image_how = 0;  // 1 = by its header, 2 = by its code
+// is taken as a candidate. The final outfit checks are mandatory even for this fallback.
+int g_image_how = 0;  // 1 = header, 2 = code, 3 = largest image
 bool readable(uintptr_t a, size_t n);
 bool pool_sites_at(uintptr_t b)
 {
@@ -5325,7 +5357,7 @@ void VISE_CALL on_tick(void*, double dt)
             }
             return;
         }
-        g_pool_ok = site_ok(S_OUTFIT_LOOKUP) && site_ok(S_LOCK_ENTER) && site_ok(S_LOCK_LEAVE);
+        g_pool_ok = editor_pool_ok();
         g_req_ok = site_ok(S_OUTFIT_REQUEST);
         g_shape_ok = site_ok(S_ENTITY_FROM_ID) && site_ok(S_SET_FLOAT_PARAM);
         g_wear_ok = site_ok(S_ARCHETYPE_FROM_HASH) && site_ok(S_MODEL_REQUEST) && site_ok(S_MODEL_REQUEST_LOADED) && site_ok(S_PED_OUTFIT_LIST) &&
@@ -5345,7 +5377,8 @@ void VISE_CALL on_tick(void*, double dt)
         }
         logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
         if (!g_pool_ok) {
-            logf("outfit pool code differs from 1.0.2.1 - stopping");
+            logf("outfit pool validation failed (%s) - stopping before editor input", pool_note());
+            if (*pool_hint()) logf("%s", pool_hint());
             cc_local_report();
             g_stage = Stage::Broken;
             return;

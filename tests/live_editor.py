@@ -22,6 +22,10 @@ def expect(log, status, *required):
     got, notes = check(log.splitlines(), "sample", "lucia", required)
     assert got == status, (status, got, notes)
 
+for stop in ("outfit pool MISMATCH", "outfit pool code differs from 1.0.2.1 - stopping",
+             "outfit pool validation failed (enter unreadable) - stopping before editor input"):
+    expect(good + stop, 1)
+    expect(good + stop + "\n" + good, 0)
 expect(good, 0, "face-layout", "iris-layout", "jaw", "iris-apply", "timing")
 expect(load + slider + error + move, 1, "jaw")
 expect(load + error + good, 0, "jaw")

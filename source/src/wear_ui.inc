@@ -226,10 +226,23 @@ struct WdExtraBuild {
         g_wd_extra_done = true;
     }
 };
+// Publication and read health are separate. Keep good rows on a partial
+// scan. A missing item or a rejected probe alone need not be a read error.
+bool wd_index_partial()
+{
+    return g_wd_group_fail || g_wd_slot_fail || g_wd_kit_incomplete || g_wd_library.incomplete ||
+           g_wd_item_piece.empty() || (!g_wd_library.pending.empty() && g_wd_library.accepted.empty());
+}
 void wd_extra_build(WdSlice slice = {})
 {
-    if (g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() ||
+    if (g_wd_unavailable || g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() ||
         !wd_library_tick(100, slice) || slice.expired()) return;
+    if (g_wd_item_piece.empty() && g_wd_library.accepted.empty()) {
+        g_wd_unavailable = true;
+        g_wd_refresh = false;
+        logf("wardrobe: no verified kits or library items, indexing stopped");
+        return;
+    }
     static WdExtraBuild build;
     static size_t hair = 0, baked = 0, owner = 0, piece = 0;
     static bool initialized = false;
@@ -304,7 +317,8 @@ void wd_extra_build(WdSlice slice = {})
     }
     if (!build.finish(slice) || slice.expired()) return;
     build.publish();
-    logf("wardrobe: %zu extra rows ready, library accepted %zu/%zu", g_wd_extra.size(),
+    logf("wardrobe: %zu extra rows %s, library accepted %zu/%zu", g_wd_extra.size(),
+         wd_index_partial() ? "partial" : "ready",
          g_wd_library.accepted.size(), g_wd_library.pending.size());
 }
 // ---- lookfilter: which of a person's pieces go on with their whole look (12-11, owner: "Surprise me" put a woman's look
@@ -928,6 +942,8 @@ void wd_build(CcView& v, int page)
     }
     v.keys = "Type to search   Up/Down choose   Enter: put it on (again: take it off, for tattoos, makeup and jewellery)   Del: none   Home: default   PgUp/PgDn page   Esc or F5 close";
     cc_row(v, 2, cc_upper(P.tab) + " - " + cc_upper(who));
+    if (g_wd_extra_done && wd_index_partial())
+        cc_row(v, 4, "Some clothing could not be indexed. See Saved characters for diagnostics.");
     if (!g_pe.on && sel == 31 && !kinds.empty()) {
         const bool free = !wd_cut_pending(w);
         cc_row(v, 6, "Follow game hairstyle", A_WD_OWN, 31, free ? "on now" : "Clear hair pick", free);

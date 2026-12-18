@@ -25,7 +25,7 @@ code = head + shape_head + r"""
 #include <unordered_map>
 #include <unordered_set>
 std::unordered_map<uint32_t,uint32_t> g_wd_slot;
-bool g_wd_slots_done=true;
+bool g_wd_slots_done=true, g_wd_unavailable=false;
 uint32_t g_wd_slot_at=4096;
 """ + section(wear, "bool g_wd_refresh =", "void wd_slots_tick(") + r"""
 #include "wardrobe.inc"

@@ -11,7 +11,7 @@ namespace Modmee.Setup
     public sealed class Installation
     {
         public const string Upgrade = "0.8.0";
-        public readonly string Root, Kind, VersionText;
+        public readonly string Root, Kind, VersionText, LmbRoot;
         public readonly bool CanUpgrade, IsLmb, HasSlots;
         public readonly int SlotCount;
         public readonly string Note;
@@ -40,14 +40,33 @@ namespace Modmee.Setup
             var parent = Directory.GetParent(Root);
             string outer = parent.FullName;
             bool lmbTree = Paths.Equals(Path.GetFileName(Root), "vise") && Paths.Equals(parent.Name, "bin");
-            string loader = Path.Combine(outer, "mods", "vise_loader.dll");
-            IsLmb = File.Exists(loader);
-            if (IsLmb) Files.NoLinks(loader);
-            if (lmbTree && !IsLmb && parent.Parent != null &&
-                File.Exists(Path.Combine(parent.Parent.FullName, "launcher.cmd")))
-                throw new IOException(@"LMB is missing bin\mods\vise_loader.dll. Restore the LMB loader first.");
+            bool direct = Paths.Equals(Path.GetFileName(Root), "bin");
+            string home = lmbTree && parent.Parent != null ? parent.Parent.FullName : direct ? outer : null;
             bool vodka = File.Exists(Path.Combine(Root, "vodka.exe")) ||
-                (Paths.Equals(Path.GetFileName(Root), "bin") && File.Exists(Path.Combine(outer, "vodka.exe")));
+                (home != null && File.Exists(Path.Combine(home, "vodka.exe")));
+            bool desktop = home != null && File.Exists(Path.Combine(home, "larp-launcher.exe"));
+            bool scripts = home != null && File.Exists(Path.Combine(home, "launcher.cmd"));
+            bool runner = home != null && File.Exists(Path.Combine(home, "bin", "larp.exe"));
+            bool classic = lmbTree && File.Exists(Files.At(outer, "mods/vise_loader.dll"));
+            if (lmbTree && !classic && (scripts || desktop))
+                throw new IOException(@"LMB is missing bin\mods\vise_loader.dll. Restore the LMB loader first.");
+            // VISE can also sit beside the runtime. A loader or version number
+            // alone is not enough to authorize writes above the VISE folder.
+            bool scriptPair = scripts && runner && File.Exists(Path.Combine(home,"bin","launcher.ps1")) &&
+                File.Exists(Path.Combine(home,"bin","launch.ps1"));
+            IsLmb = classic || (direct && (desktop || scriptPair) && runner && !vodka);
+            if (IsLmb && !vodka && runner && (desktop || scriptPair))
+            {
+                Files.At(home,"bin/larp.exe");
+                if (desktop) Files.At(home,"larp-launcher.exe");
+                if (scriptPair)
+                {
+                    Files.At(home,"launcher.cmd");
+                    Files.At(home,"bin/launch.ps1");
+                    Files.At(home,"bin/launcher.ps1");
+                }
+                LmbRoot = home;
+            }
             Kind = IsLmb ? "LMB" : vodka ? "Vodka" : "VISE";
             SlotCount = Directory.GetFiles(plugins, "modmee_character_*.asi").Length;
             HasSlots = SlotCount != 0;

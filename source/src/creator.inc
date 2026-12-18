@@ -11063,6 +11063,8 @@ void cc_build(CcView& v)
             cc_row(v, 0, "Surprise me: a random body", A_RANDOM_BODY);
             cc_row(v, 4, cross ? "Part by part: Chest, Belly and the other parts in the strip at the top." : "Part by part: Chest, Belly and the other parts in the strip at the top, or drag the dots on the body itself.");
         }
+    } else if (g_wd_unavailable && (cc_is_wd(g_cc.page) || g_cc.page == P_OUTFITS)) {
+        cc_row(v, 4, "Wardrobe unavailable. Save diagnostics under Saved characters and check the launcher.");
     } else if (cc_is_wd(g_cc.page)) {
         if (!clothing_rgb::clothesPanel(v)) {
             wd_build(v, cc_wd_index(g_cc.page));
@@ -14012,7 +14014,7 @@ void cc_tick()
     tk_lap("people edit, tests");
     // wd_slots_tick checks the game's catalog ready flag and walks its
     // table in batches. Do not classify clothes against a partial table.
-    if ((!g_wd_slots_done || !g_wd_extra_done || g_wd_refresh) && g_cc.loaded && !g_load_screen && g_who_played && real_player_ptr()) {
+    if ((!g_wd_slots_done || !g_wd_extra_done || g_wd_refresh) && !g_wd_unavailable && g_cc.loaded && !g_load_screen && g_who_played && real_player_ptr()) {
         // One deadline for the entire pipeline, including transitions between phases.
         const WdSlice slice{wd_ms, wd_ms() + (g_cc.open ? 2.0 : 0.5)};
         wd_slots_tick(g_cc.open ? 400 : 96, slice);

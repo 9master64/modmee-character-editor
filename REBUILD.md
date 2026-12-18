@@ -1,10 +1,12 @@
-# Rebuilding Modmee 0.39.0-rc.3
+# Rebuilding Modmee 0.39.0-rc.4
 
 ## Experimental checks
 
 Run `python -B tools/check_editor.py character_sharing companion_fit skin_definition npc_head_owner world_authority` for the focused offline cases. On Windows, use a fresh temporary profile directory and keep it across the six separate invocations of `panel_test --sharing MODE`. Run write, restart, import, blocked, unresolved and both in that order. See [Sharing and recovery](CHARACTER-SHARING.md) for the file formats and preview limits.
 
 Compile `tests/lmb_layout.cs` with `installer/Installation.cs`, reference System.Web.Extensions.dll and embed the staged payload manifest as the resource `files`. Pass the staged payload folder, fixture directory and a new scratch directory to the executable. Both LMB fixtures need their loader markers. These checks cover installer behaviour only.
+
+Compile `tests/lmb_config.cs` as an x64 console program next to the staged installer, referencing `Install Modmee.exe`, `System.Drawing.dll` and `System.Windows.Forms.dll`. Run it from an empty scratch directory. It creates marker files, tests backup and recovery and starts only a hidden copy of the test program with mock launcher settings. Never use a real install for these tests.
 
 Run `python -B tests/npc_variants.py` for stock selection, capture, sharing and replay with synthetic actors. See [NPC variants](NPC-VARIANTS.md) for limitations and pending in-game checks.
 

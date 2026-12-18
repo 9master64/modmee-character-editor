@@ -15,12 +15,13 @@ int wd_library_group(uint32_t sl)
     return sl == WD_MASK ? 0 : sl == WD_WRAP ? 1 : sl == WD_BAND ? 2 : sl == WD_PIGMENT ? 3 : -1;
 }
 struct WdLibrary {
-    bool started = false;
+    bool started = false, retried = false;
     size_t next = 0, owner = 0, candidate = 0, liveSize = 0;
     uint32_t resume = 0;
     bool scanning = false, prepared = false;
     std::unordered_set<uint32_t> skip, protectedSlots;
     std::vector<WdLibraryEntry> pending, accepted;
+    size_t refused = 0, empty = 0, incomplete = 0, identity = 0, unmapped = 0;
     size_t counts[4] = {};  // original mask and pigment groups only
 };
 WdLibrary g_wd_library;
@@ -70,8 +71,10 @@ bool wd_library_tick(int budget, WdSlice slice = {})
                 // Use only slots classified by the wardrobe. Respect the existing
                 // appearance-page tie breaker for makeup, nails and tattoos.
                 const auto mapped = g_wd_slot_kind.find(e.slot);
-                if (mapped == g_wd_slot_kind.end())
+                if (mapped == g_wd_slot_kind.end()) {
+                    ++r.unmapped;
                     return;
+                }
                 e.kind = live == g_wd_slot.end() ? mapped->second : wd_kind_of(e.h);
                 if (e.kind < 0 || e.kind >= WD_N || (e.kind == 30 && e.slot != 0xCB9390D3u) || e.kind == 42)
                     return;
@@ -114,9 +117,18 @@ bool wd_library_tick(int budget, WdSlice slice = {})
             return false;
         bool accepted = false;
         if (coll_insert(c, e.h, WD_BASE)) {
-            const auto a = coll_items(c);
-            accepted = a.size() == 1 && a.front().h == e.h;
-        }
+            bool complete = false;
+            const auto a = coll_items(c, &complete);
+            if (!complete && !r.retried) {
+                r.retried = true;
+                coll_release(c);
+                return false;
+            }
+            if (!complete) ++r.incomplete;
+            else if (a.empty()) ++r.empty;
+            else if (a.size() != 1 || a.front().h != e.h) ++r.identity;
+            else accepted = true;
+        } else ++r.refused;
         coll_release(c);
         if (accepted) {
             r.accepted.push_back(e);
