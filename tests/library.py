@@ -50,7 +50,7 @@ bool coll_insert(uint32_t c,uint32_t h,uint32_t v){
     current=h;
     return !reject || h!=2;
 }
-std::vector<Item> coll_items(uint32_t c){
+std::vector<Item> coll_items(uint32_t c,bool* complete=nullptr){if(complete)*complete=true;
     assert(held && c==1);
     if(reject && current==3) return {};
     if(reject && current==4) return {{5,WD_BASE}};
@@ -64,7 +64,7 @@ std::string wd_lower(std::string);
 int wd_body_sex(){return 1;}
 #include "stock_rows.inc"
 ''' + part('wear_ui.inc', 'std::string wd_lower(', '// the body in the editor') + r'''
-''' + part('wear_ui.inc', 'struct WdExtraBuild {', 'void wd_extra_build(') + r'''
+''' + part('wear_ui.inc', 'struct WdExtraBuild {', '// Publication and read health') + r'''
 static int remaining;
 double test_clock(){return --remaining <= 0 ? 1.0 : 0.0;}
 void build_search(){

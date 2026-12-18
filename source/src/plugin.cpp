@@ -60,6 +60,7 @@
 #include "core/appearance.hpp"
 #include "core/document.hpp"
 #include "core/snapshot.hpp"
+#include "core/npc_variant.hpp"
 #ifdef MODMEE_CHARACTER
 #include "characters/mesh_check.hpp"
 #endif
@@ -76,6 +77,8 @@
 #include "vise_compat.hpp"
 #include "core/model_motion.hpp"
 #include "core/model_body.hpp"
+#include "core/regional.hpp"
+#include "core/find_value.hpp"
 #include "core/return_health.hpp"
 #include "core/stream.hpp"
 #include "core/material.hpp"
@@ -93,8 +96,14 @@
 
 #include "zrox_tables.hpp"
 #include "zrox_appear.hpp"
+#ifdef MODMEE_LOCAL_GARMENTS
+// Garment Studio (garment_studio.inc): here, outside the file's namespace below - its standard headers (<numeric>,
+// <random>, <optional>, <set>) must not be opened inside it.
+#include "garment_studio/gs_ui.hpp"
+#include "gtafits.hpp"
+#endif
 
-#define CORE_VERSION "0.38.5"
+#define CORE_VERSION "0.40.0"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -368,17 +377,49 @@ bool rd(uintptr_t a, T& v)
 {
     return a > 0x10000 && safe_read(a, &v, sizeof(T));
 }
-bool site_ok(const Site& s)
+enum class PoolResult { Ok, Unreadable, Mismatch };
+PoolResult site_result(const Site& s)
 {
     uint8_t buf[32] = {};
-    return g_base && safe_read(g_base + s.rva, buf, s.bytes.size()) && memcmp(buf, s.bytes.data(), s.bytes.size()) == 0;
+    if (!g_base || s.bytes.empty() || s.bytes.size() > sizeof buf ||
+        !safe_read(g_base + s.rva, buf, s.bytes.size()))
+        return PoolResult::Unreadable;
+    return memcmp(buf, s.bytes.data(), s.bytes.size()) == 0 ? PoolResult::Ok : PoolResult::Mismatch;
+}
+bool site_ok(const Site& s) { return site_result(s) == PoolResult::Ok; }
+
+// Capture only the first failure during final editor validation. No extra reads.
+const char* g_pool_note = "not checked";
+const char* pool_note() { return g_pool_note; }
+// A lock mismatch is consistent with a runner optimization, not proof of one.
+// This advice never affects validation and never changes the launcher.
+const char* pool_hint()
+{
+    if (strcmp(pool_note(), "enter mismatch") == 0)
+        return "On LMB check the runner log for LARP_TTAS_SPINFIX. See START HERE for LARP_TTAS_SPINFIX=0 and optional LARP_RECOMP_SYNC.";
+    if (strcmp(pool_note(), "leave mismatch") == 0)
+        return "On LMB check the runner log for surgical recomp [sync]. See START HERE for LARP_RECOMP_SYNC.";
+    return "";
+}
+bool editor_pool_ok()
+{
+    for (const Site* site : {&S_OUTFIT_LOOKUP, &S_LOCK_ENTER, &S_LOCK_LEAVE}) {
+        const auto result = site_result(*site);
+        if (result == PoolResult::Ok) continue;
+        const bool read = result == PoolResult::Mismatch;
+        if (site == &S_OUTFIT_LOOKUP) g_pool_note = read ? "lookup mismatch" : "lookup unreadable";
+        else if (site == &S_LOCK_ENTER) g_pool_note = read ? "enter mismatch" : "enter unreadable";
+        else g_pool_note = read ? "leave mismatch" : "leave unreadable";
+        return false;
+    }
+    g_pool_note = "ok";
+    return true;
 }
 
 // The game's image: found by its PE header when the runner keeps one (whatever size the header says: runners map the
 // game their own way), else by the outfit look-up's code in executable memory, else the biggest image in the process
-// is taken as the game. The mod never stops over it: each part checks its own addresses before it uses them
-// (site_ok), and a part whose code is not 1.0.2.1's stays off and says so in the log.
-int g_image_how = 0;  // 1 = by its header, 2 = by its code
+// is taken as a candidate. The final outfit checks are mandatory even for this fallback.
+int g_image_how = 0;  // 1 = header, 2 = code, 3 = largest image
 bool readable(uintptr_t a, size_t n);
 bool pool_sites_at(uintptr_t b)
 {
@@ -820,8 +861,9 @@ uint32_t model_id_of(uint64_t hash)
         return INVALID_MODEL_ID;
     return id;
 }
-std::vector<std::pair<uint32_t, bool>> model_outfits(uint64_t hash)
+std::vector<std::pair<uint32_t, bool>> model_outfits(uint64_t hash,bool* complete=nullptr)
 {
+    if (complete) *complete=false;
     std::vector<std::pair<uint32_t, bool>> out;
     auto f = reinterpret_cast<uintptr_t (*)(uint64_t)>(g_base + S_PED_OUTFIT_LIST.rva);
     const uintptr_t list = f(hash);
@@ -834,7 +876,8 @@ std::vector<std::pair<uint32_t, bool>> model_outfits(uint64_t hash)
         uint8_t pick = 0;
         if (!rd(data + 0x20 * size_t(i), h))
             break;
-        rd(data + 0x20 * size_t(i) + 0x18, pick);
+        if (!rd(data + 0x20 * size_t(i) + 0x18, pick) && complete) return {};
+        if (complete && i+1==n) *complete=true;
         if (h)
             out.emplace_back(h, pick != 0);
     }
@@ -1182,7 +1225,7 @@ struct SpawnTask {
 };
 uint32_t cur_script_key(uintptr_t* thr_out);  // below: the running script thread's id
 // Returns "" on success or why it could not start.
-std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTask& t)
+std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTask& t, uint32_t kit=0)
 {
     t = {};
     int slot = -1;
@@ -1200,7 +1243,7 @@ std::string spawn_ped(uint64_t model, vise::Vec3 pos, float heading_rad, SpawnTa
     nc.push_u64(0);  // network object
     nc.push_u64(1);  // script host ped
     nc.push_u64(0);  // unread slot
-    nc.push_u64(0);  // outfit: the model's default
+    nc.push_u64(kit);  // zero preserves the ordinary model default
     nc.push_u64(static_cast<uint32_t>(-15793149));
     nc.push_u64(1);  // ground height offset
     nc.push_u64(0);  // meta tags
@@ -1565,7 +1608,7 @@ struct Config {
     bool picked = false;       // a person was picked at least once (the look switch needs one)
     bool picked_seen = false;  // the ini has the key
     bool enabled = false;      // false: Lucia stays herself (the default); true: she wears the chosen person's look
-    bool body_meshes = true;   // take the person's plain body parts too (false: keep Lucia's)
+    bool body_meshes = true;   // take the person's plain body parts too (false: keep native meshes)
     bool bare_copies = true;   // anatomy.inc: a person's look wears that body's anatomy
     int anatomy[2] = {0, 0};   // anatomy.inc: lower anatomy of Lucia [0] and Jason [1]: 0 as the body, 1 penis, 2 vulva
     bool shape = true;         // copy the person's body controls
@@ -1834,7 +1877,7 @@ const char* DEFAULT_INI =
     "# " MM_NAME ".ini - read again whenever it changes (no restart needed)\n"
     "# 0: Lucia stays herself. 1: she wears the look of the person chosen in the menu or in the editor\n"
     "enabled=0\n"
-    "# take the person's plain body parts (arms, torso, legs) too; 0 keeps Lucia's\n"
+    "# 1 uses donor meshes. 0 keeps native meshes (Jason needs a same-rig look)\n"
     "body_meshes=1\n"
     "# copy the person's body controls (shape, weight, height ...)\n"
     "shape=1\n"
@@ -2396,14 +2439,15 @@ void expand(std::vector<Item>&,bool);
 std::vector<Item> request(const std::vector<Item>&,const void*);
 }
 #endif
-std::vector<Item> capture(vise::NativeHandle ped)
+std::vector<Item> capture(vise::NativeHandle ped,bool* complete=nullptr)
 {
+    if (complete) *complete=false;
     const uint32_t c = coll_new();
     if (!coll_valid(c))
         return {};
     std::vector<Item> v;
     if (coll_capture(c, ped))
-        v = coll_items(c);
+        v = coll_items(c,complete);
     coll_release(c);
 #ifdef MODMEE_LOCAL_GARMENTS
     inkpair::observed(v,ped);
@@ -3140,6 +3184,7 @@ float g_src_frame = 0, g_lucia_frame = 0;
 // The character creator's choices (creator.inc), laid over the base look's size and body controls.
 // CC_MIN_SIZE is Lucia's own size: the creator never makes a body smaller than hers. Fixed here, not a setting.
 constexpr float CC_MIN_SIZE = 0.942f, CC_MAX_SIZE = 1.25f, CC_MIN_CTL = -0.5f, CC_MAX_CTL = 1.5f;
+regional::State g_regions{};
 std::unordered_map<uint32_t, float> g_cc_over;
 std::unordered_set<uint32_t> g_cc_retry;
 bool g_cc_retry_all = false;
@@ -3169,6 +3214,12 @@ bool who_fresh()
     return played_character() == g_who_played && story_model(g_who_played,real_player_ptr());
 }
 float cc_frame(float base) { return g_cc_size > 0 ? std::clamp(g_cc_size, CC_MIN_SIZE, CC_MAX_SIZE) : base; }
+// A measured native frame can exceed the editor ceiling. Leave it
+// untouched instead of clamping against an inverted interval.
+float cc_other_frame(float base) {
+    return g_cc_size > 0 && base <= CC_MAX_SIZE
+        ? std::clamp(g_cc_size, std::max(base, CC_MIN_SIZE), CC_MAX_SIZE) : base;
+}
 double g_frame_check_at = 0;
 bool wr_float(uintptr_t a, float v)
 {
@@ -4977,6 +5028,7 @@ LookBackend1021::Key LookBackend1021::current() const
 #include "orig.inc"  // back to the original Lucia or Jason (issue #14)
 #include "garment.inc"
 #include "story_repair.inc"
+#include "visibility_records.inc"
 #include "body_presets.inc"
 #include "bed_body.inc"
 #include "cat_reset.inc"  // ui2: a category's Default card (reads orig.inc's lists)
@@ -5160,6 +5212,7 @@ void recover_old_garments(){
 #include "local_garment.inc"
 #include "characters/library_check.inc"
 #include "import_ui.inc"
+#include "garment_studio.inc"  // F5 -> Clothes -> Custom clothing (Garment Studio)
 #include "ink_pair.inc"
 #endif
 #endif
@@ -5315,7 +5368,7 @@ void VISE_CALL on_tick(void*, double dt)
             }
             return;
         }
-        g_pool_ok = site_ok(S_OUTFIT_LOOKUP) && site_ok(S_LOCK_ENTER) && site_ok(S_LOCK_LEAVE);
+        g_pool_ok = editor_pool_ok();
         g_req_ok = site_ok(S_OUTFIT_REQUEST);
         g_shape_ok = site_ok(S_ENTITY_FROM_ID) && site_ok(S_SET_FLOAT_PARAM);
         g_wear_ok = site_ok(S_ARCHETYPE_FROM_HASH) && site_ok(S_MODEL_REQUEST) && site_ok(S_MODEL_REQUEST_LOADED) && site_ok(S_PED_OUTFIT_LIST) &&
@@ -5335,7 +5388,8 @@ void VISE_CALL on_tick(void*, double dt)
         }
         logf("player_lucia model hash %016llx, source model %016llx", (unsigned long long)g_lucia_model, (unsigned long long)g_cfg.src_model);
         if (!g_pool_ok) {
-            logf("outfit pool code differs from 1.0.2.1 - stopping");
+            logf("outfit pool validation failed (%s) - stopping before editor input", pool_note());
+            if (*pool_hint()) logf("%s", pool_hint());
             cc_local_report();
             g_stage = Stage::Broken;
             return;
@@ -5410,6 +5464,7 @@ void VISE_CALL on_tick(void*, double dt)
         imported::library_check::tick();
         ai_tick();
         iu_tick();
+        gs_tick();
     }
 #endif
     garment_visual::clock.advance();
@@ -5442,8 +5497,10 @@ void VISE_CALL on_tick(void*, double dt)
     bed_body::tick();
     if (!shower_active(g_who_played)) {
         orig_tick();
+        g_story_empty_probe=visibility_records::verified_empty;
         story_repair_tick();
     } else {
+        g_story_empty.cancel();
         if (g_story_fix.put.st || !g_story_fix.observed.empty()) g_story_fix.arm(0.75);
         g_story_fix.blocked = true;
     }
@@ -5463,7 +5520,7 @@ void VISE_CALL on_tick(void*, double dt)
     }
     if (g_other_frame_ped) {  // the other character's size from the creator: the game copies its own back when he moves
         if (player_ptr() == g_other_frame_ped && g_other_size > 0)
-            frame_set(g_other_frame_ped, g_cc_size > 0 ? std::clamp(g_cc_size, std::max(g_other_size, CC_MIN_SIZE), CC_MAX_SIZE) - 1.f : g_other_want);
+            frame_set(g_other_frame_ped, g_cc_size > 0 ? cc_other_frame(g_other_size) - 1.f : g_other_want);
         else
             g_other_frame_ped = 0;
     }
@@ -5968,7 +6025,7 @@ void VISE_CALL on_tick(void*, double dt)
             do_shape(op);
             g_shape_hold = op;
             if (g_cfg.frame && g_other_size > 0) {  // the creator's size: only upward from his own
-                const float want = (g_cc_size > 0 ? std::clamp(g_cc_size, std::max(g_other_size, CC_MIN_SIZE), CC_MAX_SIZE) : g_other_size) - 1.f;
+                const float want = cc_other_frame(g_other_size) - 1.f;
                 // Also when nothing of ours is held on him: a size left on this body earlier (set in the editor on its
                 // copy and then put back, or written before a reload) goes back to his own.
                 float pm0[16];
@@ -6374,7 +6431,9 @@ extern "C" __declspec(dllexport) void core_shutdown()
 {
     iris_live::surface::shutdown();
 #ifdef MODMEE_LOCAL_GARMENTS
+    gtafits::shutdown();
     iu_shutdown();
+    gs_shutdown();
 #endif
     garment_visual::release("shutdown");
     imported::studio::end();

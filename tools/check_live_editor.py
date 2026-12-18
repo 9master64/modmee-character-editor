@@ -37,6 +37,9 @@ def check(lines, version, lead, require):
                 failures.append("Core initialization failed")
         if "[loader]" in line and ("unloaded" in line or "unloading" in line):
             failures.append("Core unloaded")
+        if ("outfit pool MISMATCH" in line or "outfit pool validation failed" in line
+                or "outfit pool code differs from 1.0.2.1" in line):
+            failures.append("Outfit pool validation failed. Check modmee_diagnostics.txt and the launcher version.")
         if "IRIS: renderer and material layout checks passed" in line:
             ready.add("iris-layout")
         if "IRIS: layout check failed" in line or "IRIS: incompatible " in line or "IRIS: FAULT " in line:

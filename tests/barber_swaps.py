@@ -13,7 +13,7 @@ code = code.replace('const auto*p=wd_find(h);return p?p->cat:-1;', '''if(auto p=
 code = code.replace('return wd_fits_sex(p.sex,sex);','return hairfit::fits(p,sex);').replace('bool wd_fits_sex(', '#include "hairfit.inc"\nbool wd_fits_sex(')
 code += r"""
 using Row=std::vector<Item>;
-constexpr uint32_t PERSCHAR_LUCIA=0xd058819f, PERSCHAR_JASON=0x072b3ff4, GT_MAX=255;
+constexpr uint32_t PERSCHAR_LUCIA=0xd058819f, PERSCHAR_JASON=0x072b3ff4, GT_MAX=255, OL_JASON=PERSCHAR_JASON;
 template<size_t N> bool in(const uint32_t (&a)[N],uint32_t h){return std::binary_search(a,a+N,h);}
 bool is_wearable(uint32_t h){return in(zt::WARDROBE,h)||in(zt::CLOTHING,h);}
 std::map<unsigned,unsigned> slots;
@@ -34,7 +34,7 @@ struct {bool on=false,open=false;} g_subj,g_cc,g_pe;
 struct {bool dress_v2=false,custom_looks=true,enabled=true,body_meshes=true,glasses=true,skip_noise=false;
     uint64_t src_model;std::unordered_set<unsigned> skip,remove;} g_cfg;
 enum class Stage {Ready}; Stage g_stage=Stage::Ready;
-struct OlState {enum State {Hold,On} st=On;unsigned who=PERSCHAR_JASON;uint64_t model,cloth_model;Row items,own_cloth;} g_ol;
+struct OlState {enum State {Hold,On} st=On;unsigned who=PERSCHAR_JASON;uint64_t model,cloth_model;Row items,own,own_cloth;} g_ol;
 bool ol_on(){return g_who_played==PERSCHAR_JASON;}
 Row g_src_items,g_ol_dress;
 WearSet g_wear;
@@ -55,7 +55,7 @@ bool ol_clothing(uint32_t h){return is_wearable(h);}
 bool ol_cross(){return false;}
 bool story_ok(uint32_t w,const Row& row){
     auto s=story_body::inspect(row);
-    return story_body::own(w,s)||story_body::selected(s,row,w==PERSCHAR_LUCIA?g_src_items:g_ol.items,true,w);
+    return story_body::own(w,s)||story_body::selected(s,row,w==PERSCHAR_LUCIA?g_src_items:g_ol.items,g_cfg.body_meshes,w);
 }
 Row story_restore(uint32_t,Row,Row){return {};}
 struct {Row outfit;}g_activity;
@@ -116,7 +116,7 @@ int main(){
             dv2_note_played(who,player,actor);
             fprintf(stderr,"Barber mode dress_v2=%d on %s\n",v2,lucia?"Vicki":"Jason swap");
             const Row normal=show(actor);
-            // Two shared accessories mark the Jason capture as mixed. An empty result
+            // Shared accessories mark the Jason capture as mixed. An empty result
             // asks for no substitution. Keep that behaviour and test upkeep separately.
             assert(lucia?(!normal.empty() && story_ok(who,normal)):normal.empty());
             if(!lucia){
@@ -169,11 +169,13 @@ int main(){
             auto clash=hair;
             clash.push_back({example.h,77});
             assert(direct(clash)==base);
-            g_wear.kinds[31]={{0x1d013211,WD_BASE}};
+            const Item chosen{lucia?0x1d013211u:0x1db87671u,WD_BASE};
+            assert(story_style::allowed(chosen,31,sex));
+            g_wear.kinds[31]={chosen};
             auto pinned=replace(base,31,g_wear.kinds[31][0]);
             auto kept=pinned;
             gt_whole_hair(who,both,kept);
-            assert(kept==replace(pinned,32,dye) && g_wear.kinds[31][0].h==0x1d013211);
+            assert(kept==replace(pinned,32,dye) && g_wear.kinds[31][0]==chosen);
             g_wear={};
             g_wear.kinds[32]={{0x1f0805bf,WD_BASE}};
             pinned=replace(base,32,g_wear.kinds[32][0]);kept=pinned;
@@ -224,6 +226,80 @@ int main(){
                 slots.erase(0x03872713);
                 puts("PASS all 11 reported cuts on Vicki and native mirror inputs, cancellation, cutscene and unknown slots");
             }
+
+            if(!lucia && contains(actor,0x776b20b8) && actor.size()==7){
+                // Same donor, only the shared accessory changes. An empty
+                // gate answer is never scored as a successful substitution.
+                const Row shared=actor;
+                for(bool mixed:{false,true}){
+                    actor=shared;
+                    if(!mixed)std::erase_if(actor,[](Item i){return i.h==0x776b20b8;});
+                    assert(story_ok(who,actor) && story_body::inspect(actor).mixed(who)==mixed);
+                    int cuts=0, pass=0, fresh=0, stale=0, updated=0, maintained=0;
+                    for(auto p:wd::PIECES){
+                        if(p.cat!=31 || !wd_fits(p,sex) || contains(actor,p.h))continue;
+                        ++cuts;
+                        const Item cut{p.h,WD_BASE};
+                        const auto req=replace(replace(actor,31,cut),32,dye);
+                        for(int k:{0,31,32}){
+                            const Item pin=k==31?Item{cut.h==0x1db87671u?0x02a9c05cu:0x1db87671u,WD_BASE}:Item{0x1f0805bf,WD_BASE};
+                            if(k)assert(story_style::allowed(pin,k,sex));
+                            dv2_note_played(who,player,actor);
+                            if(k)g_wear.kinds[k]={pin};
+                            auto correct=[&](const Row& row){
+                                return !row.empty() && story_body::selected(story_body::inspect(row),row,actor,true,who)
+                                    && story_style::single(row,31)==(k==31?pin:cut)
+                                    && story_style::single(row,32)==(k==32?pin:dye);
+                            };
+                            auto gate=[&](const Row& row){return mixed?row.empty():correct(row);};
+                            auto played=show(req);
+                            pass+=gate(played);
+                            fresh+=gate(mirror(req));
+                            if(v2)assert(dv2_played_fresh(who)->items==actor);
+                            ++g_load_over_gen;
+                            if(v2)assert(!dv2_played_fresh(who));
+                            stale+=gate(mirror(req));
+                            --g_load_over_gen;
+                            dv2_note_played(who,player,played.empty()?req:played);
+                            updated+=gate(mirror(req));
+                            maintained+=correct(tick(req));
+                            if(k)assert(g_wear.kinds.at(k)==Row{pin});
+                            g_wear={};
+                        }
+                    }
+                    const int n=cuts*3;
+                    fprintf(stderr,"Jason v2=%d %s %d cuts x 3 (shop/F5 cut/F5 dye): player=%d pre-pick=%d stale=%d refreshed=%d upkeep=%d\n",
+                        v2,mixed?"passthrough":"active",cuts,pass,fresh,stale,updated,maintained);
+                    assert(cuts==154);
+                    if(!mixed && v2){
+                        const auto req=replace(replace(actor,31,example),32,dye);
+                        g_wear.kinds[31]={chosen};
+                        const auto verified=show(req);
+                        assert(story_style::single(verified,31)==chosen);
+                        // A pin is never evidence by itself. Reject a missing
+                        // first pass, a conflicting variant and a stale actor.
+                        auto blocked=[&](const Row& preview){
+                            Row result=actor;
+                            gt_whole_hair(who,req,result,&preview);
+                            assert(!contains(result,chosen.h));
+                        };
+                        blocked(actor);
+                        blocked(replace(verified,31,{chosen.h,99}));
+                        for(auto flag:{&g_game_cut,&loading,&g_load_now,&g_cc.open,&g_subj.on,&saving}){
+                            *flag=true;blocked(verified);*flag=false;
+                        }
+                        g_cfg.skip.insert(chosen.h);blocked(verified);g_cfg.skip.clear();
+                        auto old=player;player=0;blocked(verified);player=old;
+                        g_wear={};
+                    }
+                    fail+=5*n-pass-fresh-stale-updated-maintained;
+                    auto foreign=actor;
+                    foreign.insert(foreign.begin(),{0x144e6ee3,WD_BASE});
+                    assert(show(foreign).empty() && mirror(foreign).empty());
+                }
+                actor=shared;
+                dv2_note_played(who,player,actor);
+            }
             int count=0,native=0,played=0,copy=0,keep=0,cutscene=0,cancel=0;
             for(auto p:wd::PIECES){
                 if(p.cat!=31 || !wd_fits(p,sex))continue;
@@ -238,8 +314,8 @@ int main(){
                 auto a=show(salon),b=mirror(salon),c=tick(salon);
                 if(!lucia)assert(a.empty() && b.empty());
                 else assert(!a.empty() && !b.empty());
-                played+=matches(a.empty()?salon:a);
-                copy+=matches(b.empty()?salon:b);
+                played+=lucia?matches(a):a.empty();
+                copy+=lucia?matches(b):b.empty();
                 keep+=matches(c);
                 assert(strip(normal)==strip(a) && strip(mirror(actor))==strip(b) && strip(tick(actor))==strip(c));
                 g_game_cut=true;
@@ -248,7 +324,7 @@ int main(){
                 cancel+=show(actor)==normal && tick(actor)==base && g_wear.empty();
             }
             printf("%s %d compatible cuts + dye: native input %d, swapped input %d, mirror %d, upkeep %d, cutscene unchanged %d, cancel %d\n",
-                 lucia?"Vicki":"Dre'Quan",count,native,played,copy,keep,cutscene,cancel);
+                 lucia?"Vicki substitutions":"Dre'Quan guarded passthrough",count,native,played,copy,keep,cutscene,cancel);
             assert(count==(lucia?108:154) && cutscene==count && cancel==count);
             fail+=3*count-played-copy-keep;
         }

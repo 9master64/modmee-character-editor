@@ -11,16 +11,16 @@
 #include "script_host.hpp"
 namespace fs=std::filesystem;
 int subscriptions=0;
-bool hooks=false;
+bool hooks=false,queryFails=false;
 vise_host_api_v1 host(unsigned minor){
     vise_host_api_v1 api{};
     api.abi_major=1;
     api.abi_minor=uint16_t(minor);
-    api.size=minor==1 ? 88 : sizeof(api);
+    api.size=minor==1 ? 88 : minor==6 ? 232 : sizeof(api);
     api.query_capability=[](void*,vise_str_view_t name,int32_t* value) {
         auto s=std::string_view(name.data,name.len);
         *value=s=="script_tick"||s=="natives"||(s=="hooks"&&hooks);
-        return VISE_OK;
+        return s=="hooks" && queryFails ? VISE_ERR_UNAVAILABLE : VISE_OK;
     };
     api.register_tick=[](void*,vise_tick_fn fn,void*,vise_handle_t* h) {
         assert(fn && subscriptions==0);++subscriptions;*h={1,1};return VISE_OK;
@@ -29,6 +29,10 @@ vise_host_api_v1 host(unsigned minor){
         assert(h.id==1 && subscriptions==1);--subscriptions;return VISE_OK;
     };
     api.invoke_native=[](void*,uint64_t,vise_native_ctx_v1*){return VISE_ERR_NOT_SUPPORTED;};
+    if(minor>=6){
+        api.register_hook=[](void*,const vise_hook_desc_v1*,vise_handle_t*){return VISE_ERR_NOT_SUPPORTED;};
+        api.unregister_hook=[](void*,vise_handle_t){return VISE_ERR_NOT_SUPPORTED;};
+    }
     return api;
 }
 struct Plugin {
@@ -58,10 +62,19 @@ int wmain(int argc,wchar_t** argv){
     printf("Testing simulated VISE hosts 1.1 and 1.%u (%u bytes)\n", unsigned(current.abi_minor), current.size);
     assert(vise::Host(&old).check()!=VISE_OK);
     assert(editor(&old)==VISE_OK && !models(&old));
-    auto truncated=current;
-    truncated.size=88;
+    auto minimum=host(6),truncated=current,noAdd=current,noRemove=current,early=current;
+    truncated.size=231;
+    early.abi_minor=5;
+    noAdd.register_hook=nullptr;
+    noRemove.unregister_hook=nullptr;
+    assert(!models(&current));
     hooks=true;
-    assert(!models(&truncated)&&models(&current));
+    assert(models(&minimum) && models(&current));
+    assert(!models(nullptr) && !models(&old) && !models(&early));
+    assert(!models(&truncated) && !models(&noAdd) && !models(&noRemove));
+    queryFails=true;
+    assert(!models(&current));
+    queryFails=false;
     hooks=false;
     vise_plugin_info_v1 info{};
     {
@@ -76,12 +89,14 @@ int wmain(int argc,wchar_t** argv){
         bad=old;bad.query_capability=nullptr;
         assert(plugin.init(&bad,&info)==VISE_ERR_NOT_SUPPORTED);
         assert(!subscriptions);
-        for(auto api:{&old,&current}){
+        hooks=true;
+        for(auto api:{&old,&minimum,&early,&truncated,&noAdd,&noRemove,&current}){
             assert(plugin.init(api,&info)==VISE_OK && subscriptions==1);
             assert(info.abi_minor==1 && info.abi_major==1);
             plugin.shutdown(api);
             assert(!subscriptions);
         }
+        hooks=false;
         using namespace modmee::scripts;
         auto start=reinterpret_cast<int(*)(const Host*)>(GetProcAddress(plugin.lib,"shvi_plugin_load"));
         auto stop=reinterpret_cast<void(*)()>(GetProcAddress(plugin.lib,"shvi_plugin_unload"));
@@ -147,7 +162,14 @@ int wmain(int argc,wchar_t** argv){
     assert(character.init(&old,&info)==VISE_ERR_NOT_SUPPORTED);
     assert(character.init(&current,&info)==VISE_ERR_NOT_SUPPORTED);
     hooks=true;
+    for(auto api:{&early,&truncated,&noAdd,&noRemove})
+        assert(character.init(api,&info)==VISE_ERR_NOT_SUPPORTED);
+    queryFails=true;
+    assert(character.init(&current,&info)==VISE_ERR_NOT_SUPPORTED);
+    queryFails=false;
+    assert(character.init(&minimum,&info)==VISE_ERR_NOT_FOUND);
     assert(character.init(&current,&info)==VISE_ERR_NOT_FOUND);
+    puts("PASS editor fallback and character refusal for incomplete hooks, old ABI and failed query");
     puts("PASS custom models require hooks and a complete slot");
     if(argc==2){
         const auto slot=dir/"modmee_characters/2";
@@ -156,8 +178,11 @@ int wmain(int argc,wchar_t** argv){
         fs::copy(fs::path(argv[1])/"kits",slot/"kits",fs::copy_options::recursive);
         assert(character.init(&current,&info)==VISE_ERR_NOT_FOUND);
         fs::copy_file(fs::path(argv[1])/"modmee_people.txt",slot/"modmee_people.txt");
-        assert(character.init(&current,&info)==VISE_OK);
-        character.shutdown(&current);
+        for(auto api:{&minimum,&current}){
+            assert(character.init(api,&info)==VISE_OK);
+            assert(info.abi_major==1 && info.abi_minor==6);
+            character.shutdown(api);
+        }
         puts("PASS slot 2 initialization with built character module, three mesh digests and required catalogue");
     }
 }

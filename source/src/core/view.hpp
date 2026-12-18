@@ -31,6 +31,9 @@ struct CcRow {
     uint64_t favorite_key = 0;
     bool favorite = false;
     uint32_t dye_item = 0; // actual item ID, independent of the thumbnail and its cache key
+#ifdef MODMEE_LOCAL_GARMENTS
+    gtafits::Picture outfitPhoto; // Immutable, decoded by a worker before publication
+#endif
     int dye_rgb = -1, dye_h = 0, dye_s = 0, dye_v = 0;
 };
 // Three compact columns, two large columns or one large card per style.
@@ -46,6 +49,7 @@ inline void arrange_cards(std::vector<CcRow>& rows,size_t first,int style) {
     }
 }
 struct CcView {
+    int fitsList=0; // positive for a list page, negative for its review
     bool inline_load=false;
     bool model_edit=false;
     int card_style=0;

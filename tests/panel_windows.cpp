@@ -1,6 +1,10 @@
 // Offline Direct2D check. Use the real editor types, layout and painter.
 // No core initialization, plugin registration, game calls or window.
+#define MODMEE_SHARING_TEST
 #include "plugin.cpp"
+#include "sharing_windows.inc"
+#include "finder_windows.inc"
+#include <eh.h>  // (_set_se_translator: --clothing names a crash's exception and step)
 
 static bool pool_read_test() {
     SYSTEM_INFO info{};
@@ -167,7 +171,316 @@ static bool shape_library_test() {
     return true;
 }
 
+// ---- Custom clothing (--clothing). A failing check prints what it saw - the studio's state, the picker's folder
+// against the test's mock Documents, the rows and the preview picture - on stdout (one line on stderr) and returns its
+// code; a crash prints its exception and the step; every step is named on stdout as it starts.
+static const char* g_cl_step="start";
+static void cl_step(const char* what){g_cl_step=what;printf("clothing: %s\n",what);fflush(stdout);}
+static const char* cl_page(mgs::ui::Page p){
+    switch(p){
+    case mgs::ui::Page::Home:return "Home";
+    case mgs::ui::Page::Browse:return "Browse";
+    case mgs::ui::Page::Meshes:return "Meshes";
+    case mgs::ui::Page::Adjust:return "Adjust";
+    case mgs::ui::Page::Reference:return "Reference";
+    case mgs::ui::Page::Working:return "Working";
+    }
+    return "?";
+}
+static std::string cl_text(const std::string& t,size_t n=90){
+    std::string o;
+    for(unsigned char c:t){
+        if(o.size()>=n){o+="...";break;}
+        o+=c<32?'/':char(c);
+    }
+    return o;
+}
+static int cl_fail(int code,const char* what,const CcView& v){
+    auto& s=gstudio::g_studio;
+    printf("FAIL --clothing %d at '%s': %s\n",code,g_cl_step,what);
+    printf("  studio open %d, page %s, run %d (%d%%), lead %d, F5 open %d, editing %08x, played %08x\n",int(gstudio::g_open),cl_page(s.page),
+           int(s.run),s.pct,gstudio::g_host.lead(),int(g_cc.open),unsigned(g_cc_who),unsigned(g_who_played));
+    printf("  fitted %d, exact %d, region %d, preview version %u, game files ready %d, undo steps %zu\n",int(s.fitted),int(s.exact),s.region,
+           unsigned(s.preview_version),int(s.refs_ready),s.undo_stack().size());
+    printf("  studio note%s: %s\n  editor note: %s\n",s.note_bad?" (bad)":"",cl_text(s.note,300).c_str(),cl_text(g_cc_note,300).c_str());
+    printf("  picker folder:  %s\n  mock Documents: %s\n  plugins folder: %s\n",mgs::u8(s.folder).c_str(),mgs::u8(mockDocs).c_str(),mgs::u8(g_dir).c_str());
+    printf("  picker items %zu:",s.items.size());
+    for(size_t i=0;i<s.items.size()&&i<16;++i)printf(" [%s%s]",s.items[i].folder?"folder ":"",cl_text(s.items[i].name,40).c_str());
+    printf("\n  plan: lead body %d, kind %d, parts",s.plan.sex,int(s.plan.kind));
+    for(int p:s.plan.parts)printf(" %d",p);
+    printf(", label '%s', size %.3f\n",cl_text(s.plan.label,40).c_str(),s.plan.adjust.size);
+    {
+        std::lock_guard<std::mutex> lk(g_su_studio.mu);
+        printf("  preview picture %dx%d (%zu pixels), version %u, shown %u, bitmap %d\n",g_su_studio.w,g_su_studio.h,g_su_studio.bgra.size(),
+               unsigned(g_su_studio.version),unsigned(g_su_studio.shown),int(g_su_studio.bm!=nullptr));
+    }
+    printf("  panel %dx%d, surface %d, %zu rows, selected %d:\n",g_ccw.W,g_ccw.H,int(g_su.bits!=nullptr),v.rows.size(),v.sel);
+    for(size_t i=0;i<v.rows.size()&&i<80;++i){
+        const auto& r=v.rows[i];
+        printf("  [%2zu] kind %d act %d arg %d pic %d on %d: %s | %s\n",i,r.kind,r.act,r.arg,r.pic,int(r.on),cl_text(r.text).c_str(),cl_text(r.value,40).c_str());
+    }
+    fflush(stdout);
+    fprintf(stderr,"FAIL --clothing %d at '%s': %s (details on stdout)\n",code,g_cl_step,what);
+    fflush(stderr);
+    return code;
+}
+static LONG WINAPI cl_crash(EXCEPTION_POINTERS* e){
+    char b[400];
+    const int n=snprintf(b,sizeof b,"FAIL --clothing crashed (exception 0x%08lx) at '%s'\n",
+                         e&&e->ExceptionRecord?static_cast<unsigned long>(e->ExceptionRecord->ExceptionCode):0ul,g_cl_step);
+    DWORD wrote=0;
+    for(DWORD h:{STD_OUTPUT_HANDLE,STD_ERROR_HANDLE})
+        if(n>0)WriteFile(GetStdHandle(h),b,DWORD(std::min<size_t>(size_t(n),sizeof b-1)),&wrote,nullptr);
+    return EXCEPTION_EXECUTE_HANDLER;
+}
+#define CL_CHECK(cond,code,what) do{if(!(cond))return cl_fail(code,what,v);}while(0)
+static constexpr int kAnyArg=-1000000;  // (a row of any arg)
+
+// Custom clothing (garment_studio.inc): the real rows, press routing, the game's frame (gs_tick), the in-F5 file picker,
+// the Meshes page, sliders, region wheel and preview painter on Lucia's Clothes page, with a synthetic fit. No game, no
+// converter, no files outside a temporary folder: the picker sees impex.inc's mock Documents, never the tester's own.
+static int clothing_steps() {
+    const HRESULT co=CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+    auto& w=g_ccw;
+    w=CcWin{};w.W=1920;w.H=1080;w.s=1.f;
+    auto& v=w.v;
+    auto& s=gstudio::g_studio;
+    auto find=[&](int act,int arg=kAnyArg,const char* text=nullptr){
+        for(int i=0;i<int(v.rows.size());++i){
+            const auto& r=v.rows[i];
+            if(r.act==act&&(arg==kAnyArg||r.arg==arg)&&(!text||r.text.find(text)!=std::string::npos))return i;
+        }
+        return -1;
+    };
+    cl_step("temporary plugins and Documents folders");
+    g_dir=std::filesystem::temp_directory_path()/(L"modmee-studio-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(GetTickCount64()));
+    CL_CHECK(std::filesystem::create_directories(g_dir/L"Documents"),130,"the temporary folders could not be made");
+    mockDocs=g_dir/L"Documents";
+    g_cc.open=true;g_cc.page=P_WD-3;g_cc_who=g_who_played=PERSCHAR_LUCIA;
+    v.open=true;v.who=1;v.base="Lucia";v.tabs={"Character","Face","Body","Clothes","Hair","Settings"};v.tab_changed.resize(v.tabs.size());v.tab=3;
+    unsigned ver=100;
+    auto build=[&]{v.rows.clear();gs_rows(v,3);v.ver=++ver;return su_render(v,w,w.W,w.H);};
+    cl_step("the closed Clothes page and its Custom clothing button");
+    CL_CHECK(build()&&v.rows.size()==1&&v.rows[0].act==mgs::ui::Open,131,"closed: one Custom clothing button");
+    CcEv open{editor_input::Press,0};
+    CL_CHECK(open.bind(v)&&open.matches_row(v)&&gs_press(v.rows[0],-1)&&gstudio::g_open,132,"the button opens Custom clothing");
+    cl_step("Home for Lucia after a game frame");
+    gs_tick();  // (the game's frame: the studio's first tick - the lead, the game files check, old jobs)
+    CL_CHECK(build()&&gstudio::g_host.lead()==2&&s.page==mgs::ui::Page::Home,133,"Home for Lucia");
+    const int browse=find(mgs::ui::Browse,0),refs=find(mgs::ui::Reference);
+    CL_CHECK(browse>=0&&refs>=0,134,"Home has Import a garment file and Game files");
+    CL_CHECK(su_save_png(L"studio-home.png"),134,"studio-home.png not written");
+    // the in-F5 file picker lists the (mock) Documents folder: model files and folders only; a press from an older list
+    // is refused; into a folder and up again
+    cl_step("the file picker on the mock Documents");
+    std::ofstream(mockDocs/L"tee.glb",std::ios::binary)<<"glTF";
+    std::ofstream(mockDocs/L"readme.txt",std::ios::binary)<<"x";
+    CL_CHECK(std::filesystem::create_directory(mockDocs/L"More"),130,"the temporary sub folder could not be made");
+    std::ofstream(mockDocs/L"More"/L"jacket.obj",std::ios::binary)<<"v 0 0 0\n";
+    CcEv stale{editor_input::Press,refs};
+    CL_CHECK(stale.bind(v),135,"a press bound to a Home row");
+    gs_press(v.rows[browse],-1);
+    gs_tick();
+    CL_CHECK(build()&&s.page==mgs::ui::Page::Browse&&!stale.matches_row(v),136,"the picker shown, the Home press refused");
+    CL_CHECK(s.folder==mockDocs,150,"the picker opened another folder than the test's mock Documents (it must never list the tester's own)");
+    bool tee=false,txt=false;
+    for(auto& r:v.rows){tee|=r.act==mgs::ui::Item&&r.text=="tee.glb";txt|=r.text.find("readme.txt")!=std::string::npos;}
+    CL_CHECK(tee&&!txt,137,"tee.glb listed as a model file, readme.txt left out");
+    const int more=find(mgs::ui::Item,kAnyArg,"[ ] More");
+    CL_CHECK(more>=0&&find(mgs::ui::Place)>=0,151,"the sub folder and the places listed");
+    CL_CHECK(su_save_png(L"studio-browse.png"),152,"studio-browse.png not written");
+    gs_press(v.rows[more],-1);
+    CL_CHECK(build()&&s.folder==mockDocs/L"More"&&find(mgs::ui::Item,kAnyArg,"jacket.obj")>=0&&find(mgs::ui::Up)>=0,153,"into the sub folder: jacket.obj and Up one folder");
+    gs_press(v.rows[find(mgs::ui::Up)],-1);
+    CL_CHECK(build()&&s.folder==mockDocs&&find(mgs::ui::Item,kAnyArg,"tee.glb")>=0,154,"Up one folder: the mock Documents again");
+    // the Meshes page of a picked file, as the converter's inspect fills it: two meshes (the mannequin left out), the
+    // type and lead chips with the chip index F5's arrows and clicks send
+    cl_step("the Meshes page: mesh toggles, type and lead chips");
+    {
+        mgs::pipe::Inspected in;
+        in.format="glb";in.posable=true;
+        mgs::pipe::Inspected::Part shirt,body;
+        shirt.index=0;shirt.triangles=1200;shirt.rgb=0xC81E1E;shirt.picture=shirt.skinned=true;shirt.name="Shirt";
+        body.index=1;body.triangles=3000;body.rgb=0xD2A08C;body.skinned=body.mannequin=true;body.name="Mannequin body";
+        in.parts={shirt,body};
+        s.inspected=in;
+        s.plan=mgs::Plan{};
+        s.plan.source=mockDocs/L"tee.glb";s.plan.sex=2;s.plan.kind=mgs::Kind::Top;s.plan.parts={0};s.plan.label="tee";
+        s.page=mgs::ui::Page::Meshes;
+    }
+    gs_tick();
+    CL_CHECK(build(),155,"the Meshes page painted");
+    {
+        const int leadChip=find(mgs::ui::LeadChip),typeChip=find(mgs::ui::KindChip,0),moreChip=find(mgs::ui::KindChip,1);
+        const int shirtRow=find(mgs::ui::PartToggle,0),bodyRow=find(mgs::ui::PartToggle,1),fitRow=find(mgs::ui::Fit);
+        CL_CHECK(leadChip>=0&&typeChip>=0&&moreChip>=0&&shirtRow>=0&&bodyRow>=0&&fitRow>=0,155,"Meshes rows: lead and type chips, two mesh toggles, Fit");
+        CL_CHECK(v.rows[leadChip].kind==7&&v.rows[leadChip].value=="10"&&v.rows[typeChip].value=="1000"&&v.rows[moreChip].value=="0000"&&
+                 v.rows[shirtRow].text=="[x] Shirt"&&v.rows[bodyRow].text=="[ ] Mannequin body",155,"Lucia, Top, the shirt in and the mannequin left out");
+        CL_CHECK(su_save_png(L"studio-meshes.png"),156,"studio-meshes.png not written");
+        gs_press(v.rows[bodyRow],-1);
+        CL_CHECK(s.plan.parts==std::vector<int>({0,1})&&build(),157,"the mannequin toggled in");
+        const int toggled=find(mgs::ui::PartToggle,1);
+        CL_CHECK(toggled>=0&&v.rows[toggled].text=="[x] Mannequin body"&&v.rows[toggled].on,157,"its row shows it in");
+        gs_press(v.rows[toggled],-1);
+        CL_CHECK(s.plan.parts==std::vector<int>({0})&&build(),157,"the mannequin toggled out again");
+        gs_press(v.rows[find(mgs::ui::KindChip,0)],2);
+        CL_CHECK(s.plan.kind==mgs::Kind::Bottom,158,"Type chip 3: Bottoms");
+        gs_press(v.rows[find(mgs::ui::KindChip,1)],0);
+        CL_CHECK(s.plan.kind==mgs::Kind::Hat&&build()&&v.rows[find(mgs::ui::KindChip,1)].value=="1000"&&v.rows[find(mgs::ui::KindChip,0)].value=="0000",
+                 158,"second type row, chip 1: Hat");
+        gs_press(v.rows[find(mgs::ui::KindChip,0)],0);
+        CL_CHECK(s.plan.kind==mgs::Kind::Top,158,"back to Top");
+        CL_CHECK(build(),159,"the Meshes page painted again");
+        gs_press(v.rows[find(mgs::ui::LeadChip)],1);
+        CL_CHECK(s.plan.sex==1,159,"Fit to chip 2: Jason's body");
+        CL_CHECK(build()&&find(0,kAnyArg,"Fitted to Jason")>=0&&find(mgs::ui::Fit,kAnyArg,"Fit to Jason")>=0,159,"a fit for Jason on Lucia's page says it is Jason's only");
+        gs_press(v.rows[find(mgs::ui::LeadChip)],0);
+        CL_CHECK(s.plan.sex==2&&build(),159,"back to Lucia's body");
+    }
+    // a synthetic fit: a tube shirt on Modmee's body of Lucia, three regions
+    cl_step("the Adjust page: a synthetic fit and its private preview");
+    {
+        const auto b=mgs::body::mannequin(2);
+        mgs::Fitted f;
+        f.sex=2;f.kind=mgs::Kind::Top;
+        const int ring=24,levels=12;
+        for(int i=0;i<levels;++i)for(int k=0;k<ring;++k){
+            const float a=6.2831853f*k/ring,z=-0.08f+0.5f*i/(levels-1);
+            f.pos.push_back({0.19f*std::cos(a),0.14f*std::sin(a),z});
+            f.nrm.push_back({std::cos(a),std::sin(a),0});
+            f.uv.push_back({float(k)/ring,float(i)/levels});
+            f.region.push_back(uint8_t(i<4?0:i<8?1:2));
+            f.weld.push_back(uint32_t(f.weld.size()));
+            f.joint.push_back({mgs::joaat("BM_Spine0"),0,0,0});f.weight.push_back({1,0,0,0});
+        }
+        for(int i=0;i+1<levels;++i)for(int k=0;k<ring;++k){
+            const uint32_t a=i*ring+k,c=i*ring+(k+1)%ring;
+            f.idx.insert(f.idx.end(),{a,c,a+ring,c,c+ring,a+ring});
+        }
+        f.colours=f.auto_colours={{200,30,30},{235,235,235},{20,30,120}};
+        f.region_area={0.2f,0.1f,0.2f};
+        f.body_pos=b.pos;
+        for(auto& t:b.tris)f.body_idx.insert(f.body_idx.end(),{t[0],t[1],t[2]});
+        s.fit=f;s.shown=f.pos;s.fitted=s.exact=true;s.page=mgs::ui::Page::Adjust;s.plan.label="Tube shirt";++s.preview_version;
+    }
+    gs_tick();  // (the game's frame draws the preview picture: draw_preview)
+    CL_CHECK(build(),138,"the Adjust page painted");
+    int preview=-1,size=-1,region=-1;
+    for(int i=0;i<int(v.rows.size());++i){
+        const auto& r=v.rows[i];
+        if(r.kind==4&&r.pic==mgs::ui::PREVIEW_PIC)preview=i;
+        if(r.act==mgs::ui::Slider&&r.arg==0)size=i;
+        if(r.act==mgs::ui::Region&&r.arg==0)region=i;
+    }
+    CL_CHECK(preview>=0&&size>=0&&region>=0,139,"Adjust rows: the preview, the Size slider and region 1");
+    CL_CHECK(cc_row_h(v.rows[preview])==cc_px(340),139,"the preview row is 340 px high");
+    {
+        bool shown=false;
+        {
+            std::lock_guard<std::mutex> lk(g_su_studio.mu);
+            shown=g_su_studio.bm&&g_su_studio.shown==g_su_studio.version&&g_su_studio.w==300&&g_su_studio.h==360;
+        }
+        CL_CHECK(shown,140,"the panel made the 300x360 preview bitmap of the latest picture");
+    }
+    CL_CHECK(su_save_png(L"studio-adjust.png"),141,"studio-adjust.png not written");
+    // a slider: the real cc_set_row path
+    cl_step("a fit slider, a region's wheel and its RGB sliders");
+    cc_set_row(v.rows[size],true,0.75f,0,false);
+    CL_CHECK(std::fabs(s.plan.adjust.size-(0.7f+0.75f*0.7f))<=0.011f&&s.undo_stack().size()==1&&!s.exact,142,"Size slider: 122%, one undo step, the exact fit pending");
+    gs_tick();
+    // a region's wheel and its RGB sliders
+    gs_press(v.rows[region],-1);
+    CL_CHECK(build()&&s.region==0,143,"region 1 opened");
+    int wheel=-1,red=-1;
+    for(int i=0;i<int(v.rows.size());++i){
+        if(v.rows[i].kind==4&&v.rows[i].pic==30&&v.rows[i].arg==material_rgb::studioFirst)wheel=i;
+        if(v.rows[i].act==material_rgb::slider&&v.rows[i].arg==material_rgb::studioFirst*3)red=i;
+    }
+    CL_CHECK(wheel>=0&&red>=0,144,"region 1's wheel (track 8) and its Red slider");
+    material_rgb::wheel(material_rgb::studioFirst,120,80,90);
+    gs_tick();  // (the game's frame takes the wheel's colour: wheels)
+    const uint32_t green=s.colour_of(0);
+    CL_CHECK(((green>>8)&255)>((green>>16)&255)&&s.plan.region_rgb[0]==int(green),145,"the wheel made region 1 green, kept as the player's colour");
+    cc_set_row(v.rows[red],true,1.f,0,false);
+    gs_tick();
+    CL_CHECK(((s.colour_of(0)>>16)&255)==255,146,"the Red slider at 255");
+    CL_CHECK(build()&&su_save_png(L"studio-colours.png"),147,"studio-colours.png not written");
+    // F5 closed while the converter works: the studio is left alone (with F5 closed the host has no lead: that is not
+    // another lead, the job must not be cancelled for it)
+    cl_step("F5 closed while the converter works");
+    {
+        const auto page=s.page;
+        g_cc.open=false;
+        s.run=mgs::ui::Run::Fit;
+        gs_tick();
+        const bool alone=s.run==mgs::ui::Run::Fit&&s.page==page&&s.note.find("changed lead")==std::string::npos;
+        s.run=mgs::ui::Run::None;
+        g_cc.open=true;
+        CL_CHECK(alone,160,"a job running while F5 is closed is left alone");
+    }
+    // another lead in the editor: a press made on Lucia's page is dropped, her unsaved fit closes, nothing of hers is
+    // shown to Jason
+    cl_step("another lead in the editor");
+    const int save=find(mgs::ui::Save);
+    CL_CHECK(save>=0,148,"Lucia's Save row");
+    const CcRow lucias=v.rows[save];
+    g_cc_who=g_who_played=PERSCHAR_JASON;
+    gs_press(lucias,-1);  // (before any frame of Jason's)
+    CL_CHECK(s.run==mgs::ui::Run::None&&s.page==mgs::ui::Page::Home&&s.region==-1&&s.note.find("changed lead")!=std::string::npos,148,
+             "Lucia's press after the change is dropped and her unsaved fit closed");
+    gs_tick();
+    CL_CHECK(s.page==mgs::ui::Page::Home&&gstudio::g_host.lead()==1,148,"Home for Jason");
+    CL_CHECK(build()&&find(0,kAnyArg,"CUSTOM CLOTHING - JASON")>=0&&find(0,kAnyArg,"Saved for Jason")>=0&&find(mgs::ui::Region)<0&&find(mgs::ui::Slider)<0&&
+             std::none_of(v.rows.begin(),v.rows.end(),[](const CcRow& r){return r.pic==mgs::ui::PREVIEW_PIC;}),161,"Jason's Home shows nothing of Lucia's fit");
+    cl_step("Back to the wardrobe");
+    gs_press([]{CcRow r;r.act=mgs::ui::Close;return r;}(),-1);
+    v.rows.clear();gs_rows(v,3);
+    CL_CHECK(!gstudio::g_open&&v.rows.size()==1,149,"closed: the one button again");
+    su_free();
+    g_cc={};g_cc_who=g_who_played=0;
+    std::error_code ec;
+    std::filesystem::remove_all(g_dir,ec);
+    g_dir.clear();
+    mockDocs.clear();
+    if(SUCCEEDED(co))CoUninitialize();
+    puts("PASS Custom clothing on the real panel: open, file picker on the mock Documents (models and folders only, stale click refused, "
+         "into a folder and up), meshes page (mesh toggles, type and lead chips), preview, slider, region wheel and RGB, F5 closed while "
+         "working, lead change (stale press dropped), close");
+    return 0;
+}
+// (panel_test is built with /EHa: a crash on this thread arrives as an exception - its code is kept)
+struct ClCrash{unsigned code;};
+static void __cdecl cl_seh(unsigned code,EXCEPTION_POINTERS*){throw ClCrash{code};}
+static int clothing_test() {
+    SetUnhandledExceptionFilter(cl_crash);  // (another thread's crash)
+    _set_se_translator(cl_seh);
+    try {
+        return clothing_steps();
+    } catch(const ClCrash& e) {
+        printf("FAIL --clothing crashed (exception 0x%08x) at '%s'\n",e.code,g_cl_step);
+        fflush(stdout);
+        fprintf(stderr,"FAIL --clothing crashed (exception 0x%08x) at '%s'\n",e.code,g_cl_step);
+        fflush(stderr);
+        return 128;
+    } catch(const std::exception& e) {
+        printf("FAIL --clothing threw at '%s': %s\n",g_cl_step,e.what());
+        fflush(stdout);
+        fprintf(stderr,"FAIL --clothing threw at '%s': %s\n",g_cl_step,e.what());
+    } catch(...) {
+        printf("FAIL --clothing threw at '%s'\n",g_cl_step);
+        fflush(stdout);
+        fprintf(stderr,"FAIL --clothing threw at '%s'\n",g_cl_step);
+    }
+    fflush(stderr);
+    return 129;
+}
+
+#include "gtafits_windows.inc"
 int main(int argc,char** argv) {
+    if(argc==2 && !strcmp(argv[1],"--gtafits"))return fits_test();
+    if(argc==2 && !strcmp(argv[1],"--finder"))return finder_test();
+    if(argc==2 && !strcmp(argv[1],"--clothing"))return clothing_test();
+    if(argc==3 && !strcmp(argv[1],"--sharing")) return sharing_test(argv[2]);
     if(!pool_read_test())return 70;
     if (!shape_library_test()) return 25;
     if (!editor_tools_test()) return 24;
@@ -189,6 +502,106 @@ int main(int argc,char** argv) {
         v.tabs={"Character","Face","Body","Clothes","Hair","Settings"};
         v.tab_changed.resize(v.tabs.size());
         v.keys="Keyboard";
+        {
+            auto previous=v;
+            v.tab=5;
+            su_settings_rows(v);
+            v.ver=++ver;
+            for(int j=0;j<int(v.rows.size());++j)
+                if(v.rows[j].act==A_SETTING){v.sel=j;break;}
+            if(v.rows.size()<4 || v.rows[1].text!="worldsmith by worldsmithh" ||
+               v.rows[3].text!="Research by KLVS and Z-ROX" || !su_render(v,w,width,height))return 119;
+            const auto creditArea=su_lay();
+            if(!g_su.fmt[SF_HELPW] || w.scroll!=0 || su_row_hh(v,1)<=0 ||
+               su_row_top(v,3)+su_row_hh(v,3)>creditArea.bot-creditArea.top)return 120;
+            printf("PASS Settings credits visible at %d pixels: %s, %s\n",height,v.rows[1].text.c_str(),v.rows[3].text.c_str());
+            v=previous;
+            auto& b=finder_ui::box;
+            b.active=true;
+            b.index.push_back({P_FACE,A_FS,1,-1,"Nose bridge","Face","Nose","nose bridge 鼻梁"});
+            b.query="鼻梁";b.refresh();finder_ui::draw(v);v.ver=++ver;
+            if(v.sel!=2||!su_render(v,w,width,height))return 116;
+            v=previous;b.numeric=true;b.row.text="Nose bridge";b.range={-5,5,"mm"};b.query="-1,5";
+            finder_ui::draw(v);v.ver=++ver;
+            if(v.rows.size()!=4||!su_render(v,w,width,height))return 117;
+            b={};v=previous;
+            variants::ui.page=variants::Browser::Crowd;
+            variants::ui.crowd.resize(2);
+            variants::ui.selected=1;variants::ui.suggested=0;
+            g_people={{"fixture","Alex"}};
+            variants::rows(v);v.ver=++ver;
+            if(v.rows.back().act!=variants::ConfirmAdult||!su_render(v,w,width,height))return 118;
+            variants::ui={};g_people.clear();v=previous;
+            printf("PASS search, decimal and nearby confirmation panels at %d pixels\n",height);
+        }
+        {
+            const auto previous=v;
+            v.who=3;
+            v.tab=1;
+            v.tabs={"Character","Choose who to edit"};
+            v.tab_changed.resize(2);
+            v.base="NPC variants";
+            auto& state=variants::ui;
+            state.page=variants::Browser::Outfits;
+            state.model=21;
+            state.kits={{5,true},{99,false},{101,true}};
+            v.ver=++ver;
+            variants::rows(v);
+            if (v.rows.size()!=7 || v.rows[5].act!=variants::Kit || v.rows[5].arg!=1) return 81;
+            v.sel=5;
+            CcEv queued;
+            queued.type=editor_input::Press;
+            queued.a=v.sel;
+            if (!queued.bind(v) || !queued.matches_row(v) || !su_render(v,w,width,height)) return 82;
+            ++state.revision;
+            v.rows.clear();
+            variants::rows(v);
+            if (queued.matches_row(v)) return 83;
+            state.page=variants::Browser::Preview;
+            state.session=27;
+            state.checked=state.equipped=true;
+            state.target.model=21;
+            state.target.kit=99;
+            state.target.frame=state.target.size=1;
+            state.target.outfit={{1,3},{2,4},{3,5}};
+            g_pe.base_ok=true;
+            v.rows.clear();
+            v.ver=++ver;
+            v.npc="Test NPC";
+            v.npc_session=state.session;
+            variants::rows(v);
+            if (v.rows.back().act!=variants::Export || !su_render(v,w,width,height)) return 84;
+            g_pe.base_ok=false;
+            state=variants::Browser{};
+            v=previous;
+            printf("PASS NPC outfit rows, stale click rejection and partial preview at %d pixels\n",height);
+        }
+        {
+            const auto previous=v;
+            const auto savedDir=g_dir;
+            g_dir=std::filesystem::temp_directory_path()/L"sharing-paint";
+            mockDocs=g_dir/L"Documents";
+            g_pe.on=g_pe.base_ok=true;
+            g_pe.session=21;
+            v.tab=1;v.tabs={"Character","Saved characters"};v.tab_changed.resize(2);
+            v.who=3;v.npc="NPC";v.npc_session=21;
+            v.ver=++ver;
+            sharing::rows(v);
+            if (v.rows.size()<4 || v.rows[0].act!=sharing::SaveNPC || v.rows[1].act!=A_IX_PASTE) return 97;
+            cc_row(v,6,"NPC / Élodie 東京  [ab42ce]",sharing::Person,0);
+            v.rows.back().shareable=true;
+            v.rows.back().transaction=122;
+            v.sel=int(v.rows.size())-1;
+            CcEv click{editor_input::Press,v.sel};
+            if (!click.bind(v) || !click.matches_row(v) || !su_render(v,w,width,height)) return 98;
+            ++v.rows.back().transaction;
+            if (click.matches_row(v)) return 99;
+            v.rows.back().naming=true;
+            v.ver=++ver;
+            if(!su_render(v,w,width,height))return 100;
+            g_pe={};g_dir=savedDir;v=previous;
+            printf("PASS private Save, Import, Share, naming and stale draft click at %d pixels\n",height);
+        }
         for (int grid:{0,1}) {
             v.tab=grid ? 3 : 2;
             v.ver=++ver;

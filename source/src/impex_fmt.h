@@ -15,6 +15,7 @@
 //                               (saved) the record of a copied face's person (rec person / item) - checked again on import
 #pragma once
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
@@ -413,6 +414,54 @@ inline std::vector<std::string> sharing_rows(const std::vector<std::string>& row
     for (const auto& [key,row] : archive) out.push_back(row);
     return out;
 }
+// Modern story settings written by cc_save_to. Check widths, domains and
+// ownership here. The editor checks actual body/appearance availability at Load.
+inline bool preset_field(std::string_view key,std::string_view value,bool jason)
+{
+    auto next=[&]() {
+        const auto pos=value.find(' ');
+        const auto word=value.substr(0,pos);
+        value.remove_prefix(pos==value.npos?value.size():pos+1);
+        return word;
+    };
+    auto fixed=[](std::string_view w,size_t n) {
+        return w.size()==n && w.find_first_not_of("0123456789abcdefABCDEF")==w.npos;
+    };
+    auto label=[&](){return value.size()<=80 && display_name(value)==value;};
+    if (key=="skinzone" || key=="finish1") {
+        const bool zones=key=="skinzone";
+        for (int i=0;i<(zones?3:15);++i) {
+            auto w=next();
+            if (w.empty() || w.size()>4) return false;
+            int n=0;
+            auto r=std::from_chars(w.data(),w.data()+w.size(),n);
+            int lo=zones?-100:i<9?75:0,hi=zones?100:i<9?135:i==10?(jason?5:7):100;
+            if (r.ec!=std::errc{} || r.ptr!=w.data()+w.size() || n<lo || n>hi) return false;
+        }
+        return value.empty();
+    }
+    if (key=="full_look") return fixed(value,16) && value!="0000000000000000";
+    if (key=="bodypreset") {
+        auto who=next();
+        auto look=next();
+        auto head=next();
+        auto body=next();
+        return (jason?who=="072b3ff4":who=="d058819f") && fixed(look,16) && fixed(head,16) &&
+            (head=="0000000000000000" || (!jason && look!="0000000000000000")) &&
+            fixed(body,16) && body!="0000000000000000" && value.empty();
+    }
+    if (key=="copyfrom") {
+        auto part=next();
+        return (part=="clothes" || part=="hair" || part=="makeup") && fixed(next(),16) && label();
+    }
+    if (key=="walkstyle") {
+        auto kind=next();
+        if ((kind!="1" && kind!="2") || !fixed(next(),8) || !fixed(next(),8) || !fixed(next(),16)) return false;
+        if (!value.empty() && value.front()=='@' && !fixed(next().substr(1),8)) return false;
+        return label();
+    }
+    return false;
+}
 // text -> File. known: a piece this game has. False: not a character file this Modmee can read (why says why).
 inline bool parse(const std::string& text, File& f, const std::function<bool(uint32_t)>& known)
 {
@@ -560,6 +609,14 @@ inline bool parse(const std::string& text, File& f, const std::function<bool(uin
         }
         if (saved && k == "look" && val.empty()) {
             f.body.push_back("look ");  // (their own look: kept as the editor writes it - "look " - r301, the round trip lost it)
+            continue;
+        }
+        if (saved && (k=="skinzone" || k=="finish1" || k=="bodypreset" || k=="copyfrom" || k=="full_look" || k=="walkstyle")) {
+            if (!preset_field(k,val,f.h.who=="jason")) {
+                f.why="invalid "+k+" or wrong character target";
+                return false;
+            }
+            f.body.push_back(k+" "+val);
             continue;
         }
         const bool allowed = saved ? std::find(std::begin(SAVED), std::end(SAVED), k) != std::end(SAVED)

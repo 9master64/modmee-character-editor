@@ -48,13 +48,40 @@ uint32_t place(uint32_t h)
 bool essential(uint32_t sl) { return sl == face || sl == head || sl == upper || sl == lower; }
 // A majority of matching accessories cannot confirm an NPC model.
 // Only require parts present in the source itself.
-bool retains_model(const std::vector<Item>& source, const std::vector<Item>& equipped)
+bool retains_listed_meshes(const std::vector<Item>& source, const std::vector<Item>& equipped)
 {
     for (const auto& i : source) {
         if (!in(zt::HEADS,i.h) && !in(zt::BODY_UPPER,i.h) && !in(zt::BODY_LOWER,i.h)) continue;
         if (!contains(equipped,i.h)) return false;
     }
     return true;
+}
+// NPC composition only. Live slots can be absent before streaming and
+// the generic mesh lists omit some adult heads. Never use a slot fallback
+// to grant ownership of a story actor or authorize a repair.
+uint32_t model_slot(uint32_t h)
+{
+    const auto slot=place(h);
+    return slot ? slot : appearance_slots::baked_slot(h);
+}
+bool retains_model(const std::vector<Item>& source, const std::vector<Item>& equipped)
+{
+    if (!retains_listed_meshes(source,equipped)) return false;
+    // A later head can hide an earlier one. Compare effective identities.
+    // The delivery path separately checks the user's requested variants.
+    auto resolve=[](const std::vector<Item>& row) {
+        struct Parts { uint32_t h=0,f=0,u=0,l=0; } out;
+        for (const auto& i:row) switch (model_slot(i.h)) {
+            case head: out.h=i.h; break;
+            case face: out.f=i.h; break;
+            case upper: out.u=i.h; break;
+            case lower: out.l=i.h; break;
+        }
+        return out;
+    };
+    const auto a=resolve(source), b=resolve(equipped);
+    return (!a.h || a.h==b.h) && (!a.f || a.f==b.f) &&
+           (!a.u || a.u==b.u) && (!a.l || a.l==b.l);
 }
 // A mirror may contain shared accessories or a selected look. Only the
 // other protagonist's actual anatomy is disqualifying, even under a later item.

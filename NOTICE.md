@@ -1,5 +1,7 @@
 # Credits
 
+**Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included. See NOTICE-worldsmith.md for the original notice. Changes dated 18 December 2026.
+
 **Modmee Character Editor** is built on research and data from **Z-ROX**: the outfit pool layout, the item
 tables (wardrobe, appearance, heads, body layers), the body-control store chain and the item
 definition look-up. Credit: **KLVS and Z-ROX**. Z-ROX is GPL-3.0-or-later; its attribution notice is
@@ -30,7 +32,7 @@ is used.
 The controller support reads the trainer page of **Z-ROX** (Zettrox's controller hold, GPL-3.0): its layout and
 its menu-open flag. No code of it is used.
 
-Licence of this mod: GPL-3.0-or-later (see `LICENSE`). The full source is in `source/`.
+The combined release is distributed under GPLv3 (see `LICENSE`). Existing GPL-3.0-or-later files retain their terms. See `NOTICE-vicecitystudio.md` for the GPL-3.0-only adaptations by Modmee from Vice City Studio by DVS-code. Public outfit data comes from [GTAFits](https://gtafits.com/) at the user’s request. No endorsement is implied. The full source is in `source/`.
 
 This package contains no game files, no game audio and no game animations.
 

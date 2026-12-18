@@ -169,7 +169,7 @@ class InstallerTests
         Directory.CreateDirectory(work);
         string data=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"payload");
         files=new Payload(data);
-        Expect(files.Verify()==21,"payload count");
+        Expect(files.Verify()==23,"payload count");
         ShapeChecks();
         var channel=System.Net.WebExceptionStatus.SecureChannelFailure;
         var trust=System.Net.WebExceptionStatus.TrustFailure;
@@ -195,7 +195,23 @@ class InstallerTests
         Exercise(a,"VISE","0.3.1",true);
         Exercise(Path.GetDirectoryName(b),"VISE","0.5.2",true);
         Exercise(c,"LMB","0.3.1",true); Exercise(d,"LMB","0.3.1",true);
-        Exercise(e,"Vodka","0.5.2",true); Exercise(recent,"VISE","0.6.2",false);
+        Exercise(e,"Vodka","0.5.2",true); Exercise(recent,"VISE",Installation.Upgrade,false);
+        var custom=Fresh("custom-input","lmb053");
+        var customRoot=Path.Combine(custom,@"bin\vise");
+        File.WriteAllText(Path.Combine(customRoot,@"plugins\vise-mnk.asi"),"custom input");
+        File.WriteAllText(Path.Combine(customRoot,@"plugins\vise-mnk.ini"),"custom bindings");
+        File.WriteAllText(Path.Combine(customRoot,@"plugins\vise-menu-settings.json"),"{}");
+        var originalCustom=Snapshot(custom);
+        var transaction=new Transaction(files,customRoot);
+        string saved=transaction.Install(true);
+        var after=Snapshot(custom);
+        Expect(originalCustom.Where(s=>s.EndsWith("vise-mnk.asi") || s.EndsWith(".ini") ||
+            s.EndsWith("vise-menu-settings.json") || s.EndsWith("vise_loader.dll") ||
+            s.EndsWith("launcher.cmd")).All(s=>after.Contains(s)), "LMB input changed");
+        transaction.Undo(saved);
+        Expect(Snapshot(custom).SequenceEqual(originalCustom),"LMB custom input rollback");
+
+        if(args.Length>1) Exercise(Copy("external",Path.GetFullPath(args[1])),"VISE","0.8.0",false);
 
         string error;
         Expect(Installation.Find(work,out error).Count==0,"search beyond known directories");

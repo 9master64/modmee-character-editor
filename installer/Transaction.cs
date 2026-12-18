@@ -53,17 +53,24 @@ namespace Modmee.Setup
 
         sealed class Entry
         {
-            public string Key, Old, Dest, Fresh, Saved;
+            public string Key, Old, Next, Dest, Fresh, Saved;
         }
 
         Entry Make(string dir, string key, int i)
         {
-            if (!payload.Expected.ContainsKey(key)) throw new IOException("Backup belongs to another package.");
-            return new Entry { Key=key, Dest=Files.At(root, Payload.Relative(key)),
+            bool config=LmbConfig.Managed(key);
+            if (!config && !payload.Expected.ContainsKey(key)) throw new IOException("Backup belongs to another package.");
+            return new Entry { Key=key, Dest=config?null:Files.At(root, Payload.Relative(key)),
+                Next=config?null:payload.Expected[key],
                 Saved=Files.At(dir, i+".bak"), Fresh=Files.At(dir, i+".new") };
         }
 
         public string Install(bool upgrade)
+        {
+            return Install(upgrade,LmbConfig.Inspect(new Installation(root)));
+        }
+
+        internal string Install(bool upgrade,LmbConfig approved)
         {
             payload.Verify();
             using (Writer())
@@ -72,11 +79,24 @@ namespace Modmee.Setup
                 Closed(Files.At(root, "vise_core.dll"));
                 var target = new Installation(root);
                 var keys = payload.Select(target, upgrade);
-                if (keys.Count == 0) return null;
+                var config=LmbConfig.Inspect(target);
+                if (config.Dest!=null) Closed(Files.At(target.LmbRoot,".launcher-start.lock"));
+                if (config.Dest!=approved.Dest || config.Old!=approved.Old || config.Next!=approved.Next)
+                    throw new IOException("LMB settings changed. Review the destination again.");
+                if (keys.Count == 0 && !config.Changed) return null;
                 string id = DateTime.UtcNow.ToString("yyyyMMddHHmmssfffffff", System.Globalization.CultureInfo.InvariantCulture)
                     + "-" + Guid.NewGuid().ToString("N");
                 string dir = Files.At(history, id);
                 var rows = new List<Entry>();
+                if (config.Changed)
+                {
+                    var settings=Make(dir,config.Key,0);
+                    settings.Dest=config.Dest;
+                    settings.Old=config.Old;
+                    settings.Next=config.Next;
+                    Closed(settings.Dest);
+                    rows.Add(settings);
+                }
                 foreach (string key in keys)
                 {
                     var row = Make(dir, key, rows.Count);
@@ -88,14 +108,15 @@ namespace Modmee.Setup
                 // All copies and original hashes must be ready before replacing the first file.
                 foreach (var row in rows)
                 {
-                    File.Copy(Files.At(payload.Root, row.Key), row.Fresh);
-                    if (Files.Hash(row.Fresh) != payload.Expected[row.Key]) throw new IOException("Package changed.");
+                    if (LmbConfig.Managed(row.Key)) File.WriteAllBytes(row.Fresh,config.Bytes);
+                    else File.Copy(Files.At(payload.Root, row.Key), row.Fresh);
+                    if (Files.Hash(row.Fresh) != row.Next) throw new IOException("Package changed.");
                     if (row.Old == "-") continue;
                     File.Copy(row.Dest, row.Saved);
                     if (Files.Hash(row.Saved) != row.Old) throw new IOException("File changed during backup.");
                 }
                 var pending = Files.At(dir,"pending.txt");
-                var manifest = rows.Select(r=>r.Key+" "+r.Old+" "+payload.Expected[r.Key]).ToArray();
+                var manifest = rows.Select(r=>r.Key+" "+r.Old+" "+r.Next).ToArray();
                 File.WriteAllLines(Files.At(dir,"writing.txt"), manifest, Encoding.UTF8);
                 File.Move(Files.At(dir,"writing.txt"), pending);
                 try
@@ -107,7 +128,7 @@ namespace Modmee.Setup
                         if (Files.State(row.Dest) != row.Old) throw new IOException("File changed: "+row.Dest);
                         if (row.Old == "-") File.Move(row.Fresh, row.Dest);
                         else File.Replace(row.Fresh, row.Dest, null);
-                        if (Files.Hash(row.Dest) != payload.Expected[row.Key]) throw new IOException("Write failed: "+row.Dest);
+                        if (Files.Hash(row.Dest) != row.Next) throw new IOException("Write failed: "+row.Dest);
                     }
                     File.Move(pending, Files.At(dir,"installed.txt"));
                     return dir;
@@ -125,6 +146,10 @@ namespace Modmee.Setup
             }
         }
 
+        // LMB may reserialize lmb.toml on first launch. A later edit must
+        // neither be overwritten nor prevent uninstalling the editor.
+        public string KeptConfig { get; private set; }
+
         public void Undo(string expected)
         {
             using (Writer())
@@ -133,11 +158,12 @@ namespace Modmee.Setup
                 if (dir == null || !String.Equals(dir, expected, StringComparison.OrdinalIgnoreCase))
                     throw new IOException("Backup changed. Refresh the installation.");
                 Closed(Files.At(root,"vise_core.dll"));
-                Restore(dir);
+                KeptConfig=null;
+                Restore(dir,true);
             }
         }
 
-        void Restore(string dir)
+        void Restore(string dir,bool undo=false)
         {
             string journal = Files.At(dir, "pending.txt");
             if (!File.Exists(journal)) journal = Files.At(dir, "installed.txt");
@@ -149,7 +175,13 @@ namespace Modmee.Setup
                 if (parts.Length != 3 || !Regex.IsMatch(parts[1], "^(-|[0-9a-f]{64})$") ||
                     rows.Any(r=>r.Key==parts[0])) throw new IOException("Invalid backup entry.");
                 var row = Make(dir, parts[0], rows.Count);
-                if (payload.Expected[row.Key] != parts[2])
+                if (LmbConfig.Managed(row.Key))
+                {
+                    if (rows.Count!=0) throw new IOException("Unexpected LMB journal entry.");
+                    row.Dest=LmbConfig.RestorePath(new Installation(root),row.Key,row.Saved,parts[1],parts[2]);
+                    row.Next=parts[2];
+                }
+                if (row.Next != parts[2])
                     throw new IOException("Use the original version of the installer to undo these files.");
                 row.Old = parts[1];
                 if (row.Old != "-" && Files.State(row.Saved) != row.Old)
@@ -157,8 +189,13 @@ namespace Modmee.Setup
                 string current = Files.State(row.Dest);
                 if (current != row.Old)
                 {
-                    if (current != parts[2]) throw new IOException("A newer edit is present. Kept "+row.Dest);
-                    Closed(row.Dest);
+                    if (current != parts[2])
+                    {
+                        if (!undo || !LmbConfig.Managed(row.Key))
+                            throw new IOException("A newer edit is present. Kept "+row.Dest);
+                        KeptConfig=row.Dest;
+                    }
+                    else Closed(row.Dest);
                 }
                 rows.Add(row);
             }
@@ -172,9 +209,11 @@ namespace Modmee.Setup
             rows.Reverse();
             foreach (var row in rows)
             {
+                if (undo && row.Dest==KeptConfig) continue;
+                Files.NoLinks(row.Dest);
                 var current = Files.State(row.Dest);
                 if (current == row.Old) continue;
-                if (current != payload.Expected[row.Key]) throw new IOException("File changed. Kept "+row.Dest);
+                if (current != row.Next) throw new IOException("File changed. Kept "+row.Dest);
                 if (row.Old == "-")
                 {
                     // Keep files added by this installation in the backup instead of deleting them.

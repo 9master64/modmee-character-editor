@@ -114,10 +114,14 @@ int cc_row_h(const CcRow& r)
         return su_card_line_h();
     if (r.kind == 6 && (r.pic == 51 || r.pic == 52))  // one more style of it (a swatch on the card); a card further along the line
         return 0;
+    if (r.kind==0 && r.pic==96) return cc_px(142);
+    if (r.kind==0 && r.pic==97) return cc_px(67);
     if (r.kind==5 && r.pic==22) return cc_px(72);  // hair controls and the four strand ramps
     if (r.kind==7 && r.pic==60) return cc_px(240);
     if (r.kind == 4 && r.pic == 30)  // the colour wheel
         return cc_px(250);
+    if (r.kind == 4 && r.pic == 90)  // Garment Studio: the preview picture
+        return cc_px(340);
     if (r.kind == 4 && r.pic == 40)  // an empty list
         return cc_px(170);
     if (r.kind == 4)
@@ -268,6 +272,17 @@ template <class T> void su_rel(T*& p)
         p->Release();
     p = nullptr;
 }
+// Garment Studio (garment_studio.inc): the private preview of a fitted garment. The game thread draws it into these
+// pixels (premultiplied BGRA); the panel thread turns them into a bitmap of its own render target.
+struct SuStudioPicture {
+    std::mutex mu;
+    uint32_t version = 0;  // the game thread's latest picture
+    int w = 0, h = 0;
+    std::vector<uint32_t> bgra;
+    uint32_t shown = 0;  // panel thread: the picture in bm
+    ID2D1Bitmap* bm = nullptr;
+    ID2D1RenderTarget* owner = nullptr;
+} g_su_studio;
 // ---- ui1 snap 2 / ui2: a card's picture, from <g_su_thumb_dir><body>\<key>.png - a capture of the piece on the
 // editor's copy (thumbs.inc), one folder per body (female, male, other) and one for the characters' portraits. Looked for
 // once, again 10 s later while it is missing, and at once when the game says a new picture was taken (CcView::tgen).
@@ -448,6 +463,9 @@ void su_free_surface()
 void su_free()
 {
     su_thumbs_free();
+    su_rel(g_su_studio.bm);
+    g_su_studio.owner = nullptr;
+    g_su_studio.shown = 0;
     su_free_fmt();
     su_rel(g_su.rt);
     su_free_surface();
@@ -1740,6 +1758,30 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
     box(x, y, x + cw, y + ch, shown);  // (after the swatches: the first box under the mouse wins)
 }
 // an empty list: a big quiet picture and its line of words (never a blank page)
+// Garment Studio: the preview picture in its row, kept to its proportions, its caption under it
+void su_draw_studio(SuDraw& d, const CcRow& r, float x, float y, float wdt, float h, float s)
+{
+    auto& p = g_su_studio;
+    {
+        std::lock_guard<std::mutex> lk(p.mu);
+        if (p.w > 0 && p.h > 0 && p.bgra.size() == size_t(p.w) * size_t(p.h) && (p.shown != p.version || p.owner != d.rt || !p.bm)) {
+            su_rel(p.bm);
+            const auto props = D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if (SUCCEEDED(d.rt->CreateBitmap(D2D1::SizeU(UINT32(p.w), UINT32(p.h)), p.bgra.data(), UINT32(p.w) * 4, &props, &p.bm)))
+                p.shown = p.version, p.owner = d.rt;
+        }
+    }
+    const float cap = 26 * s, ph = h - cap - 8 * s;
+    d.round(x, y + 4 * s, wdt, ph, 4 * s, su_a(SU_WHITE, 0.05f));
+    if (p.bm && ph > 0) {
+        const auto sz = p.bm->GetSize();
+        const float k = std::min(wdt / std::max(1.f, sz.width), ph / std::max(1.f, sz.height));
+        const float bw = sz.width * k, bh = sz.height * k;
+        d.rt->DrawBitmap(p.bm, D2D1::RectF(x + (wdt - bw) / 2, y + 4 * s + (ph - bh) / 2, x + (wdt + bw) / 2, y + 4 * s + (ph + bh) / 2), 1.f,
+                         D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+    }
+    d.text(SF_NOTE, r.text, x + 4 * s, y + h - cap - 2 * s, wdt - 8 * s, cap, su_a(SU_WHITE, 0.6f), 1);
+}
 void su_draw_empty(SuDraw& d, const CcRow& r, float x, float y, float wdt, float h, float s)
 {
     d.round(x, y + 8 * s, wdt, h - 16 * s, 14 * s, su_a(SU_WHITE, 0.035f));
@@ -1991,6 +2033,9 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     const int n = static_cast<int>(v.rows.size());
     const int total = cc_row_y(n), room = L.bot - L.top;
     const bool to_top = v.tab != w.last_tab || v.top != w.last_top, new_page = v.tab != w.last_tab;
+    if (v.fitsList<0 && w.lastFits==-v.fitsList) w.fitsScroll=w.scroll;
+    const bool restoreFits=v.fitsList>0 && w.lastFits==-v.fitsList;
+    w.lastFits=v.fitsList;
     if (to_top)
         w.scroll = 0;
     w.last_top = v.top;
@@ -2006,6 +2051,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 w.scroll = y0 + h0 - room + cc_px(10);
         }
     }
+    if(restoreFits)w.scroll=w.fitsScroll;
     w.last_sel = v.sel;
     w.last_tab = v.tab;
     w.scroll = std::clamp(w.scroll, 0, std::max(0, total - room));
@@ -2144,6 +2190,33 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             if (!sel)
                 d.rect(LX0, y + rh - 1 * s, LW, 1 * s, SU_LINE);
         };
+#ifdef MODMEE_LOCAL_GARMENTS
+        if(r.kind==0 && r.pic==96){
+            bar();
+            float pw=158*s,ph=rh-10*s,tx=LX0+pw+15*s;
+            d.round(LX0,y+5*s,pw,ph,6*s,su_a(SU_INK,.45f));
+            bool shown=false;
+            if(auto p=r.outfitPhoto){
+                ID2D1Bitmap* bm=nullptr;
+                auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if(SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(p->w,p->h),p->pixels.data(),p->w*4,&props,&bm))){
+                    float k=std::min(pw/p->w,ph/p->h),x=LX0+(pw-p->w*k)/2,t=y+(rh-p->h*k)/2;
+                    rt->DrawBitmap(bm,D2D1::RectF(x,t,x+p->w*k,t+p->h*k),1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                    su_rel(bm);shown=true;
+                }
+            }
+            if(!shown)d.text(SF_TAB,"GTAFITS",LX0,y,pw,rh,SU_WHITE,1);
+            float tw=LX1-tx-14*s;
+            d.text(SF_ROW_B,r.text,tx,y+25*s,tw,42*s,fg);
+            d.text(SF_VALUE,r.value,tx,y+67*s,tw,35*s,sel?SU_INK:SU_TEAL);
+            fits(i==v.sel,r.text,tw);
+        }else if(r.kind==0 && r.pic==97){
+            bar();
+            d.text(SF_ROW_B,r.text,LX0+12*s,y+1*s,LW-24*s,35*s,fg);
+            d.text(SF_VALUE,r.value,LX0+12*s,y+32*s,LW-24*s,31*s,sel?SU_INK:r.on?SU_TEAL:SU_GOLD);
+            fits(i==v.sel,r.text,LW-24*s);
+        }else
+#endif
         if(r.kind==8 && r.pic==81){
             const float mid=y+rh/2,rad=23*s,x=LX0+40*s;
             const bool warn=r.value=="Retry"||r.value=="Check files"||r.value=="Unavailable";
@@ -2235,6 +2308,8 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             d.rect(LX0 + 4 * s, y + rh - 4 * s, 28 * s, 2 * s, SU_PINK);
         } else if (r.kind == 4 && r.pic == 30) {  // ui1 snap 2: the any-colour wheel
             su_draw_wheel(d, rt, v, r, i, LX0, y, LW, rh, s, static_cast<float>(L.top), static_cast<float>(L.bot));
+        } else if (r.kind == 4 && r.pic == 90) {  // Garment Studio: the preview picture
+            su_draw_studio(d, r, LX0, y, LW, rh, s);
         } else if (r.kind == 4 && r.pic == 40) {  // ui1 snap 2: an empty list
             su_draw_empty(d, r, LX0, y, LW, rh, s);
         } else if (r.kind == 4) {  // a line of help, over as many lines as it needs

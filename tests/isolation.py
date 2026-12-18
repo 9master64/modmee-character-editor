@@ -28,6 +28,7 @@ skin_code = ''.join(extract(start, end, skin) for start, end in [
 code = r'''
 #include <algorithm>
 #include <cassert>
+namespace sharing {bool closing(){return true;} bool guard(){return true;} bool worldBackup(){return true;}} // storage exercised by character_sharing.py
 namespace clothing_rgb {void processLive(bool){}}
 namespace iris_live::surface { int closed=0; void close_copy(){ ++closed; } }
 void wd_finish_fitting(){}
@@ -188,8 +189,10 @@ void cc_slot_new(){assert(false);}
 appearance::ImportSwitch importSwitch;
 void live_cancel() {} // no in-flight story pick in this NPC world fixture
 namespace gtaward { bool armed=false; void cancel(){armed=false;} }
+namespace gf { bool browsing=false; void close(){browsing=false;} }
 struct { int st=0; } g_ccm;
 void cc_meas_end(const char*) { assert(false); } // NPC editing cannot run a lead slider scan.
+namespace finder_ui {struct Dialog{} box;int quietRow=-1;}
 ''' + extract('void cc_toggle()', 'void cc_reset_all()') + r'''
 void save(int session){
     struct {int type,a;} e{28,session};
@@ -243,8 +246,10 @@ void switches(){
         else {
             const auto released=iris_live::surface::closed;
             gtaward::armed=true;
+            gf::browsing=true;
             cc_toggle();
             assert(!gtaward::armed);
+            assert(!gf::browsing);
             assert(iris_live::surface::closed == released+1);
             save(old);
             assert(!g_cc.open && bystander()==prior && contents()==before);
@@ -302,6 +307,7 @@ struct {Grab p; bool dirty;} g_cgw;
 bool cc_face_wait(){return false;}
 namespace shape_library {bool regular(){return !g_pe.on;}}
 bool g_load_now=false,g_load_screen=false;
+namespace regional_ui {constexpr int adjust=1850;void set(const CcRow&,bool,float,int,bool){assert(false);}}
 namespace material_rgb {
     constexpr int slider=956;
     void channel(int,bool,float,int,bool){assert(false && "NPC input reached GLB colours");}

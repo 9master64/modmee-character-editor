@@ -1,3 +1,7 @@
+# Custom clothing in F5
+
+Modmee 0.40.0 includes **F5 → Clothes → Custom clothing**. It picks, fits, previews, recolours, saves and wears a garment entirely inside F5, without Python or any setup on the command line. See [GARMENT-STUDIO.md](../../GARMENT-STUDIO.md). The AutoFit route below remains available unchanged for existing setups. Custom clothing can also reuse AutoFit's game files read-only.
+
 # Import clothing with AutoFit
 
 AutoFit adds a wearable to the current session on Jason or Lucia. It fits the model to the selected body and reuses a game material. Start with a single garment in a self-contained GLB. Colours, textures, fabric simulation and full outfits from the source model do not transfer. A successful fit can still clip, disappear or fail when the game loads it.

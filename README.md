@@ -9,6 +9,29 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
 
+## 0.40.0 · Find a look or make your own
+
+**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.40.0/ModmeeCharacterEditor-0.40.0-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.40.0) · [Install or upgrade](#install)
+
+Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like, or fit your own model to Lucia or Jason.
+
+| [GTAFits](https://gtafits.com/) | [Garment Studio](GARMENT-STUDIO.md) |
+| --- | --- |
+| ![F5 title search for blue across the Latest feed](assets/fits-search.png) | ![Custom clothing fit controls and a synthetic striped shirt](assets/studio-fit.png) |
+| **GTAFits** → Latest, Jason or Lucia. Type `blue` to find titles like *Boardwalk Blues* across every page of that feed. Open a result, resolve conflicts and choose **Try on selected**. | **Custom clothing** → Import a garment file. Choose the meshes, fit the garment, adjust its shape and recolour up to eight regions. Save it in the selected lead’s library. |
+
+*Offline F5 panel captures with synthetic examples. Actual listings change. Live fit, colours and clipping still need in-game verification.*
+
+**Search stays local.** It matches partial titles, ignoring ASCII case, including handles written into titles. Only the loaded public feed is searched. **Paste outfit link** opens a specific public GTAFits outfit. Back to outfits keeps the query and page. Use **Undo** before closing F5 to revert a try-on. [Review and try-on guide](EDITOR-GUIDE.md#gtafits) · [See a conflict selection in the offline panel](assets/fits-review.png)
+
+**Bringing your own clothes?** Start with a self-contained GLB. Fit, preview and save locally. Wear needs Layered fit, free roam, a spare slot and matching files from your own game. FBX imports need local Blender. [Game file setup and format limits](GARMENT-STUDIO.md)
+
+**LMB users** should [review the launch settings](#more-in-0400) before installing. Setup disables three optimizations and FPS may drop.
+
+**Upgrading from 0.38.5 or a preview?** Close the game and launcher, back up saves and profiles, and extract the whole ZIP to a new folder. Run **Install Modmee.exe** against the existing VISE folder. Install the complete editor so the garment helper and host list match the core. Keep the extracted folder for **Undo last install**. The picture builder can retry in software and switch between Edge and Chrome.
+
+**Credits.** Public outfit listings and thumbnails come from [GTAFits](https://gtafits.com/) and its community. This is an independent integration with no implied endorsement. Garment fitting and colour work adapt [Vice City Studio by DVS-code](https://github.com/DVS-code/Vice-City-Studio) under GPLv3. [Adaptation notice](NOTICE-vicecitystudio.md)
+
 <p align="center">
   <b>An in-game character editor for GTA VI.</b><br>
   Press <kbd>F5</kbd> (on a controller: hold <kbd>RB</kbd>, then press D-pad <kbd>Right</kbd>) and reshape the character you play:<br>
@@ -27,9 +50,32 @@
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## 0.38.5 · Barber, eyes, face sliders and gameplay performance
+## More in 0.40.0
 
-**[Download 0.38.5 for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.38.5)**
+**Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included. See the [full notice](NOTICE-worldsmith.md) and **F5 → Settings → Credits**.
+
+[Read the editor guide](EDITOR-GUIDE.md) for Ctrl+K search, F3 numeric entry, F6 step size, regional shaping, nearby adult selection, wardrobe diagnostics and package checks.
+
+**LMB performance warning.** Installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
+
+- **[Sharing and recovery](CHARACTER-SHARING.md)** — Save an edited NPC as one `.mmchar` file with its original snapshot and supported edits. Import adds a local copy. Press Enter on that copy to preview it. Recovery copies let you restore earlier versions.
+- **NPC outfits** — Wardrobe edits keep the NPC's head and eyes when a shared item would have triggered the player fallback. The editor checks actor identity and outfit reads again before applying queued changes.
+- **Companions and skin** — Each lead keeps separate saved proportions across switches. Scaling pauses when the companion is ambiguous. The editor discards late skin results if the selection changed.
+- **LMB installer** — Applies local prelaunch lock settings on supported installations and preserves custom input on upgrade. Startup and missing clothing reports remain open ([#75](https://github.com/Modmee/modmee-character-editor/issues/75), [#76](https://github.com/Modmee/modmee-character-editor/issues/76), [#85](https://github.com/Modmee/modmee-character-editor/issues/85)).
+- **[NPC variants](NPC-VARIANTS.md)** — Open F5 → Character → Any person → NPC variants. Preview a stock outfit or capture a nearby adult. Save multiple looks for the same model and outfit. Use [Saved characters](CHARACTER-SHARING.md) to share the original and private edits together.
+- **Match limits** — Hidden face data can vary. Hair colour IDs are compared only. Partial means some fields were unavailable or different. Check the preview before applying a look to the whole model.
+- **Jason's whole look.** With `body_meshes=0`, Everything keeps Jason's verified native torso and legs for same-rig looks, with or without donor clothes. Incompatible rigs are refused. The saved donor and default `body_meshes=1` stay unchanged.
+- **Height.** Jason's slider now uses his native lower limit (at least 0.942). With a base of 1.000 the midpoint is 1.125. Saved heights remain absolute.
+- **Barber mirror.** A compatible F5 haircut or dye can survive a stale preview when the mirror and player match the same look. Mixed or incompatible previews are still rejected.
+- **VISE.** Built against the [0.8.0 SDK](https://github.com/letilav0/VISE/releases/tag/v0.8.0). The editor still supports ABI 1.1 with script ticks and natives. Imported characters require ABI 1.6 or later, the hooks capability and both hook functions. If a hook is missing, the editor remains available.
+
+**Already included** from stable are Bounce recovery, barber previews, iris and face compatibility, wardrobe tools and closed-editor performance improvements.
+
+**Limits.** In 110 of 540 simulated cases, outfit records were still incomplete. Those records cannot tell us whether a part disappeared on screen. Native weight and strength levels have no verified mapping to body presets. Offline checks cover both leads and simulated VISE hosts. Live rendering, barber purchases, cutscenes and police radio descriptions remain unverified. This build adds no dispatch changes, separate head on a Jason whole look, or extra chest or definition controls.
+
+**Install and undo.** Use game build 1.0.2.1 on Windows x64. Close the game and launcher, back up saves and profiles, and extract the whole Universal ZIP into a fresh folder. Run **Install Modmee.exe**, check the destination and leave the optional VISE box clear. The optional upgrade includes VISE 0.8.0. Keep the extracted folder. To revert, close the game and launcher and choose **Undo last install** in the same installer. This restores installer changes only. See **START HERE.txt** for recovery and backup details.
+
+## 0.38.5 · Barber, eyes, face sliders and gameplay performance
 
 - Barber previews on swapped characters can now show compatible haircuts and dyes while keeping the selected body. Leave `dress_gate=1` enabled and set Hair to **Follow game hairstyle**. Explicit F5 choices still take priority.
 - The editor recognises additional renderer layouts for iris colour and facial edits, including jaw adjustments. F5 warns when the renderer cannot refresh the face.
@@ -171,18 +217,29 @@ This is a test build. Keep a separate save. The editor uses existing profiles an
 
 1. Close the game and extract the whole **Universal** ZIP into its own folder. Run **Install Modmee.exe**. The installer works offline with an existing Windows x64 VISE installation.
 2. Check the detected folder. If needed, drag a runner folder onto the installer or choose **Browse**. Pick one destination when several are found.
-3. The default installs only Modmee. Select **Also update VISE to 0.6.2** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, configuration, saves and numbered character slots in place.
+3. The default keeps your current VISE runtime. Select **Also update VISE to 0.8.0** to upgrade an older supported runtime. Confirm the file list. The installer keeps the launcher, input proxy, saves and numbered character slots in place. On supported LMB versions, review the local lock settings below.
 4. Start the game, check F4, then try F5 in free roam. For a manual editor-only copy, merge `payload\editor\plugins` into the folder containing `vise_core.dll`. Manual copies have no automatic backup.
 
 To undo, close the game and reopen the same installer. Choose the same folder and **Undo last install**. Backups are under `Modmee-backups`. **Recover** resumes an interrupted rollback. Later edits are protected. The ZIP includes the complete Modmee source in `Modmee-source.zip`.
 
 ### Larp More Better (LMB)
 
-LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The optional upgrade uses [VISE 0.6.2](https://github.com/letilav0/VISE/releases/tag/v0.6.2).
+LMB 0.5.1 and 0.5.3 experimental ship VISE 0.3.1 in `bin\vise`. The base editor uses ABI 1.1. Imported characters require ABI 1.6 or later with hooks. The optional upgrade uses [VISE 0.8.0](https://github.com/letilav0/VISE/releases/tag/v0.8.0).
 
-1. Select the LMB folder containing `launcher.cmd` in the universal installer. For custom characters on stock LMB, select the VISE upgrade.
-2. Check that `bin\vise\plugins\modmee.asi` sits beside `vise-menu.asi` and that `bin\vise\plugins\modmee_core\modmee_core.dll` exists. Keep LMB's own `bin\mods\vise_loader.dll` and input configuration.
-3. Enable VISE in the launcher. Check F4 first, then F5. If F4 works but F5 fails, include the LMB version, `bin\vise\vise.log` and `bin\vise\plugins\modmee.log` in your report. Say if the second log is missing.
+1. Close LMB and select the folder containing `larp-launcher.exe`. Install VISE separately if necessary. Check the active location in `vise.log`. Supported layouts are [VISE directly in `bin`](https://github.com/letilav0/VISE/blob/v0.8.0/docs/launcher-integration.md) with `xinput1_4.dll` or `bin\vise` with `bin\mods\vise_loader.dll`. Setup also checks `bin\larp.exe` and `bin\version.json`.
+2. Review the confirmation. **Install Modmee** backs up and applies `LARP_TTAS_SPINFIX=0` before the next launch, including on a repair or optional VISE upgrade. If the active config opts into recomp sync, the installer also sets `LARP_RECOMP_SYNC=0` without changing other modules. Conflicting values are replaced. This disables queue and frame heap optimizations as well. Performance may change for all launches in this folder.
+3. Launch normally. Reopen the installer after resetting settings or changing LMB versions. Nothing runs in the background. Manual plugin copies, direct engine launches, external wrappers and unrecognized layouts are outside automatic support. Close the VISE menu before pressing F5.
+
+| Detected LMB | Settings beside `bin` |
+| --- | --- |
+| 0.6.0 and 0.6.3 | [Desktop](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/launcher/apps/larp-launcher/src/frontier.rs#L676-L685) and [stock launcher.cmd](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/packaging/frontier-launcher/bin/launch.ps1#L1488-L1513) apply `env.ini` overrides last. |
+| 0.7.0 experimental, hotfix1 and hotfix2 | Desktop reads [schema 1 lmb.toml](https://github.com/larp-more-better/larp-more-better/blob/v0.7.0-experimental/launcher/apps/larp-launcher/src/frontier.rs#L1603-L1616). Setup writes `LARP_TTAS_SPINFIX = "0"` in `[overrides]`. Finish any pending settings migration first. Hotfix support is based on package metadata and guides. |
+
+**Undo last install** restores unchanged settings or removes a file created by setup. If the launcher has since rewritten that file, Undo leaves the later edits intact and reports the path. Compare with the original in `0.bak` when present and restore only the affected keys. See [START HERE](installer/START.txt) for conflicts and manual recovery. No launcher or game binary is modified.
+
+If F5 fails after core initialization, check the active `plugins\modmee_diagnostics.txt`. An **enter mismatch** can result from [LMB's default lock optimization](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/apps/larp/src/hooks.rs#L3817-L3849). Check the matching runner log and follow the [reversible configuration steps](installer/START.txt) before launch. An optional [sync optimization](https://github.com/larp-more-better/larp-more-better/blob/v0.6.3/crates/larp-recomp/src/sync.rs#L1017-L1047) can also change either lock. The editor still stops on any failed validation. These settings need in-game confirmation.
+
+For a short list, save diagnostics under Saved characters after indexing. Include the version numbers, scan status, counts and one missing item. A partial scan retains verified rows. An unavailable scan provides no extra rows. Ready describes indexing health, not coverage of every pack or filter.
 
 With a verified custom slot installed, open **F5 → Character** as Lucia or Jason. **Play as [name]** keeps the story player in control and mirrors the pose. **Switch bodies** switches control and has no story inventory or imported model sliders. Use Esc to cancel a pending load. To update an existing module close the game and run the local importer with `--refresh-slot N` for its slot.
 
@@ -609,7 +666,7 @@ it, as long as VISE runs there.
 
 If VISE is already installed, follow the [universal installer instructions](#universal-windows-download). Otherwise, [install VISE first](https://github.com/letilav0/VISE#install-30-seconds) and confirm that <kbd>F4</kbd> opens its menu. Close the game before installing Modmee.
 
-For a manual install, back up the destination first. Extract the ZIP and merge only `payload\editor\plugins` into the folder containing `vise_core.dll`. That folder can be the runner root, `bin` or `bin\vise`. Use real files, as VISE 0.4.0 and newer skip symlinked plugins. Check that `plugins\modmee.asi` is beside `vise-menu.asi` and `plugins\modmee_core\modmee_core.dll` is present. Leave the runtime payload alone.
+For a manual install, back up the destination first. Extract the ZIP and merge only `payload\editor\plugins` into the folder containing `vise_core.dll`. That folder can be the runner root, `bin` or `bin\vise`. Use real files, as VISE 0.4.0 and newer skip symlinked plugins. Check that `plugins\modmee.asi` is beside `vise-menu.asi` and `plugins\modmee_core\modmee_core.dll` is present. Keep `modmee_garment.exe` and `additem-hosts.txt` beside the DLL. Leave the runtime payload alone.
 
 Start the game and press <kbd>F5</kbd>, or hold <kbd>RB</kbd> and press D-pad <kbd>Right</kbd> on a controller.
 
@@ -871,7 +928,7 @@ restart the character is dressed. It works on the played adult character only.
 
 Click **Any person** at the top of the panel, then pick someone from the list (or the adult standing
 nearest to you). They are edited on a copy of them: **Their look** (another adult's whole look),
-the five wardrobe pages, the body sliders and the skin tone. Save a private copy under **Saved characters**. To change all NPCs of the same model, choose **Apply to all** and confirm. Closing the preview discards unconfirmed edits.
+the five wardrobe pages, the body sliders and the skin tone. Save a private copy under **Saved characters**. To change all NPCs of the same model, choose **Apply to all** and confirm. Closing the editor backs up eligible edited drafts locally.
 
 When the game dresses them anew (a cutscene, a mission, a change of clothes), they keep the chosen person's
 face, hair, skin and body in the clothes the game gave them, with your wardrobe picks on top. The mod tells a
@@ -918,15 +975,9 @@ look's clothes from its body the way the game does, by reading a body wearing it
 
 ## Import / export
 
-Open **F5 → Saved characters**.
+Open **F5 → Saved characters**. Choose **Save current character**, name it and press Enter. Highlight the saved row and press Ctrl+C to share one file. Copy a received file in Explorer and press Ctrl+V to import it. Select the local row and press Enter to load. Choose the indicated story lead and All for a whole story character. NPCs open in a private preview.
 
-1. Choose **Save current character**, type a name and press Enter. On an existing card, click **Rename** or press F2. Esc keeps the previous name. Names use English letters, numbers, spaces, apostrophes, periods and hyphens.
-2. Click **Share** on a card or highlight it and press Ctrl+C. Paste into chat with Ctrl+V. You can also choose **Show last export** and drag the selected file into chat. Nothing is sent automatically.
-3. To import, download the attachment and copy the single local .txt file in Explorer. Click **Import copied file** or press Ctrl+V in Saved characters. Press Enter on the new card to wear it. The name travels inside the file even when the filename changes.
-
-**Open shared folder** opens Documents\Modmee\Characters. You can also put files there and choose them under **Shared characters**. Open a shared world character in the NPC editor to preview it. To update everyone who uses the model, confirm **Apply to all**. Use **Export** to share an applied NPC record.
-
-The editor checks imported data before use. It skips unavailable pieces and lists them in modmee.log. Previous outfit references can be retained as comments for re-export. Only verified pieces are applied.
+See [character sharing and recovery](CHARACTER-SHARING.md) for original captures, edited NPCs, outfit presets, export fallback paths and backup restoration.
 
 ## The menu (F4)
 
@@ -1159,7 +1210,7 @@ if you like.
 
 ## Build from source
 
-Use Visual Studio 2022 Build Tools (C++), CMake 3.20+ and the VISE SDK headers. The character module needs hooks (SDK ABI 1.6). If building the editor against older headers, supply the newer headers separately with `-DCHARACTER_SDK=<path>`. Place the resulting `character.bin` beside `modmee_core.dll`.
+Use Visual Studio 2022 Build Tools (C++), CMake 3.20+ and the VISE SDK headers. The character module needs hooks (SDK ABI 1.6). If building the editor against older headers, supply the newer headers separately with `-DCHARACTER_SDK=<path>`. Place `character.bin`, `modmee_garment.exe` and `tools/clothing/app/additem-hosts.txt` beside `modmee_core.dll`. See [rebuild instructions](REBUILD.md).
 
     cmake -S source -B build -DVISE_SDK=<path to VISE>/sdk/include
     cmake --build build --config Release
@@ -1170,8 +1221,9 @@ their files over.
 
 ## Licence and credits
 
-GPL-3.0-or-later, source in [`source/`](source). Made by **Modmee**.
+The combined release uses GPLv3. Individual files retain their own terms. See [Vice City Studio attribution](NOTICE-vicecitystudio.md) and the source in [`source/`](source). Made by **Modmee**.
 
+- **[worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI)** and the WorldSmith contributors inspired the six rc.5 improvements. See [NOTICE-worldsmith.md](NOTICE-worldsmith.md).
 - **KLVS and Z-ROX**: the research and data this mod is built on (see [`NOTICE.md`](NOTICE.md) and
   [`NOTICE-Z-ROX.md`](NOTICE-Z-ROX.md)).
 - **SixNG** by holdmysocks and **OpenVI** by TheoBIET (GPL-3.0): the names of the game's body

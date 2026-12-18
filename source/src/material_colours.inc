@@ -1,10 +1,13 @@
 // Shared wheel events have an eight-bit track number. Only 0..HC_N-1 are hair.
 // File exchange is opt-in. The editor reads colour values, never a model or command.
 namespace material_rgb {
-// Track 18 belongs to the compact clothing wheel.
-constexpr int stockTrack = 16, garmentTrack = 17, irisTrack = 19, first = 24, limit = 96;
-static_assert(HC_N <= stockTrack && first + limit <= 128);
+// Track 18 belongs to the compact clothing wheel. Tracks 8..15 (free, between hair and stock): Garment Studio's eight
+// fabric regions. Their RGB sliders use 24..47, below every other track's (stock 48..50 and up).
+constexpr int stockTrack = 16, garmentTrack = 17, irisTrack = 19, first = 24, limit = 96, studioFirst = 8, studioCount = 8;
+static_assert(HC_N <= studioFirst && studioFirst + studioCount <= stockTrack && first + limit <= 128);
 constexpr int slider = 956, next = 957, previous = 958, save = 959;
+struct Colour;
+Colour* studioColour(int region);  // garment_studio.inc (nullptr: that region's wheel is not open)
 
 struct Colour {
     int base = 0x808080, rgb = base;
@@ -42,6 +45,10 @@ struct Colour {
     }
 };
 
+#ifndef MODMEE_LOCAL_GARMENTS
+Colour* studioColour(int) { return nullptr; }  // (builds without Garment Studio)
+#endif
+
 struct Entry {
     std::string name, key;
     Colour colour;
@@ -61,7 +68,11 @@ int garmentHost = P_WHO;
 bool clothes() { return cc_is_wd(g_cc.page) && (cc_wd_index(g_cc.page) == 3 || cc_wd_index(g_cc.page) == 4); }
 bool garmentActive() { return garmentPage && garmentHost == g_cc.page && (g_cc.page == P_WHO || clothes()); }
 bool matching = false;
-bool owns(int track) { return track == stockTrack || track == garmentTrack || track == irisTrack || (track >= first && track < first + limit); }
+bool owns(int track)
+{
+    return track == stockTrack || track == garmentTrack || track == irisTrack || (track >= first && track < first + limit) ||
+           (track >= studioFirst && track < studioFirst + studioCount);
+}
 
 // Only a dedicated iris material or a user-defined Iris mask is editable on Face.
 // Never infer iris coverage from an eye or head texture.
@@ -84,6 +95,7 @@ bool materialPage()
 Colour* target(int track)
 {
     if (g_cc.cmp) return nullptr;
+    if (track >= studioFirst && track < studioFirst + studioCount) return g_pe.on ? nullptr : studioColour(track - studioFirst);
     if (track == garmentTrack) return garmentActive() ? &garment : nullptr;
     if (track == irisTrack) return irisOpen && g_cc.page == P_FACE && !g_pe.on ? &irisColour : nullptr;
     if (g_pe.on || garmentActive()) return nullptr;

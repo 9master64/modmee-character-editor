@@ -124,9 +124,12 @@ void ol_marks_again(int mask){againMask=mask;}
 float cc_base_of(unsigned){return .2f;}
 // @controls
 enum {A_PAIR,A_CTL,A_SKIN,A_WARMTH,A_SIZE,A_MARKS,A_CF,A_WET};
-void set(int act,int c,float frac,bool reset=false,int chip=-1){
+struct CcRow { int kind,act,arg; std::string text,value; float frac,base; bool changed; };
+struct CcView { std::vector<CcRow> rows; };
+// @heightRow
+void set(int act,int c,float frac,bool reset=false,int chip=-1,int step=0){
     struct {int arg;} r{c};
-    int step=0;bool have_frac=true;
+    bool have_frac=!step;
     switch(act){
     // @sliders
     }
@@ -418,9 +421,33 @@ void controls(){
     assert(!g_cc_marks&&skin_mark(13)==1&&skin_mark(14)==0);
     for(auto p:MARK_PIECES)assert(skin_mark(p.h)==p.zone);
     set(A_SIZE,0,0);assert(near(cc_size_now(),cc_other()?1.f:.942f));
+    set(A_SIZE,0,.5f);
+    assert(near(cc_size_now(),cc_other()?1.125f:1.096f));
+    assert(near(heightRow().frac,.5f));
+    if(cc_other()){
+        set(A_SIZE,0,0,false,-1,-1);assert(near(cc_size_now(),1.12f));
+        for(float base:{.92f,1.f,1.075f,1.25f}){
+            g_other_size=base;
+            g_cc_size=.95f; // old absolute save, clamped on use only
+            const float lo=std::max(base,CC_MIN_SIZE);
+            assert(near(cc_size_now(),std::max(.95f,lo)) && near(g_cc_size,.95f));
+            for(float f:{0.f,.1f,.5f,.9f,1.f}){
+                set(A_SIZE,0,f);
+                assert(std::abs(cc_size_now()-(lo+f*(CC_MAX_SIZE-lo)))<.00051f);
+                auto row=heightRow();
+                assert(row.act==A_SIZE && row.changed && (lo==CC_MAX_SIZE ? row.frac==0 :
+                    (near(row.base,0) && std::abs(row.frac-f)<.003f)));
+            }
+            set(A_SIZE,0,0,true);assert(!g_cc_size && near(cc_size_now(),base));
+        }
+        g_other_size=1.27f; g_cc_size=1.15f;
+        set(A_SIZE,0,.6f);assert(near(cc_size_now(),1.27f) && near(g_cc_size,1.15f));
+        set(A_SIZE,0,0,true);assert(!g_cc_size);
+        g_other_size=1;
+    }
     set(A_SIZE,0,1);assert(near(cc_size_now(),1.25f));
     set(A_SIZE,0,0,true);assert(near(cc_size_now(),cc_size_base()));
-    printf("  pairs=%d muscle=%zu marks=%zu zones=3 size endpoints/reset PASS\n",k,std::size(CC_MUSCLE),std::size(MARK_PIECES));
+    printf("  pairs=%d muscle=%zu marks=%zu zones=3 size row, bounds, midpoint and reset PASS\n",k,std::size(CC_MUSCLE),std::size(MARK_PIECES));
 }
 void fresh(){
     cf_fault();buf={};
@@ -563,6 +590,38 @@ void mesh(){
     }
     puts("  offline encoded mesh 4 isolated bands x 3 widths, untouched neck and exact reset PASS");
 }
+// Feed the tone tick the exact parts and per-lead slider values after
+// simulated handoffs. Outfit delivery and file I/O run in jason_retry.
+void toneSwitch(){
+    using namespace story_body;
+    for(bool meshes:{true,false}) for(auto who:{PERSCHAR_JASON,PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        const bool j=who==PERSCHAR_JASON;
+        ++g_load_over_gen;
+        g_who_played=g_cc_who=who;rig=j?2:1;
+        g_cfg.enabled=!j;g_cfg.body_meshes=meshes;
+        g_ol.who=who;g_ol.st=j?OlState::On:OlState::Off;
+        const Items source{sample(2,j),sample(1,!j),sample(0,!j)};
+        selectBody(source);
+        if(!meshes) body_preset::replace(worn,body_preset::storyPair(j?body_preset::jasonBody:body_preset::luciaBody));
+        const Items expected=worn;
+        assert(story_ok(who,worn));
+        set(A_SKIN,0,j?.75f:.35f);set(A_WARMTH,0,j?.4f:.6f);
+        step();step();
+        for(int lost:{-1,0,1,2}){
+            if(lost>=0){
+                writeAt(uintptr_t(real.app)+0x220+8*lost,uintptr_t{});
+                ++g_story_dresses;step();
+            }
+            // All three synthetic actors share the active model here.
+            // Confirmed tone is shared by model, unlike an F5 draft.
+            assert(worn==expected && value(peer,0)==(j?50:-30));
+            for(int z:{0,1,2,4})assert(value(real,z)==(j?50:-30) && value(real,z,1)==(j?-20:20));
+        }
+    }
+    set(A_SKIN,0,0,true);set(A_WARMTH,0,0,true);step();step();
+    assert(!value(real,0) && !value(real,0,1));
+    puts("PASS J/L/J tone and warmth across both mesh modes, 18 dropped layers and reset");
+}
 int main(){
     setbuf(stdout,nullptr);init();crowdedTints();
     for(auto who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
@@ -570,4 +629,5 @@ int main(){
         puts(cc_other()?"Jason":"Lucia");
         controls();mesh();clothing();skinCases(false);skinCases(true);waistCases();UN_SKIN.clear();proportions();surfaceCases();
     }
+    toneSwitch();
 }

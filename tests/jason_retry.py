@@ -5,7 +5,7 @@ Only scratch profiles are written. Run with python3 tests/jason_retry.py.
 from pathlib import Path
 import subprocess
 import tempfile
-from story_selection import code, src, other, editor, function as fn, section as part
+from story_selection import plugin, code, src, other, editor, function as fn, section as part
 
 gate = (src/'dressgate.inc').read_text()
 orig = (src/'orig.inc').read_text()
@@ -44,10 +44,11 @@ bool g_game_cut, g_spawn_ok, g_wear_ok=true,g_wd_extra_done=true;
 List g_ol_dress;
 int g_ol_copies_made,g_cc_marks,g_prog_cur,g_prog_best,reads,scans;
 std::vector<int> g_wd_kind_slots{1};
-bool game_layers(uint32_t){return true;}
+bool layers=true, everything=false, staging=false;
+bool game_layers(uint32_t){return layers;}
 bool keep_whole_layers(uint32_t,const List&,const List&){return false;}
-bool full_pick(uint32_t,uint64_t){return false;}
-bool full_pending(uint32_t){return false;}
+bool full_pick(uint32_t w,uint64_t m){return everything && w==J && m==123;}
+bool full_pending(uint32_t w){return staging && w==J;}
 void full_target(uint32_t,uint64_t){}
 bool wd_at_work(){return false;}
 bool wd_main_set_piece(uint32_t,uint32_t){return false;}
@@ -115,7 +116,8 @@ void person_save(const PersonRead& r){record=r;}
 std::filesystem::path person_file(uint64_t){return "fixture";}
 void not_offered_add(uint64_t){}
 std::string dump(const List&){return {};}
-List ol_pieces(List l,uint64_t){std::erase_if(l,[](Item i){return ol_clothing(i.h);});return l;}
+int look_off(uint32_t,bool){return 0;}
+""" + part(plugin,'bool is_body_mesh(uint32_t h) {','bool is_known_identity(') + fn(other,'std::vector<Item> ol_pieces(') + r"""
 void finish_outfit(uint32_t){}
 """ + fn(other,'bool ol_hold_make()\n{') + part(other,'void ol_prev_drop()', '// The pieces of a person') + \
 part(other,cache, 'std::vector<Item> gt_game_cloth(uint32_t who);') + \

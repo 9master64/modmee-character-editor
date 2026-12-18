@@ -1,14 +1,48 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// User actions only. Never sample the stand-in for a recovery point.
+// Also saved on startup refusal. Never sample the stand-in for a recovery point.
+// Compare only. An optional VISE match never authorizes an outfit call.
+const char* cc_image_match()
+{
+#if VISE_ABI_MINOR >= 2
+    vise_target_image_info_v1 image{};
+    image.size = sizeof image;
+    if (g_host && g_host.get()->abi_major == 1 && g_host.get()->abi_minor >= 2 &&
+        g_host.target_image(&image) == VISE_OK && image.size >= sizeof image && image.base_address)
+        return image.base_address == g_base ? "same" : "different";
+#endif
+    return "unknown";
+}
 void cc_local_report()
 {
     std::ostringstream out;
     out<<"Modmee "<<CORE_VERSION<<" / target 1.0.2.1\n";
-    if (!g_pool_ok) out<<"Outfit layout mismatch. Clothing editing stopped. Check the game version and launcher.\n";
+    if (!g_pool_ok) out<<"Outfit layout mismatch or unreadable. Editor stopped before input. Include launcher and VISE versions.\n";
+    out<<"Pool validation: "<<pool_note()<<" (image selection "<<g_image_how<<")\n";
+    if (!g_pool_ok) {
+        out<<"VISE target base compared with candidate: "<<cc_image_match()<<"\n";
+        if (*pool_hint()) out<<pool_hint()<<"\n";
+    }
+    const bool ready = g_pool_ok && g_wd_extra_done && !wd_index_partial();
+    if (g_pool_ok) {
+        const auto& r = g_wd_library;
+        out<<"Wardrobe "<<(g_wd_unavailable ? "unavailable" : !g_wd_extra_done ? "loading" :
+                           ready ? "indexed" : "partial")
+           <<", slot refresh "<<(g_wd_refresh ? "pending" : g_wd_refresh_failed ? "failed, kept previous slots" : "idle")
+           <<", retries (catalog/library) "<<g_wd_kit_retried<<"/"<<r.retried<<"\n";
+        out<<"Initial slots "<<g_wd_initial_slots<<", done "<<g_wd_slots_done
+           <<", unreadable groups "<<g_wd_group_fail<<", unreadable slots "<<g_wd_slot_fail<<"\n"
+           <<"Catalog attempted "<<g_wd_read<<", unique pieces "<<g_wd_item_piece.size()
+           <<", refused "<<g_wd_kit_refused<<", empty "<<g_wd_kit_empty<<", incomplete "<<g_wd_kit_incomplete<<"\n"
+           <<"Library unmapped "<<r.unmapped<<", candidates "<<r.pending.size()<<", tried "<<r.next
+           <<", refused "<<r.refused<<", empty "<<r.empty<<", incomplete "<<r.incomplete
+           <<", wrong identity or count "<<r.identity<<", accepted "<<r.accepted.size()
+           <<", extra rows before filters "<<g_wd_extra.size()<<"\n";
+    }
     out<<"outfit pool "<<g_pool_ok<<", request "<<g_req_ok<<", body controls "<<g_shape_ok
-       <<", model "<<g_wear_ok<<", spawn "<<g_spawn_ok<<", wardrobe ready "<<g_wd_extra_done
+       <<", model "<<g_wear_ok<<", spawn "<<g_spawn_ok<<", wardrobe ready "<<ready
        <<", profile unreadable "<<cc_file_blocked<<"\n"
        <<(tk_game_summary.empty() ? "No gameplay timing sample yet." : tk_game_summary)<<"\n";
+    g_layer_trace.report(out);
     const auto text=out.str();
     const bool ok=publish_file(g_dir / L"modmee_diagnostics.txt",true,[&](FILE* fp) {
         return fwrite(text.data(),1,text.size(),fp)==text.size();

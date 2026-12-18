@@ -1,0 +1,616 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Modmee Garment Studio: the fitted garment written as an additem kit (the format local_garment.inc adds as a NEW
+// wardrobe piece). A port of tools/clothing/app/gta6imp/autokit.py encode/write and cleanvest.py frames/swatch onto
+// the carrier drawable, plus:
+//  - the region of each vertex in the second byte of its first colour (4 * region + 2, as Vice City Studio's
+//    garment.rs marks materials for garments that tell their materials by vertex). GUESS: whether the carrier's
+//    shader reads it needs an in-game check; with one region the carrier's own value is kept (AutoFit's behaviour);
+//  - joaat_at in manifest.txt, which the host route checks (additem_host_joaat=1).
+// Every written file is read back and compared before the kit is reported.
+#pragma once
+#include "gs_reference.hpp"
+
+namespace mgs::kit {
+
+struct Lanes {
+    std::vector<std::array<uint8_t, 8>> ids, weights;  // per final vertex, 8 lanes (4-lane geometries use the first 4)
+};
+
+// the nearest of a set of points (a uniform grid; exact)
+class Nearest {
+public:
+    explicit Nearest(const std::vector<V3>& pts) : p_(pts)
+    {
+        box_ = box_of(pts.begin(), pts.end());
+        const float vol = std::max(1e-9f, box_.size()[0] * box_.size()[1] * box_.size()[2]);
+        cell_ = std::max(1e-4f, std::cbrt(vol / std::max<size_t>(1, pts.size()) * 4.f));
+        for (int k = 0; k < 3; ++k)
+            dim_[k] = std::clamp(int(box_.size()[size_t(k)] / cell_) + 1, 1, 256);
+        cells_.assign(size_t(dim_[0]) * dim_[1] * dim_[2], {});
+        for (size_t i = 0; i < pts.size(); ++i)
+            cells_[index(coord(pts[i], 0), coord(pts[i], 1), coord(pts[i], 2))].push_back(uint32_t(i));
+    }
+    size_t find(const V3& q) const
+    {
+        if (p_.empty())
+            return 0;
+        const int c[3] = {coord(q, 0), coord(q, 1), coord(q, 2)};
+        size_t best = 0;
+        float bd = std::numeric_limits<float>::max();
+        const int most = std::max({dim_[0], dim_[1], dim_[2]});
+        for (int r = 0; r <= most; ++r) {
+            if (bd < std::numeric_limits<float>::max() && float(r - 1) * cell_ > std::sqrt(bd))
+                break;
+            for (int x = c[0] - r; x <= c[0] + r; ++x)
+                for (int y = c[1] - r; y <= c[1] + r; ++y)
+                    for (int z = c[2] - r; z <= c[2] + r; ++z) {
+                        if (std::max({std::abs(x - c[0]), std::abs(y - c[1]), std::abs(z - c[2])}) != r)
+                            continue;
+                        if (x < 0 || y < 0 || z < 0 || x >= dim_[0] || y >= dim_[1] || z >= dim_[2])
+                            continue;
+                        for (uint32_t i : cells_[index(x, y, z)])
+                            if (const float d = dist2(p_[i], q); d < bd)
+                                bd = d, best = i;
+                    }
+        }
+        return best;
+    }
+
+private:
+    const std::vector<V3>& p_;
+    Box box_;
+    float cell_ = 0.01f;
+    int dim_[3] = {1, 1, 1};
+    std::vector<std::vector<uint32_t>> cells_;
+    int coord(const V3& v, int k) const
+    {
+        const float c = (v[size_t(k)] - box_.lo[size_t(k)]) / cell_;
+        return std::isfinite(c) ? int(std::clamp(std::floor(c), 0.f, float(dim_[k] - 1))) : 0;
+    }
+    size_t index(int x, int y, int z) const { return (size_t(z) * size_t(dim_[1]) + size_t(y)) * size_t(dim_[0]) + size_t(x); }
+};
+
+// the joint table: the joints the garment uses most, padded from the body's or the carrier's own (autokit.skinning)
+inline std::vector<uint32_t> table(const Fitted& f, const std::vector<uint32_t>& pad, size_t n)
+{
+    std::map<uint32_t, std::pair<float, double>> score;  // joint -> (most, sum)
+    for (size_t v = 0; v < f.pos.size(); ++v)
+        for (int k = 0; k < 4; ++k)
+            if (f.weight[v][size_t(k)] > 0) {
+                auto& s = score[f.joint[v][size_t(k)]];
+                s.first = std::max(s.first, f.weight[v][size_t(k)]);
+                s.second += f.weight[v][size_t(k)];
+            }
+    std::vector<std::pair<double, uint32_t>> order;
+    for (const auto& [j, s] : score)
+        order.push_back({double(s.first) + 20.0 * s.second / std::max<size_t>(1, f.pos.size()), j});
+    std::sort(order.begin(), order.end(), [](auto& a, auto& b) { return a.first != b.first ? a.first > b.first : a.second < b.second; });
+    std::vector<uint32_t> t;
+    for (size_t i = 0; i < order.size() && t.size() < n; ++i)
+        t.push_back(order[i].second);
+    // every vertex must keep most of its weight in the table
+    for (size_t v = 0; v < f.pos.size(); ++v) {
+        float kept = 0;
+        for (int k = 0; k < 4; ++k)
+            if (std::find(t.begin(), t.end(), f.joint[v][size_t(k)]) != t.end())
+                kept += f.weight[v][size_t(k)];
+        if (kept < 0.25f)
+            fail(std::to_string(n) + " joints cannot carry this garment");
+    }
+    std::vector<uint32_t> p = pad;
+    std::sort(p.begin(), p.end());
+    for (uint32_t j : p) {
+        if (t.size() >= n)
+            break;
+        if (j && std::find(t.begin(), t.end(), j) == t.end())
+            t.push_back(j);
+    }
+    if (t.size() != n)
+        fail("the body's joints do not fill the garment's joint table");
+    std::sort(t.begin(), t.end());
+    if (std::adjacent_find(t.begin(), t.end()) != t.end())
+        fail("internal: joint table");
+    return t;
+}
+// weights to 255 by the largest remainder, strongest first, joints as table positions (autokit.skinning rows)
+inline Lanes lanes(const Fitted& f, const std::vector<uint32_t>& t, const std::vector<uint32_t>& ids)
+{
+    Lanes L;
+    L.ids.resize(ids.size()), L.weights.resize(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+        const uint32_t v = ids[i];
+        std::vector<std::pair<float, uint32_t>> w;
+        for (int k = 0; k < 4; ++k) {
+            const uint32_t j = f.joint[v][size_t(k)];
+            const float x = f.weight[v][size_t(k)];
+            if (x <= 0)
+                continue;
+            auto it = std::lower_bound(t.begin(), t.end(), j);
+            if (it == t.end() || *it != j)
+                continue;  // (a joint left out of the table: its share goes to the others)
+            w.push_back({x, uint32_t(it - t.begin())});
+        }
+        if (w.empty())
+            w.push_back({1.f, uint32_t(std::lower_bound(t.begin(), t.end(), joaat("SKEL_Pelvis")) - t.begin()) % uint32_t(t.size())});
+        float sum = 0;
+        for (const auto& x : w)
+            sum += x.first;
+        std::vector<int> q(w.size());
+        std::vector<double> rem(w.size());
+        int total = 0;
+        for (size_t k = 0; k < w.size(); ++k) {
+            const double exact = w[k].first / sum * 255.0;
+            q[k] = int(std::floor(exact));
+            rem[k] = exact - q[k];
+            total += q[k];
+        }
+        std::vector<size_t> by(w.size());
+        std::iota(by.begin(), by.end(), size_t(0));
+        std::stable_sort(by.begin(), by.end(), [&](size_t a, size_t b) { return rem[a] > rem[b]; });
+        for (size_t k = 0; total < 255 && k < by.size(); ++k)
+            ++q[by[k]], ++total;
+        std::vector<size_t> rank(w.size());
+        std::iota(rank.begin(), rank.end(), size_t(0));
+        std::stable_sort(rank.begin(), rank.end(), [&](size_t a, size_t b) { return q[a] > q[b]; });
+        size_t n = 0;
+        for (size_t k : rank)
+            if (q[k] > 0 && n < 8) {
+                L.ids[i][n] = uint8_t(w[k].second);
+                L.weights[i][n] = uint8_t(q[k]);
+                ++n;
+            }
+        for (size_t k = n; k < 8; ++k)
+            L.ids[i][k] = n ? L.ids[i][n - 1] : 0, L.weights[i][k] = 0;
+        // four lanes: the strongest four, to 255 again
+        int four = 0;
+        for (size_t k = 0; k < 4; ++k)
+            four += L.weights[i][k];
+        if (four != 255 && four > 0)
+            L.weights[i][0] = uint8_t(L.weights[i][0] + (255 - four));
+    }
+    return L;
+}
+
+// the carrier's sample vertex and the garment's UVs packed inside one large fabric triangle (cleanvest.swatch)
+inline std::pair<uint32_t, std::vector<V2>> swatch(const zdd::Geometry& G, const std::vector<V2>& uv)
+{
+    if (G.uv0.size() != G.nv || G.tris.empty())
+        fail("the carrier has no texture coordinates");
+    size_t best = 0;
+    double score = -1, plain = -1;
+    size_t best_plain = 0;
+    for (size_t t = 0; t < G.tris.size(); ++t) {
+        const auto& T = G.tris[t];
+        const V3 a = G.pos[T[0]], b = G.pos[T[1]], c = G.pos[T[2]];
+        const double area = len(cross(sub(b, a), sub(c, a)));
+        const V2 u0 = G.uv0[T[0]], u1 = G.uv0[T[1]], u2 = G.uv0[T[2]];
+        const double det = std::fabs(double(u1[0] - u0[0]) * (u2[1] - u0[1]) - double(u1[1] - u0[1]) * (u2[0] - u0[0]));
+        const V3 ctr = mul(add(add(a, b), c), 1.f / 3);
+        const bool back = ctr[1] > 0.05f && ctr[2] > 0.08f && ctr[2] < 0.35f && std::fabs(ctr[0]) < 0.14f;
+        if (area * det > plain)
+            plain = area * det, best_plain = t;
+        if (back && area * det > score)
+            score = area * det, best = t;
+    }
+    const auto& T = G.tris[score > 0 ? best : best_plain];
+    V2 lo{1e30f, 1e30f}, hi{-1e30f, -1e30f};
+    for (const auto& u : uv)
+        for (int k = 0; k < 2; ++k)
+            lo[size_t(k)] = std::min(lo[size_t(k)], u[size_t(k)]), hi[size_t(k)] = std::max(hi[size_t(k)], u[size_t(k)]);
+    std::vector<V2> mapped(uv.size());
+    const V2 s0 = G.uv0[T[0]], s1 = G.uv0[T[1]], s2 = G.uv0[T[2]];
+    for (size_t i = 0; i < uv.size(); ++i) {
+        float t[2];
+        for (int k = 0; k < 2; ++k)
+            t[k] = (uv[i][size_t(k)] - lo[size_t(k)]) / std::max(hi[size_t(k)] - lo[size_t(k)], 1e-9f);
+        const float b0 = 0.16f + 0.30f * t[0], b1 = 0.16f + 0.30f * t[1];
+        mapped[i] = {s0[0] + b0 * (s1[0] - s0[0]) + b1 * (s2[0] - s0[0]), s0[1] + b0 * (s1[1] - s0[1]) + b1 * (s2[1] - s0[1])};
+    }
+    return {T[0], mapped};
+}
+
+struct Frames {
+    std::vector<uint32_t> ids;                    // final vertex -> fitted vertex
+    std::vector<std::array<uint32_t, 3>> tri;     // over final vertices
+    std::vector<V3> N;
+    std::vector<uint32_t> tangent;
+};
+// angle-weighted normals, rare folded corners split off, tangents from the mapped UVs (cleanvest.frames)
+inline Frames frames(const std::vector<V3>& P, const std::vector<uint32_t>& F, const std::vector<V2>& uv)
+{
+    Frames r;
+    const size_t nt = F.size() / 3, nv = P.size();
+    std::vector<V3> fn(nt), N(nv, V3{0, 0, 0});
+    for (size_t t = 0; t < nt; ++t) {
+        const V3 p[3] = {P[F[t * 3]], P[F[t * 3 + 1]], P[F[t * 3 + 2]]};
+        fn[t] = unit(cross(sub(p[1], p[0]), sub(p[2], p[0])));
+        for (int i = 0; i < 3; ++i) {
+            const V3 a = unit(sub(p[(i + 1) % 3], p[i])), b = unit(sub(p[(i + 2) % 3], p[i]));
+            const float ang = std::acos(std::clamp(dot(a, b), -1.f, 1.f));
+            N[F[t * 3 + size_t(i)]] = add(N[F[t * 3 + size_t(i)]], mul(fn[t], ang));
+        }
+    }
+    for (auto& n : N)
+        n = len(n) > 1e-20f ? unit(n) : V3{0, 0, 0};
+    r.ids.resize(nv);
+    std::iota(r.ids.begin(), r.ids.end(), 0u);
+    r.N = N;
+    r.tri.resize(nt);
+    for (size_t t = 0; t < nt; ++t) {
+        const uint32_t a = F[t * 3], b = F[t * 3 + 1], c = F[t * 3 + 2];
+        const V3 s = add(add(N[a], N[b]), N[c]);
+        if (dot(fn[t], s) < 0.1f) {
+            const uint32_t base = uint32_t(r.ids.size());
+            for (uint32_t v : {a, b, c})
+                r.ids.push_back(v), r.N.push_back(fn[t]);
+            r.tri[t] = {base, base + 1, base + 2};
+        } else
+            r.tri[t] = {a, b, c};
+    }
+    for (auto& n : r.N)
+        if (len(n) < 0.5f)
+            n = {0, 0, 1};
+    std::vector<V3> T(r.ids.size(), V3{0, 0, 0}), B(r.ids.size(), V3{0, 0, 0});
+    for (size_t t = 0; t < nt; ++t) {
+        const uint32_t a = F[t * 3], b = F[t * 3 + 1], c = F[t * 3 + 2];
+        const V3 e0 = sub(P[b], P[a]), e1 = sub(P[c], P[a]);
+        const float d00 = uv[b][0] - uv[a][0], d01 = uv[b][1] - uv[a][1], d10 = uv[c][0] - uv[a][0], d11 = uv[c][1] - uv[a][1];
+        const float det = d00 * d11 - d01 * d10;
+        const float s = det > 0 ? 1.f : det < 0 ? -1.f : 0.f;
+        const V3 U = unit(mul(sub(mul(e0, d11), mul(e1, d01)), s));
+        const V3 V = unit(mul(sub(mul(e1, d00), mul(e0, d10)), s));
+        for (int i = 0; i < 3; ++i) {
+            T[r.tri[t][size_t(i)]] = add(T[r.tri[t][size_t(i)]], s != 0 ? U : V3{0, 0, 0});
+            B[r.tri[t][size_t(i)]] = add(B[r.tri[t][size_t(i)]], s != 0 ? V : V3{0, 0, 0});
+        }
+    }
+    r.tangent.resize(r.ids.size());
+    for (size_t i = 0; i < r.ids.size(); ++i) {
+        const V3 n = r.N[i];
+        V3 t = sub(T[i], mul(n, dot(T[i], n)));
+        if (len(t) < 1e-7f) {
+            const int k = std::fabs(n[0]) <= std::fabs(n[1]) && std::fabs(n[0]) <= std::fabs(n[2]) ? 0 : std::fabs(n[1]) <= std::fabs(n[2]) ? 1 : 2;
+            V3 e{0, 0, 0};
+            e[size_t(k)] = 1;
+            t = cross(n, e);
+        }
+        t = unit(t);
+        const float hand = dot(cross(n, t), B[i]);
+        r.tangent[i] = zdd::tangent_encode(t, hand);
+    }
+    return r;
+}
+
+// the meshlet index buffer for new triangles; culling words from the nearest original meshlet (writer.build_ib, 'wide')
+inline std::vector<uint8_t> build_ib(const zdd::Geometry& G, const std::vector<std::array<uint32_t, 3>>& tris, const std::vector<V3>& pos, uint16_t& n,
+                                     uint32_t& ntri, uint32_t& nremap)
+{
+    const auto& om = G.meshlets;
+    if (om.desc.empty())
+        fail("the carrier has no meshlets");
+    std::vector<V3> ocent(om.desc.size(), V3{0, 0, 0});
+    {
+        std::vector<Box> boxes(om.desc.size());
+        for (size_t i = 0; i < G.tris.size() && i < om.words.size(); ++i) {
+            const uint32_t m = om.words[i] >> 21;
+            if (m < boxes.size())
+                for (uint32_t v : G.tris[i])
+                    boxes[m].add(G.pos[v]);
+        }
+        for (size_t m = 0; m < boxes.size(); ++m)
+            ocent[m] = boxes[m].empty() ? G.pos.empty() ? V3{0, 0, 0} : G.pos[0] : boxes[m].centre();
+    }
+    const auto built = zdd::build_meshlets(tris);
+    const Box all = box_of(pos.begin(), pos.end());
+    const float gr = len(all.size());
+    if (built.meshlets.size() >= (1u << 16))
+        fail("too many meshlets");
+    std::vector<uint8_t> out;
+    push<uint16_t>(out, uint16_t(built.meshlets.size()));
+    push<uint16_t>(out, om.unk2);
+    push<uint32_t>(out, uint32_t(built.words.size()));
+    push<uint32_t>(out, uint32_t(built.remap.size()));
+    for (const auto& m : built.meshlets) {
+        Box b;
+        for (uint32_t v : m.verts)
+            b.add(pos[v]);
+        const V3 c = b.centre();
+        float rad = 0;
+        for (uint32_t v : m.verts)
+            rad = std::max(rad, len(sub(pos[v], c)));
+        size_t k = 0;
+        float bestd = std::numeric_limits<float>::max();
+        for (size_t i = 0; i < ocent.size(); ++i)
+            if (const float d = dist2(ocent[i], c); d < bestd)
+                bestd = d, k = i;
+        const auto& od = om.desc[std::min(k, om.desc.size() - 1)];
+        float hi = zdd::half_to_float(uint16_t(od.a >> 16));
+        hi = std::max({hi, rad * 1.6f, gr});
+        const uint32_t cnt = uint32_t((m.verts.size() - 1) & 0x7F) | (uint32_t((m.ntri - 1) & 0x7F) << 7);
+        const uint32_t a = (uint32_t(zdd::float_to_half(std::min(hi, 60000.f))) << 16) | cnt;
+        push<uint32_t>(out, a);
+        push<uint16_t>(out, uint16_t(m.remap_start & 0xFFFF));
+        push<uint16_t>(out, uint16_t(m.tri_start & 0xFFFF));
+        push<uint32_t>(out, od.c);
+        push<uint32_t>(out, od.d);
+    }
+    for (uint32_t w : built.words)
+        push<uint32_t>(out, w);
+    for (uint16_t r : built.remap)
+        push<uint16_t>(out, r);
+    while (out.size() % 16)
+        out.push_back(0);
+    n = uint16_t(built.meshlets.size()), ntri = uint32_t(built.words.size()), nremap = uint32_t(built.remap.size());
+    if (nremap > 65535)
+        fail("the garment needs too many meshlet entries: choose fewer meshes");
+    return out;
+}
+
+// a 0x4042 blob with the original's slots in their original order (writer.encode_blob)
+inline std::vector<uint8_t> encode_blob(const std::vector<uint8_t>& orig, size_t nv, const std::map<int, std::vector<uint8_t>>& rows,
+                                        const std::vector<uint64_t>& posq, const zdd::Quant& q)
+{
+    const zdd::Blob h = zdd::parse_blob(Bytes(orig));
+    if (!h.ok)
+        fail("the carrier's mesh block is damaged");
+    std::vector<zdd::Section> secs = h.sections;
+    std::stable_sort(secs.begin(), secs.end(), [](auto& a, auto& b) { return a.off < b.off; });
+    std::vector<uint8_t> out(orig.begin(), orig.begin() + 0x80);
+    size_t pos = 0x80;
+    std::vector<uint8_t> body;
+    for (const auto& s : secs) {
+        std::vector<uint8_t> b;
+        if (s.slot == 0) {
+            for (uint64_t w : posq)
+                push<uint64_t>(b, w);
+        } else {
+            auto it = rows.find(s.slot);
+            if (it == rows.end())
+                fail("internal: a stream was not made");
+            b = it->second;
+        }
+        const size_t bpv = s.slot == 0 ? 8 : size_t(zdd::fmt_size(s.fmt));
+        if (b.size() != bpv * nv || pos % 2 || pos / 2 >= (1u << 24))
+            fail("internal: stream size");
+        put<uint32_t>(out, size_t(s.slot) * 4, uint32_t((pos / 2) << 8) | uint32_t(s.fmt));
+        body.insert(body.end(), b.begin(), b.end());
+        pos += b.size();
+    }
+    for (int k = 0; k < 3; ++k)
+        put<float>(out, 0x60 + size_t(k) * 4, q.base[k]), put<float>(out, 0x70 + size_t(k) * 4, q.step[k]);
+    out.insert(out.end(), body.begin(), body.end());
+    return out;
+}
+
+struct Result {
+    fs::path dir;
+    std::string name, garment, label;
+    std::vector<std::string> files;
+    std::string manifest_sha256;
+    std::vector<std::string> notes;
+};
+
+// Build the kit for a fitted garment into dest/additem-<name> (a new folder).
+inline Result build(const Fitted& f, const ref::Set& refs, const std::vector<uint32_t>& body_palette, const std::string& name, const std::string& label,
+                    const fs::path& dest, const Job& job)
+{
+    if (!refs.has_carrier())
+        fail("the garment carrier files are missing (game reference data)");
+    if (name.size() < 3 || name.size() > 24 || name.find_first_not_of("abcdefghijklmnopqrstuvwxyz0123456789") != std::string::npos)
+        fail("internal: kit name");
+    Result R;
+    R.name = name;
+    const char tag = f.sex == 2 ? 'f' : 'm';
+    R.garment = "modmee_imp_" + name + "_" + tag;
+    R.label = label_text(label, 35) + " (import)";
+    const Donor& donor = donor_of(f.kind);
+    const int si = f.sex == 2 ? 1 : 0;
+    const std::string base = std::string(donor.host) + "_" + sex_tag(f.sex) + "_" + donor.suffix[si];
+    std::vector<std::string> parts;
+    if (donor.parts == 4)
+        parts = {"c_full", "c_alt_00", "o_full", "o_alt_00"};
+    else
+        parts = {"full"};
+    // the carriers
+    std::vector<zdd::Drawable> car;
+    for (int i = 0; i < 3; ++i)
+        car.emplace_back(refs.carrier[i]->data, refs.carrier[i]->virt, std::string(ref::CARRIER) + ref::LODS[i]);
+    for (int i = 0; i < 3; ++i)
+        if (car[size_t(i)].geos.size() != (i == 1 ? 2u : 1u))
+            fail("the carrier has an unknown layout of detail levels");
+    const auto ref_pal = car[0].palettes();
+    const size_t tsize = ref_pal.at(0).n;
+    for (const auto& d : car)
+        for (const auto& p : d.palettes())
+            if (p.n != tsize)
+                fail("the carrier's joint tables differ in size");
+    std::vector<uint32_t> pad = body_palette;
+    for (const auto& p : ref_pal)
+        for (uint32_t j : car[0].palette_values(p))
+            pad.push_back(j);
+    job.step(20, "choosing joints");
+    const auto T = table(f, pad, tsize);
+    // quantised positions (the decoded values the game will see)
+    Box box = box_of(f.pos.begin(), f.pos.end());
+    std::vector<V3> corners = {zdd::model_to_slots(sub(box.lo, V3{1e-5f, 1e-5f, 1e-5f}), 1), zdd::model_to_slots(add(box.hi, V3{1e-5f, 1e-5f, 1e-5f}), 1)};
+    const zdd::Quant Q = zdd::fit_quantiser(corners);
+    std::vector<V3> quant(f.pos.size());
+    std::vector<uint64_t> qword(f.pos.size());
+    for (size_t v = 0; v < f.pos.size(); ++v) {
+        qword[v] = zdd::encode_position(zdd::model_to_slots(f.pos[v], 1), Q);
+        quant[v] = zdd::slots_to_model(zdd::decode_position(qword[v], Q.base, Q.step), 1);
+    }
+    const zdd::Geometry ref = car[0].geometry(0);
+    auto [sample, mapped] = swatch(ref, f.uv);
+    job.step(30, "normals and tangents");
+    const Frames fr = frames(quant, f.idx, mapped);
+    if (fr.ids.size() > 65535 || fr.tri.size() > 65535)
+        fail("the garment has too many points after splitting its corners: choose fewer meshes");
+    const Lanes L = lanes(f, T, fr.ids);
+    std::vector<V3> pos(fr.ids.size());
+    std::vector<uint64_t> posq(fr.ids.size());
+    for (size_t i = 0; i < fr.ids.size(); ++i)
+        pos[i] = quant[fr.ids[i]], posq[i] = qword[fr.ids[i]];
+    const bool regions = f.colours.size() > 1;
+    // each carrier file, each of its meshes
+    std::vector<std::pair<std::vector<uint8_t>, size_t>> decoded(3);
+    for (int li = 0; li < 3; ++li) {
+        job.step(40 + li * 15, std::string("writing the detail level ") + (li == 0 ? "high" : li == 1 ? "middle" : "low"));
+        zdd::Drawable& d = car[size_t(li)];
+        const auto pals = d.palettes();
+        for (const auto& p : pals)
+            d.set_palette(p, T);
+        for (size_t gi = 0; gi < d.geos.size(); ++gi) {
+            const zdd::Geometry G = d.geometry(gi);
+            if (G.header.mode != 1 || G.fmt(8) != 0x25 || !G.stream(6))
+                fail("the carrier's mesh is of an unexpected format");
+            const bool eight = G.stream(7) != nullptr;
+            std::map<int, std::vector<uint8_t>> rows;
+            for (const auto& [slot, fd] : G.raw) {
+                const int fmt = fd.first;
+                std::vector<uint8_t> a;
+                const size_t n = fr.ids.size();
+                if (slot >= 6 && slot <= 9) {
+                    const size_t lane = (slot % 2) * 4;
+                    if (lane && !eight)
+                        fail("the carrier's weights are of an unexpected format");
+                    // (four lanes: the strongest four already sum to 255, lanes())
+                    for (size_t i = 0; i < n; ++i)
+                        for (size_t k = 0; k < 4; ++k)
+                            a.push_back(slot <= 7 ? (eight ? L.weights[i][lane + k] : L.weights[i][k]) : L.ids[i][lane + k]);
+                } else if (slot == 2) {
+                    const uint32_t keep = ref.stream(2) ? Bytes(*ref.stream(2)).u32(size_t(sample) * 4) : 0;
+                    for (size_t i = 0; i < n; ++i)
+                        push<uint32_t>(a, zdd::octa_encode(fr.N[i], keep));
+                } else if (slot == 11 || slot == 19) {
+                    if (zdd::fmt_size(fmt) != 4)
+                        fail("the carrier's tangents are of an unexpected format");
+                    for (size_t i = 0; i < n; ++i)
+                        push<uint32_t>(a, fr.tangent[i]);
+                } else if (slot == 3 && fmt == 0x28) {
+                    for (size_t i = 0; i < n; ++i)
+                        for (int k = 0; k < 2; ++k)
+                            push<int16_t>(a, int16_t(std::clamp<long>(std::lround(mapped[fr.ids[i]][size_t(k)] * 8192.f), -32768, 32767)));
+                } else if (slot == 17) {
+                    // GUESS (autokit): opaque per-level words, taken from the nearest carrier point of this level
+                    const size_t bpv = size_t(zdd::fmt_size(fmt));
+                    const Nearest closest(G.pos);
+                    for (size_t i = 0; i < n; ++i) {
+                        const size_t best = closest.find(pos[i]);
+                        a.insert(a.end(), fd.second.begin() + long(best * bpv), fd.second.begin() + long((best + 1) * bpv));
+                    }
+                } else {
+                    if (ref.fmt(slot) != fmt)
+                        fail("the carrier's material streams differ between detail levels");
+                    const size_t bpv = size_t(zdd::fmt_size(fmt));
+                    const auto& src = *ref.stream(slot);
+                    for (size_t i = 0; i < n; ++i) {
+                        a.insert(a.end(), src.begin() + long(size_t(sample) * bpv), src.begin() + long((size_t(sample) + 1) * bpv));
+                        if (slot == 1 && bpv == 4 && regions)
+                            a[a.size() - 3] = uint8_t(4 * f.region[fr.ids[i]] + 2);
+                    }
+                }
+                rows[slot] = std::move(a);
+            }
+            zdd::Drawable::Change c;
+            c.vb = encode_blob(d.buf_bytes(d.geos[gi].vb), fr.ids.size(), rows, posq, Q);
+            c.ib = build_ib(G, fr.tri, pos, c.n, c.ntri, c.nremap);
+            c.nv = fr.ids.size();
+            c.box = box_of(pos.begin(), pos.end());
+            d.changes[gi] = std::move(c);
+        }
+        decoded[size_t(li)] = d.write();
+    }
+    // the files: each donor part gets the three levels under its own name
+    job.step(88, "writing the kit");
+    std::error_code ec;
+    R.dir = dest / ("additem-" + name);
+    if (fs::exists(R.dir, ec))
+        fail("internal: the kit folder exists already");
+    fs::create_directories(R.dir, ec);
+    if (ec)
+        fail("the kit folder could not be made");
+    std::string plan = "item " + std::string(1, tag) + "\nlabel " + R.label + "\nkit " + hex32(joaat(R.garment)) + " " + R.garment + "\ndonor " + donor.kit[si] +
+                       "\nsex " + std::to_string(f.sex) + "\n";
+    std::string manifest = "{";
+    std::vector<std::string> maps;
+    for (const auto& part : parts) {
+        const std::string destname = R.garment + "_" + part;
+        for (int li = 0; li < 3; ++li) {
+            auto data = decoded[size_t(li)].first;
+            const size_t virt = decoded[size_t(li)].second;
+            zdd::rename(data, virt, ref::CARRIER, destname);
+            const auto file = zdd::loose_file(data, virt);
+            const std::string stem = destname + ref::LODS[li];
+            const long long at = zdd::base_offset(file, stem);
+            if (at < 0)
+                fail("internal: the kit's embedded name");
+            write_file_atomic(R.dir / (stem + ".zdd"), file);
+            plan += "file " + stem + ".zdd " + std::to_string(file.size()) + "\n";
+            std::string hdr;
+            for (int k = 0; k < 16; ++k) {
+                char hb[4];
+                snprintf(hb, sizeof hb, "%02x", unsigned(file[size_t(k)]));
+                hdr += hb;
+            }
+            manifest += std::string(manifest.size() > 1 ? ",\n" : "\n") + " \"" + stem + "\": {\"sha256\": \"" + sha256_hex(file) + "\", \"bytes\": " +
+                        std::to_string(file.size()) + ", \"header\": \"" + hdr + "\", \"joaat_at\": " + std::to_string(at) + "}";
+            R.files.push_back(stem + ".zdd");
+        }
+        maps.push_back("map " + hex64(name64(base + "_" + part)) + " " + destname + " " + hex64(name64(destname)) + "\n");
+    }
+    for (const auto& m : maps)
+        plan += m;
+    plan += "end\n";
+    manifest += "\n}\n";
+    write_text_atomic(R.dir / "additem.txt", plan);
+    write_text_atomic(R.dir / "manifest.txt", manifest);
+    R.manifest_sha256 = sha256_hex(manifest);
+    // read every file back
+    job.step(94, "checking the kit");
+    for (const auto& part : parts) {
+        const std::string destname = R.garment + "_" + part;
+        for (int li = 0; li < 3; ++li) {
+            const std::string stem = destname + ref::LODS[li];
+            const auto file = read_file(R.dir / (stem + ".zdd"), 64 << 20, "kit file");
+            const Bytes b(file);
+            const size_t v = b.u32(8) & 0x7ffffff0u, p = b.u32(12) & 0x7ffffff0u;
+            if (file.size() != 16 + v + p || zdd::rsc8_header(v, p) != std::vector<uint8_t>(file.begin(), file.begin() + 16))
+                fail("kit check: a file header is wrong");
+            zdd::Drawable back(std::vector<uint8_t>(file.begin() + 16, file.end()), v, stem);
+            if (back.geos.size() != (li == 1 ? 2u : 1u))
+                fail("kit check: the levels of detail changed");
+            for (const auto& pal : back.palettes())
+                if (back.palette_values(pal) != T)
+                    fail("kit check: a joint table changed");
+            for (size_t gi = 0; gi < back.geos.size(); ++gi) {
+                const auto G = back.geometry(gi);
+                if (G.nv != pos.size() || G.tris.size() != fr.tri.size())
+                    fail("kit check: a mesh changed size");
+                for (size_t t = 0; t < fr.tri.size(); ++t)
+                    if (G.tris[t] != fr.tri[t])
+                        fail("kit check: a triangle changed");
+                for (size_t i = 0; i < pos.size(); ++i)
+                    if (G.pos[i] != pos[i])
+                        fail("kit check: a point moved");
+                const auto* w0 = G.stream(6);
+                const auto* j0 = G.stream(8);
+                for (size_t i = 0; i < pos.size(); ++i) {
+                    int sum = 0;
+                    for (int k = 0; k < 4; ++k)
+                        sum += (*w0)[i * 4 + size_t(k)];
+                    if (const auto* w1 = G.stream(7))
+                        for (int k = 0; k < 4; ++k)
+                            sum += (*w1)[i * 4 + size_t(k)];
+                    if (sum != 255 || (*j0)[i * 4] >= T.size())
+                        fail("kit check: a weight row is wrong");
+                }
+            }
+        }
+    }
+    R.notes.push_back(std::to_string(pos.size()) + " points, " + std::to_string(fr.tri.size()) + " triangles, " + std::to_string(T.size()) + " joints, " +
+                      std::to_string(f.colours.size()) + " regions");
+    return R;
+}
+
+}  // namespace mgs::kit

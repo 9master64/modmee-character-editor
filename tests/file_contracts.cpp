@@ -80,6 +80,18 @@ void mirror_tests(){
     std::filesystem::remove(path);g_now+=3;
     assert(lucia_over().empty());
     assert(cc_mirror(PERSCHAR_JASON).document.lines.at(0)=="c 2 0.8");
+    const auto& mirror=cc_mirror(PERSCHAR_LUCIA);
+    assert(!mirror.proportions.scaled() && mirror.validFinish);
+    std::ofstream(path)<<"c 2 1\nfinish1 115 125 79 122 87 93 101 107 105 80 7 0 0 0 0\n";
+    ++g_character_revision[0];
+    assert(cc_mirror(PERSCHAR_LUCIA).proportions.v[modmee::finish::HipL]==125);
+    assert(mirror.proportions.v[modmee::finish::Tier]==modmee::finish::Builder);
+    assert(!cc_mirror(PERSCHAR_JASON).proportions.scaled());
+    write(0,false);++g_character_revision[0];
+    assert(cc_mirror(PERSCHAR_LUCIA).retry && !mirror.validFinish && !mirror.proportions.scaled());
+    write(0,true);++g_character_revision[0];
+    assert(cc_mirror(PERSCHAR_LUCIA).validFinish && !mirror.proportions.scaled());
+    puts("PASS asymmetric finish, independent definition, interrupted profile and legacy reset");
     puts("PASS actor isolation, suppressed head control, partial edit, retry, immediate revision, load and removal");
 }
 int main() {

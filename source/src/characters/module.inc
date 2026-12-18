@@ -161,9 +161,10 @@ static void core_shutdown()
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host,vise_plugin_info_v1* info){
     vise::Host api(host);
-    if(api.check()!=VISE_OK||!api.has_hooks()||!api.has_natives()||!api.has_capability("script_tick"))return VISE_ERR_NOT_SUPPORTED;
+    if(!modmee::compat::models(host)||!api.has_natives()||!api.has_capability("script_tick"))return VISE_ERR_NOT_SUPPORTED;
     auto status=vise::fill_info(info,"Modmee character",CORE_VERSION,"Modmee");
     if(status!=VISE_OK)return status;
+    info->abi_minor=modmee::compat::model_minor;
     HMODULE self{};wchar_t modulePath[512]{};
     if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS|GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
         reinterpret_cast<LPCWSTR>(&photo::birthNow),&self)||!GetModuleFileNameW(self,modulePath,512))return VISE_ERR_NOT_SUPPORTED;

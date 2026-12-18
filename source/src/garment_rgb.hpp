@@ -138,6 +138,23 @@ inline bool withBlock(const std::vector<Parameter> &in, uint32_t rgb, std::vecto
             out.push_back(in[at]);
     return out.size() <= 512;
 }
+// Garment Studio: the same block with a colour of its own for each sub-material (an import's fabric regions are its
+// sub-materials 0..7, marked per vertex by the converter). GUESS (T-GS1): the renderer reads the regions this way.
+inline bool withRegions(const std::vector<Parameter> &in, const std::array<uint32_t, 8> &rgb, std::vector<Parameter> &out)
+{
+    out.clear();
+    out.reserve(in.size() + forcedSlots);
+    size_t at = 0;
+    while (at < in.size() && in[at].key < tile)
+        out.push_back(in[at++]);
+    for (uint8_t part = 0; part < 8; ++part)
+        for (uint8_t entry = 0; entry < 4; ++entry)
+            out.push_back({tile, 0xff000000 | unpack(rgb[part] & 0xffffff), entry, part, 0});
+    for (; at < in.size(); ++at)
+        if (in[at].key != tile)
+            out.push_back(in[at]);
+    return out.size() <= 512;
+}
 // Only the request argument and its colour array are copied. Never edit the
 // original preset, its texture references or a shared renderer allocation.
 struct Copy
@@ -206,6 +223,27 @@ struct Copy
         }
         if (!found)
             return false;
+        auto p = table.data();
+        auto q = params.data();
+        memcpy(preset.data() + 8, &p, sizeof p);
+        memcpy(table.data() + 0x80, &q, sizeof q);
+        return true;
+    }
+    // Garment Studio: a private copy of the piece's preset whose tile block gives each sub-material its region colour.
+    // The original preset, table and colour list are only read.
+    template <class Read> bool prepareRegions(const Snapshot &s, const std::array<uint32_t, 8> &rgb, Read read)
+    {
+        if (s.route == routeBare || !s.g.preset || !s.g.table || s.g.size > 512 || s.params.size() != s.g.size ||
+            !read(s.g.preset, preset.data(), preset.size()) || !read(s.g.table, table.data(), table.size()))
+            return false;
+        auto same = [](const void *a, auto v) { return !memcmp(a, &v, sizeof v); };
+        if (!same(preset.data() + 8, s.g.table) || !same(table.data() + 0x7c, s.g.size) || !same(table.data() + 0x80, s.g.colours) ||
+            !same(table.data() + 4, s.g.flags))
+            return false;
+        if (!withRegions(s.params, rgb, params))
+            return false;
+        const auto size = static_cast<uint32_t>(params.size());
+        memcpy(table.data() + 0x7c, &size, sizeof size);
         auto p = table.data();
         auto q = params.data();
         memcpy(preset.data() + 8, &p, sizeof p);

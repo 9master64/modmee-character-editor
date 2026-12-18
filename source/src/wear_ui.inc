@@ -226,10 +226,23 @@ struct WdExtraBuild {
         g_wd_extra_done = true;
     }
 };
+// Publication and read health are separate. Keep good rows on a partial
+// scan. A missing item or a rejected probe alone need not be a read error.
+bool wd_index_partial()
+{
+    return g_wd_group_fail || g_wd_slot_fail || g_wd_kit_incomplete || g_wd_library.incomplete ||
+           g_wd_item_piece.empty() || (!g_wd_library.pending.empty() && g_wd_library.accepted.empty());
+}
 void wd_extra_build(WdSlice slice = {})
 {
-    if (g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() ||
+    if (g_wd_unavailable || g_wd_extra_done || g_wd_kind_slots.empty() || g_people.empty() ||
         !wd_library_tick(100, slice) || slice.expired()) return;
+    if (g_wd_item_piece.empty() && g_wd_library.accepted.empty()) {
+        g_wd_unavailable = true;
+        g_wd_refresh = false;
+        logf("wardrobe: no verified kits or library items, indexing stopped");
+        return;
+    }
     static WdExtraBuild build;
     static size_t hair = 0, baked = 0, owner = 0, piece = 0;
     static bool initialized = false;
@@ -304,7 +317,8 @@ void wd_extra_build(WdSlice slice = {})
     }
     if (!build.finish(slice) || slice.expired()) return;
     build.publish();
-    logf("wardrobe: %zu extra rows ready, library accepted %zu/%zu", g_wd_extra.size(),
+    logf("wardrobe: %zu extra rows %s, library accepted %zu/%zu", g_wd_extra.size(),
+         wd_index_partial() ? "partial" : "ready",
          g_wd_library.accepted.size(), g_wd_library.pending.size());
 }
 // ---- lookfilter: which of a person's pieces go on with their whole look (12-11, owner: "Surprise me" put a woman's look
@@ -907,9 +921,24 @@ void ai_rows(CcView&,int,const std::vector<int>&);
 void iu_rows(CcView&,int);
 void iu_select(CcView&);
 bool iu_press(const CcRow&,int);
+// garment_studio.inc (Custom clothing): its rows (true: it fills the page), presses and sliders
+namespace gf {
+constexpr int Open=18320,Filter=18321,Page=18322,Select=18323,Paste=18324,Refresh=18325,Back=18326,Toggle=18327,Try=18328,Close=18329;
+bool rows(CcView&);
+bool press(const CcRow&,int);
+void close();
+}
+bool gs_rows(CcView&,int);
+bool gs_press(const CcRow&,int);
+bool gs_slide(const CcRow&,bool,float,int,bool);
 #endif
 void wd_build(CcView& v, int page)
 {
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(page==3 && !g_pe.on && !g_cc.cmp && !g_wear_cross && gf::rows(v)){
+        g_wd_strip_kinds.clear();return;
+    }
+#endif
     const WdPage& P = WD_PAGES[page];
     const int sex = wd_ui_sex();
     const auto kinds = wd_page_kinds(page, sex);
@@ -928,6 +957,8 @@ void wd_build(CcView& v, int page)
     }
     v.keys = "Type to search   Up/Down choose   Enter: put it on (again: take it off, for tattoos, makeup and jewellery)   Del: none   Home: default   PgUp/PgDn page   Esc or F5 close";
     cc_row(v, 2, cc_upper(P.tab) + " - " + cc_upper(who));
+    if (g_wd_extra_done && wd_index_partial())
+        cc_row(v, 4, "Some clothing could not be indexed. See Saved characters for diagnostics.");
     if (!g_pe.on && sel == 31 && !kinds.empty()) {
         const bool free = !wd_cut_pending(w);
         cc_row(v, 6, "Follow game hairstyle", A_WD_OWN, 31, free ? "on now" : "Clear hair pick", free);
@@ -1002,6 +1033,11 @@ void wd_build(CcView& v, int page)
     }
 #ifdef MODMEE_LOCAL_GARMENTS
     if(!g_pe.on && !wheel && !g_cc.cmp && !g_wear_cross){
+        if(gs_rows(v,page)){  // Custom clothing is open: its pages take the wardrobe's place
+            g_wd_strip_kinds.clear();
+            return;
+        }
+        if(page==3) cc_row(v,0,"GTAFits",gf::Open,0,"Browse outfits");
         iu_rows(v,page);
         ai_rows(v,page,kinds);
     }
@@ -3361,7 +3397,11 @@ void wd_copy_tick(CcDoll& d)
     if (g_now < look_wait)
         return;
     g_wd_copy_next = g_now + 1.0;
-    const auto cur = capture(d.h);
+    bool completeRead=false;
+    const auto cur = capture(d.h,&completeRead);
+    g_layer_trace.record("preview",d.who,d.h,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+        wd_cur(),cur,completeRead,wd_awaiting_read() && g_wd_delivery.belongs_to(target) &&
+        g_wd_ticket.revision==g_wd_gen ? g_wd_delivery.expected() : std::vector<Item>{});
     // While closing, merge the pending edit in the close list only.
     if (!g_cc.open && g_wd_pending_preview.native_change && wd_previous_preview(d, cur)) return;
     if (cur.empty()) {
@@ -4297,7 +4337,10 @@ void wd_keep_tick()
         held("the owner of a person's piece in the set is still coming into memory");
         return;
     }
-    const auto cur = capture(me);
+    bool completeRead=false;
+    const auto cur = capture(me,&completeRead);
+    g_layer_trace.record("played",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                         g_wear,cur,completeRead);
     if (cur.empty()) {
         fresh_since.clear();
         return;
@@ -4345,6 +4388,8 @@ void wd_keep_tick()
         ++e.puts;
         asked_exact = true;
         asked = e.items, asked_on = me;
+        g_layer_trace.record("close-request",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                             g_wear,{},false,asked);
         fails = 0;
         // the set's pieces the copy did not show are not missed on her either (else the keeper would lay the set over
         // her base again once the list is done with, and the menu would not be what she wears)
@@ -4519,6 +4564,8 @@ void wd_keep_tick()
     else {
         asked = want;
         asked_on = me;
+        g_layer_trace.record("played-request",g_who_played,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                             g_wear,{},false,asked);
         asked_initial = initial;
         asked_mixed = eff.has(31) && std::any_of(cur.begin(), cur.end(), [&](Item i) {
             return !contains(want, i.h) && hairwear::mixed_cut(g_who_played, g_wear, cur, i);

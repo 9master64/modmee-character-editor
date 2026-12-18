@@ -1,4 +1,32 @@
-# Rebuilding Modmee 0.38.5
+# Rebuilding Modmee 0.40.0
+
+## GTAFits
+
+Run `python -B tests/gtafits.py` with Clang, ASan, UBSan and Pillow with WebP, then `python -B tests/check-gtafits-match.py`. Generate synthetic feeds with `python -B tests/gtafits.py --export NEW_FOLDER`. From that folder run the Windows Release `panel_test.exe --gtafits` built with `MODMEE_PANEL_TEST=ON`. This mode uses file fixtures, never the network. The separate optional `gtafits_test.exe` contacts GTAFits and its CDN. It checks feed reads, image decoding, review, cancellation and errors. The production core links Windows WinHTTP.
+
+## Garment Studio
+
+Custom clothing adds `modmee_garment.exe` (CMake target `modmee_garment`, no SDK or third-party code) beside the core, and `tools/clothing/app/additem-hosts.txt` as `modmee_core/additem-hosts.txt`. Both packagers and `tools/release_pe.py` include them. A Universal payload therefore has 11 editor files instead of 9. See [GARMENT-STUDIO.md](GARMENT-STUDIO.md) for use and limits.
+
+Run `python -B tests/garment_studio.py` with Clang, NumPy and the AddressSanitizer and UndefinedBehaviorSanitizer runtimes. It builds the converter with `-DMGS_TEST_PINS`, which lets synthetic stand-ins replace the pinned game files in this build only. It then generates its own fixtures and checks reading, fitting, colours, the clean install, game-file setup, the automatic setup from an AutoFit converter named by `import_conv`, the kit, isolation (put back keeps each lead's garments apart), cancellation, stale plans, the Layered requirement for Wear and the F5 replay. The kit is read back with the original Python decoders in `tools/clothing/app/gta6imp`. Set `MODMEE_EVIDENCE` to a new folder to keep the preview PNGs and a JSON report.
+
+On Windows, build `modmee_garment` in Release with the other targets. Export fixtures on Linux with `python -B tests/garment_studio.py --export NEW_FOLDER`, copy them over and run `tests\garment_studio_windows.ps1 out\Release\modmee_garment.exe FIXTURES NEW_SCRATCH`. The release converter must inspect, fit and save on a clean folder, refuse the synthetic stand-ins by their SHA-256 pins and leave every fixture unchanged. With `MODMEE_PANEL_TEST=ON`, run `panel_test.exe --clothing` in a new disposable directory. It drives the real Custom clothing rows, presses and game frame (`gs_tick`), the file picker (models and folders only, a stale press refused, into a folder and up), the Meshes page (mesh toggles, type and lead chips), sliders, region wheel and preview painter on a synthetic fit, a job left alone while F5 is closed, and a lead change that drops a stale press and closes the unsaved fit. It writes `studio-home.png`, `studio-browse.png`, `studio-meshes.png`, `studio-adjust.png` and `studio-colours.png`. It uses no game and no converter. The picker sees only the test's mock Documents folder, never the tester's own. Each step is named on stdout as it starts. A failed check prints its code, the studio's state, the picker folder and the rows to stdout, with one line to stderr. A crash prints its exception code and step.
+
+For an in-game check on a disposable save, set up the game files once, then import a rigged GLB with a mannequin, a textured OBJ and a JPEG-textured garment for each lead. Check the preview, each slider, a region colour, Save, Wear after closing F5, Take off, Delete and Put back. Check the garment while walking, sitting and in a vehicle. Check that the other lead and nearby people wearing the donor piece are unchanged, and check region colours on the worn piece. Record `modmee.log` lines starting with `garment studio:` and `additem:`.
+
+## Editor checks
+
+Run `python -B tools/check_editor.py character_sharing companion_fit skin_definition npc_head_owner world_authority` for the focused offline cases. On Windows, use a fresh temporary profile directory and keep it across the six separate invocations of `panel_test --sharing MODE`. Run write, restart, import, blocked, unresolved and both in that order. See [Sharing and recovery](CHARACTER-SHARING.md) for the file formats and preview limits.
+
+Compile `tests/lmb_layout.cs` with `installer/Installation.cs`, reference System.Web.Extensions.dll and embed the staged payload manifest as the resource `files`. Pass the staged payload folder, fixture directory and a new scratch directory to the executable. Both LMB fixtures need their loader markers. These checks cover installer behaviour only.
+
+Compile `tests/lmb_config.cs` as an x64 console program next to the staged installer, referencing `Install Modmee.exe`, `System.Drawing.dll` and `System.Windows.Forms.dll`. Run it from an empty scratch directory. It creates marker files, tests backup and recovery and starts only a hidden copy of the test program with mock launcher settings. Never use a real install for these tests.
+
+Run `python -B tests/npc_variants.py` for stock selection, capture, sharing and replay with synthetic actors. See [NPC variants](NPC-VARIANTS.md) for limitations and pending in-game checks.
+
+Run `python -B tools/check_editor.py appearance jason_retry barber_swaps` for the native mesh, height and mirror cases. With the game closed, run the Windows tests below in isolated folders. The host test simulates ABI 1.1, 1.6 and the selected SDK, including truncated tables, missing registration or removal and a failed capability query. To check a current runtime and editor rollback, pass a disposable extracted VISE 0.8.0 Windows runtime folder as the optional second argument to InstallerTests.exe after the standard fixtures directory. Never pass a live installation.
+
+The SDK changed for building the editor. The optional Universal runtime is pinned to 0.8.0. No pose service, overlay text extension or shop integration is required.
 
 ## 0.38.4 verification
 
@@ -107,7 +135,7 @@ For live verification, use a separate save on 1.0.2.1. Record the character, loo
 
 ## Build and verify
 
-Use the build instructions in README with the VISE 0.6.2 SDK for the editor. Use the 0.5.2 SDK for `CHARACTER_SDK` to retain ABI 1.6 compatibility. Set `VISE_TEST_SDK` to the 0.6.2 headers and `MODMEE_PANEL_TEST=ON`. Build `vise_test`, `file_contracts` and `panel_test` in Release. Run them in a new disposable directory. Pass `--soak` to the panel test. The optional argument to `vise_test` is a verified slot 2 data folder. It uses only the newly built plugin binaries.
+Use the build instructions in README with the VISE 0.8.0 SDK for the editor. Use the 0.5.2 SDK for `CHARACTER_SDK` to retain ABI 1.6 compatibility. Set `VISE_TEST_SDK` to the 0.8.0 headers and `MODMEE_PANEL_TEST=ON`. Build `vise_test`, `file_contracts` and `panel_test` in Release. Run them in a new disposable directory. Pass `--soak` to the panel test. The optional argument to `vise_test` is a verified slot 2 data folder. It uses only the newly built plugin binaries.
 
 Run `python -B tools/check_editor.py --all -j 5` for offline replays.
 
@@ -115,10 +143,10 @@ Run `python -B tools/check_editor.py --all -j 5` for offline replays.
 
 Build from a clean Git checkout or the extracted source archive. Use Python 3.11+ for packaging and the Windows x64 .NET Framework 4.8 compiler for the installer. The GUI and installation logic are in [installer](installer/). Editor installation runs offline. The optional [local picture builder](tools/previews/README.md) fetches pinned tools on first use. It needs neither Python nor an elevated terminal for a user-writable installation.
 
-Download the official [VISE 0.6.2 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.6.2). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
+Download the official [VISE 0.8.0 Windows runner bundle](https://github.com/letilav0/VISE/releases/tag/v0.8.0). Set `$vise` to its local path. Run these PowerShell commands from the project folder with a new staging directory and the compiled x64 files in `out/Release`.
 
 ```powershell
-$vise = "VISE-Runner-Bundle-0.6.2-windows-x64.zip"
+$vise = "VISE-Runner-Bundle-0.8.0-windows-x64.zip"
 python -B tools/package_universal.py stage out/Release $vise out/Universal
 installer\build.cmd out\Universal test
 python -B tools/package_universal.py finish out/Release $vise out/Universal Modmee-Universal.zip
@@ -136,7 +164,7 @@ The earlier LMB packer is retained for testing the LMB layout in isolation.
 
 ```text
 python tools/package_lmb.py out/Release Modmee-LMB.zip
-python tools/package_lmb.py out/Release Modmee-LMB-full.zip --vise VISE-Runner-Bundle-0.6.2-windows-x64.zip
+python tools/package_lmb.py out/Release Modmee-LMB-full.zip --vise VISE-Runner-Bundle-0.8.0-windows-x64.zip
 ```
 
 The second command verifies the official archive and includes selected runtime files with their licenses. It omits the standalone input proxy, settings, scripts and mouse plugin. Both packages exclude personal slots and game files.
@@ -145,7 +173,7 @@ The SDK offline host lacks game natives. Check for successful registration with 
 
 ## Earlier private rebuild 4
 
-This private candidate builds on a5957d9 and keeps the 0.36.4 plugin interface. The Windows archive has the plugin folder layout and matching Python tools. It contains no game, profiles, third-party loader, SDK or imported models. It has not been tested inside the game.
+The earlier candidate builds on a5957d9 and keeps the 0.36.4 plugin interface. The Windows archive has the plugin folder layout and matching Python tools. It contains no game, profiles, third-party loader, SDK or imported models. It has not been tested inside the game.
 
 ## Changes since a5957d9
 
@@ -223,7 +251,7 @@ Use a disposable profile with the existing game dependencies and independent sav
 
 ## First integration at 43e4c4f
 
-This private build keeps the 0.36.4 plugin interface and file names. It replaces the first part of the editor behind those interfaces. It does not replace the whole editor, and it has not been tested in the game.
+The original refactor kept the 0.36.4 plugin interface and file names. It replaces the first part of the editor behind those interfaces. It does not replace the whole editor, and it has not been tested in the game.
 
 ### Original architecture
 

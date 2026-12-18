@@ -234,8 +234,10 @@ Added* added(uint32_t kit)
 }
 std::filesystem::path plan_dir(const std::string& a)
 {
-    if (a.find(':') != std::string::npos || a.find('\\') != std::string::npos || a.find('/') != std::string::npos)
-        return std::filesystem::path(a);
+    if (a.find(':') != std::string::npos || a.find('\\') != std::string::npos || a.find('/') != std::string::npos) {
+        const std::wstring w = ix_w(a);  // (a path from the converters is UTF-8)
+        return w.empty() ? std::filesystem::path(a) : std::filesystem::path(w);
+    }
     return imp::kit_dir() / ("additem-" + a);
 }
 bool plan_read(const std::filesystem::path& dir, std::vector<PItem>& out, std::string& why)
@@ -326,7 +328,8 @@ const char* const LOD3[3] = {"", "+hi", "+lo"};
 void hosts_read(const std::filesystem::path& kit)
 {
     g_hosts.clear();
-    for (const auto& p : {imp::kit_dir() / L"additem-hosts.txt"})
+    // AutoFit's copy, then the list shipped beside the core (Garment Studio needs no AutoFit setup)
+    for (const auto& p : {imp::kit_dir() / L"additem-hosts.txt", g_dir / L"modmee_core" / L"additem-hosts.txt"})
         for (const auto& line : sc_split(sc_read_file(p), '\n')) {
             const std::string l = trim(line);
             if (l.empty() || l[0] == '#')
@@ -674,8 +677,12 @@ bool files_in(const std::filesystem::path& dir, const std::string& name, const P
             return false;
         }
     }
-    // a new live folder (never re-used: a path is never bound again with other bytes, import_swap.inc R1)
-    const auto live_root = imp::kit_dir() / L"live";
+    // a new live folder (never re-used: a path is never bound again with other bytes, import_swap.inc R1). Garment
+    // Studio's kits (under modmee_garments) are bound from its own live folder.
+    const auto studio = (g_dir / L"modmee_garments").lexically_normal();
+    const auto rel = std::filesystem::path(dir).lexically_normal().lexically_relative(studio);
+    const bool ours = !rel.empty() && !rel.is_absolute() && *rel.begin() != L"..";
+    const auto live_root = ours ? studio / L"live" : imp::kit_dir() / L"live";
     std::filesystem::create_directories(live_root, ec);
     std::filesystem::path live;
     for (int tries = 0; tries < 1000; ++tries) {

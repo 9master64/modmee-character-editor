@@ -9,7 +9,7 @@ add_library(modmee MODULE src/loader.cpp)
 set_target_properties(modmee PROPERTIES PREFIX "" SUFFIX ".asi")
 
 # The mod itself: the editor (LOOK_ONLY leaves out parts that are not in this package).
-add_library(modmee_core MODULE src/plugin.cpp src/thumbcap.cpp)
+add_library(modmee_core MODULE src/gtafits_net.cpp src/plugin.cpp src/thumbcap.cpp)
 set_target_properties(modmee_core PROPERTIES PREFIX "" SUFFIX ".dll")
 target_compile_definitions(modmee_core PRIVATE LOOK_ONLY MODMEE_ANATOMY)
 option(MODMEE_SLIDER_DIAGNOSTICS "Enable the developer body slider measurement tool" OFF)
@@ -32,12 +32,22 @@ foreach(t modmee modmee_core character)
   set_property(TARGET ${t} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endforeach()
 
+# Garment Studio's hidden converter (F5 -> Clothes -> Custom clothing). Game independent, no SDK, no third-party code.
+# Installed beside the core as plugins/modmee_core/modmee_garment.exe; F5 starts it without a window.
+add_executable(modmee_garment src/garment_studio/helper_main.cpp)
+target_include_directories(modmee_garment PRIVATE src)
+target_compile_options(modmee_garment PRIVATE /W3 /EHsc /utf-8 /bigobj)
+target_compile_definitions(modmee_garment PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+set_property(TARGET modmee_garment PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+
 option(MODMEE_PANEL_TEST "Build the standalone offscreen panel smoke test" OFF)
 if(MODMEE_PANEL_TEST)
-  add_executable(panel_test ../tests/panel_windows.cpp src/thumbcap.cpp)
+  add_executable(gtafits_test ../tests/gtafits_net.cpp src/gtafits_net.cpp)
+  target_include_directories(gtafits_test PRIVATE src)
+  add_executable(panel_test src/gtafits_net.cpp ../tests/panel_windows.cpp src/thumbcap.cpp)
   target_include_directories(panel_test PRIVATE ${VISE_SDK} src)
   target_compile_options(panel_test PRIVATE /W3 /EHa /utf-8 /bigobj)
-  target_compile_definitions(panel_test PRIVATE _CRT_SECURE_NO_WARNINGS LOOK_ONLY MODMEE_ANATOMY)
+  target_compile_definitions(panel_test PRIVATE GTAFITS_OFFLINE _CRT_SECURE_NO_WARNINGS LOOK_ONLY MODMEE_ANATOMY)
   set_property(TARGET panel_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
   add_executable(file_contracts ../tests/file_contracts.cpp)

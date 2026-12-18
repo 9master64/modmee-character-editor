@@ -6,7 +6,9 @@ int page=0;
 bool deferred=false;
 namespace fit=modmee::motion;
 Shape shape{};
-std::vector<Shape> undo,redo;
+regional::State regions{};
+struct Change {Shape shape;regional::State regions;};
+std::vector<Change> undo,redo;
 CcKey prior,nextTab,del;
 int lastDrag=-1;double lastChange=0;
 std::string hint;
@@ -64,7 +66,7 @@ bool save(){
 // controls with an imported-mesh target enter this dispatch table.
 enum { Character,FacePage,BodyPage,ChestPage,BellyPage,HipsPage,ArmsPage,
        LegsPage,BackPage,NeckPage,Proportions,RigPage,ClothingPage,PageCount };
-enum { Adjust=2100,UseLead,Return,SaveFit,ResetFit,UndoFit,RedoFit };
+enum { Adjust=2100,UseLead,Return,SaveFit,ResetFit,UndoFit,RedoFit,Regional };
 void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
     v.open=v.model_edit=true;v.import_id=v.view_session=session;
     v.who=jason?2:1;v.base=name+(jason?": Jason's fit":": Lucia's fit");
@@ -105,6 +107,15 @@ void rows(CcView& v,const std::string& name,bool jason,unsigned mask){
         cc_row(v,2,"The whole body");
         slider("Height and build",fit::Height);
         slider("Body weight",0);slider("Body fat (all parts together)",1);slider("Muscle (all parts together)",2);
+        for(int g:{0,1}){
+            regional::Spread spread;
+            if(g)for(int k:fit::muscleSlots)spread.add(float(shape[k]));
+            else for(int k:fit::fatSlots)spread.add(float(shape[k]));
+            float amount=regions[g].amount;
+            char value[40];
+            snprintf(value,sizeof value,"%+.2f%s",amount*.05,spread.mixed?" mixed":"");
+            cc_row_slider(v,g?"Regional muscle":"Regional fat",value,amount,-20,20,0,amount!=0,Regional,g);
+        }
         cc_row(v,0,jason?"Use Jason body":"Use Lucia body",UseLead);
         cc_row(v,4,"Use Clothes to adjust mapped layers. Skin effects need separate materials.");
     }else if(page==FacePage){
@@ -163,7 +174,7 @@ void hide(){
 }
 void end(){
     hide();reset_model_mesh();deferred=false;owner=0;index=-1;identity=0;
-    undo.clear();redo.clear();shape={};lastDrag=-1;
+    undo.clear();redo.clear();regions={};shape={};lastDrag=-1;
     fit::adjustment.store(0);fit::available.store(0);
 }
 void tab(int to){
@@ -249,37 +260,51 @@ void update(){
         if(deferred||g_bs_sv||g_bs_sq||outfits::busy()){hint="Waiting for the model or save.";return;}
         if(page==ClothingPage&&outfits::act(action,k,hint,selected))return;
         if(action==SaveFit){hint=save()?"Fit saved for this model.":"Could not verify fit file.";return;}
+        auto proposed=regions;
         Shape next=shape;
-        if(action==UndoFit){if(undo.empty())return;next=undo.back();}
-        else if(action==RedoFit){if(redo.empty())return;next=redo.back();}
-        else if(action==ResetFit)next={};
+        if(action==UndoFit){if(undo.empty())return;next=undo.back().shape;proposed=undo.back().regions;}
+        else if(action==RedoFit){if(redo.empty())return;next=redo.back().shape;proposed=redo.back().regions;}
+        else if(action==ResetFit){next={};proposed={};}
         else if(action==UseLead){
-            next=leadBody;
+            proposed={};next=leadBody;
             for(int i=3;i<10;i++)next[i]=shape[i];
             std::copy(shape.begin()+fit::Face,shape.end(),next.begin()+fit::Face);
             next[0]=shape[0];next[39]=shape[39];
+        }else if(action==Regional){
+            if(page!=BodyPage || k<0 || k>1 || !std::isfinite(frac) || frac<0 || frac>1)return;
+            auto& state=proposed[k];
+            float amount=reset?0.f:std::clamp(step?state.amount+step:std::round(frac*40-20),-20.f,20.f);
+            int i=0;
+            auto change=[&](int slot){
+                fit::set(next,slot,int(state.target(k!=0,i++,float(shape[slot]),amount,
+                                                  float(fit::bottom(slot)),float(fit::top(slot)),true)));
+            };
+            if(k)for(int slot:fit::muscleSlots)change(slot);
+            else for(int slot:fit::fatSlots)change(slot);
         }else if(action==Adjust){
+            if(k==1||k==2)proposed[k-1]={};
             if(k<0||k>=int(next.size())||!std::isfinite(frac)||frac<0||frac>1)return;
             int lo=fit::bottom(k),hi=fit::top(k);
             fit::set(next,k,reset?0:step?shape[k]+step*(k>=fit::Height&&k<fit::ShoulderWidth?5:1):lo+int(std::lround(frac*(hi-lo))));
         }else return;
-        if(next==shape)return;
-        auto before=shape;
+        if(next==shape&&proposed[0].amount==regions[0].amount&&proposed[1].amount==regions[1].amount)return;
+        Change before{shape,regions};
         if(!apply(next)){
             const char* reason=model_mesh::failure;
             if(!reason||!*reason)reason="Model is changing. Try again.";
             if(hint!=reason)logf("MODEL fit skipped slot=%d control=%d reason=%s",index,k,reason);
             hint=reason;return;
         }
+        regions=proposed;
         if(action==UndoFit){undo.pop_back();redo.push_back(before);}
         else{
             if(action==RedoFit)redo.pop_back();else redo.clear();
-            if(action!=Adjust||step||reset||lastDrag!=k||g_now-lastChange>.35){
+            if((action!=Adjust&&action!=Regional)||step||reset||lastDrag!=(action==Regional?200+k:k)||g_now-lastChange>.35){
                 if(undo.size()>=128)undo.erase(undo.begin());
                 undo.push_back(before);
             }
         }
-        lastDrag=action==Adjust&&!reset&&!step?k:-1;lastChange=g_now;
+        lastDrag=(action==Adjust||action==Regional)&&!reset&&!step?(action==Regional?200+k:k):-1;lastChange=g_now;
         hint="Live preview   /   Save fit to keep";
     };
     CcView v=build();
@@ -305,7 +330,7 @@ void update(){
             else hint="Return to the active lead before switching.";
         }else if(e.a>=0&&e.a<int(v.rows.size())&&editor_input::row_event(e.type)){
             const auto& r=v.rows[e.a];selected=e.a;
-            if(!r.rest && r.kind==1&&(e.type==Slider||e.type==Reset))act(Adjust,r.arg,e.f,0,e.type==Reset);
+            if(!r.rest && r.kind==1&&(e.type==Slider||e.type==Reset))act(r.act,r.arg,e.f,0,e.type==Reset);
             if(r.kind==0&&e.type==Press)act(r.act,r.arg);
         }
         if(!session)return;
@@ -327,7 +352,7 @@ void update(){
             auto& r=v.rows[selected];
             int step=(pad.rt||cc_key(VK_RIGHT,right,true))-(pad.lf||cc_key(VK_LEFT,left,true));
             const bool reset=cc_key(VK_DELETE,del,false);
-            if(!r.rest&&r.kind==1&&(step||reset))act(Adjust,r.arg,0,step,reset);
+            if(!r.rest&&r.kind==1&&(step||reset))act(r.act,r.arg,0,step,reset);
             if(r.kind==0&&(pad.a||cc_key(VK_RETURN,enter,false)))act(r.act,r.arg);
         }
     }

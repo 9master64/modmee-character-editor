@@ -9,20 +9,26 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / "tools"))
 import package_lmb as lmb
 
+from _pe_fixture import image
+
 with tempfile.TemporaryDirectory() as tmp:
     build = Path(tmp)
     for name in lmb.BINARIES:
-        (build/name).write_bytes(b"MZ" + name.encode())
+        (build/name).write_bytes(image(name))
     (build/"modmee_character_2.asi").write_bytes(b"private")
     (build/"modmee.ini").write_bytes(b"user settings")
     output = build/"lmb.zip"
     lmb.package(build, output)
     with zipfile.ZipFile(output) as z:
+        assert z.read("Modmee-docs/NOTICE-worldsmith.md") == (root/"NOTICE-worldsmith.md").read_bytes()
+        assert b"worldsmith by worldsmithh" in z.read("Modmee-docs/EDITOR-GUIDE.md")
         members = {name for name in z.namelist() if not name.startswith("Modmee-docs/")}
-        expected = set(lmb.BINARIES.values()) | {p.name for p in (root/"plugins").iterdir()
+        expected = set(lmb.BINARIES.values()) | set(lmb.CORE_DATA.values()) | {p.name for p in (root/"plugins").iterdir()
                                                 if p.name.startswith("modmee_") and p.suffix in (".txt", ".tsv")
                                                 and p.name.startswith(("modmee_controls_default", "modmee_people",
                                                                        "modmee_language", "modmee_src_shape"))}
+        assert z.read("bin/vise/plugins/modmee_core/additem-hosts.txt") == (root/"tools/clothing/app/additem-hosts.txt").read_bytes()
+        assert z.read("Modmee-docs/NOTICE-vicecitystudio.md") == (root/"NOTICE-vicecitystudio.md").read_bytes()
         assert members == {"bin/vise/plugins/"+name for name in expected}
         for line in z.read("Modmee-docs/SHA256SUMS.txt").decode().splitlines():
             digest, name = line.split("  ")

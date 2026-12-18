@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// modmee_garment.exe - Modmee Garment Studio's hidden converter. F5 starts it without a window, in a job object that
+// ends it with the game or on Cancel, and reads its lines:  PROGRESS <pct> <text> | OK <answer> | FAIL <reason>.
+//   inspect   --job DIR                    job/source.txt (the picked file) -> job/inspect.txt
+//   fit       --job DIR --plugins DIR      job/plan.txt -> job/fit.mgf, fit.txt, preview.png
+//   save      --job DIR --plugins DIR      the fit (and its kit when the game files are set up) -> a saved garment
+//   build     --entry DIR --plugins DIR    a saved garment's kit, made again (after the game files were set up)
+//   reference --plugins DIR (--from DIR | --vicerpf EXE --game DIR) [--job DIR]
+//   remove    --plugins DIR --lead lucia|jason --id ID
+//   restore   --plugins DIR --lead lucia|jason
+// It reads only the picked file (and plainly named files beside it), the plugins folder's modmee_garments, and the
+// reference sources it is pointed at. It writes only inside plugins/modmee_garments and the job folder.
+#include "gs_pipeline.hpp"
+#include <chrono>
+#include <cstdlib>
+#include <ctime>
+#include <thread>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#endif
+
+using namespace mgs;
+
+namespace {
+FILE* g_log = nullptr;
+void log_line(const std::string& s)
+{
+    if (!g_log)
+        return;
+    const auto t = std::time(nullptr);
+    char b[32];
+    std::strftime(b, sizeof b, "%H:%M:%S ", std::localtime(&t));
+    fprintf(g_log, "%s%s\n", b, s.c_str());
+    fflush(g_log);
+}
+void say(const std::string& kind, const std::string& text)
+{
+    std::string l = kind + " " + text;
+    for (auto& c : l)
+        if (c == '\r' || c == '\n')
+            c = ' ';
+    fputs((l + "\n").c_str(), stdout);
+    fflush(stdout);
+    log_line(l);
+}
+void open_log(const fs::path& dir)
+{
+#ifdef _WIN32
+    g_log = _wfopen((dir / "conv.log").c_str(), L"ab");
+#else
+    g_log = fopen((dir / "conv.log").c_str(), "ab");
+#endif
+}
+
+// ---------------------------------------------------------------- a hidden child process, its output captured
+int run_capture(const fs::path& exe, const std::vector<std::string>& args, std::string& out, int timeout_s)
+{
+    out.clear();
+#ifdef _WIN32
+    auto quote = [](const std::wstring& a) {
+        if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos)
+            return a;
+        std::wstring q = L"\"";
+        size_t slashes = 0;
+        for (wchar_t c : a) {
+            if (c == L'\\') {
+                ++slashes;
+                continue;
+            }
+            if (c == L'"')
+                q.append(slashes * 2 + 1, L'\\');
+            else
+                q.append(slashes, L'\\');
+            slashes = 0;
+            q += c;
+        }
+        q.append(slashes * 2, L'\\');
+        return q + L"\"";
+    };
+    std::wstring cmd = quote(exe.wstring());
+    for (const auto& a : args)
+        cmd += L" " + quote(from_u8(a).wstring());
+    SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
+    HANDLE rd = nullptr, wr = nullptr;
+    if (!CreatePipe(&rd, &wr, &sa, 0))
+        return -1;
+    SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
+    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    si.dwFlags = STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW;
+    si.wShowWindow = SW_HIDE;
+    si.hStdInput = nul != INVALID_HANDLE_VALUE ? nul : nullptr;
+    si.hStdOutput = si.hStdError = wr;
+    PROCESS_INFORMATION pi{};
+    const BOOL ok = CreateProcessW(exe.c_str(), cmd.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, nullptr, &si, &pi);
+    CloseHandle(wr);
+    if (nul != INVALID_HANDLE_VALUE)
+        CloseHandle(nul);
+    if (!ok) {
+        CloseHandle(rd);
+        return -1;
+    }
+    // this converter is in F5's job object: a child started here is too, and ends with it
+    std::thread reader([&] {
+        char b[4096];
+        DWORD n = 0;
+        while (ReadFile(rd, b, sizeof b, &n, nullptr) && n)
+            if (out.size() < (32u << 20))
+                out.append(b, n);
+    });
+    const DWORD wait = WaitForSingleObject(pi.hProcess, DWORD(timeout_s) * 1000);
+    if (wait != WAIT_OBJECT_0)
+        TerminateProcess(pi.hProcess, 3);
+    WaitForSingleObject(pi.hProcess, 5000);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    reader.join();
+    CloseHandle(rd);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return wait == WAIT_OBJECT_0 ? int(code) : -2;
+#else
+    int fd[2];
+    if (::pipe(fd))
+        return -1;
+    const pid_t pid = fork();
+    if (pid < 0)
+        return -1;
+    if (!pid) {
+        dup2(fd[1], 1);
+        dup2(fd[1], 2);
+        close(fd[0]);
+        close(fd[1]);
+        const int devnull = open("/dev/null", O_RDONLY);
+        if (devnull >= 0)
+            dup2(devnull, 0);
+        std::vector<std::string> all{exe.string()};
+        all.insert(all.end(), args.begin(), args.end());
+        std::vector<char*> argv;
+        for (auto& a : all)
+            argv.push_back(a.data());
+        argv.push_back(nullptr);
+        execv(exe.c_str(), argv.data());
+        _exit(127);
+    }
+    close(fd[1]);
+    std::thread reader([&] {
+        char b[4096];
+        ssize_t n;
+        while ((n = read(fd[0], b, sizeof b)) > 0)
+            if (out.size() < (32u << 20))
+                out.append(b, size_t(n));
+    });
+    int status = 0;
+    bool timed_out = false;
+    const auto t0 = std::chrono::steady_clock::now();
+    for (;;) {
+        const pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid)
+            break;
+        if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(timeout_s)) {
+            kill(pid, SIGKILL);
+            waitpid(pid, &status, 0);
+            timed_out = true;
+            break;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    reader.join();
+    close(fd[0]);
+    if (timed_out)
+        return -2;
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+#endif
+}
+
+// ---------------------------------------------------------------- an .fbx through the player's Blender (optional)
+fs::path find_blender()
+{
+#ifdef _WIN32
+    for (const wchar_t* var : {L"ProgramFiles", L"ProgramW6432"}) {
+        wchar_t b[MAX_PATH]{};
+        if (!GetEnvironmentVariableW(var, b, MAX_PATH))
+            continue;
+        const fs::path d = fs::path(b) / L"Blender Foundation";
+        std::error_code ec;
+        std::vector<fs::path> found;
+        for (auto it = fs::directory_iterator(d, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+            if (fs::is_regular_file(it->path() / L"blender.exe", ec))
+                found.push_back(it->path() / L"blender.exe");
+        std::sort(found.begin(), found.end());
+        if (!found.empty())
+            return found.back();
+    }
+#endif
+    return {};
+}
+fs::path fbx_to_glb(const fs::path& fbx, const fs::path& job_dir, const Job& job)
+{
+    const fs::path exe = find_blender();
+    if (exe.empty())
+        fail("an .fbx needs Blender to read it and Blender is not installed: export the model as .glb");
+    job.step(3, "reading the .fbx with Blender (hidden)");
+    const fs::path script = job_dir / "fbx2glb.py", out = job_dir / "model.glb";
+    write_text_atomic(script,
+                      "import sys\nimport bpy\nargs = sys.argv[sys.argv.index('--') + 1:]\n"
+                      "bpy.ops.wm.read_factory_settings(use_empty=True)\n"
+                      "bpy.ops.import_scene.fbx(filepath=args[0], use_custom_props=False, use_image_search=False)\n"
+                      "bpy.ops.export_scene.gltf(filepath=args[1], export_format='GLB', export_yup=True, export_apply=True,\n"
+                      "                          export_animations=False, export_skins=True, export_morph=False)\n");
+    std::string o;
+    const int rc = run_capture(exe, {"-b", "--factory-startup", "--disable-autoexec", "-noaudio", "--python-exit-code", "1", "-P", u8(script), "--", u8(fbx), u8(out)}, o, 600);
+    log_line("blender: exit " + std::to_string(rc) + "\n" + o.substr(o.size() > 4000 ? o.size() - 4000 : 0));
+    std::error_code ec;
+    if (rc != 0 || !fs::is_regular_file(out, ec))
+        fail("Blender could not read the .fbx: export the model as .glb");
+    return out;
+}
+
+// ---------------------------------------------------------------- the game files through the player's vicerpf
+std::vector<std::string> reference_by_vicerpf(const fs::path& plugins, const fs::path& exe, const fs::path& game, const fs::path& job_dir, const Job& job)
+{
+    std::error_code ec;
+    if (exe.empty() || !fs::is_regular_file(exe, ec) || is_link(exe))
+        fail("choose your vicerpf.exe");
+    if (game.empty() || !fs::is_regular_file(game / "packs.rpf", ec))
+        fail("the game folder with packs.rpf was not found");
+    const fs::path tmp = job_dir / "extract";
+    fs::create_directories(tmp, ec);
+    std::map<std::string, std::vector<std::string>> by_archive;
+    for (const auto& k : ref::known())
+        by_archive[k.archive].push_back(k.name);
+    std::string toc = "";
+    int done = 0;
+    const int total = int(ref::known().size());
+    for (const auto& [archive, names] : by_archive) {
+        job.check();
+        std::string out;
+        const fs::path arch = game / from_u8(archive);
+        const int rc = run_capture(exe, {"ls", "--json", u8(arch)}, out, 300);
+        if (rc != 0)
+            fail("vicerpf could not list " + archive + " (exit " + std::to_string(rc) + ")");
+        std::map<std::string, std::string> rows;
+        for (const auto& line : split(out, '\n')) {
+            const std::string l = trim(line);
+            if (l.empty() || l[0] != '{')
+                continue;
+            try {
+                const auto j = json::parse(l);
+                const std::string n = j["name"].str();
+                if (!n.empty())
+                    rows[n + "." + (j["type"].str().empty() ? std::string("zdd") : j["type"].str())] = l;
+            } catch (const Error&) {
+            }
+        }
+        for (const auto& n : names) {
+            job.step(5 + 80 * done / total, "reading " + n + " from the game");
+            const std::string file = n + ".zdd";
+            auto it = rows.find(file);
+            if (it == rows.end()) {
+                log_line("vicerpf: " + file + " not listed in " + archive);
+                ++done;
+                continue;
+            }
+            const fs::path x = tmp / ("x" + std::to_string(done));
+            fs::remove_all(x, ec);
+            std::string o;
+            const int rc2 = run_capture(exe, {"extract", u8(arch), "-p", file, "-o", u8(x)}, o, 300);
+            fs::path got;
+            for (auto i = fs::recursive_directory_iterator(x, ec); !ec && i != fs::recursive_directory_iterator(); i.increment(ec))
+                if (i->is_regular_file(ec) && lower(u8(i->path().filename())) == lower(file))
+                    got = i->path();
+            if (rc2 != 0 || got.empty()) {
+                log_line("vicerpf: extract " + file + " exit " + std::to_string(rc2) + ": " + o.substr(0, 300));
+                ++done;
+                continue;
+            }
+            fs::rename(got, tmp / file, ec);
+            toc += it->second + "\n";
+            ++done;
+        }
+    }
+    write_text_atomic(tmp / "toc.jsonl", toc);
+    auto notes = ref::copy_to_cache(plugins, {tmp}, job);
+    fs::remove_all(tmp, ec);
+    return notes;
+}
+
+struct Args {
+    std::string cmd;
+    std::map<std::string, std::string> opt;
+    fs::path path(const std::string& k) const
+    {
+        auto it = opt.find(k);
+        return it == opt.end() ? fs::path() : from_u8(it->second);
+    }
+    std::string get(const std::string& k) const
+    {
+        auto it = opt.find(k);
+        return it == opt.end() ? std::string() : it->second;
+    }
+};
+
+int run(const Args& a)
+{
+    Job job;
+    job.progress = [](int pct, const std::string& t) { say("PROGRESS", std::to_string(pct) + " " + t); };
+    const fs::path plugins = a.path("--plugins"), jobdir = a.path("--job");
+    if (!jobdir.empty())
+        open_log(jobdir);
+    log_line("modmee_garment " + a.cmd);
+    try {
+        if (a.cmd == "inspect") {
+            fs::path src = from_u8(trim(read_text(jobdir / "source.txt", 4096)));
+            fs::path readable = src;
+            if (lower(u8(src.extension())) == ".fbx")
+                readable = fbx_to_glb(src, jobdir, job);
+            std::string text = pipe::inspect(readable, job);
+            if (readable != src) {
+                // the sha256 line stays the .fbx's own (the file the player picked)
+                uint64_t size = 0;
+                const std::string sha = pipe::file_sha256(src, size);
+                const auto at = text.find("source_sha256 ");
+                const auto at2 = text.find("source_size ");
+                if (at != std::string::npos && at2 != std::string::npos) {
+                    text.replace(at + 14, 64, sha);
+                    const auto e2 = text.find('\n', at2);
+                    text.replace(at2 + 12, e2 - at2 - 12, std::to_string(size));
+                }
+                text.insert(text.rfind("end\n"), "note read through Blender (its skin and texture may be simplified)\nconverted " + u8(readable) + "\n");
+            }
+            write_text_atomic(jobdir / "inspect.txt", text);
+            job.step(100, "done");
+            say("OK", "inspect");
+            return 0;
+        }
+        if (a.cmd == "fit" || a.cmd == "save") {
+            Plan plan = parse_plan(read_text(jobdir / "plan.txt", 1 << 16));
+            if (lower(u8(plan.source.extension())) == ".fbx") {
+                // fit the Blender copy; the picked file's hash was checked when it was converted (inspect)
+                const fs::path glb = jobdir / "model.glb";
+                std::error_code ec;
+                if (!fs::is_regular_file(glb, ec))
+                    fail("choose the .fbx again");
+                uint64_t size = 0;
+                if (pipe::file_sha256(plan.source, size) != plan.source_sha256)
+                    fail("the garment file changed since it was chosen: choose it again");
+                plan.source = glb;
+                plan.source_sha256 = pipe::file_sha256(glb, plan.source_size);
+            }
+            if (a.cmd == "fit") {
+                const auto r = pipe::fit(plan, plugins, job);
+                const std::string sha = pipe::write_fit(r, jobdir);
+                job.step(100, "done");
+                say("OK", "fit " + sha);
+                return 0;
+            }
+            // save: the existing fit (made from this very plan) and, with the game files set up, its kit
+            const std::string fit_txt = read_text(jobdir / "fit.txt", 1 << 20);
+            const auto fit_bytes = read_file(jobdir / "fit.mgf", 64 << 20, "fitted garment");
+            if (fit_txt.find("shape_key " + plan.shape_key() + "\n") == std::string::npos)
+                fail("the fit does not belong to this plan: fit it again");
+            Fitted f = mgf_read(fit_bytes);
+            // colours chosen after the fit: they do not change the shape
+            for (size_t r = 0; r < f.colours.size(); ++r)
+                f.colours[r] = plan.region_rgb[r] >= 0 ? std::array<uint8_t, 3>{uint8_t(plan.region_rgb[r] >> 16), uint8_t(plan.region_rgb[r] >> 8), uint8_t(plan.region_rgb[r])}
+                                                     : f.auto_colours[r];
+            const auto mgf = mgf_write(f);
+            write_file_atomic(jobdir / "fit.mgf", mgf);
+            const std::string sha = sha256_hex(mgf);
+            job.step(10, "building the kit");
+            std::string why;
+            std::optional<kit::Result> kit;
+            const fs::path kits = jobdir / "kit";
+            std::error_code ec;
+            fs::remove_all(kits, ec);
+            fs::create_directories(kits, ec);
+            kit = pipe::build_kit(f, sha, plan, plugins, kits, job, why);
+            if (!kit)
+                log_line("no kit: " + why);
+            job.step(96, "saving");
+            const auto e = lib::save(plugins, plan, jobdir, kit);
+            job.step(100, "done");
+            say("OK", "save " + e.id + " " + (kit ? "kit" : "nokit") + (kit ? std::string() : " " + why));
+            return 0;
+        }
+        if (a.cmd == "build") {
+            const fs::path entry = a.path("--entry");
+            if (!inside(lib::root(plugins), entry))
+                fail("not a saved garment");
+            lib::Entry e = lib::check(entry);
+            if (!e.ok)
+                fail("the saved garment is damaged: " + e.problem);
+            Plan plan = parse_plan(read_text(entry / "plan.txt", 1 << 16));
+            const auto fit_bytes = read_file(entry / "fit.mgf", 64 << 20, "fitted garment");
+            const Fitted f = mgf_read(fit_bytes);
+            // (a scratch folder among the jobs, never in the library itself; the same volume, so the kit moves by rename)
+            const fs::path work = lib::jobs_dir(plugins) / ("build-" + lib::stamp());
+            std::error_code ec;
+            fs::create_directories(work, ec);
+            std::string why;
+            std::optional<kit::Result> kit;
+            try {
+                kit = pipe::build_kit(f, sha256_hex(fit_bytes), plan, plugins, work, job, why);
+            } catch (...) {
+                fs::remove_all(work, ec);
+                throw;
+            }
+            if (!kit) {
+                fs::remove_all(work, ec);
+                fail(why);
+            }
+            // the old kit (if any) goes aside, the new one in, then the entry line
+            const fs::path old_kit = entry / ("additem-" + e.kit_name);
+            const fs::path aside = work / "old";
+            if (e.has_kit() && fs::exists(old_kit, ec))
+                fs::rename(old_kit, aside, ec);
+            fs::rename(kit->dir, entry / kit->dir.filename(), ec);
+            if (ec) {
+                if (fs::exists(aside))
+                    fs::rename(aside, old_kit, ec);
+                fs::remove_all(work, ec);
+                fail("the kit could not be put in place");
+            }
+            e.kit_name = kit->name, e.kit_manifest_sha256 = kit->manifest_sha256;
+            write_text_atomic(entry / "entry.txt", lib::entry_text(e));
+            fs::remove_all(work, ec);
+            say("OK", "build " + e.id);
+            return 0;
+        }
+        if (a.cmd == "reference") {
+            std::vector<std::string> notes;
+            if (!a.get("--vicerpf").empty())
+                notes = reference_by_vicerpf(plugins, a.path("--vicerpf"), a.path("--game"), jobdir.empty() ? lib::jobs_dir(plugins) : jobdir, job);
+            else {
+                std::vector<fs::path> from = ref::folders(plugins, a.path("--from"));
+                notes = ref::copy_to_cache(plugins, from, job);
+            }
+            for (const auto& n : notes)
+                log_line(n);
+            say("OK", "reference " + (notes.empty() ? std::string() : notes.front()));
+            return 0;
+        }
+        if (a.cmd == "remove" || a.cmd == "restore") {
+            const std::string lead = a.get("--lead");
+            if (lead != "lucia" && lead != "jason")
+                fail("say which lead");
+            const int sex = lead == "lucia" ? 2 : 1;
+            if (a.cmd == "remove") {
+                lib::remove(plugins, sex, a.get("--id"));
+                say("OK", "remove " + a.get("--id"));
+            } else
+                say("OK", "restore " + lib::restore_last(plugins, sex));
+            return 0;
+        }
+        say("FAIL", "unknown command");
+        return 2;
+    } catch (const Cancelled&) {
+        say("FAIL", "cancelled");
+        return 3;
+    } catch (const Error& e) {
+        say("FAIL", e.what());
+        return 1;
+    } catch (const std::bad_alloc&) {
+        say("FAIL", "the garment needs more memory than allowed: choose fewer meshes or a smaller file");
+        return 1;
+    } catch (const std::exception& e) {
+        say("FAIL", std::string("internal error: ") + e.what());
+        return 1;
+    }
+}
+}  // namespace
+
+#ifdef _WIN32
+int wmain(int argc, wchar_t** argv)
+{
+    SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
+    SetPriorityClass(GetCurrentProcess(), BELOW_NORMAL_PRIORITY_CLASS);
+    std::vector<std::string> v;
+    for (int i = 1; i < argc; ++i)
+        v.push_back(u8(fs::path(argv[i])));
+#else
+int main(int argc, char** argv)
+{
+    std::vector<std::string> v(argv + 1, argv + argc);
+#endif
+    if (v.size() == 1 && v[0] == "--version") {
+        puts("Modmee Garment Studio 1 (0.40.0)");
+        return 0;
+    }
+#ifdef MGS_TEST_PINS
+    // offline tests only: synthetic stand-ins of the game files, pinned by the test's own values
+    ref::load_test_pins();
+#endif
+    Args a;
+    if (v.empty()) {
+        puts("FAIL usage: modmee_garment <command> [--job DIR] [--plugins DIR] ...");
+        return 2;
+    }
+    a.cmd = v[0];
+    for (size_t i = 1; i + 1 < v.size(); i += 2) {
+        if (v[i].rfind("--", 0) != 0) {
+            puts("FAIL bad arguments");
+            return 2;
+        }
+        a.opt[v[i]] = v[i + 1];
+    }
+    const int rc = run(a);
+    if (g_log)
+        fclose(g_log);
+    return rc;
+}

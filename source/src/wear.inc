@@ -113,6 +113,10 @@ struct WdKit {
 std::vector<WdKit> g_wd_kits;                             // per catalog piece
 std::unordered_map<uint32_t, uint16_t> g_wd_item_piece;  // a game piece -> the first catalog piece it is part of
 size_t g_wd_read = 0;                                     // catalog pieces read so far
+size_t g_wd_kit_refused = 0, g_wd_kit_empty = 0, g_wd_kit_incomplete = 0;
+// Allow a delayed provider one fresh scratch collection on the next tick
+// per phase. A persistent fault must not add a frame for every catalog ID.
+bool g_wd_kit_retried = false, g_wd_unavailable = false;
 bool wd_kits_ready() { return g_wd_read >= std::size(wd::PIECES); }
 // No game handle survives a yield. The clock is injectable for offline replays.
 struct WdSlice {
@@ -133,7 +137,7 @@ double wd_ms()
 }
 void wd_kits_tick(int budget, WdSlice slice = {wd_ms, wd_ms() + 2.0})
 {
-    if (wd_kits_ready())
+    if (g_wd_unavailable || wd_kits_ready())
         return;
     if (g_wd_kits.empty()) {
         g_wd_kits.resize(std::size(wd::PIECES));
@@ -143,14 +147,25 @@ void wd_kits_tick(int budget, WdSlice slice = {wd_ms, wd_ms() + 2.0})
         const uint32_t c = coll_new();
         if (!coll_valid(c))
             return;  // no free outfit just now: next tick
-        const size_t i = g_wd_read++;
+        const size_t i = g_wd_read;
         WdKit& k = g_wd_kits[i];
         const auto choice=wd_catalog_item(wd::PIECES[i].h);
-        if (coll_insert(c, choice.h, choice.v) || coll_insert(c, choice.h, 0))
-            for (const auto& it : coll_items(c))
+        if (coll_insert(c, choice.h, choice.v) || coll_insert(c, choice.h, 0)) {
+            bool complete = false;
+            const auto items = coll_items(c, &complete);
+            if (!complete && !g_wd_kit_retried) {
+                g_wd_kit_retried = true;
+                coll_release(c);
+                return;
+            }
+            if (!complete) ++g_wd_kit_incomplete;
+            else if (items.empty()) ++g_wd_kit_empty;
+            else for (const auto& it : items)
                 if (it.h && std::find(k.items.begin(), k.items.end(), it.h) == k.items.end())
                     k.items.push_back(it.h);
+        } else ++g_wd_kit_refused;
         coll_release(c);
+        ++g_wd_read;
         for (uint32_t h : k.items)
             g_wd_item_piece.emplace(h, static_cast<uint16_t>(i));
     }
@@ -162,14 +177,16 @@ void wd_kits_tick(int budget, WdSlice slice = {wd_ms, wd_ms() + 2.0})
 // a piece picked replaces what is worn in the same place, and nothing else. Read once, a part each tick, from the
 // game's list for the human body (COutfitManager item catalog 0; read only - VISE notes, MIT).
 std::unordered_map<uint32_t, uint32_t> g_wd_slot;  // game piece -> its place
-uint32_t g_wd_slot_groups = 0, g_wd_slot_at = 0;    // groups in the game's table, groups read
+uint32_t g_wd_slot_at = 0;
+bool g_wd_refresh_failed = false;
 bool g_wd_slots_done = false;
+size_t g_wd_group_fail = 0, g_wd_slot_fail = 0, g_wd_initial_slots = 0;
 // A whole look can stream its private head, hat and glasses after the
 // initial scan. Fill the gaps in batches. Keep known slots usable throughout.
 bool g_wd_refresh = false;
 void wd_refresh_equipped(const std::vector<Item>& worn)
 {
-    if (!g_wd_slots_done || g_wd_refresh) return;
+    if (!g_wd_slots_done || g_wd_refresh || g_wd_unavailable) return;
     static std::unordered_set<uint32_t> checked;
     for (const auto& i : worn)
         if (i.h && !g_wd_slot.count(i.h) && checked.insert(i.h).second)
@@ -178,33 +195,88 @@ void wd_refresh_equipped(const std::vector<Item>& worn)
 }
 void wd_slots_tick(uint32_t budget, WdSlice slice = {})
 {
-    if (g_wd_slots_done && !g_wd_refresh)
+    if (g_wd_unavailable || (g_wd_slots_done && !g_wd_refresh))
         return;
+    // Never mix two backing tables across a yield. Keep refresh deltas
+    // private until every group has been read. Enrichment can add other
+    // entries to g_wd_slot during the scan, so never replace that map on refresh.
+    struct Source {
+        uintptr_t cats, dense, groups;
+        uint32_t count, groupCount;
+        bool operator==(const Source&) const = default;
+    };
+    static Source source{};
+    static decltype(g_wd_slot) pending;
+    static size_t badGroups = 0, badSlots = 0;
+    static bool retried = false;
     uintptr_t cats = 0, dense = 0, groups = 0;
     uint32_t cnt = 0, ngroups = 0;
     uint8_t ready = 0;
-    if (!rd(g_base + 0x0AB566C0, cats) || !rd(cats + 0x0C, cnt) || !rd(cats + 0x10, dense) || !rd(cats + 0x18, ngroups) || !rd(cats + 0x20, groups) ||
-        !rd(cats + 0x28, ready) || ready != 1 || !dense || !groups || !ngroups || ngroups > 200000 || !cnt || cnt > 1000000)
-        return;  // not there (yet)
-    if (g_wd_slot_groups != ngroups)  // the table grew or moved: from the start
-        g_wd_slot_groups = ngroups, g_wd_slot_at = 0;
-    if (g_wd_slot.empty() && g_wd_slot.bucket_count() < cnt)
-        g_wd_slot.reserve(cnt);
+    if (!rd(g_base + 0x0AB566C0, cats) || !cats || !rd(cats + 0x0C, cnt) || !rd(cats + 0x10, dense) || !rd(cats + 0x18, ngroups) || !rd(cats + 0x20, groups) ||
+        !rd(cats + 0x28, ready) || ready != 1 || !dense || !groups || !ngroups || ngroups > 200000 || !cnt || cnt > 1000000) {
+        g_wd_slot_at = 0;
+        if (g_wd_refresh) {
+            g_wd_refresh = false;
+            g_wd_refresh_failed = true;
+            logf("wardrobe: refresh unavailable, kept known slots");
+        }
+        return;  // wait for the initial provider
+    }
+    const Source current{cats, dense, groups, cnt, ngroups};
+    if (!g_wd_slot_at || source != current) {
+        source = current;
+        g_wd_slot_at = 0;
+        badGroups = badSlots = 0;
+        pending.clear();
+        if (!g_wd_refresh) pending.reserve(cnt);
+    }
     uint8_t g[0xD0];
     for (; budget > 0 && g_wd_slot_at < ngroups && !slice.expired(); --budget, ++g_wd_slot_at) {
-        if (!safe_read(groups + size_t(g_wd_slot_at) * 0xD0, g, sizeof g))
+        if (!safe_read(groups + size_t(g_wd_slot_at) * 0xD0, g, sizeof g)) {
+            ++badGroups;
             continue;
+        }
         for (int k = 0; k < 16; ++k) {
             if (g[k] >= 0x80)
                 continue;
             uint32_t h = 0, idx = 0, slot = 0;
             memcpy(&h, g + 0x10 + k * 12, 4);
             memcpy(&idx, g + 0x10 + k * 12 + 4, 4);
-            if (h && idx < cnt && rd(dense + size_t(idx) * 0x58 + 0x18, slot))
-                g_wd_slot[h] = slot;
+            if (!h) continue;
+            if (idx >= cnt || !rd(dense + size_t(idx) * 0x58 + 0x18, slot) || !slot) {
+                ++badSlots;
+                continue;
+            }
+            const auto old = g_wd_slot.find(h);
+            if (!g_wd_refresh || old == g_wd_slot.end() || old->second != slot)
+                pending[h] = slot;
         }
     }
     if (g_wd_slot_at >= ngroups) {
+        if (g_wd_refresh) {
+            g_wd_refresh_failed = badGroups || badSlots;
+            if (g_wd_refresh_failed) {
+                logf("wardrobe: refresh incomplete (%zu groups, %zu slots), kept known slots", badGroups, badSlots);
+                g_wd_refresh = false;
+                return;
+            }
+            for (const auto& [h, slot] : pending) g_wd_slot[h] = slot;
+        } else {
+            if ((badGroups || badSlots || pending.empty()) && !retried) {
+                retried = true;
+                g_wd_slot_at = 0;
+                return;
+            }
+            g_wd_group_fail = badGroups;
+            g_wd_slot_fail = badSlots;
+            if (pending.empty()) {
+                g_wd_unavailable = true;
+                logf("wardrobe: no readable slots, indexing stopped");
+                return;
+            }
+            g_wd_slot.swap(pending);
+            g_wd_initial_slots = g_wd_slot.size();
+        }
         g_wd_slots_done = true;
         g_wd_refresh = false;
         logf("wardrobe: the places of %zu game pieces read (%u groups)", g_wd_slot.size(), ngroups);
@@ -492,6 +564,7 @@ bool wd_in_kind(int k, uint32_t h)
 bool wd_usable(const wd::Piece& p)
 {
     const size_t i = static_cast<size_t>(&p - wd::PIECES);
+    if (g_wd_unavailable) return false;
     return !wd_kits_ready() || (i < g_wd_kits.size() && !g_wd_kits[i].items.empty());
 }
 // fits the body: sex 1 a woman's body, 2 a man's (cc_sex), 0 not known; the catalog's 1 men, 2 women, 0 anyone
@@ -853,7 +926,9 @@ std::vector<Item> wd_merge(const std::vector<Item>& cur, const WearSet& w0, bool
     // checked and its owner is in memory - until then the body keeps the head it has (never a body without one).
     if (w.face.on())
         out = wd_face_on(out, w.face);
-    else
+    // NPCs share skin and teeth with the leads. Only a story wardrobe
+    // can request the native-head fallback after clearing a copied face.
+    else if (stock)
         out = wd_head_guard(out);
     if(stock && !bare && g_stack_clothes && g_wd_outer.count)g_wd_outer.native(out,w0);
     return out;
@@ -875,7 +950,7 @@ bool wd_same(const std::vector<Item>& a, const std::vector<Item>& b)
 bool wd_satisfied(const std::vector<Item>& cur, const WearSet& w, bool bare, bool player_hair = false, bool stock = true)
 {
     if (w.empty())  // (12-15: an empty set still wants a head on a story body - wd_head_guard)
-        return wd_same(wd_head_guard(cur), cur);
+        return !stock || wd_same(wd_head_guard(cur), cur);
     return wd_same(wd_merge(cur, w, bare, player_hair, stock), cur);
 }
 // what a body wears in kind k now

@@ -10,6 +10,8 @@ src, part = ctx['src'], ctx['section']
 code = ctx['code'].split('// A hover can finish')[0]
 code = code.replace('namespace zt { constexpr uint32_t CHILD_ITEMS[]={0xffffffffu}; }',
                     '#include "zrox_tables.hpp"\n#include "people_pieces.inc"')
+code = code.replace('bool enabled=true;', 'bool enabled=true,body_meshes=true;')
+code = code[:code.index('namespace story_body {')] + part('plugin.cpp','template <size_t N>\nbool in(', 'std::string flags_of(') + '#include "story_body.inc"\n' + code[code.index('const wd::Piece* wd_piece_of_item('):]
 # Replace the garment harness's single-kind stubs with the production slot lookup.
 code = code.replace('std::unordered_set<uint32_t> g_wd_mask_ids;', '')
 slot_stub, = (s for s in code.splitlines() if s.startswith('uint32_t wd_slot(') and '{' in s)
@@ -26,7 +28,6 @@ int wd_kind_by_page(uint32_t){return -1;}
     'wear.inc','std::unordered_set<uint32_t> g_wd_mask_ids;', '// A hair style the game') + code[b:]
 code = code.replace('bool wd_in_kind(int k,uint32_t h){return wd_kind_of(h)==k;}',
                     part('wear.inc','bool wd_in_kind(', '// a catalog piece the game takes'))
-code += part('plugin.cpp','template <size_t N>\nbool in(', 'std::string flags_of(')
 code += part('naked.inc','constexpr uint32_t NK_TYPE_', 'int g_nk_def') + r"""
 uint32_t definition=0;
 uint32_t nk_def_type(uint32_t){return definition;}
@@ -36,7 +37,7 @@ bool nk_has(const uint32_t* t,size_t n,uint32_t h){return std::binary_search(t,t
 constexpr uint64_t vicki=0x63073D1EE4A0783Aull;
 struct PersonRead { Outfit items; };
 struct OlState {enum {Hold,On} st=On; uint32_t who=PERSCHAR_JASON;
-    uint64_t model=0,cloth_model=0; bool exact=false,read_only=false;Outfit items,own_cloth,exact_clothes;} g_ol;
+    uint64_t model=0,cloth_model=0; bool exact=false,read_only=false;Outfit items,own,own_cloth,exact_clothes;} g_ol;
 PersonRead fixture;
 bool person_load(uint64_t model,PersonRead& r){assert(model==vicki);r=fixture;return true;}
 """ + part('other_look.inc','const std::vector<Item>& person_cloth(uint64_t model)\n{',

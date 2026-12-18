@@ -145,7 +145,10 @@ void tick(bool preserve)
         if(!r.settled)cancel();
         return;
     }
-    auto current=capture(me);
+    bool completeRead=false;
+    auto current=capture(me,&completeRead);
+    g_layer_trace.record("recovery",who,me,g_load_over_gen,g_wd_gen,g_story_dresses.load(),
+                         g_wear,current,completeRead,r.wanted);
     // A second native dress can repeat the exact pre-repair list without a
     // new dress notification. Only follow a verified single stock removal.
     if(r.settled && r.stock_checks){

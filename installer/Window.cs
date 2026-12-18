@@ -6,8 +6,8 @@ using System.Linq;
 using System.Windows.Forms;
 
 [assembly:System.Reflection.AssemblyProduct("Modmee Character Editor")]
-[assembly:System.Reflection.AssemblyInformationalVersion("0.38.5+previews.1")]
-[assembly:System.Reflection.AssemblyVersion("0.38.5.0")]
+[assembly:System.Reflection.AssemblyInformationalVersion("0.40.0")]
+[assembly:System.Reflection.AssemblyVersion("0.40.0.0")]
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
 namespace Modmee.Setup
@@ -41,7 +41,7 @@ namespace Modmee.Setup
             AllowDrop=true;
             var heading = new Label { Text="Install Modmee", Font=new Font(Font.FontFamily,23,FontStyle.Bold) };
             Add(heading,30,18,400,54);
-            var tag=new Label {Text="0.38.5  /  Preview fix 1", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
+            var tag=new Label {Text="0.40.0", ForeColor=mint,TextAlign=ContentAlignment.MiddleRight};
             Add(tag,395,21,257,42);
             Add(new Label { Text="Choose a runner or VISE folder. You can also drop the folder here.",ForeColor=muted },34,83,620,30);
             targets.DropDownStyle=ComboBoxStyle.DropDownList;
@@ -135,13 +135,16 @@ namespace Modmee.Setup
                 undo.Visible=undo.Enabled=last!=null;
                 undo.Text=pending?"Recover interrupted install":"Undo last install";
                 upgrade.Visible=upgrade.Enabled=selected.CanUpgrade && !pending;
+                var config=pending?null:LmbConfig.Inspect(new Installation(selected.Root));
                 var count=package.Select(selected,upgrade.Checked).Count;
+                if(config!=null && config.Changed) count++;
                 summary.Text=selected.Kind+"    /    VISE "+selected.VersionText;
                 detail.Text=selected.Note;
                 note.Text=(upgrade.Checked?"Updates the runtime, profiles and existing VISE plugins. ":"Keeps your installed VISE version. ")+
                     "Settings, input files and saves stay in place. Close the game first.\r\n"+
                     (selected.HasSlots?"Existing models are kept. See tools/README.md to update a slot loader.":
                     "Changed files are backed up in Modmee-backups.");
+                if(config!=null && config.Notice!=null) note.Text=config.Notice;
                 if(pending) note.Text="An earlier operation stopped. Close the game and use Recover to restore the previous files.";
                 install.Enabled=!pending && count>0;
                 pictures.Enabled=!pending && File.Exists(Files.At(selected.Root,"plugins/modmee.asi"));
@@ -198,17 +201,25 @@ namespace Modmee.Setup
             try
             {
                 var tx=new Transaction(package,selected.Root);
-                string prompt=restore?"Restore the previous files from this backup?\n\n"+last:
+                var config=restore?null:LmbConfig.Inspect(new Installation(selected.Root));
+                string prompt=restore?"Restore the previous files? Later launcher settings edits will be kept.\n\n"+last:
                     "Apply these changes to "+selected.Root+"?\n\n"+
-                    String.Join("\n",package.Select(selected,upgrade.Checked).Select(Payload.Relative));
+                    String.Join("\n",package.Select(selected,upgrade.Checked).Select(Payload.Relative))+
+                    (config.Notice==null?"":"\n\n"+config.Notice);
                 if(MessageBox.Show(this,prompt,Text,MessageBoxButtons.OKCancel,MessageBoxIcon.Question,
                     MessageBoxDefaultButton.Button2)!=DialogResult.OK) return;
                 UseWaitCursor=true;
                 string result;
-                if(restore) { tx.Undo(last); result="Previous files restored."; }
+                if(restore)
+                {
+                    tx.Undo(last);
+                    result=tx.KeptConfig==null?"Previous files restored.":
+                        "Restored the installation. Kept later changes in "+tx.KeptConfig+
+                        ".\nCheck LARP_TTAS_SPINFIX and LARP_RECOMP_SYNC manually. Original settings, if present, are in "+last+@"\0.bak";
+                }
                 else
                 {
-                    string dir=tx.Install(upgrade.Checked);
+                    string dir=tx.Install(upgrade.Checked,config);
                     result=dir==null?"Already up to date.":"Modmee installed. Use Build pictures here for local previews before launching, or open F5 in free roam.\n\nBackup\n"+dir;
                 }
                 MessageBox.Show(this,result,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
