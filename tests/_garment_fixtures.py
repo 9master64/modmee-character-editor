@@ -300,7 +300,7 @@ def shirt_parts():
     return torso, left, right
 
 
-def rigged_shirt_glb(with_mannequin=True):
+def rigged_shirt_glb(with_mannequin=True,full=False):
     g = Gltf()
     # skeleton: joint nodes with local translations; inverse bind = minus the world position
     joints = []
@@ -338,6 +338,17 @@ def rigged_shirt_glb(with_mannequin=True):
         mesh = g.mesh('Body', [dict(pos=body[0], nrm=body[1], uv=body[2], idx=body[3], joints=bj, weights=bw, material=m_skin),
                                dict(pos=head[0], nrm=head[1], uv=head[2], idx=head[3], joints=hj, weights=hw, material=m_skin)])
         nodes.append(g.node(name='Body', mesh=mesh, skin=0))
+        if full:
+            limbs=[]
+            for side,sign in enumerate((1,-1)):
+                a,l=5+3*side,11+3*side
+                arm=tube([((sign*x,1.44,0),'x',.043,.046) for x in np.linspace(.18,.82,11)[::sign]],cap_start=True,cap_end=True)
+                leg=tube([((sign*.09,y,0),'y',.068,.08) for y in np.linspace(.01,.99,13)],cap_start=True,cap_end=True)
+                for shape,(j,w) in ((arm,skin_by_x(arm[0],[(a,.18),(a+1,.46),(a+2,.72)])),
+                                    (leg,skin_by_height(leg[0],[(l+2,.08),(l+1,.52),(l,.95)]))):
+                    p,n,uv,t=shape
+                    limbs.append(dict(pos=p,nrm=n,uv=uv,idx=t,joints=j,weights=w,material=m_skin))
+            nodes.append(g.node(name='Limbs',mesh=g.mesh('Limbs',limbs),skin=0))
     g.doc['scenes'][0]['nodes'] = nodes
     return g.glb()
 
@@ -575,11 +586,11 @@ def carrier_files():
     return out
 
 
-def body_files(sex):
+def body_files(sex,full=False):
     """the lead's body as three skinned pieces: upper body with arms (regions in stream 13), legs, head"""
     tag = 'fr1' if sex == 2 else 'mr1'
     k = 0.93 if sex == 2 else 1.0
-    pal_ids = sorted({joaat(n) for n in NATIVE})
+    pal_ids = palette72() if full else sorted({joaat(n) for n in NATIVE})
     at = {j: i for i, j in enumerate(pal_ids)}
     pieces = {}
 

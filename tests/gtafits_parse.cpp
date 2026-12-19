@@ -13,7 +13,20 @@ int main(){
     assert(!imageName("../a.png")&&!imageName("12345678-aaaa-aaaa-bbbb-123456789012.jpg?x"));
     assert(!parse(std::string(maxHtml+1,' '),"1").lead);
     assert(listing("offline",0).empty());
-    assert(parse(read("3020"),"3020").lead==3);
+    {   // Item data: whose piece each one is (1 Jason, 2 Lucia, 3 both, 0 not said).
+        const auto s=read("3020");const auto o=parse(s,"3020");
+        assert(o.lead==3 && o.tags.size()==7);
+        const int expected[]={1,3,2,0,0,0,0};
+        for(size_t i=0;i<o.tags.size();++i)assert(o.tags[i].who==expected[i]);
+        // Missing data, or an item whose tags never close, says nothing; the look still reads.
+        auto none=s;none.erase(none.find("<script id=\"__GTAFITS_DATA__\""));
+        const auto bare=parse(none,"3020");
+        assert(bare.tags.size()==7 && std::none_of(bare.tags.begin(),bare.tags.end(),[](auto& t){return t.who;}));
+        auto broken=s;broken.erase(broken.find("],\"type\":\"items\""),1);
+        const auto partial=parse(broken,"3020");
+        assert(partial.tags.size()==7 && !partial.tags[0].who && partial.tags[1].who==3 && partial.tags[2].who==2);
+        puts("item data: Jason, both, Lucia behind a note; nested, repeated, other-category and absent tags ignored");
+    }
     auto bad=read("list");
     bad.replace(bad.find("<img src=\"https://cdn.gtafits.com/gta6/comps/")+18,3,"bad");
     assert(listing(bad,0).front().file.empty());
@@ -38,5 +51,19 @@ int main(){
         auto swapped=s;swapped.replace(swapped.find("href=\"/outfits/"),15,"blocked");
         assert(!parse(swapped,id).lead);
         auto pos=s.find(" tagged pieces");s[pos-1]='9';assert(!parse(s,id).lead);
+    }
+    {   // A long community look (33 pieces and more) still reads, within a bound.
+        const auto s=read("3015");
+        const auto a=s.find("<tr><td>"),b=s.find("</tr>",a)+5;
+        for(size_t n:{size_t(33),maxTags,maxTags+1}){
+            auto big=s;std::string rows;
+            for(size_t k=0;k<n;++k)rows+=s.substr(a,b-a);
+            const auto open=big.find("<tbody>")+7;
+            big.replace(open,big.find("</tbody>")-open,rows);
+            const auto pos=big.find(" tagged pieces"),start=big.find_last_not_of("0123456789",pos-1)+1;
+            big.replace(start,pos-start,std::to_string(n));
+            assert((parse(big,"3015").tags.size()==n)==(n<=maxTags));
+        }
+        puts("long looks: 33 and 64 pieces read, 65 refused");
     }
 }

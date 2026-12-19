@@ -21,7 +21,9 @@ constexpr Mask stacks=bit(22)|bit(23)|bit(24)|bit(25)|bit(36)|bit(37)|bit(38)|bi
 // physical-slot check handles collisions specific to an individual kit.
 struct Conflict { Mask first,second; };
 constexpr Conflict conflicts[]={
-    {suits,suits|tops|bottoms}, {bottoms,bottoms}, {bit(6),shirts|sweaters}
+    {suits,suits|tops|bottoms}, {bottoms,bottoms},
+    // Shirts (1) can go over bras (6). Still check the actual kit slots.
+    {bit(6),bit(0)|sweaters}
 };
 constexpr Mask blocked(int kind) {
     const Mask selected=bit(kind);
@@ -39,4 +41,17 @@ constexpr bool layers(int a,int b) {
     return a>=0 && a<=5 && b>=0 && b<=5 && a!=b && !(blocked(a)&bit(b));
 }
 constexpr bool stack(int k) { return (bit(k)&stacks)!=0; }
+// A shop category is not a body slot. Community looks (GTAFits) wear
+// these category pairs together: a top over a bra, a jacket or vest over
+// a one-piece, a bodysuit or coverall with a bottom, bikini bottoms or
+// leggings under a bottom, shorts over pants. Only allow a pair when both
+// actual garments are known and their kits occupy separate places.
+constexpr bool separateLayers(int a,int b) {
+    const int x=a<b?a:b, y=a<b?b:a;
+    return (x>=0 && x<=3 && y==6) ||
+           ((x==4 || x==5) && y>=7 && y<=9) ||
+           ((x==7 || x==9) && y>=10 && y<=14) ||
+           (x>=10 && x<=12 && (y==13 || y==14)) ||
+           (x==10 && y==11);
+}
 }

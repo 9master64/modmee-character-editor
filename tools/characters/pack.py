@@ -1,6 +1,8 @@
 """Fit a user model and generate a separate, selectable Modmee character."""
 from pathlib import Path
 import argparse, hashlib, json, os, re, shutil, struct, sys, tempfile, zlib
+if __name__=='__main__' and '--browser-job' in sys.argv and sys.version_info<(3,11):
+    raise SystemExit('Import failed - Use 64-bit Python 3.12 with NumPy, SciPy and Pillow')
 ROOT=Path(__file__).resolve().parent
 sys.path[:0]=[str(ROOT),str(ROOT.parent)]
 from gta6imp import writer as W, wctexture as T
@@ -44,6 +46,14 @@ def atlas(src,here,b):
    chunks.append((page,zlib.compress(batch[offset:offset+count*4096],6)))
    offset+=count*4096;page+=count
   assert offset==size
+ # Flat colours can compress below the runtime bank minimum. Use standard
+ # stored deflate blocks until large enough, keeping every pixel unchanged.
+ total=4352+sum((len(x)+255)//256*256 for _,x in chunks)
+ for i,(v,stream) in enumerate(chunks):
+  if total>131072:break
+  saved=zlib.compress(zlib.decompress(stream),0)
+  chunks[i]=(v,saved)
+  total+=((len(saved)+255)//256-(len(stream)+255)//256)*256
  buf=bytearray(256)+header
  struct.pack_into('<4sIQQ',buf,0,b'RDS5',len(chunks)+2,(22<<56)|page*4096,1)
  for j,(v,packed) in enumerate(chunks,1):
@@ -207,10 +217,95 @@ def convert(model,rig,stage,profile,png=None,edits=None,static=False,joints=None
     (stage/'custom.txt').write_text(model.stem,encoding='utf-8')
     installation.verify_assets(stage,profile)
 
+def local_vrm_credit(path,digest):
+    """Preserve the independently acquired file's original rights metadata on the new slot."""
+    require(path.suffix.lower()=='.vrm' and path.is_file() and not path.is_symlink() and
+            path.stat().st_size<=192<<20,'Choose the inspected local VRM')
+    data=path.read_bytes()
+    require(sha(data)==digest and data[:4]==b'glTF' and data[16:20]==b'JSON','Local VRM changed')
+    length=struct.unpack_from('<I',data,12)[0]
+    require(0<length<=16<<20 and length+20<=len(data),'Invalid avatar metadata')
+    doc=json.loads(data[20:20+length])
+    ext=doc.get('extensions',{})
+    meta=ext.get('VRMC_vrm',ext.get('VRM',{})).get('meta')
+    require(isinstance(meta,dict) and meta,'Missing avatar credits')
+    require(not any('uri' in x for k in ('buffers','images') for x in doc.get(k,[])),'Use a self-contained VRM')
+    return json.dumps(dict(source='Local file / independently acquired',file=path.name,
+                     sha256=digest,adaptation='Modmee FR1 fit',meta=meta),ensure_ascii=False,indent=2)
+
+def browser_input(path,digest,job,static):
+    from tools import local_gltf
+    require(job.is_dir() and not job.is_symlink(),'Invalid review folder')
+    def note(name):
+        p=job/name
+        require(p.is_file() and not p.is_symlink() and p.stat().st_size<=65536,'Reopen the model to review its credits and resources')
+        return p.read_text(encoding='utf-8').strip()
+    credit,title=note('credit.txt'),note('title.txt')
+    require(credit and len(credit)<=16384 and len(title)<=256,'Check the source credit')
+    ext=path.suffix.lower()
+    require(ext in ('.vrm','.glb','.gltf') and not path.is_symlink() and path.is_file() and
+            0<path.stat().st_size<=128<<20,'Choose a GLB, VRM or glTF up to 128 MiB')
+    data=path.read_bytes()
+    require(sha(data)==digest,'Model changed after preview')
+    side={}
+    if ext=='.gltf':
+        data=local_gltf.pack(path,side,digest)
+        require(sorted(note('resources.txt').splitlines())==sorted(k+' '+v for k,v in side.items()),
+                'A glTF buffer or image changed. Reopen the complete model folder')
+    meta={}
+    if ext=='.vrm':
+        meta=json.loads(local_vrm_credit(path,digest))['meta']
+    require(data[:4]==b'glTF' and data[16:20]==b'JSON','Invalid binary model')
+    n=struct.unpack_from('<I',data,12)[0]
+    require(0<n<=8<<20 and n+20<=len(data),'Invalid model metadata')
+    doc=json.loads(data[20:20+n])
+    extensions=doc.get('extensions',{})
+    require(not ('VRMC_vrm' in extensions and 'VRM' in extensions),'Conflicting avatar conditions')
+    for key in ('VRMC_vrm','VRM'):
+        if key in extensions:require(isinstance(extensions[key].get('meta'),dict),'Missing avatar conditions')
+    # Keep all original author and rights declarations that apply to the source.
+    for key in ('VRMC_vrm','VRM'):
+        m=doc.get('extensions',{}).get(key,{}).get('meta')
+        if m is None:continue
+        require(isinstance(m,dict),'Invalid model conditions')
+        meta=m
+        if key=='VRMC_vrm':
+            permitted=(m.get('avatarPermission')=='everyone' and m.get('allowExcessivelyViolentUsage') is True and
+                       m.get('modification') in ('allowModification','allowModificationRedistribution'))
+        else:
+            permitted=(m.get('allowedUserName')=='Everyone' and m.get('violentUssageName')=='Allow' and
+                       m.get('licenseName') in ('CC0','CC_BY','CC_BY_SA','CC_BY_NC','CC_BY_NC_SA'))
+        require(permitted,'Avatar conditions need explicit avatar, editing and violent-use rights')
+    return data,dict(source=credit,title=title,file=path.name,sha256=digest,assembled=sha(data),
+                     adaptation='Modmee FR1 fit',autoRig=static,meta=meta,asset=doc['asset'])
+
+def check_duplicate(folder,credit):
+    for p in slots():
+        i=p['i']
+        old=folder/str(i)
+        path=old/'CREDIT.json'
+        if old.is_symlink() or path.is_symlink() or not path.is_file() or path.stat().st_size>64<<20:continue
+        try:info=json.loads(path.read_bytes())
+        except (ValueError,RecursionError):continue
+        if not isinstance(info,dict) or info.get('assembled')!=credit['assembled'] or info.get('autoRig')!=credit['autoRig']:continue
+        installation.verify_slot(old,p)
+        module=folder.parent/f'modmee_character_{i}.asi'
+        require(module.is_file() and module.stat().st_size>0,f'Slot {i} needs module repair with the game closed')
+        raise ValueError(f'Already imported in slot {i}. Use Imported characters after restarting')
+
+def preflight_rig(rig):
+    from gta6imp.autofit import REFERENCES
+    for name,(_,digest) in REFERENCES.items():
+        ref=next((d/(name+'.zdd') for d in (rig,rig/'bodysrc-fr1') if (d/(name+'.zdd')).is_file()),None)
+        require(ref is not None and not ref.is_symlink() and ref.stat().st_size<=2<<20 and
+                sha(ref.read_bytes()).upper()==digest,'Missing or incompatible decoded FR1 reference '+name+'.zdd')
+
 def main():
     if not __debug__:raise ValueError('Run without -O to enable verification')
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('model',nargs='?',type=Path)
+    parser.add_argument('--browser-sha',help=argparse.SUPPRESS)
+    parser.add_argument('--browser-job',type=Path,help=argparse.SUPPRESS)
     parser.add_argument('--rig',type=Path,help='Folder with six decoded reference files')
     parser.add_argument('--plugins',type=Path,help='Installed Modmee plugins folder')
     parser.add_argument('--check',action='store_true',help='Validate only, without installing')
@@ -245,6 +340,11 @@ def main():
     parser.add_argument('--joint', action='append', default=[], metavar='SOURCE=TARGET',
                         help='Map an exact source joint name to ' + ', '.join(wholechar.NAMES))
     args=parser.parse_args()
+    if args.browser_job or args.browser_sha:
+        require(args.browser_job and args.browser_sha and args.model and args.rig and args.plugins and
+                all(v is None or v is False or v==[] for k,v in vars(args).items()
+                    if k not in ('browser_job','browser_sha','model','rig','plugins','static')),
+                'The browser can only create a new slot')
     if args.replace_slot is not None and (args.check or args.edit or args.select is not None or args.refresh_slot is not None):
         parser.error('Use --replace-slot with a model and --plugins while the game is closed')
     if args.refresh_slot is not None:
@@ -306,12 +406,18 @@ def main():
     if args.select is not None:
         require(not args.model,'Choose import or select')
         return select(folder,args.select)
+    credit=None
+    if args.browser_job:
+        preflight_rig(args.rig)
+        snapshot,credit=browser_input(args.model,args.browser_sha,args.browser_job,args.static)
     template=root/'modmee_core'/'character.bin'
     require(template.is_file() and (root/'modmee.asi').is_file(),'Install the current Modmee release first')
     installation.check_catalogue(root/'modmee_people.txt')
     folder.mkdir(exist_ok=True)
     require(not folder.is_symlink() and folder.resolve().parent==root,'Invalid character folder')
-    profile=next((b for b in slots() if not (folder/str(b['i'])).exists() and not (root/f"modmee_character_{b['i']}.asi").exists()),None)
+    if credit:check_duplicate(folder,credit)
+    profile=next((b for b in slots() if not any(os.path.lexists(path) for path in
+        (folder/str(b['i']),root/f"modmee_character_{b['i']}.asi",folder/f".install-{b['i']}"))),None)
     if args.replace_slot is not None:
         profile=slots()[args.replace_slot]
         installation.verify_slot(folder/str(profile['i']),profile)
@@ -319,7 +425,12 @@ def main():
     i=profile['i']
     with tempfile.TemporaryDirectory(dir=folder) as tmp:
         stage=Path(tmp)
-        source=prepare_source(stage,root)
+        if credit:
+            source=stage/('reviewed.vrm' if args.model.suffix.lower()=='.vrm' else 'reviewed.glb')
+            source.write_bytes(snapshot)
+            del snapshot
+            print('BROWSER_FIT',flush=True)
+        else:source=prepare_source(stage,root)
         convert(source,args.rig,stage,profile,args.atlas,model_palette.parse(args.set),args.static,joints,args.clothing,args.smooth_weights,args.legacy_layout)
         if args.clothing or args.overlay:
             label=args.model.stem+' + '+(', '.join(getattr(g,'path',g).stem for g in args.clothing) or 'artwork')
@@ -329,6 +440,15 @@ def main():
         for n in ['asked.txt','kits','pack','diffuse.png','custom.txt']:
             (stage/n).rename(ready/n)
         shutil.copyfile(root/'modmee_people.txt',ready/'modmee_people.txt')
+        if credit:
+            _,current=browser_input(args.model,args.browser_sha,args.browser_job,args.static)
+            require(current==credit,'Model changed while fitting')
+            (ready/'CREDIT.json').write_text(json.dumps(credit,ensure_ascii=False,indent=2),encoding='utf-8')
+            (ready/'CREDIT.txt').write_text(credit['source']+'\nAdapted in Modmee for the FR1 character rig. See CREDIT.json for metadata.\n',encoding='utf-8')
+            label=credit['title'] or args.model.stem
+            (ready/'custom.txt').write_text(' '.join(label.replace('|',' ').split())[:60],encoding='utf-8')
+            check_duplicate(folder,credit)
+            print('BROWSER_READY',flush=True)
         module=stage/'character.bin'
         shutil.copyfile(template,module)
         require(sha(module.read_bytes())==sha(template.read_bytes()),'Incomplete module')
@@ -337,12 +457,15 @@ def main():
         else:
             backup=installation.replace_slot(ready,folder,profile,module)
             print('Previous slot backed up at',backup)
-    print('Selected slot',i,'- open F5 > Character > Play imported character as Lucia.')
+    print('Selected slot',i,'- after a normal restart open F5 > Character > Imported characters > Play as.')
 
 if __name__=='__main__':
     for stream in (sys.stdout, sys.stderr):
         if hasattr(stream, "reconfigure"):stream.reconfigure(errors="backslashreplace")
     try:
         main()
+    except MemoryError:
+        raise SystemExit('Import failed - Memory limit reached. Reduce model or texture size') from None
     except (ValueError, OSError, AssertionError, KeyError, TypeError, IndexError, struct.error) as error:
-        raise SystemExit(f'Import failed - {error or "model or texture validation failed"}') from None
+        # A check without its own text (#95) still needs a reason: an exception object is always truthy.
+        raise SystemExit(f'Import failed - {str(error).strip() or "model or texture validation failed"}') from None

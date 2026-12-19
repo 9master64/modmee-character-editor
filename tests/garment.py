@@ -53,7 +53,9 @@ std::vector<std::vector<uint32_t>> g_wd_kind_slots(1);
 constexpr uint32_t cutSlot=101,colourSlot=102,tieSlot=103;
 constexpr Item unknownCut{0x1234abce,WD_BASE},unknownTie{0x1234abcf,WD_BASE};
 bool forcedOverlap=false;
+std::vector<uint32_t> g_shared_place; // pieces given one extra common place
 std::vector<uint32_t> wd_places(uint32_t h){
+    if(std::find(g_shared_place.begin(),g_shared_place.end(),h)!=g_shared_place.end())return {h,0x5ea7ed00};
     if(forcedOverlap && wd_kind_of(h)==38)return {0x13090c0c};
     if(forcedOverlap && wd_kind_of(h)>=0 && wd_kind_of(h)<=5)return {h,0x12345678};
     if(g_wd_kind_slots.size()==WD_N){
@@ -356,6 +358,7 @@ uint32_t wd_slot(uint32_t x){return !simulateSlot?0:(x==0xedb94a31?0x3f50f104:x=
 #include "cat_reset.inc"
 #include "garment_rgb.hpp"
 namespace clothing_rgb { std::vector<Choice> choices; }
+bool cc_ui3_on(){return false;}  // ui3 (12-19): the 0.40 layout and words (tests/tryon.py covers the ui3 words)
 """ + section('creator.inc','std::vector<int> su_covers(int k);','// shop logic: trying on.') + section('creator.inc','std::vector<int> su_covers(int k)\n{', 'void su_prev_back(const char* why)\n{') + section(
     'thumbs.inc','void tb_on_press(int act)\n{','// Esc while the curtain') + section(
     'creator.inc','void su_prev_back(const char* why)\n{','// Enter / A or a click on a row') + section(
@@ -4303,6 +4306,18 @@ void clothing_layers(){
     }
     assert(!wd_bit(-1) && !wd_bit(64));
     assert(!(wd_alternatives(0)&wd_bit(4)));
+    const Item ivory{0x154503dc,WD_BASE}, jersey{0x45d40b48,WD_BASE};
+    assert(wd_kind_of(ivory.h)==6 && wd_kind_of(jersey.h)==1);
+    for(bool reverse:{false,true}){
+        WearSet pair;
+        const auto first=reverse?jersey:ivory, second=reverse?ivory:jersey;
+        pair.kinds[wd_kind_of(first.h)]={first};
+        assert(!wd_replace_conflicts(pair,wd_kind_of(second.h),second));
+        pair.kinds[wd_kind_of(second.h)]={second};
+        assert(wd_exact_same(wd_merge({},pair,false),{ivory,jersey}));
+        pair.kinds.erase(wd_kind_of(first.h));
+        assert(wd_exact_same(wd_merge({first},pair,false),{ivory,jersey}));
+    }
     unsigned cases=0;
     g_who_played=g_cc_who=PERSCHAR_LUCIA;sex=1;
     for(bool saved:{false,true})for(bool past:{false,true})for(bool legacy:{false,true})
@@ -4669,6 +4684,64 @@ template<size_t N> bool in(const uint32_t (&keys)[N],uint32_t h){return std::fin
 bool tb_busy(){return false;}
 """ + section('creator.inc','bool wd_outer_eligible(Item x)','void cc_press(') + section(
     'creator.inc','void wd_plan_outer();','// Keep the fit switch stable') + r"""
+// GTAFits looks wear these category pairs together. They stay together only
+// when both kits are known and apart. A shared place is still one or the
+// other, and pairs outside the list keep the category rule.
+void separate_layers(){
+    const bool layered=g_stack_clothes,slots=simulateSlot;
+    const auto seen=g_wd_seen;const auto who=g_cc_who,played=g_who_played;const int body=sex;
+    simulateSlot=true;g_wd_seen.clear();g_pe.on=g_wear_cross=false;
+    g_wd_kits.resize(std::size(wd::PIECES));
+    for(size_t i=0;i<g_wd_kits.size();++i)g_wd_kits[i].items={wd::PIECES[i].h};
+    g_cc_who=g_who_played=PERSCHAR_LUCIA;sex=1;
+    auto piece=[](int k){
+        for(const auto& p:wd::PIECES)
+            if(p.cat==k && p.name && p.sex!=1 && wd_kind_of(p.h)==k && wd_slot(p.h)==p.h)return Item{p.h,WD_BASE};
+        return Item{};
+    };
+    struct Case {int a,b;bool listed;};
+    // (The catalog has no Hoodies and no women's Vests.)
+    const Case pairs[]={{6,1,true},{6,0,true},{6,2,true},{4,8,true},{4,7,true},{4,9,true},{9,10,true},
+                        {7,12,true},{7,14,true},{11,13,true},{12,14,true},{10,11,true},
+                        {0,8,false},{1,8,false},{10,12,false},{7,8,false},{8,14,false}};
+    unsigned cases=0;
+    for(auto [ka,kb,listed]:pairs)for(bool shared:{false,true}){
+        const auto a=piece(ka),b=piece(kb);
+        if(!a.h || !b.h){printf("FAIL no piece for kinds %d %d\n",ka,kb);assert(false);}
+        g_shared_place=shared?std::vector<uint32_t>{a.h,b.h}:std::vector<uint32_t>{};
+        const bool apart=listed && !shared;
+        assert(wd_separate_layers(ka,a,kb,b)==apart && wd_separate_layers(kb,b,ka,a)==apart);
+        WearSet both;both.kinds[ka]={a};both.kinds[kb]={b};
+        for(bool stacked:{false,true}){
+            g_stack_clothes=stacked;
+            if(!stacked){
+                const bool category=(wd_alternatives(ka)&wd_bit(kb))!=0;
+                for(bool reverse:{false,true}){
+                    const auto x=reverse?b:a,y=reverse?a:b;
+                    WearSet w;w.kinds[wd_kind_of(x.h)]={x};
+                    wd_replace_conflicts(w,wd_kind_of(y.h),y);
+                    assert((w.has(wd_kind_of(x.h)) && w.kinds.at(wd_kind_of(x.h))==std::vector<Item>{x})==apart);
+                    ++cases;
+                }
+                const auto blocked=wd_blocked_layers(both);
+                assert(!(blocked&(wd_bit(ka)|wd_bit(kb)))==(apart || !category));
+                if(apart){
+                    const auto merged=wd_merge({},both,false);
+                    assert(contains(merged,a.h) && contains(merged,b.h));
+                }
+            }
+            // Classic sends an apart pair natively. Layered keeps its copy over a one-piece.
+            g_wear=both;g_wd_outer={};g_wd_fitting={};wd_plan_outer();
+            const bool onePiece=wd_one_piece_pair(ka,kb) || wd_one_piece_pair(kb,ka);
+            if(apart && !stacked)assert(!g_wd_outer.count);
+            if(stacked && onePiece)assert(g_wd_outer.count==1 && wd_one_piece_base(wd_kind_of(g_wd_outer.rows[0].base.h)));
+            ++cases;
+        }
+    }
+    g_shared_place.clear();g_wear={};g_wd_outer={};g_wd_fitting={};
+    g_stack_clothes=layered;simulateSlot=slots;g_wd_seen=seen;g_cc_who=who;g_who_played=played;sex=body;
+    printf("PASS %u separate-layer cases: bra under tops, jacket over one-pieces, bodysuit or coverall with bottoms, bikini or leggings under bottoms, shorts over pants; shared places and unlisted pairs still one or the other\n",cases);
+}
 void shared_slot(){
     simulateSlot=true;
     unsigned cases=0;
@@ -4937,6 +5010,7 @@ int main(int argc,char**){
     g_solo_preview=true; // Exercise original hide-and-restore transitions in Solo mode.
     lucia_cosmetics();
     clothing_layers();
+    separate_layers();
     panel::garment_clicks();
     dress_to_top();
     shirt_over_live_jacket();

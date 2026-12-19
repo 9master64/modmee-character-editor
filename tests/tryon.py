@@ -60,6 +60,8 @@ void wd_follow_wrist_removal(){} void wd_cancel_preview(){cancelled=g_wd_gen;}
 void wd_undo_picks(const std::map<int,std::vector<Item>>& before){assert(!before.count(23));}
 bool wd_keep_wrist(int arg){assert(wd_arg_kind(arg)!=23);return false;}
 void cc_touch(){}
+bool g_ui3_test=false;
+bool cc_ui3_on(){return g_ui3_test;}  // ui3 (page 5): the slot model's words on a try-on and its keep
 void tb_stop(const char*){}
 const WearSet* tb_file_set(){return nullptr;}
 void logf(const char*,...){}
@@ -194,6 +196,26 @@ int main(){
     printf("Stale mask previews during a changed search: %d/4\n",stale);
     fflush(stdout);
     assert(!stale);
+    // ui3 (page 5, 12-19): a wardrobe try-on speaks as a saved character or outfit tried on does
+    g_pe.on=false;g_cc.search.clear();g_ui3_test=true;
+    CcView u{0,{{A_WD_PIECE,WD_XARG},{A_WD_PIECE,WD_XARG+1}}};
+    u.sel=0;su_prev_tick(u);g_now+=.31;su_prev_tick(u);
+    assert(g_sup.active() && mask(g_wear)==m60);
+    assert(g_cc_note=="Trying on Mascot 060 - Chase Fox. KEEP (or Enter / A) keeps it, Esc / B goes back.");
+    assert(su_prev_press(u.rows[0]) && !g_sup.active() && mask(g_wear)==m60);
+    assert(g_cc_note=="Kept: Mascot 060 - Chase Fox.");
+    // Esc / B (cc_tick's chain): given back, its card stays chosen and resting on it does not try it on again
+    u.sel=1;su_prev_tick(u);g_now+=.31;su_prev_tick(u);
+    assert(g_sup.active() && mask(g_wear)==m59);
+    const int piece=g_sup.piece;
+    su_prev_back("Esc / B");g_sup.tookOff(su_owner(),g_cc.page,piece);
+    assert(!g_sup.active() && mask(g_wear)==m60);
+    g_now+=1.0;su_prev_tick(u);g_now+=1.0;su_prev_tick(u);
+    assert(!g_sup.active() && mask(g_wear)==m60);
+    u.sel=0;su_prev_tick(u);g_now+=.31;su_prev_tick(u);u.sel=1;su_prev_tick(u);g_now+=.31;su_prev_tick(u);
+    assert(g_sup.active() && mask(g_wear)==m59);  // a genuine move away and back tries it on again
+    su_prev_back("done");
+    puts("PASS ui3 try-on words, keep words, Esc / B gives back without trying it on again");
 }
 '''
 with tempfile.TemporaryDirectory() as root:

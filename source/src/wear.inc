@@ -694,6 +694,13 @@ uint32_t wd_history_cut(const std::vector<Item>& cur, const std::vector<Item>& o
 //  - a kind of one piece (hair, a shirt): the other pieces of that kind come off
 //  - a one-piece and a top or bottom, a hat and a helmet: one or the other
 //  - a kind given back ("<who>'s own"): what they wore in it before goes on again, the catalog's pieces come off
+bool wd_separate_layers(int k,Item a,int other,Item b)
+{
+    if (!modmee::wardrobe::separateLayers(k,other) || !wd_slot(a.h) || !wd_slot(b.h)) return false;
+    const auto* p=wd_find(a.h);
+    const auto* q=wd_find(b.h);
+    return p && q && p->cat==k && q->cat==other && !wd_share_place(wd_places(a.h),wd_places(b.h));
+}
 // Existing profiles have no click order. Prefer outer garments to competing
 // underlayers. A new pick clears its competitors in wd_replace_conflicts,
 // so either direction works. Never rewrite a profile merely by reading it.
@@ -702,8 +709,13 @@ uint64_t wd_blocked_layers(const WearSet& w)
     uint64_t blocked = 0;
     for (int k : {0,1,2,3,4,5,10,11,12,14,7,8,9,29,6,13}) {
         const auto it = w.kinds.find(k);
-        if (it != w.kinds.end() && !it->second.empty() && !(blocked & wd_bit(k)))
-            blocked |= wd_alternatives(k);
+        if (it == w.kinds.end() || it->second.empty() || (blocked & wd_bit(k))) continue;
+        auto mask=wd_alternatives(k);
+        if (mask && it->second.size()==1)
+            for (const auto& [j,row]:w.kinds)
+                if ((mask & wd_bit(j)) && row.size()==1 && wd_separate_layers(k,it->second.front(),j,row.front()))
+                    mask &= ~wd_bit(j);
+        blocked |= mask;
     }
     return blocked;
 }

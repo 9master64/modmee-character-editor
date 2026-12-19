@@ -30,6 +30,18 @@ Range bounds(const CcRow& r){
         return {FS_CTLS[i].lo*scale,FS_CTLS[i].hi*scale,scale==100?"%":"mm"};
     }
     case A_CF:if(i>=0&&i<CF_N)return {CF_CTLS[i].lo,FIT_HI,"cm"};break;
+    // ui3 (12-19): the Motion, worn-piece shape and anatomy sliders take a typed number too (cc_set_row maps them linearly)
+    case A_JG:if(i>=0&&i<JG_N){
+        if(i==JG_HEIGHT)return {JG_CTLS[i].lo,JG_CTLS[i].hi,"mm"};
+        return {JG_CTLS[i].lo*100,JG_CTLS[i].hi*100,"%"};
+    }break;
+    case A_CM:{
+        const float high=cm_hi();
+        if(i>=0&&i<CM_N&&high>CM_LO)return {CM_LO*1000,high*1000,"mm"};
+    }break;
+#ifdef MODMEE_ANATOMY
+    case A_GN:if(i>=0&&i<GN_N)return {GN_LO[i],GN_HI[i],"offset"};break;
+#endif
     case A_SIZE:return {cc_size_floor(),CC_MAX_SIZE,"scale"};
     case A_FAT:case A_MUSCLE:return {CC_MACRO_LO[r.act-A_FAT],CC_MACRO_HI[r.act-A_FAT],"offset"};
     case A_FINISH:if(i>=0&&i<finish::Count&&i!=finish::Tier)return {float(finish::low(i)),float(finish::high(i,g_cc_who==PERSCHAR_JASON)),"%"};break;

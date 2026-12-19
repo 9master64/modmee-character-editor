@@ -20,6 +20,7 @@ struct Entry {
     std::string id, label, kit_name, kit_manifest_sha256;
     int sex = 2;
     Kind kind = Kind::Top;
+    std::string credit;
     std::string source_name, source_sha256, plan_sha256, fit_sha256;
     uint64_t created = 0;
     int regions = 1;
@@ -35,6 +36,7 @@ inline std::string entry_text(const Entry& e)
     std::string s = std::string(ENTRY_TITLE) + "\n";
     s += "id " + e.id + "\nlabel " + label_text(e.label) + "\nlead " + lead_key(e.sex) + "\nkind " + kind_key(e.kind) + "\n";
     s += "source_name " + label_text(e.source_name, 120) + "\nsource_sha256 " + e.source_sha256 + "\nplan_sha256 " + e.plan_sha256 + "\nfit_sha256 " + e.fit_sha256 + "\n";
+    if (!e.credit.empty()) s += "credit " + e.credit + "\n";
     s += "regions " + std::to_string(e.regions) + "\nbody " + (e.real_body ? "reference" : "mannequin") + "\n";
     if (e.has_kit())
         s += "kit " + e.kit_name + " " + e.kit_manifest_sha256 + "\n";
@@ -74,6 +76,7 @@ inline Entry parse_entry(const std::string& text)
                 fail("a saved garment has an unknown kind");
         } else if (k == "source_name")
             e.source_name = v;
+        else if (k == "credit" && v.size()<=2400) e.credit=v;
         else if (k == "source_sha256")
             e.source_sha256 = v;
         else if (k == "plan_sha256")
@@ -113,7 +116,12 @@ inline Entry check(const fs::path& dir)
         if (sha256_hex(fit) != r.fit_sha256)
             fail("its fitted garment changed");
         (void)mgf_read(fit);
-        read_text(dir / "plan.txt", 1 << 16);
+        const auto planText=read_text(dir / "plan.txt", 1 << 16);
+        if (!r.credit.empty() || planText.find("\ncredit ")!=std::string::npos) {
+            if(sha256_hex(planText)!=r.plan_sha256 || parse_plan(planText).credit!=r.credit ||
+               read_text(dir/"CREDIT.txt",4096)!=r.credit+"\nAdapted in Modmee (mesh selection, fitting and colours).\n")
+                fail("the model credits changed");
+        }
         if (r.has_kit()) {
             const auto man = read_text(dir / ("additem-" + r.kit_name) / "manifest.txt", 1 << 20);
             if (sha256_hex(man) != r.kit_manifest_sha256)
@@ -171,6 +179,7 @@ inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& fro
     e.sex = plan.sex;
     e.kind = plan.kind;
     e.label = plan.label.empty() ? std::string("Garment") : plan.label;
+    e.credit = plan.credit;
     e.source_name = u8(plan.source.filename());
     e.source_sha256 = plan.source_sha256;
     e.plan_sha256 = sha256_hex(plan.text());
@@ -194,6 +203,7 @@ inline Entry save(const fs::path& plugins, const Plan& plan, const fs::path& fro
     try {
         write_file_atomic(stage / "fit.mgf", fit);
         write_text_atomic(stage / "plan.txt", plan.text());
+        if (!e.credit.empty()) write_text_atomic(stage / "CREDIT.txt",e.credit+"\nAdapted in Modmee (mesh selection, fitting and colours).\n");
         if (fs::exists(from / "fit.txt", ec))
             write_text_atomic(stage / "fit.txt", read_text(from / "fit.txt", 1 << 20));
         if (fs::exists(from / "preview.png", ec))

@@ -113,6 +113,35 @@ int su_outfit_write_new(const WearSet& o, int sex, const std::string& label)
     logf("creator: outfit not saved (%d)", static_cast<int>(m));
     return 0;
 }
+// ui3 (12-19): Replace (a saved outfit's MORE, pressed twice): only over the file that was listed; its old bytes are kept
+// in modmee_saved\removed first (olib::Store::replaceAt). False and a note when nothing was replaced.
+bool su_outfit_write_over(int n, const WearSet& o, int sex, const std::string& label)
+{
+    const uint32_t fp = su_outfit_listed(n);
+    std::filesystem::path kept;
+    const olib::Made m = fp ? su_outfit_store().replaceAt(static_cast<uint32_t>(n), fp, su_outfit_bytes(o, sex, label), kept) : olib::Made::Exists;
+    su_outfits_scan(true);
+    const std::string t = "Outfit " + std::to_string(n);
+    g_cc_note = m == olib::Made::Ok       ? t + " replaced with what is worn now: " + label + ". The one before is kept in modmee_saved\\removed."
+                : m == olib::Made::Exists ? t + " changed on disk since the list was read (or is gone). Nothing replaced."
+                : m == olib::Made::Bad    ? "Nothing to save yet: pick clothes on the Clothes page first."
+                : m == olib::Made::Verify ? t + " could not be checked after the write. The one before is kept in modmee_saved\\removed."
+                                          : t + " could not be replaced (modmee_saved is not writable). It is as it was.";
+    logf("creator: outfit %d replace -> %d (kept %s)", n, static_cast<int>(m), kept.empty() ? "-" : kept.filename().string().c_str());
+    return m == olib::Made::Ok;
+}
+// ui3: Copy to a free place 1-60 from a saved outfit's MORE (the file as listed; the original stays)
+void su_outfit_copy_listed(int n)
+{
+    uint32_t to = 0;
+    const uint32_t fp = su_outfit_listed(n);
+    const olib::Made m = fp && n > static_cast<int>(olib::kClassicMax) ? su_outfit_store().copyClassic(static_cast<uint32_t>(n), fp, to) : olib::Made::Bad;
+    su_outfits_scan(true);
+    g_cc_note = m == olib::Made::Ok     ? "Outfit " + std::to_string(n) + " copied to outfit " + std::to_string(to) + " (older Modmee builds read 1-60). The original stays."
+                : m == olib::Made::Full ? "Places 1-60 are all taken. Nothing copied."
+                                        : "Outfit " + std::to_string(n) + " could not be copied. Nothing changed.";
+    logf("creator: outfit %d copy to 1-60 (more): %d -> %u", n, static_cast<int>(m), to);
+}
 void su_outfit_del(int n)
 {
     const uint32_t fp = su_outfit_listed(n);
@@ -145,17 +174,83 @@ void su_outfit_rows(CcView& v, int body, const std::string& who)
     const olib::Store::Page pg = su_outfit_store().page(body, g_su_outfit_page[b]);
     g_su_outfit_page[b] = pg.page;
     char buf[96];
-    if (pg.total) {
+    if (pg.total && cc_ui3_on()) {  // ui3: the count as the Character page's strip shows it
+        if (pg.pages > 1)
+            snprintf(buf, sizeof buf, "Saved outfits  %d - page %d of %d", pg.total, pg.page + 1, pg.pages);
+        else
+            snprintf(buf, sizeof buf, "Saved outfits  %d", pg.total);
+        cc_row(v, 2, buf);
+        if (pg.page > 0)
+            cc_row(v, 0, "Previous saved outfits", A_OUTFIT_PAGE, pg.page - 1, "page " + std::to_string(pg.page));
+    } else if (pg.total) {
         snprintf(buf, sizeof buf, "Saved outfits (%d) - page %d of %d", pg.total, pg.page + 1, pg.pages);
         cc_row(v, 2, pg.pages > 1 ? std::string(buf) : "Saved outfits");
         if (pg.page > 0)
             cc_row(v, 0, "Previous saved outfits", A_OUTFIT_PAGE, pg.page - 1, "page " + std::to_string(pg.page));
     }
+    const bool tiles = cc_ui3_on();  // ui3 (12-19): the Character page's slot model - tiles, try on / keep, MORE
+    if (tiles) {
+        if (!pg.total)
+            cc_row(v, 2, "Saved outfits");
+        if (g_ui3_try.n && !su_ui3_try_live())
+            g_ui3_try = {};  // (changed since: what is on now is the look)
+        bool open = false;
+        for (const olib::Entry* o : pg.rows)
+            open |= static_cast<int>(o->n) == g_ui3_outfit_more;
+        if (!open)
+            g_ui3_outfit_more = 0;  // (not on this page, or gone)
+    }
+    auto fold = [&](const olib::Entry& o) {  // ui3: a saved outfit's MORE, under its line
+        const int n = static_cast<int>(o.n);
+        const bool armed = g_ui3_arm_n == -n && g_now - g_ui3_arm_t < 4.0;
+        cc_row(v, 2, "Outfit " + std::to_string(n) + ": more");
+        cc_row(v, 0, "Replace with what " + who + " wears now", A_UI3_OUTFIT, 0, armed && g_ui3_arm_op == 0 ? "press again" : "press twice");
+        v.rows.back().transaction = g_cc_who;
+        if (n > static_cast<int>(olib::kClassicMax)) {
+            cc_row(v, 0, "Copy to a free place 1-60", A_UI3_OUTFIT, 5, "older builds");
+            v.rows.back().transaction = g_cc_who;
+        }
+        cc_row(v, 0, "Remove", A_UI3_OUTFIT, 2, armed && g_ui3_arm_op == 2 ? "press again" : "press twice");
+        v.rows.back().transaction = g_cc_who;
+    };
+    int gx = 0;
+    const olib::Entry* inLine = nullptr;  // the open outfit, when it is in the line being laid
+    auto endLine = [&] {
+        if (inLine)
+            fold(*inLine);
+        inLine = nullptr;
+        gx = 0;
+    };
+    if (tiles) {  // first: a new outfit in the next free place (never over a used one)
+        cc_row(v, 8, "Save here", A_OUTFIT_NEW, 0, "New outfit");
+        v.rows.back().pic = 6;
+        v.rows.back().sub = "New outfit";
+        v.rows.back().gx = gx++;
+        v.rows.back().transaction = g_cc_who;
+    }
     for (const olib::Entry* o : pg.rows) {
         snprintf(buf, sizeof buf, "%d piece%s", o->pieces, o->pieces == 1 ? "" : "s");
+        if (tiles) {
+            const int n = static_cast<int>(o->n);
+            const bool trying = g_ui3_try.n == n && g_ui3_try.page == P_OUTFITS;
+            cc_row(v, 8, o->label.empty() ? "Outfit " + std::to_string(n) : o->label, A_OUTFIT, n, trying ? "trying on" : "Outfit " + std::to_string(n),
+                   g_ui3_outfit_more == n);
+            v.rows.back().pic = 7;
+            v.rows.back().sub = buf;
+            v.rows.back().gx = gx++;
+            v.rows.back().transaction = g_cc_who;
+            v.rows.back().outfitFp = o->fp;
+            if (n == g_ui3_outfit_more)
+                inLine = o;
+            if (gx == 4)
+                endLine();
+            continue;
+        }
         cc_row(v, 6, "Outfit " + std::to_string(o->n) + ": " + o->label, A_OUTFIT, static_cast<int>(o->n), buf);
         v.rows.back().outfitFp=o->fp;
     }
+    if (tiles && gx)
+        endLine();
     if (pg.page + 1 < pg.pages)
         cc_row(v, 0, "More saved outfits", A_OUTFIT_PAGE, pg.page + 1, "page " + std::to_string(pg.page + 2) + " of " + std::to_string(pg.pages));
     if (g_su_outfit_last.n > static_cast<int>(olib::kClassicMax) && su_outfit_listed(g_su_outfit_last.n) == g_su_outfit_last.fp && g_su_outfit_last.fp)

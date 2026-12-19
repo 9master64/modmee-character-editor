@@ -214,7 +214,8 @@ class InstallerTests
         if(args.Length>1) Exercise(Copy("external",Path.GetFullPath(args[1])),"VISE","0.8.0",false);
 
         string error;
-        Expect(Installation.Find(work,out error).Count==0,"search beyond known directories");
+        Expect(Installation.Find(work,out error).Count==0 && error!=null && error.Contains("vise_core.dll"),
+            "search beyond known directories says why (#87)");
         var two=Fresh("both","stock031");
         Fresh("both/bin","stock052");
         Expect(Installation.Find(two,out error).Count==2,"selecting between two installs");

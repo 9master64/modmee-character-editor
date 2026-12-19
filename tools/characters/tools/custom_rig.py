@@ -62,8 +62,17 @@ def read_glb(path,static=False,scene=None):
         require(not f.read(1),'extra chunks')
     j=json.loads(chunks[0])
     b=chunks[1]
-    require(j['asset']['version']=='2.0' and set(j.get('extensionsRequired',[]))<={'VRMC_vrm','VRM','KHR_texture_transform'},
+    require(j['asset']['version']=='2.0' and set(j.get('extensionsRequired',[]))<={'VRMC_vrm','VRM','KHR_texture_transform',
+                'KHR_materials_pbrSpecularGlossiness','KHR_materials_unlit'},
             'unsupported GLB version or required extensions')
+    # Bake base colour only. Preserve a supplied metallic-roughness fallback.
+    for material in j.get('materials',[]):
+        spec=material.get('extensions',{}).get('KHR_materials_pbrSpecularGlossiness',{})
+        if spec:
+            pbr=material.setdefault('pbrMetallicRoughness',{})
+            if 'baseColorTexture' not in pbr:
+                if 'diffuseTexture' in spec:pbr['baseColorTexture']=spec['diffuseTexture']
+                pbr['baseColorFactor']=spec.get('diffuseFactor',pbr.get('baseColorFactor',[1,1,1,1]))
     require(len(j.get('nodes',[]))<=8192 and len(j.get('skins',[]))<=64,'expected one armature with up to 64 skins')
     if callable(scene):scene=scene(j)
     if scene is not None:j['scene']=scene
@@ -171,8 +180,19 @@ def rig(j,b,names,manual,graph):
                            ('UpperLeg','upleg'),('LowerLeg','leg'),('Foot','foot')]:
             k=names.index(native+'_'+letter)
             aliases[side+src]=aliases[side+native.lower()]=aliases[native.lower()+side]=k
-    aliases.update(pelvis=0,spine0=1,spine2=2,upperchest=2,neck1=3)
+            aliases['jbip'+letter.lower()+native.lower()]=k
+            unreal={'UpperLeg':'thigh','LowerLeg':'calf'}.get(native,native.lower())
+            aliases[unreal+letter.lower()]=k
+    aliases.update(pelvis=0,spine0=1,spine01=1,spine03=2,upperchest=2,neck1=3,neck01=3,spine2=2)
+    for i,mid in enumerate(('hips','spine','chest','neck','head')):aliases['jbipc'+mid]=i
     raw=[pick(j['nodes'],k).get('name','') for k in nodes]
+    # On the complete five-segment Unreal chain use the highest spine as the
+    # chest pivot. Intermediate weights still land on the two target groups.
+    long_spine=all(('spine0'+str(i)) in {key(s) for s in raw} for i in range(1,6))
+    if long_spine:aliases.update(spine04=2,spine05=2)
+    if any(key(s)=='spine03' for s in raw):
+        aliases['spine02']=1 # intermediate weights follow lower spine, not a second anchor
+    else:aliases['spine02']=2
     if not any(key(s) in ('chest','upperchest','spine2') for s in raw): aliases['spine1']=2
     groups=[aliases.get(key(k)) for k in raw]
     # VRM 0.x stores a list. VRM 1.0 stores a dictionary. A source joint name
@@ -180,14 +200,17 @@ def rig(j,b,names,manual,graph):
     ext=j.get('extensions',{})
     human=ext.get('VRMC_vrm',{}).get('humanoid',{}).get('humanBones',{})
     legacy=ext.get('VRM',{}).get('humanoid',{}).get('humanBones',[])
-    if legacy and not human:human={row['bone']:row for row in legacy}
+    if legacy and not human:
+        human={row['bone']:row for row in legacy}
+        require(len(human)==len(legacy),'duplicate humanoid joint')
     specified={}
     for label,item in human.items():
         k=key(label)
         if k=='upperchest' and 'chest' in human:continue
         if k not in aliases:continue
         node=item['node']
-        require(node in nodes,'humanoid joint not in skeleton')
+        require(type(node) is int and node in nodes,'humanoid joint not in skeleton')
+        require(nodes.index(node) not in specified,'multiple humanoid joints on one node')
         specified[nodes.index(node)]=aliases[k]
     for k,v in manual.items():
         require(raw.count(k)==1 and k and v in names,'invalid or ambiguous joint override')
@@ -198,7 +221,10 @@ def rig(j,b,names,manual,graph):
         candidates=[u for u,g in enumerate(groups) if g==i]
         overrides=[u for u in candidates if u in specified]
         exact=[u for u in candidates if key(raw[u])==key(name)]
-        best=overrides or exact or candidates
+        manual_match=[u for u in candidates if raw[u] in manual]
+        lower=[u for u in candidates if i==1 and key(raw[u])=='spine01']
+        upper=[u for u in candidates if i==2 and long_spine and key(raw[u])=='spine05']
+        best=manual_match or overrides or exact or lower or upper or candidates
         require(len(best)==1,'missing or ambiguous joint '+name)
         anchors.append(best[0])
     for k,node in enumerate(nodes):

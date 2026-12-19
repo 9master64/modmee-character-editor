@@ -350,7 +350,33 @@ extern "C" __declspec(dllexport) int modmee_character_view_step_v1(uint64_t magi
     photo::viewer=frames;
     return modmee_character_step(magic,dt,mode,idle,cb,actor);
 }
+// GUESS (12-19, Models Part 2; the core calls it only with modmee.ini remove_now=1, default 0): F5 Remove asks this copy
+// to let its slot go now. VISE cannot unload a plugin and keeps a moved .asi's module mapped and running, so the copy
+// retires itself: stream, atlas, camera and hooks off, modmee.log closed. Every entry point then answers as a dead copy
+// (step -2, so the core's findModule skips it) and VISE's own shutdown at exit does nothing. Script thread only.
+// mode 0 asks: 1 holds nothing (retired or shut down), 0 live and quiet (mode 1 retires it), -4 in use.
+// mode 1 retires: 1 done, -4 in use (nothing retired; the old "frees after restart" path stays).
+static bool g_retired=false;
+extern "C" __declspec(dllexport) int modmee_character_retire_v1(uint64_t magic,int mode){
+    using namespace photo;
+    namespace m=ai::mage;
+    if(magic!=0x4d4d434800320001ULL||(mode!=0&&mode!=1))return -2;
+    if(g_retired||!g_log)return 1;
+    if(m::receipt.pending||m::selected||m::shared||started||approved||trial.phase==held||
+       !ai::g_items.empty()||ai::stagedRaw.owner)return -4;
+    if(delivered&&(!noEntity(trial.life.h)||trial.life.birth.live(trial.actor)))return -4;  // its character still stands in the world
+    if(mode==0)return 0;
+    stream10::off();
+    m::atlas::stop();
+    cameraOff();
+    if(!stream10::off()||!at::drained()||!cameraGone())return -4;  // still draining: the next press tries again
+    logf("retire: F5 Remove frees slot %u now (modmee.ini remove_now=1)",unsigned(m::index32));
+    g_retired=true;
+    core_shutdown();
+    return 1;
+}
 VISE_PLUGIN_SHUTDOWN(const vise_host_api_v1*){
+    if(g_retired)return;  // (retired by F5 Remove: everything was given back then)
     photo::stream10::off();
     ai::mage::atlas::stop();
     photo::cameraOff();

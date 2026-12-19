@@ -117,6 +117,64 @@ void su_who_card(CcView& v, int pic, const std::string& name, const std::string&
     if (g_sul.on && act == A_WHO_CARD && g_sul.slot == (arg == 4 ? 3 : arg))
         v.rows.back().frac = 1.f;  // its card shows that it is loading
 }
+// ui3 (12-19, the owner: "Think hard about interactions and make the options streamlined"): the Character page's 8 places of
+// saved characters, as a strip of tiles under the who cards. Enter / A / a click on a used place tries it on (one undo step);
+// KEEP, or Enter / A on it again, keeps it; Esc / B takes it back off. An empty place saves the look into that place; SAVE LOOK
+// takes the next empty one. A used place is written over only through its MORE (the Menu key, the pad's X, its ...) ->
+// Replace, pressed twice. Saved characters past place 8 stay on the Saved characters page (a row here leads there).
+// Its words: "Saved looks N/8", "Look N" (SU_STRIP_N, su_look_title: creator.inc, by Ui3Try).
+bool su_ui3_try_live()  // the saved character tried on is still the look's last step (no edit, undo or switch since)
+{
+    return g_ui3_try.n && g_ui3_try.who == g_cc_who && g_cc_undo.size() == g_ui3_try.depth && !g_cc_undo.empty() &&
+           g_cc_undo.back().what == g_ui3_try.what;
+}
+void su_slot_strip(CcView& v, const std::string& who)
+{
+    const CcSlot* at[SU_STRIP_N + 1] = {};
+    int used = 0, past = 0;
+    for (const CcSlot& s : g_cc_slots)
+        if (s.n >= 1 && s.n <= SU_STRIP_N)
+            at[s.n] = &s, ++used;
+        else
+            ++past;
+    if (g_ui3_try.n && !su_ui3_try_live())
+        g_ui3_try = {};  // (changed since: what is on now is the look)
+    if (g_ui3_slot_more && (g_ui3_slot_more > SU_STRIP_N || !at[g_ui3_slot_more]))
+        g_ui3_slot_more = 0;
+    char b[96];
+    snprintf(b, sizeof b, "Saved looks  %d/%d", used, SU_STRIP_N);
+    cc_row(v, 2, b);
+    auto fold = [&](int n) {  // a used place's MORE, under its line
+        const CcSlot& s = *at[n];
+        const bool armed = g_ui3_arm_n == n && g_now - g_ui3_arm_t < 4.0;
+        cc_row(v, 2, su_look_title(s.custom, s.n) + ": more");
+        cc_row(v, 0, "Replace with this look", A_UI3_SLOT, 0, armed && g_ui3_arm_op == 0 ? "press again" : "press twice");
+        v.rows.back().transaction = g_cc_who;
+        cc_row(v, 0, "Rename", A_UI3_SLOT, 1, "type a new name");
+        v.rows.back().transaction = g_cc_who;
+        cc_row(v, 0, "Load only a part", A_UI3_SLOT, 3, "face, body, hair, clothes...");
+        v.rows.back().transaction = g_cc_who;
+        cc_row(v, 0, "Remove", A_UI3_SLOT, 2, armed && g_ui3_arm_op == 2 ? "press again" : "press twice");
+        v.rows.back().transaction = g_cc_who;
+    };
+    for (int n = 1; n <= SU_STRIP_N; ++n) {
+        if (const CcSlot* s = at[n]) {
+            const bool trying = g_ui3_try.n == n && g_ui3_try.page == P_WHO;
+            cc_row(v, 8, su_look_title(s->custom, s->n), A_SLOT, n, trying ? "trying on" : who + " - " + s->label, g_ui3_slot_more == n);
+            v.rows.back().pic = 3;
+            v.rows.back().sub = s->label;
+        } else {
+            cc_row(v, 8, "Save here", A_SLOT_NEW, n, "Empty place " + std::to_string(n));
+            v.rows.back().pic = 6;
+        }
+        v.rows.back().gx = (n - 1) % 4;
+        v.rows.back().transaction = g_cc_who;
+        if (n % 4 == 0 && g_ui3_slot_more > n - 4 && g_ui3_slot_more <= n)
+            fold(g_ui3_slot_more);
+    }
+    if (past)
+        cc_row(v, 0, "All saved looks", A_UI3_SLOT, 4, std::to_string(past) + " more past Look " + std::to_string(SU_STRIP_N));
+}
 void su_who_build(CcView& v)
 {
     v.keys = "Type to search   Up/Down choose   Enter: switch   PgUp/PgDn page   Esc or F5 close";
@@ -169,6 +227,12 @@ void su_who_build(CcView& v)
                 su_who_card(v, 3, ps.label, b, A_PE_SLOT, static_cast<int>(i), false), ++shown;
             }
         }
+    } else if (!g_npc_browse && cc_ui3_on() && q.empty()) {  // ui3: the strip of 8 places
+        if (g_now - g_cc_slots_at > 3.0)
+            cc_slots_scan();
+        su_slot_strip(v, ed == 2 ? "Jason" : "Lucia");
+        ++shown;
+        v.keys = "Type to search   Arrows choose   Enter: try on, again: keep   Menu or pad X: more   Esc: back   F5 close";
     } else if (!g_npc_browse) {
         if (g_now - g_cc_slots_at > 3.0)
             cc_slots_scan();
@@ -193,6 +257,8 @@ void su_who_build(CcView& v)
     }
     if (!shown)
         cc_row(v, 4, "Nobody here fits '" + g_cc.search + "'. Clear the search box, or open 'Any person' to search everyone.");
+    else if (cc_ui3_on() && q.empty() && !g_pe.on && !g_npc_browse)
+        cc_row(v, 4, "A card switches who is in the editor. A saved character is tried on first: Enter or KEEP keeps it, Esc goes back.");
     else
         cc_row(v, 4, "One click or Enter switches. What you changed on the one in the editor stays on them.");
 }
@@ -633,6 +699,17 @@ void su_hc_recent_push(int t, int h, int s, int v)
     r.insert(r.begin(), c);
     if (r.size() > 8)
         r.resize(8);
+}
+// ui3 (12-19): a colour of the recent row (the list keeps its order while Left / Right go through it: no push here)
+void su_hc_recent_pick(int t, int chip)
+{
+    if (t < 0 || t >= HC_N || g_pe.on || chip < 0 || chip >= static_cast<int>(g_su_hc_recent[t].size()))
+        return;
+    const std::array<int, 3> c = g_su_hc_recent[t][static_cast<size_t>(chip)];
+    if (!su_hc_paint(t, c[0], c[1], c[2], A_HC_RECENT))
+        return;
+    g_cc_note = std::string(t ? hc_target_title(t) : "The hair") + ": " + hc_words(c[0], c[1], c[2]) + ", a colour used before (Undo goes back).";
+    logf("ui3: any colour - %s recent %d", t ? hc_target_name(t) : "hair", chip);
 }
 std::string su_hc_recent_text(int t)
 {

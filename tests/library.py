@@ -126,6 +126,7 @@ void choose(int act,int arg,int chip=-1){
     }
 }
 bool g_npc_browse=false;
+struct { bool ui3=false; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 struct CcRow {
     int arg=-1, pic=0;
     std::string count;

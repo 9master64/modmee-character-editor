@@ -1,11 +1,12 @@
 // Clothes page. Network results cannot issue actions. Only Try reaches
 // the regular wardrobe edit transaction, after all selected rows revalidate.
+bool wd_outer_eligible(Item);
 namespace gf {
 using namespace gtafits;
 struct Pick {
     int arg=-1;
     std::string reason;
-    bool adapted=false,conflict=false,chosen=false;
+    bool adapted=false,conflict=false,chosen=false,named=false,idOnly=false,failed=false;
 };
 struct Screen {
     bool open=false,loading=false;
@@ -28,33 +29,95 @@ std::string fullName(const wd::Piece& p) {
     if(p.var)s+=" ("+std::string(wd::STR[p.var])+")";
     return s;
 }
+// GTAFits labels keep Latin accents (an acute e in Ombre). Wardrobe names are ASCII.
+std::string plain(const std::string& s) {
+    static constexpr char latin[]="AAAAAA\0CEEEEIIII\0NOOOOO\0OUUUUY\0\0aaaaaa\0ceeeeiiii\0nooooo\0ouuuuy\0y";
+    static_assert(sizeof latin==65);
+    std::string o;
+    for(size_t i=0;i<s.size();++i){
+        const auto c=static_cast<unsigned char>(s[i]);
+        const auto d=i+1<s.size()?static_cast<unsigned char>(s[i+1]):0u;
+        if(c==0xC3 && d>=0x80 && d<=0xBF && latin[d-0x80]){o+=latin[d-0x80];++i;}
+        else o+=s[i];
+    }
+    return o;
+}
+// A clothing or accessory ID this wardrobe does not list: accept the one
+// garment with exactly the shop name, preferring this body's cut.
+const wd::Piece* byName(const std::string& label,int target) {
+    const wd::Piece* hit[2]{};
+    int n[2]{};
+    for(auto& p:wd::PIECES){
+        if(!p.name || !su_outfit_kind(p.cat) || fullName(p)!=label)continue;
+        const int own=!p.sex || p.sex==target ? 0:1;
+        hit[own]=&p;++n[own];
+    }
+    return n[0]==1 ? hit[0] : !n[0] && n[1]==1 ? hit[1] : nullptr;
+}
 Pick resolve(const Tag& t,int owner,int target) {
     auto miss=[](const char* msg){return Pick{-1,msg};};
-    auto src=t.hash?wd_find(t.hash):nullptr;
-    if(!src || !src->name)return miss("ID unavailable");
-    if(fullName(*src)!=t.label)return miss("Name or colour mismatch");
-    if(!su_outfit_kind(src->cat))return miss("Outside Clothes and accessories");
+    if(!t.hash)return miss("No item ID");
+    const auto label=plain(t.label);
+    auto src=wd_find(t.hash);
+    const bool named=!src && (src=byName(label,target));
+    if(!src)return miss("ID unavailable");
+    // A few catalog IDs carry only a colour, or nothing, as their name.
+    // The ID itself is exact; still compare the colour where there is one.
+    const bool idOnly=!src->name;
+    if(idOnly ? src->var && !label.ends_with(fullName(*src)) : fullName(*src)!=label)
+        return miss("Name or colour mismatch");
+    // A look can include the barber, beauty and tattoo pages as well.
+    if(!su_outfit_kind(src->cat) && !(src->cat>=31 && src->cat<=38) && src->cat!=41)
+        return miss("Outside this wardrobe");
     auto exact=src;
     if(src->sex && src->sex!=target){
         if(owner==3 || !wd_garment(src->cat))return miss("Other character");
+        if(idOnly)return miss("No matching cut");
         exact=nullptr;
         for(auto& p:wd::PIECES)
             if(p.cat==src->cat && p.sex==target && p.name==src->name && p.var==src->var){
-                if(exact)return miss("Ambiguous variant");
-                exact=&p;
+                // The same name and colour twice is one choice only if both
+                // cuts take the same places.
+                if(exact && wd_places(exact->h)!=wd_places(p.h))return miss("Ambiguous variant");
+                if(!exact)exact=&p;
             }
         if(!exact)return miss("No matching cut");
     }
     if(!target || !wd_fits(*exact,3-target))return miss("Other character");
-    if(!wd_usable(*exact)||wd_hidden_fit(exact->h))return miss("Unavailable in this wardrobe");
+    if(!wd_usable(*exact))return miss("Unavailable in this wardrobe");
     if(wd_places(exact->h).empty())return miss("Unknown clothing slot");
-    return {int(exact-wd::PIECES),{},src!=exact};
+    Pick r{int(exact-wd::PIECES),{},src!=exact};
+    r.named=named;r.idOnly=idOnly;
+    // A piece the game dropped in an earlier fitting may have been pushed
+    // off by that combination. Keep it selectable, but not selected.
+    r.failed=wd_hidden_fit(exact->h);
+    return r;
 }
 bool clash(int a,int b){
     if(a<0||b<0)return false;
     int x=wd_arg_kind(a),y=wd_arg_kind(b);
-    return x==y || (modmee::wardrobe::blocked(x)&wd_bit(y)) ||
-        wd_share_place(wd_places(wd_arg_item(a).h),wd_places(wd_arg_item(b).h));
+    const auto p=wd_arg_item(a),q=wd_arg_item(b);
+    if(p.h==q.h || (x==y && !wd_stack(x)))return true;
+    if(x==38 && y==38)return false; // projection regions can carry multiple designs
+    if((x==17 && y==18)||(x==18 && y==17))return true;
+    if((wd_alternatives(x)&wd_bit(y)) && !wd_separate_layers(x,p,y,q))return true;
+    if(!wd_share_place(wd_places(p.h),wd_places(q.h)))return false;
+    // Only the Layered renderer can supply a second garment in the same slot.
+    return !(x!=y && wd_additive(x) && wd_additive(y) && wd_slot(p.h)==wd_slot(q.h) &&
+             wd_outer_eligible(p) && wd_outer_eligible(q));
+}
+// Whose piece this is: 1 this character's, -1 the partner's, 0 either.
+// On couple pages a piece is this character's when only this body can wear
+// the cut, or when the page tags it for this character alone. Shared
+// pieces stay available for manual assignment.
+// (A lead number is the other character's body number.)
+int whose(size_t i){
+    const auto& p=ui.picks[i];
+    if(ui.outfit.lead!=3)return 1;
+    if(p.arg<0)return 0;
+    if(!wd_fits(wd::PIECES[p.arg],ui.lead))return 1;
+    const int who=i<ui.outfit.tags.size()?ui.outfit.tags[i].who:0;
+    return who==ui.lead?1:who==3-ui.lead?-1:0;
 }
 void match(){
     ui.lead=lead();ui.picks.clear();++revision;
@@ -62,7 +125,17 @@ void match(){
     for(auto& t:ui.outfit.tags)ui.picks.push_back(resolve(t,ui.outfit.lead,ui.lead));
     for(size_t i=0;i<ui.picks.size();++i)for(size_t k=0;k<i;++k)
         if(clash(ui.picks[i].arg,ui.picks[k].arg))ui.picks[i].conflict=ui.picks[k].conflict=true;
-    for(auto& p:ui.picks)p.chosen=p.arg>=0 && !p.conflict && ui.outfit.lead!=3;
+    for(size_t i=0;i<ui.picks.size();++i){
+        auto& p=ui.picks[i];
+        if(p.arg<0||p.failed||whose(i)!=1)continue;
+        // Preselect unless it competes with a piece that may be this
+        // character's too. A rival the page tags for the partner alone
+        // does not count.
+        bool free=true;
+        for(size_t k=0;k<ui.picks.size()&&free;++k)
+            if(k!=i && clash(p.arg,ui.picks[k].arg) && (ui.picks[k].chosen||whose(k)!=-1))free=false;
+        p.chosen=free;
+    }
 }
 void jump(int sel=1){++revision;++g_cc.top;g_cc.sel=sel;}
 void close(){
@@ -139,12 +212,15 @@ void apply(){
     }
     // Same category replacement as saved outfits, leaving other categories alone.
     // Do not toggle an already worn piece off, even in Layered mode.
+    std::map<int,std::vector<Item>> rows;
+    for(auto a:args)rows[wd_arg_kind(a)].push_back(wd_arg_item(a));
     auto next=g_wear;
-    for(auto a:args)su_put(next,wd_arg_kind(a),{wd_arg_item(a)});
-    for(auto a:args)if(!next.has(wd_arg_kind(a))||next.kinds.at(wd_arg_kind(a))!=std::vector<Item>{wd_arg_item(a)}){
+    for(const auto& [k,row]:rows)su_put(next,k,row);
+    const auto blocked=wd_blocked_layers(next);
+    for(const auto& [k,row]:rows)if(!next.has(k)||next.kinds.at(k)!=row||(blocked&wd_bit(k))){
         g_cc_note="These pieces cannot be combined. Nothing applied.";return;
     }
-    if(next.kinds==g_wear.kinds){g_cc_note="Already selected.";return;}
+    if(next.kinds==g_wear.kinds && next.tattoo_off==g_wear.tattoo_off){g_cc_note="Already selected.";return;}
     g_wear=std::move(next);
     wd_changed("Trying "+std::to_string(args.size())+" pieces. Undo before closing F5 to revert.");
     ++revision;
@@ -199,16 +275,20 @@ bool rows(CcView& v){
             if(!compatible())cc_row(v,4,"Wrong lead or body. Switch to the matching character to try this outfit.");
             else if(!indexed())cc_row(v,4,"Waiting for the wardrobe index. Close F5 once in free roam if needed.");
             else {
-                cc_row(v,4,"Choose one per conflict. Only selected categories change. Undo before closing F5 to revert.");
-                if(o.lead==3)cc_row(v,4,"Couple outfit. Select pieces for the current lead.");
+                cc_row(v,4,"Review clothes, hair and body art. Undo before closing F5 to revert.");
+                if(o.lead==3)cc_row(v,4,"Couple outfit. Pieces tagged for this character are selected. Choose shared pieces.");
             }
             for(size_t i=0;i<o.tags.size();++i){
                 auto& t=o.tags[i];
                 if(!compatible()||i>=ui.picks.size()){cc_row(v,4,t.label);continue;}
                 auto& p=ui.picks[i];
                 if(p.arg<0){cc_row(v,4,t.label+"  /  "+p.reason);continue;}
-                std::string hint=p.chosen?"Selected":p.conflict?"Conflict - choose one":"Off";
+                std::string hint=p.chosen?"Selected":p.conflict?"Alternative - choose one":"Off";
                 if(p.adapted)hint+=ui.lead==1?" / Jason cut":" / Lucia cut";
+                if(p.named)hint+=" / same name, other ID";
+                if(p.idOnly)hint+=" / ID match";
+                if(p.failed)hint+=" / did not stay on last time";
+                if(whose(i)==-1)hint+=ui.lead==1?" / tagged for Lucia":" / tagged for Jason";
                 cc_row(v,0,t.label,Toggle,int(i),hint+"   /   "+WD_SHORT[wd_arg_kind(p.arg)],p.chosen);
                 v.rows.back().pic=97;
             }

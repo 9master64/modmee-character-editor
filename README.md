@@ -9,13 +9,25 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
 
-## 0.40.1 · Find a look or make your own
+## 0.41.0 · Find a look or make your own
 
-**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.40.1/ModmeeCharacterEditor-0.40.1-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.40.1) · [Install or upgrade](#install)
+**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.41.0/ModmeeCharacterEditor-0.41.0-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.41.0) · [Install or upgrade](#install)
 
-**Fixed in 0.40.1**
+**New in 0.41.0**
 
-Loading a full character under **F5 → Saved characters** could show the saved look in the preview and leave the player in their previous clothes when F5 closed. The fix also covers selecting the same slot again. Existing saves keep their format. Tested offline with both story leads.
+- **Story and mission outfits.** A story or mission outfit could leave Jason or Lucia hollow, without a face, head or body ([#54](https://github.com/Modmee/modmee-character-editor/issues/54), [#40](https://github.com/Modmee/modmee-character-editor/issues/40), [#35](https://github.com/Modmee/modmee-character-editor/issues/35)). Modmee now adds only the missing parts after the game's garments, so the mission clothes stay on. `hollow_fix=0` in `modmee.ini` restores the previous behaviour.
+- **Vodka 0.8.1.** The face sliders recognise the Vodka 0.8.1 renderer again, so face edits can refresh live.
+- **New F5 layout.** Pages are grouped on one rail with a single status line and a shorter top bar. Esc or B steps back one level. Every slider shows its value. Saved outfits and saved characters appear as tiles. `ui3=0` in `modmee.ini` restores the previous layout.
+- **F5 → Models.** Import a permitted local model as a playable character or as clothing, or search Sketchfab. **Your imported characters** lists each slot with its picture and credit. **Remove** moves a character out of the plugins folder without deleting it. At 8 of 8, **Import as character** asks which character to replace. Adding the character needs the optional character setup below. [Models guide](GARMENT-STUDIO.md#browse-models)
+- **GTAFits.** A shirt can go over a bra, and other pairs the game wears in separate places stay together, such as a jacket over a dress. Whole looks now include hair, makeup, nails and tattoos. Couple looks preselect the pieces the page tags for your character.
+- **Phone on taller bodies** ([#38](https://github.com/Modmee/modmee-character-editor/issues/38)). With `phone_cam=1` in `modmee.ini`, the camera keeps the phone in view on a body taller than the character's own. It is off by default.
+- **Saved characters.** Includes the 0.40.1 fix: a full character loaded under **F5 → Saved characters** keeps its saved clothes when F5 closes.
+
+**Character import needs an optional setup.** **I have permission / Add character** runs the character tools from this release's `tools` folder. They need 64-bit Python 3.12 with NumPy, SciPy and Pillow, the six decoded rig files and three user environment variables: `MODMEE_MODEL_PYTHON`, `MODMEE_CHARACTER_PACK` and `MODMEE_FR1_RIG`. Without them the import stops with `Could not finish: Set MODMEE_MODEL_PYTHON, MODMEE_CHARACTER_PACK and MODMEE_FR1_RIG. See GARMENT-STUDIO.md.` The character preview, clothing import and fitting work without this setup. [Playable character setup](GARMENT-STUDIO.md#playable-characters)
+
+**Experimental.** Sketchfab sign-in opens in Modmee's own window. Signed-in downloads use the download the Sketchfab website offers, not Sketchfab's Download API. They have been checked in the game for clothing: downloaded models were fitted and saved as clothing. `remove_now=1` in `modmee.ini` frees a loaded imported character's slot at once. It is off by default, works only for characters imported with 0.41.0 and is untested in the game.
+
+**Known issues.** The log can show `IRIS: layout check failed at renderer +4f669b0`. Live iris colour changes may then not apply. A removed imported character that the game has already loaded keeps its slot until the next game start.
 
 Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like, or fit your own model to Lucia or Jason.
 
@@ -30,7 +42,7 @@ Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like
 
 **Bringing your own clothes?** Start with a self-contained GLB. Fit, preview and save locally. Wear needs Layered fit, free roam, a spare slot and matching files from your own game. FBX imports need local Blender. [Game file setup and format limits](GARMENT-STUDIO.md)
 
-**LMB users** should [review the launch settings](#more-in-0401) before installing. Setup disables three optimizations and FPS may drop.
+**LMB users** should [review the launch settings](#more-in-0410) before installing. Setup disables three optimizations and FPS may drop.
 
 **Upgrading from a previous version?** Close the game and launcher, back up saves and profiles, and extract the whole ZIP to a new folder. Run **Install Modmee.exe** against the existing VISE folder. Install the complete editor so the garment helper and host list match the core. Keep the extracted folder for **Undo last install**. The picture builder can retry in software and switch between Edge and Chrome.
 
@@ -54,7 +66,7 @@ Open **F5 → Clothes**. Browse community outfits, pick just the pieces you like
   <a href="#licence-and-credits">Credits</a>
 </p>
 
-## More in 0.40.1
+## More in 0.41.0
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included. See the [full notice](NOTICE-worldsmith.md) and **F5 → Settings → Credits**.
 
@@ -118,7 +130,7 @@ Hair collision and rig fitting stay active. Skeleton measurement logging is off 
 
 - **Classic is the default.** It uses the game's clothing slots. A saved clothing mode still takes precedence. On a clothing card, click once to try on the piece. Choose **Keep** before closing F5 to apply it. Closing F5 during a try-on cancels the preview.
 - **Lucia and Jason** are available under **Story Bodies** in the body picker. Preview the body, then choose **Apply body** or cancel.
-- **Custom characters** prefer a working copy when a replacement has no usable meshes. If an existing numbered module needs updating, close the game and [refresh that slot](tools/README.md#import-a-playable-character). Keep a backup of your models.
+- **Imported characters** prefer a working copy when a replacement has no usable meshes. If an existing numbered module needs updating, close the game and [refresh that slot](tools/README.md#import-a-playable-character). Keep a backup of your models.
 - **Experimental layering is off by default.** Enable it under **F5 → Settings → Wardrobe → Layered clothing**. Up to four extra garments can follow a regular lead. A tee over a dress can clip at the waist and separate from the back while walking. Extra layers can reduce FPS. Switch back to **Off** to hide extra garments and keep your saved picks.
 - **Build pictures** includes the 0.37.2 [download fix](tools/previews/README.md). Verified downloads can be reused.
 - **Tattoos** can try a pair of compatible single designs in the same placement on a regular lead. Select the second design in F5 and close the editor to apply. The editor checks the preview before reusing the pair. Opaque designs can still hide each other. Saved selections stay separate.
@@ -142,7 +154,7 @@ Imported characters have a separate **Clothes → Game wardrobe → Clothing fit
 
 The editor reduces repeated skeleton checks when a preview copy lacks facial bones. To test for stutter, repeat the same route on the same save with F5 closed, then with F5 open. If a hitch persists, use **Save local diagnostic report** and include the runner version and the action that triggered it. Live frame pacing still needs testing.
 
-In free roam as Lucia or Jason, open **F5 → Character → Custom characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for same-session retries and Jason.
+In free roam as Lucia or Jason, open **F5 → Character → Imported characters**, choose your model, then select **Play as [name]**. The panel shows progress and opens directly on **Body**. Esc cancels a pending load. Existing numbered modules need an [update](tools/README.md#import-a-playable-character) for same-session retries and Jason.
 
 - Open **Face**, **Body**, the regional tabs, **Proportions**, **Fit** or **Clothes**. Drag a slider and right-click to reset it. The standard set includes 33 face controls, regional fat and muscle, proportions, height, shoulder width and arm length. Compatible models add iris, pupil, teeth and garment sliders. It changes the imported mesh from its original positions. Missing landmarks or bones limit which edits can be made. The results can differ from the original character’s morphs.
 - A new fit starts with the active lead’s body settings. **Use Lucia body** or **Use Jason body** copies those values again. **Character → Save fit** stores changes separately for this model and lead. Undo and Redo affect this session. F5 or Esc closes the controls and keeps the model in play. Press F5 to resume or choose **Character → Return to Lucia** or **Return to Jason** to end the session.
@@ -1025,6 +1037,10 @@ always agree.
 | `dress_gate` | 1 (the default): when the game dresses the played character, the look and the picks go into its outfit before it shows. 0 switches that off: the look is put back after the game's change, as before 0.24.0. |
 | `body_swap` | 1: a whole look of the other sex plays on that person's own body (see Whole looks; new in 0.25.0). 0, the default, keeps it on your character's own body. |
 | `hair_hit` | 1 (the default; new in 0.30.0): the shapes the game's hair collides with grow with the played character's size, so long hair stays on the shoulders and back of a tall character. 0 leaves the game's own hair collision. On another game version it checks the game's code first and stays off when it differs (one log line: `hair hit: off - ...`). |
+| `hollow_fix` | 1 (the default; new in 0.41.0): when a story or mission outfit leaves Jason or Lucia without a face, head or body, Modmee adds only the missing parts after the game's garments. 0 switches that off. |
+| `phone_cam` | 0 (the default; new in 0.41.0). 1: while the phone is out on a body taller than the character's own, the camera moves with the body so the phone stays in view. 2: the hips come down while the phone is out. 3: the camera rises with the hips only. |
+| `ui3` | 1 (the default; new in 0.41.0): the grouped F5 layout. 0 restores the previous layout. |
+| `remove_now` | 0 (the default). Experimental, new in 0.41.0: 1 lets **Remove** free a loaded imported character's slot at once. Works only for characters imported with 0.41.0. Untested in the game. |
 | `pad_lock` | The default value of 1 asks the game to pause player controls while F5 is open. Set it to 0 to disable Modmee's game input lock and per-frame action requests. |
 | `close_hold` | New in 0.31.0: after the editor closes, the played character stays hidden at most this many seconds (default 1.5; up to 4 after "Back to the original") until what the close puts on is on, so they show already dressed. 0: shown at once. |
 | `look_clothes` | Set to 1 (default) to include the person's outfit when picking their look. Set to 0 to keep your wardrobe on compatible bodies. |

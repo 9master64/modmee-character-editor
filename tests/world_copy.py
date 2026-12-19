@@ -29,6 +29,12 @@ code = fixture[:fixture.index("namespace vise {")] + r'''
 #include <unordered_set>
 #include "people_tags.inc"
 #include "core/snapshot.hpp"
+#ifndef HOLLOW_LEVEL
+#define HOLLOW_LEVEL 1  // hollow_fix default for the harness's other users (world_authority.py)
+#endif
+#ifndef HOLLOW_CUT
+#define HOLLOW_CUT 0    // modmee.ini hollow_cut (GUESS H-CUT, private, off by default)
+#endif
 using SavedSnapshot=modmee::Snapshot<Item>;
 using SnapshotKind=SavedSnapshot::Kind;
 namespace vise {
@@ -40,7 +46,7 @@ using namespace story_body;
 double g_now;
 uint32_t g_load_over_gen=1, g_ol_file_generation=0;
 struct { bool custom_looks=true, enabled=true, body_meshes=true, stand=false; uint64_t src_model=123; std::set<uint32_t> remove; } g_cfg;
-struct { uint32_t who=0; } g_ol;
+struct { uint32_t who=0; List items; } g_ol;
 struct { bool on=false, open=false; uintptr_t ptr=0; } g_cc,g_pe,g_subj;
 enum class Stage { Ready };
 auto g_stage=Stage::Ready;
@@ -163,6 +169,13 @@ bool wd_at_work(){return false;}
 const char* gt_why_not(uint32_t,bool){return g_load_screen||saving||g_cc.open||g_subj.on?"blocked":"";}
 const char* bs_unsafe(H,bool){return unsafe||fade||cut?"busy":"";}
 List story_appearance(H){return appearance;}
+// hollow_fix (b) doubles: the dress_gate=0 change event, the companion path's own request, orig.inc's level-2 record flag
+bool g_load_now,companionBusy;
+uint32_t outfitId=0;
+int recordDue=0;
+uint32_t equipped_outfit(H){return outfitId;}
+bool companion_busy(uintptr_t){return companionBusy;}
+void orig_record_due(uint32_t){++recordDue;}
 struct Copy {uintptr_t ptr; H h;};
 std::vector<Copy> g_cc_orphans,g_cc_made;
 ''' + section(creator,'extern bool g_gt_on, g_gt_test, g_game_cut, g_story_editor_hide;', 'void wself_tick()') + section(
@@ -187,6 +200,7 @@ List lost(List row){
     return row;
 }
 int main(){
+    setvbuf(stdout,nullptr,_IONBF,0);  // an assert must not swallow the lines before it
     int failures=0,total=0;
     const Item mission{0x41bc0fed,17};
     const List look={{0x00363B81,base},{0x011D3ED8,base},{0x0182B7AA,base}};
@@ -202,11 +216,32 @@ int main(){
         g_editor_peds.clear();rejected.clear();logs.clear();
         w.items=look;w.ctl={{1,1}};w.gen=1;worn=stock_body(who);
         g_people[0].first="synthetic_unknown";
+        companionBusy=g_load_now=false;g_gt_on=true;outfitId=0;recordDue=0;
     };
     auto check=[&](const char* name,const List& want,int writes=0,bool evidence=true){
         const bool ok=worn==want && applies==writes && !live && evidence;
         ++total; failures+=!ok;
         printf("%s %s (requests=%d applies=%d worn=%zu)\n",ok?"PASS":"FAIL",name,requests,applies,worn.size());
+        if(!ok) for(size_t i=logs.size()>8?logs.size()-8:0;i<logs.size();++i) printf("  log: %s\n",logs[i].c_str());
+    };
+    // hollow_fix: tests/world_copy.py runs this program at level 1 (default) and at level 0 (= live/main 9f6e152).
+    g_hollow_fix=HOLLOW_LEVEL;
+    g_hollow_cut=HOLLOW_CUT;
+    const bool fix=g_hollow_fix>0, inCut=fix && g_hollow_cut;  // inCut: the fill goes on during a cut (GUESS H-CUT)
+    printf("hollow_fix=%d hollow_cut=%d\n",g_hollow_fix,int(g_hollow_cut));
+    auto run=[](int n){while(n--)tick();};
+    // hollow_fix (b): the outfit kept as the exact prefix (every garment, variant and order), the added anatomy after it.
+    auto with=[](List row,const List& tail){row.insert(row.end(),tail.begin(),tail.end());return row;};
+    // the stock pieces of the anatomy places the row lacks, in stock-table order
+    auto stockTail=[](uint32_t who,const List& row){
+        List t;
+        for(const Item& x:stock_body(who))
+            if(essential(place(x.h)) && std::none_of(row.begin(),row.end(),[&](Item i){return place(i.h)==place(x.h);}))
+                t.push_back(x);
+        return t;
+    };
+    auto logged=[](const char* text){
+        return std::count_if(logs.begin(),logs.end(),[&](const std::string& l){return l.find(text)!=std::string::npos;});
     };
     const auto ownL=stock_body(PERSCHAR_LUCIA);
     const auto partial=[&]{auto a=lost(ownL);a.push_back({0x07d27af3,base});return a;}();
@@ -244,11 +279,19 @@ int main(){
     start();tick();++actor.hi;++g_other_dresses.seq;worn=intact;tick();tick();tick();check("reused actor address",intact);
     start();cut=true;worn=partial;tick();cut=false;tick();tick();check("partial game body does not authorize a redress",partial);
     start();worn=lost(ownL);worn.push_back(mission);auto scripted=worn;++g_other_dresses.seq;
-    tick();tick();tick();check("repair cannot drop a mission garment",scripted);
+    tick();tick();tick();
+    if(fix){  // hollow_fix (b): a hollow body fails; the mirror still never answers with its own clothes
+        assert(applies==0);run(20);
+        check("repair cannot drop a mission garment: whole body, garment kept",with(scripted,look),1,
+              requests==1 && logged("fill verified on the outfit")==1);
+    } else check("repair cannot drop a mission garment (live/main: left hollow)",scripted);
     start();worn=scripted;w.items.push_back({mission.h,18});++g_other_dresses.seq;
-    tick();tick();tick();check("repair cannot change a mission variant",scripted);
+    tick();tick();tick();
+    if(fix){assert(applies==0);run(20);check("repair cannot change a mission variant: whole body, variant kept",with(scripted,look),1,requests==1);}
+    else check("repair cannot change a mission variant (live/main: left hollow)",scripted);
     start();worn=scripted;w.items.push_back(mission);++g_other_dresses.seq;
     tick();tick();tick();check("existing compatible full-strip repair",w.items,1);
+    run(20);check("full-strip repair: no second write by the fill",w.items,1,requests==1);
     start();g_editor_peds[2]=0;tick();tick();check("editor isolation",ownL);
     start();g_people[0].first="a_f_y_example";tick();tick();check("dedicated companion bypasses mirror",ownL);
     start();ready=false;tick();g_now+=16;tick();check("timeout releases pending",ownL);
@@ -279,7 +322,10 @@ int main(){
         cut=true;tick();
         ++g_other_dresses.seq;worn=row;appearance=remnant;
         ticks(79);
-        assert(!requests && !applies && !live);
+        // hollow_fix (b), GUESS H-CUT: a hollow row gets the selected look's anatomy in the cut (garments kept, nothing
+        // waits for WorldGap's post-cut completion). WorldGap's own rows (legs kept) and live/main: no write in the cut.
+        if(inCut && wself_hollow_completes(other,row)) assert(requests==1 && applies==1 && !live && worn==with(row,look));
+        else assert(!requests && !applies && !live);
         cut=false;
     };
     scene(remnant);
@@ -291,7 +337,8 @@ int main(){
     scene(missionRow);ticks(20);
     check("preserve exact mission variant and order",complete(missionRow),1);
     cut=true;tick();++g_other_dresses.seq;worn=lost(ownL);tick();cut=false;ticks(40);
-    check("second strip still capped per load",lost(ownL),1,requests==1);
+    if(fix) check("second strip in this load: WorldGap once, the fill adds the look's anatomy",with(lost(ownL),look),2,requests==2);
+    else check("second strip still capped per load",lost(ownL),1,requests==1);
     scene(remnant);ticks(5);worn=ownL;ticks(40);
     check("streaming recovers",ownL,0,requests==0);
     scene(ownL);ticks(40);check("intact native",ownL,0,requests==0);
@@ -376,7 +423,10 @@ int main(){
     auto unchanged=[&](const char* name){
         ready=true;
         ticks(76);
-        check(name,outfit,0,requests<=1 && w.items==selected && g_src_items==selected);
+        // hollow_fix (b): these guards still stop WorldGap's stock completion; the hollow outfit then gets the selected
+        // look's anatomy from the fill (garments, variants and order kept, the choice untouched)
+        if(fix) check(name,with(outfit,look),1,requests<=2 && w.items==selected && g_src_items==selected);
+        else check(name,outfit,0,requests<=1 && w.items==selected && g_src_items==selected);
     };
     beginMission({});unchanged("missing appearance");
     beginMission(ownL);unchanged("appearance already complete");
@@ -407,18 +457,33 @@ int main(){
     filled.insert(filled.end(),{{0x9b098d4e,base},{0x144e6ee3,base},{0x07d27af3,base},{0x492eee75,base}});
     for (const auto& app:{bare,outfit}) {
         beginMission(app);
-        ticks(6);assert(!live && !requests && !applies);
-        ticks(2);assert(live && requests==1 && !applies && built==filled);
-        ready=true;tick();
-        check(app==bare ? "native evidence only" : "native and mission evidence",filled,1,
-            requests==1 && own(other,inspect(worn)) && g_cfg.enabled && w.items==selected && g_src_items==selected);
+        if(fix){  // filled in the cut (hollow_cut=1, GUESS H-CUT) or at the cut's end (default): WorldGap stands down
+            ready=true;ticks(8);
+            check(app==bare ? (inCut ? "native evidence only: filled in the cut, no WorldGap after it" :
+                                       "native evidence only: filled at the cut's end, no WorldGap after it") :
+                  (inCut ? "native and mission evidence: filled in the cut, no WorldGap after it" :
+                           "native and mission evidence: filled at the cut's end, no WorldGap after it"),
+                  with(outfit,look),1,requests==1 && g_cfg.enabled && w.items==selected && g_src_items==selected &&
+                  logged("Lucia post-cut native completion queued")==0);
+        } else {
+            ticks(6);assert(!live && !requests && !applies);
+            ticks(2);assert(live && requests==1 && !applies && built==filled);
+            ready=true;tick();
+            check(app==bare ? "native evidence only" : "native and mission evidence",filled,1,
+                requests==1 && own(other,inspect(worn)) && g_cfg.enabled && w.items==selected && g_src_items==selected);
+        }
+        // a strip just before the cut ends: the fill's readback falls after it - the same body as in the cut (the
+        // look's), never WorldGap's stock one on top of it
         cut=true;tick();++g_other_dresses.seq;worn=outfit;ticks(6);cut=false;ticks(32);
-        check("no second completion on this handle",outfit,1,requests==1);
+        if(fix) check("second strip at the end of a cut: the fill again, the same body",with(outfit,look),2,
+                      requests==2 && logged("Lucia post-cut native completion queued")==0);
+        else check("no second completion on this handle",outfit,1,requests==1);
     }
     beginMission(outfit);appearance.back()=mission;
     unchanged("same length, duplicate of first mission layer");
     beginMission(outfit);ticks(7);
-    ++appearance.back().v;tick();assert(!live);--appearance.back().v;
+    // (default hollow_cut=0: the request loading now is the fill's own, made at the cut's end - WorldGap stands down)
+    ++appearance.back().v;tick();assert(!live || (fix && !inCut && logged("anatomy queued")==1));--appearance.back().v;
     unchanged("temporary appearance variant change");
     beginMission(bare);ticks(7);std::swap(built[4],built[5]);
     unchanged("loaded collection reordered a mission layer");
@@ -426,6 +491,151 @@ int main(){
     unchanged("loaded stock anatomy variant changed");
     printf("%d/%d mission completion cases passed\n",total-failures,total);
     failures+=earlier;
+
+    // ---- hollow_fix (b), permanent (worker uo5s 12-19, hollow-mission-1219/ROOT-CAUSE.md). The #54 shapes for BOTH
+    // characters as the one not played: a NEW actor (or a dress event, or a cut) whose story/mission outfit has no
+    // face, head, torso or legs - with the stock remnants (stripped=1) and with one replaced by a look (stripped=0, the
+    // 09:33:26 / 09:38:41 / 09:50:31 rows). Every garment must stay with its variant and order; level 0 leaves them hollow.
+    const int hollowPrior=failures;
+    total=failures=0;
+    for(const uint32_t who:{PERSCHAR_LUCIA,PERSCHAR_JASON}){
+        const bool L=who==PERSCHAR_LUCIA;
+        std::string label;
+        auto nm=[&](const char* what){label=std::string(L?"Lucia: ":"Jason: ")+what;return label.c_str();};
+        const auto stockBody=stock_body(who);
+        auto row=lost(stockBody);
+        row.insert(row.begin()+2,mission);row.push_back({0x7998a2d4,23});  // one garment mid-list, one at the end
+        auto noRemnant=row;std::erase(noRemnant,Item{L?0x9d40f390u:0x8595c4c1u,base});
+        assert(hollow(who,row) && stripped(who,row) && hollow(who,noRemnant) && !stripped(who,noRemnant));
+        auto stockFill=[&](const List& r){return with(r,stockTail(who,r));};
+        assert(own(who,inspect(stockFill(row))) && stockFill(row).size()==row.size()+4);
+        // filled at level 1, untouched at level 0 (live/main)
+        auto expect=[&](const char* what,const List& filled,const List& hollowRow,int writes,bool evidence){
+            if(fix) check(nm(what),filled,writes,evidence);
+            else check(nm(what),hollowRow,0,requests==0);
+        };
+        // no look for the one not played (Lucia: no active source; Jason: no saved look in this harness)
+        auto quiet=[&]{start(who);g_cfg.enabled=false;run(4);assert(!applies);requests=applies=0;logs.clear();recordDue=0;};
+        auto spawn=[&](const List& r,bool event){quiet();++actor.hi;worn=r;if(event)++g_other_dresses.seq;};
+        spawn(row,false);run(40);
+        expect("S1 new actor, no cut, no dress event: stock anatomy added, garments kept",stockFill(row),row,1,
+               requests==1 && recordDue==1 && logged("fill verified on the outfit")==1);
+        spawn(row,true);run(40);
+        expect("S2 new actor + dress event",stockFill(row),row,1,requests==1);
+        spawn(noRemnant,false);run(40);
+        expect("S3 a stock remnant replaced (stripped=0, #54)",stockFill(noRemnant),noRemnant,1,requests==1);
+        spawn(noRemnant,true);run(40);
+        expect("S4 as S3 + dress event",stockFill(noRemnant),noRemnant,1,requests==1);
+        if(L){  // the selected look resolves on her model: its anatomy, not the stock one
+            start(who);run(4);assert(worn==look);requests=applies=0;
+            ++actor.hi;worn=noRemnant;run(40);
+            // the mirror's first decision on this actor is spent on keeping the garments: it does not put its whole
+            // list on after the fill either (that dropped the mission garment)
+            if(fix) check(nm("S5 look selected: the look's head and body added, garments kept, the mirror holds"),
+                          with(noRemnant,look),1,requests==1 && w.items==look && g_src_items==look &&
+                          logged("keeps the game's garments of a hollow outfit")==1);
+            else check(nm("S5 look selected (live/main: the mirror's whole look, the mission garments dropped)"),look,1,
+                       requests==1);
+            // stripped again with no dress event, no cut, no new look: no edge - nothing until the next one (owner 12-11:
+            // no polled re-applies); the mirror's decision for this change is spent too
+            worn=noRemnant;run(40);
+            check(nm("L1 stripped again with no dress event: no edge, no poll"),noRemnant,1,requests==1);
+            // a new look chosen while she is hollow (review 12-19, finding 5): an edge - the NEW look's head and body,
+            // the garments kept; live/main puts the new look on whole (the mission garments dropped)
+            const List look2={{0x0014EF91,base},{0x0001DC74,base},{0x00028212,base}};
+            w.items=g_src_items=look2;++w.gen;run(40);
+            if(fix) check(nm("L2 a new look while hollow: the new look's head and body added, garments kept"),
+                          with(noRemnant,look2),2,requests==2 && logged("the look's anatomy queued")==2);
+            else check(nm("L2 a new look while hollow (live/main: the new look whole, the mission garments dropped)"),look2,
+                       2,requests==2);
+            // the fill's cap (3 per actor and load): once it is reached the mirror is not held any more (finding 5) - its
+            // old repair puts the chosen look on whole: she is never left hollow by the hold
+            worn=noRemnant;++w.gen;run(40);
+            if(fix) check(nm("K1 the look saved again while hollow: the third fill"),with(noRemnant,look2),3,requests==3);
+            else check(nm("K1 the look saved again while hollow (live/main: the look whole)"),look2,3,requests==3);
+            worn=noRemnant;++w.gen;run(40);
+            check(nm(fix?"K2 fills capped (3): the mirror is not held, its old repair puts the look on whole":
+                         "K2 live/main: the look whole"),look2,4,
+                  requests==4 && logged("anatomy queued")==3*int(fix) && logged("hollow outfit: the stock")==0);
+            w.items=g_src_items=look;++w.gen;
+        }
+        // the same strip during a cut, no appearance read
+        if(inCut){  // GUESS H-CUT on (private hollow_cut=1): filled in the cut
+            quiet();cut=true;tick();++g_other_dresses.seq;worn=row;run(20);
+            check(nm("C1 hollow_cut=1, strip during a cut: filled in the cut (GUESS H-CUT)"),stockFill(row),1,requests==1 && cut);
+            cut=false;run(40);
+            check(nm("C1 hollow_cut=1, after the cut: no second write"),stockFill(row),1,requests==1);
+        } else {  // default (hollow_cut=0) and live/main: no write in the cut; the fix fills once at the cut's end (an edge)
+            quiet();cut=true;tick();++g_other_dresses.seq;worn=row;run(20);
+            check(nm("C2 strip during a cut: no write in the cut"),row,0,
+                  requests==0 && cut && logged("hollow_cut=0: filled when the cut ends")==int(fix));
+            cut=false;run(40);
+            expect("C2 after the cut: filled once",stockFill(row),row,1,requests==1);
+        }
+        // dress_gate=0 (#54's whole session): no dress events; first sight and a new equipped outfit id are the edges
+        quiet();g_gt_on=false;outfitId=5;++actor.hi;worn=row;run(40);
+        expect("G1 dress_gate=0: first sight filled",stockFill(row),row,1,requests==1);
+        worn=noRemnant;run(40);
+        expect("G2 dress_gate=0, same outfit id: no edge, no poll",noRemnant,noRemnant,1,requests==1);
+        outfitId=6;run(40);
+        expect("G3 dress_gate=0, new outfit id: filled",stockFill(noRemnant),noRemnant,2,requests==2);
+        // never while the editor, a save or a load screen is on: one more look when it ends (an edge, no poll)
+        for(int k=0;k<3;++k){
+            bool& flag=k==0?g_cc.open:k==1?saving:g_load_screen;
+            spawn(row,true);flag=true;run(40);
+            check(nm(k==0?"W1 editor open: no fill":k==1?"W2 saving: no fill":"W3 load screen: no fill"),row,0,requests==0);
+            flag=false;run(40);
+            expect(k==0?"W1 editor closed: filled once":k==1?"W2 save over: filled once":"W3 load screen over: filled once",
+                   stockFill(row),row,1,requests==1);
+        }
+        // the companion path dressing the actor: wait, look again once it is done
+        spawn(row,true);companionBusy=true;run(10);assert(!requests);companionBusy=false;run(30);
+        expect("B1 companion request under way: filled after it",stockFill(row),row,1,requests==1);
+        // refusals: never filled
+        spawn(row,true);npc=true;run(40);
+        check(nm("R1 a person of the world now (NPC list): no fill"),row,0,requests==0);
+        {auto foreign=row;foreign.push_back(L?Item{0x25789079,base}:Item{0x07d27af3,base});
+         spawn(foreign,true);run(40);check(nm("R2 the other lead's legs: no fill"),foreign,0,requests==0);}
+        {auto head=row;head.push_back(stock_item(who,story_body::head));
+         spawn(head,true);run(40);check(nm("R3 a bare head (head kept): no fill"),head,0,requests==0);}
+        {auto legs=row;legs.push_back(stock_item(who,story_body::lower));
+         spawn(legs,true);run(40);check(nm("R4 own legs kept: left to the appearance-checked paths"),legs,0,requests==0);}
+        {List few(row.begin(),row.begin()+5);
+         spawn(few,true);run(40);check(nm("R5 streaming (under 8 pieces): no fill"),few,0,requests==0);}
+        spawn(row,true);mine=2;run(40);
+        check(nm("R6 the played one (player ped): not this path"),row,0,requests==0);
+        // a game that strips again on every dress: 3 fills per actor and load, then stop (no loop)
+        spawn(row,true);run(40);
+        for(int k=0;k<3;++k){worn=row;++g_other_dresses.seq;run(40);}
+        expect("R7 stripped again after every fill: 3 fills, then none",row,row,3,
+               requests==3 && logged("still hollow after 3 fills")==1);
+        // the fill's request outlived by a new dress: dropped, then the new outfit is looked at once
+        spawn(row,true);ready=false;run(8);assert(requests==int(fix) && !applies && live==int(fix));
+        worn=noRemnant;++g_other_dresses.seq;run(2);ready=true;run(40);
+        expect("D1 dress during the fill's load: request dropped, the new outfit filled",stockFill(noRemnant),noRemnant,1,
+               requests==2 && logged("fill request dropped")==1);
+        // a save starting while the fill loads drops it (review 12-19, finding 2): that was not this edge's fill - the
+        // save's end is an edge and the same outfit is filled then (live/main: nothing)
+        spawn(row,true);ready=false;run(8);assert(requests==int(fix) && !applies && live==int(fix));
+        saving=true;run(2);assert(!live);
+        saving=false;ready=true;run(40);
+        expect("D2 a save starts while the fill loads: dropped, filled once the save is over",stockFill(row),row,1,
+               requests==2 && logged("fill request dropped")==1);
+        // the loaded list no longer matches (a piece dropped by the loader): not applied - one readback, then filled
+        spawn(row,true);ready=false;run(8);assert(requests==int(fix) && !applies);
+        if(fix) built.pop_back();
+        ready=true;run(40);
+        expect("D3 the loaded list lost a piece: not applied, read once more, filled",stockFill(row),row,1,
+               requests==2 && logged("fill not applied")==1);
+        // stripped again by a dress event while the fill's own check runs (review 12-19, finding 3): looked at again
+        spawn(row,true);
+        for(int k=0;k<40 && !applies;++k) tick();
+        worn=row;++g_other_dresses.seq;run(40);
+        expect("V1 stripped again by a dress during the fill's check: filled again",stockFill(row),row,2,
+               requests==2 && logged("looked at again")==1);
+    }
+    printf("%d/%d hollow_fix cases passed\n",total-failures,total);
+    failures+=hollowPrior;
 
     // Feed the diagnostic a synthetic companion read. The equipped body
     // stays complete even when the incoming row is missing three parts.
@@ -466,8 +676,11 @@ int main(){
 }
 '''
 with tempfile.TemporaryDirectory() as tmp:
-    exe = Path(tmp) / "world"
-    subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined",
-                    "-I", str(src), "-x", "c++", "-", "-o", str(exe)],
-                   cwd=tmp, input=code, text=True, check=True)
-    subprocess.run([exe], cwd=tmp, check=True)
+    # hollow_fix: level 1 (default, hollow_cut=0), level 1 with the private hollow_cut=1 (GUESS H-CUT) and level 0
+    # (= live/main, the switch off)
+    for level, cut in ((1, 0), (1, 1), (0, 0)):
+        exe = Path(tmp) / f"world{level}{cut}"
+        subprocess.run(["clang++", "-std=c++20", "-O1", "-fsanitize=address,undefined", f"-DHOLLOW_LEVEL={level}",
+                        f"-DHOLLOW_CUT={cut}", "-I", str(src), "-x", "c++", "-", "-o", str(exe)],
+                       cwd=tmp, input=code, text=True, check=True)
+        subprocess.run([exe], cwd=tmp, check=True)

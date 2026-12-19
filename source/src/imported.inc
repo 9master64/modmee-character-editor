@@ -81,6 +81,11 @@ void release();
 bool blocked32[8]{};
 modmee::models::Slot library[8];
 bool picker=false,editAfterLoad=false;
+#ifdef MODMEE_LOCAL_GARMENTS
+// models/slots.hpp moves a slot's files (the Models tab lists every slot). Never the one being played, previewed or switched to.
+bool slotInUse(int i){return i>=0&&i==bank&&(heldModule||importedBody||importSwitch.busy()||visual::live());}
+[[maybe_unused]] const bool slotHook=(::mgs::models::slots::inUse=&slotInUse,true);
+#endif
 modmee::motion::Body leadBody{};
 using Status=int(*)();
 Status stage=nullptr;
@@ -118,7 +123,40 @@ bool attach(){
         logf("PLAY21 connected bank=%d kit=%08x module=%ls",bank,importedKit,leaf.c_str());
     });
 }
+#ifdef MODMEE_LOCAL_GARMENTS
+// GUESS (12-19, owner 05:05 "can we do this without restarting"; modmee.ini remove_now=1, default 0 = off): Remove frees a
+// loaded slot at once. VISE has no unload call (vise_host_api_v1; vise_core_reload_plugin only queues a reload, and a
+// missing source keeps the old copy running) and its plugin watch leaves a moved .asi's module loaded, so every mapped
+// copy of the slot is asked to retire itself (characters/module.inc modmee_character_retire_v1: hooks off, modmee.log
+// closed, every entry point inert; it stays mapped). A copy VISE already shut down answers step -2 and holds nothing.
+// An old module without the export that still runs keeps the next-start path. now=false only asks (the F5 labels).
+using Retire=int(*)(uint64_t,int);
+bool retireSlot(int n,bool now){
+    if(!g_cfg.remove_now||n<0||n>=8||slotInUse(n))return false;
+    if(now&&!retireSlot(n,false))return false;  // every copy agrees first, so one copy in use leaves the others running
+    bool all=true;
+    const bool listed=::mgs::models::slots::copies(n,[&](const std::wstring& leaf){
+        HMODULE h=nullptr;
+        if(!all||!GetModuleHandleExW(0,leaf.c_str(),&h)||!h)return;  // (a reference while it is called)
+        if(const auto r=reinterpret_cast<Retire>(GetProcAddress(h,"modmee_character_retire_v1"))){
+            const int st=r(magic,now?1:0);  // 1 holds nothing (retired or shut down), 0 live and free to retire, <0 no
+            if(st<0||(now&&st!=1))all=false;
+            if(now)logf("MODEL slot %d copy %ls retire: %d",n,leaf.c_str(),st);
+        }else if(const auto e=reinterpret_cast<Step>(GetProcAddress(h,"modmee_character_step"))){
+            uintptr_t p=0;
+            if(e(magic,0,0,0,take,&p)==0)all=false;  // an old module that still runs: only a game restart lets it go
+        }
+        FreeLibrary(h);
+    });
+    return listed&&all;
+}
+[[maybe_unused]] const bool retireHook=(::mgs::models::slots::retire=&retireSlot,true);
+#endif
 int choice=-1;
+// Remove (F5): removePick = the slot last pressed in the list (also one that cannot load); a second press within 4 s removes.
+int removePick=-1,removeArmed=-1;
+uint64_t removeUntil=0;
+bool rescan=false;
 std::filesystem::path folder(){return g_dir/L"modmee_characters";}
 bool present(int i){
     if(i<0||i>=8||blocked32[i])return false;
@@ -146,8 +184,8 @@ void rows(CcView& v){
     static int count=0;
     static bool installed=false;
     const auto now=GetTickCount64();
-    if(!importSwitch.busy() && (now>=due || display!=choice)) {
-        due=now+500;
+    if(!importSwitch.busy() && (now>=due || display!=choice || rescan)) {
+        due=now+500;rescan=false;
         int i=-1;unsigned kit=0;
         std::ifstream f(folder()/L"selected.txt");
         installed=bool(f>>i>>kit);
@@ -161,11 +199,25 @@ void rows(CcView& v){
             auto& slot=library[k];
             const auto root=folder()/std::to_wstring(k);
             std::error_code ec;
-            slot.installed=std::filesystem::is_directory(root,ec);
+            // A removed slot the game still has loaded waits for the next game start: not listed.
+            slot.installed=std::filesystem::is_directory(root,ec)&&!std::filesystem::exists(root/L"remove-pending.txt",ec);
             slot.ready=false;
             if(!slot.installed)continue;
             ++count;
             slot.ready=present(k);
+            slot.credit.clear();
+            slot.needsRestart=false;
+            std::ifstream credit(root/L"CREDIT.txt");
+            if(credit){
+                char line[3072]{};
+                credit.getline(line,sizeof line);
+                slot.credit=line;
+                for(auto& c:slot.credit)if((unsigned char)c<32||c=='|')c=' ';
+                slot.needsRestart=!slot.ready && !blocked32[k] &&
+                    !std::filesystem::exists(root/L"modmee.log",ec) &&
+                    std::filesystem::is_regular_file(root/L"pack"/L"verified.txt",ec) &&
+                    std::filesystem::is_regular_file(g_dir/(L"modmee_character_"+std::to_wstring(k)+L".asi"),ec);
+            }
             std::ifstream label(root/L"custom.txt");
             char buf[64]{};
             label.getline(buf,sizeof buf);
@@ -189,8 +241,28 @@ void rows(CcView& v){
         cc_row(v,4,"Imported models need VISE 0.5.2 or newer with hooks.");
         return;
     }
+#ifdef MODMEE_LOCAL_GARMENTS
+    auto removeRow=[&]{
+        const int n=removePick>=0&&removePick<8&&library[removePick].installed?removePick:choice;
+        if(importPending||importSwitch.busy()||n<0||n>=8||!library[n].installed||slotInUse(n))return;
+        static int loadedFor=-1;
+        static uint64_t loadedAt=0;
+        static bool loadedNow=false,freesNow=false;
+        if(loadedFor!=n||now>=loadedAt+2000){
+            loadedFor=n;loadedAt=now;loadedNow=::mgs::models::slots::loaded(n);
+            freesNow=loadedNow&&::mgs::models::slots::retireReady(n);  // GUESS remove_now=1: its module can let go now
+        }
+        bool duplicate=false;
+        for(int k=0;k<8;++k)if(k!=n&&library[k].installed&&library[k].name==library[n].name)duplicate=true;
+        const auto title=library[n].name+(duplicate?"  #"+std::to_string(n):"");
+        cc_row(v,0,removeArmed==n&&now<removeUntil?"Press again to remove "+title:"Remove "+title,988,n,
+               !loadedNow||freesNow?"Moves it to a backup folder":"Frees at next game start");
+    };
+#else
+    auto removeRow=[]{};
+#endif
     if(count && !importPending){
-        cc_row(v,0,"Custom characters",985,0,picker?"Hide list":std::to_string(count)+" installed",picker);
+        cc_row(v,0,"Imported characters",985,0,picker?"Hide list":std::to_string(count)+" installed",picker);
         v.rows.back().pic=80;
         if(picker || choice<0){
             for(int i=0;i<8;++i){
@@ -207,10 +279,12 @@ void rows(CcView& v){
     }
     if(choice<0 || blocked32[choice]){
         if(installed||count)cc_row(v,4,note.empty()?"Choose an available character.":note);
+        removeRow();
         return;
     }
     const auto& name=library[choice].name;
     const auto& chosen=library[choice];
+    if(!chosen.credit.empty())cc_row(v,4,chosen.credit);
     const bool again=chosen.retry&&!chosen.reason.empty();
     const bool empty=again && chosen.meshes==0;
     cc_row(v,0,importPending?"Cancel":(empty?"Check & play ":again?"Retry ":"Play as ")+name,importPending?983:981,choice,
@@ -220,6 +294,7 @@ void rows(CcView& v){
     else cc_row(v,0,"Switch bodies",984,choice,"No story inventory");
     if(!note.empty())cc_row(v,4,note);
     else if(empty)cc_row(v,4,chosen.reason);
+    removeRow();
 }
 void press(int action,int i){
     if(action==983){
@@ -228,15 +303,37 @@ void press(int action,int i){
     }
     if(action==985||action==986){
         if(importSwitch.busy() || g_subj.cross || !row::lead() || !modmee::compat::models(g_host.get()))return;
-        if(action==985){picker=!picker;return;}
+        if(action==985){picker=!picker;removePick=removeArmed=-1;return;}
         if(i<0||i>=8||!library[i].installed)return;
+        removePick=i;removeArmed=-1;
         if(!present(i)){
+            if(library[i].needsRestart){
+                fail("Restart normally to load the new slot. If still unavailable, check VISE and the slot module.");
+                return;
+            }
             fail(library[i].name+"   "+(library[i].reason.empty()?
                 "Check the character files.":library[i].reason));
             return;
         }
         choice=i;picker=true;note=library[i].reason;return;
     }
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(action==988){
+        namespace ms=::mgs::models::slots;
+        if(importSwitch.busy()||g_subj.cross||!row::lead()||i<0||i>=8||!library[i].installed||slotInUse(i))return;
+        const auto now=GetTickCount64();
+        if(removeArmed!=i||now>=removeUntil){removeArmed=i;removeUntil=now+4000;return;}
+        removeArmed=-1;
+        ms::Result done;
+        try{done=ms::remove(g_dir,i,ms::stampNow());}catch(...){done=ms::refuse("Could not remove the character. Nothing changed.");}
+        if(done.outcome!=ms::Outcome::Refused){
+            logf("MODEL slot %d removed (%s)",i,done.outcome==ms::Outcome::Pending?"moves at next start":done.retired?"module retired, moved now":"moved now");
+            removePick=-1;library[i].installed=library[i].ready=false;
+        }
+        rescan=true;
+        return fail(done.message);
+    }
+#endif
     if(action!=981 && action!=982 && action!=984 && action!=987)return;
     if(!modmee::compat::models(g_host.get()))return fail("Imported models need VISE hooks.");
     if(importSwitch.busy()||!present(i)||i!=choice||g_subj.cross||!row::lead())return;

@@ -21,23 +21,59 @@ bool eye_slot(uint32_t h) {
     const auto live=story_body::place(h);
     return (live?live:dv2::baked_slot(h))==story_body::face;
 }
-constexpr uintptr_t SETTER = 0x4f66840;
+constexpr uintptr_t SETTER = 0x4f66840, INDEX_SETTER = 0x4f669b0;
 template<class T> T at(uintptr_t a) {
     T out{};
     if (a >= 0x10000 && a < 0x7ffffffff000ULL) rd(a,out);
     return out;
 }
 uintptr_t ptr(uintptr_t p) { return at<uintptr_t>(p); }
+// SETTER ends in gbuf_material_set_texture_index_q (INDEX_SETTER), which updates the
+// descriptor storage. Accept it stock, or detoured the way the larp-loader runners place
+// it (crates/larp-loader/src/detour.rs; Vodka 0.7.7 and 0.8.1 put heap_events.rs
+// material_texture_set there, which runs the function and then feeds the runner's heap):
+//   function  E9 <rel32 to the relay> CC, then the stock body unchanged
+//   relay     FF 25 00000000 <hook>, the hook in the runner executable's own code
+//   original  41 57 41 56 41 54 FF 25 00000000 <function+6>: the displaced prologue, then back
+// The relay lies in a page the runner allocates near the game on every start, so the jump's
+// displacement differs between runs and machines (#66, #89, #94): follow it, never match it.
+// Any other patch or detour stays unsupported.
+const char* renderer_why = "";
+uint8_t renderer_seen[24]{};
+bool renderer_ok() {
+    static constexpr uint8_t prologue[] = {0x41,0x57,0x41,0x56,0x41,0x54};
+    static constexpr uint8_t body[] = {0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8b,0x41,0x30,0x48,0x85,0xc0,0x74,0x6a,0x48,0x89};
+    static constexpr uint8_t jump[] = {0xff,0x25,0,0,0,0};
+    auto no = [](const char* why) { renderer_why = why; return false; };
+    pool::probe_site = INDEX_SETTER;
+    const uintptr_t fn = IRIS_AT(INDEX_SETTER);
+    uint8_t* e = renderer_seen;
+    memset(e, 0, sizeof renderer_seen);
+    if (!safe_read(fn, e, sizeof renderer_seen)) return no("entry unreadable");
+    if (memcmp(e + sizeof prologue, body, sizeof body)) return no("function body differs");
+    if (!memcmp(e, prologue, sizeof prologue)) return true;
+    if (e[0] != 0xe9 || e[5] != 0xcc) return no("entry patched, not a runner detour");
+    int32_t rel = 0;
+    memcpy(&rel, e + 1, sizeof rel);
+    const uintptr_t relay = fn + 5 + static_cast<int64_t>(rel);
+    uint8_t r[34]{};
+    if (!safe_read(relay, r, sizeof r) || memcmp(r, jump, sizeof jump))
+        return no("no runner relay at the jump");
+    if (memcmp(r + 14, prologue, sizeof prologue) || memcmp(r + 20, jump, sizeof jump))
+        return no("runner relay keeps no original");
+    uintptr_t hook = 0, back = 0;
+    memcpy(&hook, r + 6, sizeof hook);
+    memcpy(&back, r + 26, sizeof back);
+    if (back != fn + sizeof prologue) return no("runner original returns elsewhere");
+    if (!face_display::local(hook, 1, true)) return no("hook outside the runner's code");
+    return true;
+}
 const char* incompatible() {
     if (!pool::abi()) return "pool loader";
     if (!tex::abi()) return "texture lookup";
     if (!tex::bind_abi()) return "texture binding";
     if (!pool::sig(SETTER,{0x41,0x56,0x56,0x57,0x53,0x48,0x83,0xec,0x28,0x45,0x84,0xc0,0x0f,0x85,0x86,0x00,0x00,0x00,0x48,0x89,0xce})) return "material setter";
-    // Stock 1.0.2.1 and the two observed launcher layouts. Match the
-    // displacement as well as the entire tail. Other detours stay unsupported.
-    if (!(pool::sig(0x4f669b0,{0x41,0x57,0x41,0x56,0x41,0x54,0x56,0x57,0x53,0x48,0x83,0xec,0x48}) ||
-            pool::sig(0x4f669b0,{0xe9,0xdb,0xa2,0x06,0xfb,0xcc,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8b,0x41,0x30,0x48,0x85,0xc0,0x74,0x6a,0x48,0x89}) ||
-            pool::sig(0x4f669b0,{0xe9,0x8b,0xa4,0x05,0xfb,0xcc,0x56,0x57,0x53,0x48,0x83,0xec,0x48,0x48,0x8b,0x41,0x30,0x48,0x85,0xc0,0x74,0x6a,0x48,0x89}))) return "renderer";
+    if (!renderer_ok()) return "renderer";
     return nullptr;
 }
 bool abi_ok() {
@@ -324,8 +360,10 @@ bool prepare(Lease& s,uintptr_t p,uint32_t who,int rgb,bool preview_only=false,b
     if (rgb<0) { reset(s); say("Original eyes."); return true; }
     if (pool::g_fault) return fault();
     if (const auto reason=incompatible()) {
-        logf("IRIS: incompatible %s at +%llx, requires supported 1.0.2.1 layout",reason,(unsigned long long)pool::probe_site);
-        if (std::string_view(reason) == "renderer")
+        const bool renderer=std::string_view(reason)=="renderer";
+        logf("IRIS: incompatible %s at +%llx, requires supported 1.0.2.1 layout%s%s",reason,(unsigned long long)pool::probe_site,
+            renderer?" - ":"",renderer?renderer_why:"");
+        if (renderer)
             return fail(reason,"Unsupported renderer layout for 1.0.2.1. Eye changes disabled. No textures edited.");
         return fail(reason,std::string("Unsupported ")+reason+". Check game 1.0.2.1 and renderer compatibility.");
     }
@@ -560,9 +598,14 @@ void tick() {
         g_was_on=true;
         saved_load();
         logf("IRIS: local eye materials, %zu saved",g_saved.size());
-        if (const auto why=incompatible())
-            logf("IRIS: layout check failed at %s +%llx",why,(unsigned long long)pool::probe_site);
-        else
+        if (const auto why=incompatible()) {
+            char seen[3*sizeof renderer_seen+1]{};
+            for (size_t i=0;i<sizeof renderer_seen;++i) snprintf(seen+3*i,4,"%02x ",renderer_seen[i]);
+            if (std::string_view(why)=="renderer")
+                logf("IRIS: layout check failed at renderer +%llx (%s): %s",(unsigned long long)pool::probe_site,renderer_why,seen);
+            else
+                logf("IRIS: layout check failed at %s +%llx",why,(unsigned long long)pool::probe_site);
+        } else
             logf("IRIS: renderer and material layout checks passed");
         look_due(0.65);
     }

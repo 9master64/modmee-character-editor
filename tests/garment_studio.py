@@ -117,6 +117,53 @@ def main():
         subprocess.run(FLAGS + ['source/src/garment_studio/helper_main.cpp', '-o', str(helper)], cwd=root, check=True)
         subprocess.run(FLAGS + ['tests/garment_studio.cpp', '-o', str(test)], cwd=root, check=True)
         print(run(test, 'unit').stdout.rstrip())
+        from _browser_character import exercise
+        exercise(helper,tmp/'full character')
+        from model_browser import fixtures
+        fixtures(tmp/'browser')
+        source=tmp/'browser'/'avatar.vrm'
+        bridge=tmp/'avatar-job'
+        bridge.mkdir()
+        (bridge/'source.txt').write_text(str(source)+'\n')
+        response=run(helper,'inspect','--job',bridge,'--avatar-preview','yes')
+        assert 'M image' in response.stdout and 'Test Creator' in (bridge/'inspect.txt').read_text()
+        no_setup={k:v for k,v in ENV.items() if not k.startswith('MODMEE_')}
+        argv=['avatar','--job',bridge,'--plugins',tmp/'browser','--sha',sha(source)]
+        missing=run(helper,*argv,expect=1,env=no_setup)
+        assert 'MODMEE_MODEL_PYTHON' in missing.stdout
+        # A stand-in records the exact child argument list, never creates a slot or runs the game.
+        fake=bridge/'pack.py'
+        fake.write_text("import sys,pathlib,json; pathlib.Path(__file__).with_suffix('.json').write_text(json.dumps(sys.argv))")
+        config=dict(no_setup,MODMEE_MODEL_PYTHON=sys.executable,MODMEE_CHARACTER_PACK=str(fake),MODMEE_FR1_RIG=str(bridge))
+        run(helper,*argv,env=config)
+        import json as json_bridge
+        launch=json_bridge.loads(fake.with_suffix('.json').read_text())
+        assert launch==[str(fake),str(source),'--rig',str(bridge),'--plugins',str(tmp/'browser'),'--browser-sha',sha(source),'--browser-job',str(bridge)]
+        assert 'Reopen' in run(helper,*argv[:-1],'0'*64,env=config,expect=1).stdout
+        # #95: a failed check without text printed "Import failed - " alone, and the helper showed it as "Garment".
+        for printed, shown in (('', 'Character import stopped.'), ('   ', 'Character import stopped.'),
+                               ('\xe4\xf6', 'Character import stopped.'),
+                               ('3 faces point against their normals', '3 faces point against their normals'),
+                               ('Missing C:\\Users\\x\\model.glb', 'Character import stopped.')):
+            fake.write_text('import sys\nprint("checking")\nsys.exit(%r)\n' % ('Import failed - ' + printed))
+            out = run(helper, *argv, env=config, expect=1).stdout
+            line = [l for l in out.splitlines() if l.startswith('FAIL ')]
+            assert len(line) == 1 and line[0].startswith('FAIL ' + shown) and 'Garment' not in line[0], (printed, out)
+        source_pack = (root / 'tools/characters/pack.py').read_text()
+        handler = source_pack[source_pack.index("if __name__=='__main__':"):]
+        for raised, text in ((AssertionError(), 'model or texture validation failed'), (AssertionError('  '), 'model or texture validation failed'),
+                             (ValueError('atlas requires opaque materials'), 'atlas requires opaque materials')):
+            def main(raised=raised):
+                raise raised
+            try:
+                exec(handler, {'__name__': '__main__', 'main': main, 'sys': sys, 'struct': __import__('struct')})
+            except SystemExit as stop:
+                assert str(stop) == 'Import failed - ' + text, (raised, str(stop))
+            else:
+                raise AssertionError('pack.py handler did not stop')
+        fake.write_text("import sys,pathlib,json; pathlib.Path(__file__).with_suffix('.json').write_text(json.dumps(sys.argv))")
+        print('PASS character import failures: an empty or unreadable reason gives the general message, pack.py names a check without text')
+        print('PASS independent local VRM preview, missing setup, exact pack.py arguments and changed source rejection')
         # hashes against the Python originals
         names = ['SKEL_Pelvis', 'modmee_imp_gs0123abcd_f', 'tanktopcasual_fr1_023_disheveled_un_full', 'a', '', 'exactly16chars!!',
                  'modmee_imp_gs0123abcd_f_full+hi', 'gilethivis_mr1_000_regular_c_alt_00']

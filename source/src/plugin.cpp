@@ -30,6 +30,7 @@
 
 #include <vise.hpp>
 #include <vise_game.hpp>
+#include <vise/game_ui.hpp>  // phone_cam.inc: VISE's phone_is_open
 
 #include <algorithm>
 #include <chrono>
@@ -101,9 +102,11 @@
 // <random>, <optional>, <set>) must not be opened inside it.
 #include "garment_studio/gs_ui.hpp"
 #include "gtafits.hpp"
+#include "models/wire.hpp"
+#include "models/slots.hpp"  // F5 Models: list and remove imported characters
 #endif
 
-#define CORE_VERSION "0.40.1"
+#define CORE_VERSION "0.41.0"
 // Names of the files next to the .asi.
 #define MM_NAME "modmee"
 #define MM_BASE L"modmee"
@@ -1638,6 +1641,9 @@ struct Config {
     uint64_t head_model = 0;      // "Head from": the head side of the look comes from this second person (0 = off)
     bool pad = true;              // the editor works with a pad (creator.inc cc_pad_*)
     std::string pad_open = "RB+RIGHT";  // the pad buttons that open and close the editor together ("off": none)
+    // overhaul 12-19 (owner: "complete UI/UX overhaul", "make the options streamlined"): the grouped rail, one header status,
+    // the short top bar with its More fold, one back chain (Esc / B) and the pad's Y / L3 / View. "ui3=0": the 0.40 layout.
+    bool ui3 = true;
     // the editor's menu language (creator.inc ui_lang_*): a code with a plugins/modmee_language.<code>.tsv
     // next to the plugin, "en" for the built-in English text, "file" for the older plugins/modmee_language.tsv
     std::string language;
@@ -1692,6 +1698,15 @@ struct Config {
     // game's stored appearance, and once on the ped at an outfit event; the skin match follows the head and body WORN;
     // a body record not readable yet after a load is waited for (bounded) instead of failing. 0: as test18
     bool body_back = true;
+    // hollow_fix (12-19): a story or mission outfit the game leaves without face, head or body (#54, #40, #35) gets only its
+    // missing anatomy added (garments, variants and order kept; in a cut too - GUESS H-CUT) and the played one's stored
+    // record rebuilt: 1 on (default), 0 as live/main 9f6e152; 2 (private build only) also the GUESS variants H-OFF (the
+    // stored-record check with dress_gate=0) and H-REC2 (the stored record of the one not played)
+    int hollow_fix = 1;
+    // hollow_fix GUESS H-CUT (T-H3): the fill of the one not played also during a cut. Private switch (MODMEE_ANATOMY only),
+    // OFF by default (owner rule 12-11: unproven paths off by default and out of the public build; review 12-19 finding 1):
+    // 0 = the fill waits for the cut's end (an edge); 1 = also in the cut
+    bool hollow_cut = false;
     // bodyback GUESS (T-BB6): skin match strength in percent of the calibration (100: the melanin axis spans the measured
     // adult skins). More closes a seam that stays, less if the matched part overshoots.
     int skin_match_gain = 100;
@@ -1728,6 +1743,10 @@ struct Config {
 #endif
     bool rig_check = false;       // opt-in skeleton measurements and logging only
     bool hair_hit = true;         // hairhit.inc: hair collides with the played character's own size; hair_hit=0 leaves the game's collision as it is
+    int phone_cam = 0;            // phone_cam.inc (#38): the phone on a body taller than the character's own. 0 off, 1 the camera grows with the
+                                  // body while the phone is out, 2 the hips come down while it is out, 3 the camera only goes up with the hips
+    bool remove_now = false;      // GUESS (12-19): F5 Remove asks a loaded imported character's module to retire (imported.inc retireSlot),
+                                  // so its slot frees at once; 0 = it frees at the next game start (modules older than 0.40 always do)
 };
 Config g_cfg;
 std::atomic<bool> g_knee_fix{true};  // animation jobs read this independently of ini reloads
@@ -1946,6 +1965,8 @@ const char* DEFAULT_INI =
     "# skin_match_gain: skin match strength in percent (100 default; more if a neck line stays, less if it overshoots)\n"
     "body_back=1\n"
     "skin_match_gain=100\n"
+    "# A story or mission outfit that comes without face, head or body gets only the missing body added (its clothes stay): 1 on, 0 off\n"
+    "hollow_fix=1\n"
     "f5_face_hold=1\n"
     "f5_slider_ms=85\n"
     "f5_reveal=1\n"
@@ -1977,6 +1998,7 @@ const char* DEFAULT_INI =
     "skip=\n";
 
 extern "C" void mm_tc_block(bool block);
+void hollow_fix_set(int level, bool cut);  // after story_body.inc
 void load_cfg(bool force)
 {
     const auto path = g_dir / MM_BASE L".ini";
@@ -2044,6 +2066,7 @@ void load_cfg(bool force)
         else if (k == "head_model") c.head_model = parse_hex(v);  // experimental: "Head from"
         else if (k == "pad") c.pad = on;
         else if (k == "pad_open") c.pad_open = v;
+        else if (k == "ui3") c.ui3 = on;
         else if (k == "language") c.language = v, c.language_seen = true;
         else if (k == "editor_key") {
             bad_key.clear();
@@ -2078,6 +2101,12 @@ void load_cfg(bool force)
         else if (k == "body_align") c.body_align = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "skin_match") c.skin_match = std::clamp(atoi(v.c_str()), 0, 2);
         else if (k == "body_back") c.body_back = on;
+#ifdef MODMEE_ANATOMY
+        else if (k == "hollow_fix") c.hollow_fix = std::clamp(atoi(v.c_str()), 0, 2);
+        else if (k == "hollow_cut") c.hollow_cut = on;  // GUESS H-CUT, private test switch (T-H3), off by default
+#else
+        else if (k == "hollow_fix") c.hollow_fix = std::clamp(atoi(v.c_str()), 0, 1);  // 2 = private GUESS variants
+#endif
         else if (k == "skin_match_gain") c.skin_match_gain = std::clamp(atoi(v.c_str()), 0, 300);
         else if (k == "look_keep") each_token(v, [&](const std::string& t) { c.look_keep.insert(static_cast<uint32_t>(parse_hex(t))); });
         else if (k == "look_drop") each_token(v, [&](const std::string& t) { c.look_drop.insert(static_cast<uint32_t>(parse_hex(t))); });
@@ -2101,6 +2130,8 @@ void load_cfg(bool force)
         else if (k == "body_swap") c.body_swap = on;
         else if (k == "rig_check") c.rig_check = on;
         else if (k == "hair_hit") c.hair_hit = on;
+        else if (k == "phone_cam") c.phone_cam = std::clamp(atoi(v.c_str()), 0, 3);
+        else if (k == "remove_now") c.remove_now = on;
         else if (k == "stock") {
             c.stock.clear();
             each_token(v, [&](const std::string& t) { c.stock.insert(static_cast<uint32_t>(parse_hex(t))); });
@@ -2123,6 +2154,7 @@ void load_cfg(bool force)
         c.edit_twin = 2;
         logf("F5CLEAN try-on: edit_twin 1 -> 2 (single body)");
     }
+    hollow_fix_set(c.hollow_fix, c.hollow_cut);  // hollow_fix: the pure story checks read it (story_body.inc)
     g_cfg = std::move(c);
     g_wd_wear_any = g_cfg.wear_any;
     g_stack_clothes = g_cfg.layered_clothing == 1;
@@ -2138,9 +2170,11 @@ void load_cfg(bool force)
     logf("config: enabled=%d body_meshes=%d shape=%d skip_noise=%d keep_unknown=%d apply_mode=%d period=%.2f capture_shape=%d add=%zu remove=%zu keep=%zu skip=%zu",
          g_cfg.enabled, g_cfg.body_meshes, g_cfg.shape, g_cfg.skip_noise, g_cfg.keep_unknown, g_cfg.apply_mode, g_cfg.period,
          g_cfg.capture_shape, g_cfg.add.size(), g_cfg.remove.size(), g_cfg.keep.size(), g_cfg.skip.size());
-    logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d pad=%d pad_open=%s editor_key=%s",
-         g_cfg.frame, g_cfg.glasses, g_cfg.stand, g_cfg.custom_looks, g_cfg.source_clothes, g_cfg.dress_gate, g_cfg.dress_v2, g_cfg.body_swap, g_cfg.hair_hit,
-         g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str());
+    logf("config: frame=%d glasses=%d stand=%d custom_looks=%d source_clothes=%d dress_gate=%d dress_v2=%d body_swap=%d hair_hit=%d phone_cam=%d pad=%d pad_open=%s editor_key=%s hollow_fix=%d hollow_cut=%d",
+         g_cfg.frame, g_cfg.glasses, g_cfg.stand, g_cfg.custom_looks, g_cfg.source_clothes, g_cfg.dress_gate, g_cfg.dress_v2, g_cfg.body_swap, g_cfg.hair_hit, g_cfg.phone_cam,
+         g_cfg.pad, g_cfg.pad_open.c_str(), g_cfg.editor_key.c_str(), g_cfg.hollow_fix, int(g_cfg.hollow_cut));
+    if (g_cfg.remove_now)
+        logf("config: remove_now=1 (GUESS, 12-19): F5 Remove asks a loaded imported character's module to retire, so its slot frees now");
     if (!bad_key.empty())
         logf("config: editor_key=%s cannot open the editor - F5 stays. Use F1 to F24, INSERT, HOME, END, PAUSE, SCROLLLOCK or a virtual-key code such as 0x7A; not a "
              "key the editor uses itself (arrows, Enter, Esc, Delete ...), one that types in its search box, or F4 (the trainer menu's)",
@@ -2200,8 +2234,10 @@ double g_pending_at = 0;
 // items. Keep checking, ask again when she is gone, and never put a half look on anyone meanwhile.
 bool contains(const std::vector<Item>& v, uint32_t h);
 #include "story_body.inc"
+void hollow_fix_set(int level, bool cut) { story_body::g_hollow_fix = level; story_body::g_hollow_cut = cut; }
 bool story_ok(uint32_t who, const std::vector<Item>& items);
 std::vector<Item> story_restore(uint32_t who, const std::vector<Item>& worn, const std::vector<Item>& app);
+const std::vector<Item>* story_look(uint32_t who);  // story_repair.inc (hollow_fix)
 std::atomic<uint32_t> g_story_dresses{0};
 uint32_t g_story_manual = 0;
 void story_request(uint32_t who);

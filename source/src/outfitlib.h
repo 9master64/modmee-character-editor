@@ -356,6 +356,61 @@ public:
         }
         return Gone::Io;
     }
+    // ui3 (12-19): a new look over outfit n (its MORE -> Replace, pressed twice) - only if the file still has the bytes it
+    // was shown with (fp). The old file is first COPIED to removed\<stamp>-<k>-replaced-outfit_<n>.txt (read back), the new
+    // bytes go to a new file next to it (read back), the old file is checked once more, then the new one is renamed over
+    // it and read back. Anything off before the rename: the old file is untouched. Exists = changed / gone since listed.
+    Made replaceAt(uint32_t n, uint32_t fp, const std::string& bytes, std::filesystem::path& keptAs)
+    {
+        keptAs.clear();
+        Info info;
+        std::string old, why, back;
+        std::filesystem::file_time_type t{};
+        if (n < 1 || n > kMax || retired(n) || !fp || !validate(bytes, info, why)) return Made::Bad;
+        const auto p = file(n);
+        if (!readFile(p, old, t, why) || fingerprint(old) != fp) return Made::Exists;
+        std::error_code ec;
+        const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+        auto writeNew = [&](const std::filesystem::path& q, const std::string& b) -> int {  // 1 ok, 0 there already, -1 failed
+            FILE* f = openNew(q);
+            if (!f) return std::filesystem::exists(std::filesystem::symlink_status(q, ec)) ? 0 : -1;
+            const bool wrote = std::fwrite(b.data(), 1, b.size(), f) == b.size();
+            const bool closed = std::fclose(f) == 0;
+            if (!wrote || !closed || !readFile(q, back, t, why) || back != b) {
+                std::filesystem::remove(q, ec);  // our own new file (exclusive create)
+                return -1;
+            }
+            return 1;
+        };
+        const auto bin = dir_ / "removed";
+        std::filesystem::create_directories(bin, ec);
+        for (int k = 0; k < 100 && keptAs.empty(); ++k) {
+            const auto q = bin / (std::to_string(stamp) + "-" + std::to_string(k) + "-replaced-" + fileNameA(n));
+            const int r = writeNew(q, old);
+            if (r < 0) return Made::Io;
+            if (r > 0) keptAs = q;
+        }
+        if (keptAs.empty()) return Made::Io;
+        std::filesystem::path tmp;
+        for (int k = 0; k < 100 && tmp.empty(); ++k) {
+            const auto q = dir_ / (fileNameA(n) + "." + std::to_string(stamp) + "-" + std::to_string(k) + ".new");  // not an outfit name
+            const int r = writeNew(q, bytes);
+            if (r < 0) return Made::Io;
+            if (r > 0) tmp = q;
+        }
+        if (tmp.empty()) return Made::Io;
+        if (!readFile(p, back, t, why) || fingerprint(back) != fp) {  // changed in the meantime: theirs stays
+            std::filesystem::remove(tmp, ec);
+            return Made::Exists;
+        }
+        std::filesystem::rename(tmp, p, ec);  // replaces the old file (its copy is keptAs)
+        if (ec) {
+            std::filesystem::remove(tmp, ec);
+            return Made::Io;
+        }
+        if (!readFile(p, back, t, why) || back != bytes) return Made::Verify;
+        return Made::Ok;
+    }
     // A copy of outfit n (n > 60) in the lowest free place 1..60, for older Modmee builds and for sharing.
     // The original stays. Nothing is overwritten.
     Made copyClassic(uint32_t n, uint32_t fp, uint32_t& to)

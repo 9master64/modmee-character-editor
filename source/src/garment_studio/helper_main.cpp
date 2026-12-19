@@ -8,9 +8,12 @@
 //   reference --plugins DIR (--from DIR | --vicerpf EXE --game DIR) [--job DIR]
 //   remove    --plugins DIR --lead lucia|jason --id ID
 //   restore   --plugins DIR --lead lucia|jason
-// It reads only the picked file (and plainly named files beside it), the plugins folder's modmee_garments, and the
-// reference sources it is pointed at. It writes only inside plugins/modmee_garments and the job folder.
+// The separate models command handles provider IO in models/windows.cpp. Conversion reads only the picked file (and plainly named files beside it), the plugins folder's modmee_garments, and the
+// reference sources it is pointed at. The avatar command creates a fresh numbered character slot and module.
+// Only the Sketchfab download path persists checked provider bytes. Hub previews remain in memory.
 #include "gs_pipeline.hpp"
+#include "../models/service.hpp"
+#include "../models/wire.hpp"
 #include <chrono>
 #include <cstdlib>
 #include <ctime>
@@ -56,9 +59,18 @@ void open_log(const fs::path& dir)
 }
 
 // ---------------------------------------------------------------- a hidden child process, its output captured
-int run_capture(const fs::path& exe, const std::vector<std::string>& args, std::string& out, int timeout_s)
+int run_capture(const fs::path& exe, const std::vector<std::string>& args, std::string& out, int timeout_s, const Job* avatar=nullptr)
 {
     out.clear();
+    int phase=0;
+    auto readOutput=[&](const char* data,size_t n){
+        auto prev=out.size();
+        out.append(data,n);
+        if(!avatar)return;
+        auto has=[&](const char* s){return out.find(s,prev>32?prev-32:0)!=std::string::npos;};
+        if(phase<1&&has("BROWSER_FIT")){phase=1;avatar->step(35,"Mapping bones and baking materials");}
+        if(phase<2&&has("BROWSER_READY")){phase=2;avatar->step(90,"Verifying meshes and saving a new slot");}
+    };
 #ifdef _WIN32
     auto quote = [](const std::wstring& a) {
         if (!a.empty() && a.find_first_of(L" \t\"") == std::wstring::npos)
@@ -110,7 +122,7 @@ int run_capture(const fs::path& exe, const std::vector<std::string>& args, std::
         DWORD n = 0;
         while (ReadFile(rd, b, sizeof b, &n, nullptr) && n)
             if (out.size() < (32u << 20))
-                out.append(b, n);
+                readOutput(b,n);
     });
     const DWORD wait = WaitForSingleObject(pi.hProcess, DWORD(timeout_s) * 1000);
     if (wait != WAIT_OBJECT_0)
@@ -153,7 +165,7 @@ int run_capture(const fs::path& exe, const std::vector<std::string>& args, std::
         ssize_t n;
         while ((n = read(fd[0], b, sizeof b)) > 0)
             if (out.size() < (32u << 20))
-                out.append(b, size_t(n));
+                readOutput(b,size_t(n));
     });
     int status = 0;
     bool timed_out = false;
@@ -314,12 +326,62 @@ int run(const Args& a)
         open_log(jobdir);
     log_line("modmee_garment " + a.cmd);
     try {
+        if (a.cmd=="avatar") {
+            // Only the explicit character confirmation can submit this job. Hub previews never have a file.
+            auto option=[](const char* key) {
+#ifdef _WIN32
+                wchar_t path[2048]{};
+                auto n=GetEnvironmentVariableW(from_u8(key).c_str(),path,2048);
+                return n&&n<2048?fs::path(path):fs::path{};
+#else
+                const char* p=std::getenv(key);
+                return p?fs::path(p):fs::path{};
+#endif
+            };
+            auto python=option("MODMEE_MODEL_PYTHON"),pack=option("MODMEE_CHARACTER_PACK"),rig=option("MODMEE_FR1_RIG");
+            if(!python.is_absolute()||!pack.is_absolute()||!rig.is_absolute()||pack.filename()!="pack.py"||
+               !fs::is_regular_file(python)||!fs::is_regular_file(pack)||!fs::is_directory(rig)||is_link(pack)||is_link(rig))
+                fail("Set MODMEE_MODEL_PYTHON, MODMEE_CHARACTER_PACK and MODMEE_FR1_RIG. See GARMENT-STUDIO.md.");
+            const auto src=from_u8(trim(read_text(jobdir/"source.txt",4096)));
+            auto info=pipe::parse_inspect(read_text(jobdir/"inspect.txt",1<<20));
+            uint64_t n=0;
+            auto ext=lower(u8(src.extension()));
+            if((ext!=".glb"&&ext!=".gltf"&&ext!=".vrm")||!src.is_absolute()||!jobdir.is_absolute()||info.sha256!=a.get("--sha")||
+               pipe::file_sha256(src,n)!=info.sha256||is_link(plugins)||!plugins.is_absolute())
+                fail("Reopen the original local avatar first.");
+            job.step(15,"Checking the full avatar, rig and free slots");
+            std::string output;
+            std::vector<std::string> args{"-IB",u8(pack),u8(src),"--rig",u8(rig),"--plugins",u8(plugins),
+                "--browser-sha",info.sha256,"--browser-job",u8(jobdir)};
+            if(a.get("--rig-mode")=="static")args.push_back("--static");
+            int rc=run_capture(python,args,output,600,&job);
+            if(rc!=0){
+                if(rc==-2)fail("Conversion timed out. Check Imported characters first, then try a simpler mesh.");
+                if(output.find("ModuleNotFoundError")!=std::string::npos)
+                    fail("Check the tools folder and install NumPy, SciPy and Pillow in the configured Python environment. User-site packages are disabled.");
+                auto pos=output.rfind("Import failed - ");
+                if(pos!=std::string::npos){
+                    auto msg=output.substr(pos+16,220);
+                    msg.resize(msg.find_first_of("\n\r")<msg.size()?msg.find_first_of("\n\r"):msg.size());
+                    // A reason without readable text (#95: "Import failed - " alone) showed as "Garment".
+                    bool readable=false;
+                    for(unsigned char c:msg)readable|=(c>='0'&&c<='9')||(c>='A'&&c<='Z')||(c>='a'&&c<='z');
+                    if(readable&&msg.find_first_of("/\\")==std::string::npos)fail(label_text(msg,180));
+                }
+                fail("Character import stopped. Check Imported characters and run pack.py --check for details.");
+            }
+            job.step(100,"Character slot ready");
+            say("OK","avatar");
+            return 0;
+        }
         if (a.cmd == "inspect") {
             fs::path src = from_u8(trim(read_text(jobdir / "source.txt", 4096)));
             fs::path readable = src;
             if (lower(u8(src.extension())) == ".fbx")
                 readable = fbx_to_glb(src, jobdir, job);
-            std::string text = pipe::inspect(readable, job);
+            src::Source preview;
+            const bool review=a.get("--avatar-preview")=="yes";
+            std::string text = pipe::inspect(readable, job,review?&preview:nullptr);
             if (readable != src) {
                 // the sha256 line stays the .fbx's own (the file the player picked)
                 uint64_t size = 0;
@@ -332,6 +394,27 @@ int run(const Args& a)
                     text.replace(at2 + 12, e2 - at2 - 12, std::to_string(size));
                 }
                 text.insert(text.rfind("end\n"), "note read through Blender (its skin and texture may be simplified)\nconverted " + u8(readable) + "\n");
+            }
+            if(review){
+                // Snapshot only. The converter checks and reserves its slot again before writing.
+                if(plugins.is_absolute()){
+                    int used=models::occupiedSlots(plugins);
+                    const std::string status=used<0?"Character slots unavailable. Check the plugin directory.":
+                        "Character slots "+std::to_string(used)+"/8 in use or reserved.";
+                    text.insert(text.rfind("end\n"),"note "+status+"\n");
+                }
+                std::string resources;
+                for(const auto& [key,value]:preview.resources)resources+=key+" "+value+"\n";
+                write_text_atomic(jobdir/"resources.txt",resources);
+                try {
+                    models::Card card;
+                    card.photo=models::renderSource(preview);
+                    models::Page page;
+                    page.cards.push_back(std::move(card));
+                    models::sendPage(page,[](const std::string& line){puts(line.c_str());});
+                } catch(const Error&) {
+                    text.insert(text.rfind("end\n"),"note Static preview unavailable for this file.\n");
+                }
             }
             write_text_atomic(jobdir / "inspect.txt", text);
             job.step(100, "done");
@@ -476,6 +559,7 @@ int run(const Args& a)
 }  // namespace
 
 #ifdef _WIN32
+namespace mgs::models { int runWindows(const std::map<std::string,std::string>&); }
 int wmain(int argc, wchar_t** argv)
 {
     SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX | SEM_NOOPENFILEERRORBOX);
@@ -489,7 +573,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.40.1)");
+        puts("Modmee Garment Studio 1 (0.41.0)");
         return 0;
     }
 #ifdef MGS_TEST_PINS
@@ -509,6 +593,9 @@ int main(int argc, char** argv)
         }
         a.opt[v[i]] = v[i + 1];
     }
+#ifdef _WIN32
+    if(a.cmd=="models")return mgs::models::runWindows(a.opt);
+#endif
     const int rc = run(a);
     if (g_log)
         fclose(g_log);

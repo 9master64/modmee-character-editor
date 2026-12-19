@@ -41,6 +41,7 @@ const WearSet* wd_confirmed_for_save(const WearSet* w){return w;}
 #include <utility>
 #include <vector>
 struct Item;
+bool cc_ui3_on();  // ui3 (12-19): the 0.40 layout and words (defined below)
 bool su_uncover_dyed(int,const std::vector<Item>&){return false;}
 void gt_note_pick(WearSet&,int,uint32_t){assert(false && "mask has no covering layer");}
 ''' + part('plugin.cpp', 'struct Item {', 'bool g_pool_ok') + part(
@@ -135,6 +136,7 @@ std::string cc_lower(std::string s){for(auto& ch:s)ch=char(std::tolower((unsigne
 void people_load(){}
 bool not_offered(uint64_t){return false;}
 bool g_npc_browse=false;
+bool cc_ui3_on(){return false;}  // ui3 (12-19): the 0.40 layout and words
 ''' + part('creator.inc', 'const std::vector<uint64_t>& cc_people_hashes()', '// the person whose look is worn now') + r'''
 int su_rand_i(size_t n){return pick%int(n);}
 bool su_chance(float){return false;}

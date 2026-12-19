@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <utility>
@@ -19,6 +20,8 @@ struct CcRow {
                            // kind 4 - 30 the any-colour wheel (arg: hair 0 / beard 1), 40 an empty list ("nothing here")
     uint32_t key = 0;      // ui1 snap 2: a piece card's picture (the piece's name: modmee_thumbs\<key>.png), 0 none
     int wk = -1;           // ui1 snap 2: a piece card's wardrobe kind (its stand-in picture when it has none yet)
+    bool modelTile=false; // Provider imagery never enters the wardrobe capture queue.
+    bool modelGone=false; // F5 Models (12-19): an imported character that is removed; its slot frees after a restart (drawn dimmed, tagged)
     int gx = -1;           // ui1 snap 2b: a piece card's column in the grid (0 starts a line, its height is the line's; 52 the others)
     std::string sub, var;  // ui1 snap 2: a piece card's second line ("replaces Rose"); its style or colour ("Light Pink")
     int ps = 0;   // ui2: a piece card's picture: 0 there (or on its way from the disk), 1 being taken (a bake has it), 2 none could be taken (the stand-in, logged)
@@ -48,7 +51,30 @@ inline void arrange_cards(std::vector<CcRow>& rows,size_t first,int style) {
         col=(col+1)%(style==0 ? 3 : 2);
     }
 }
+// D-pad and keyboard use the same card geometry as pointer selection.
+// Vertical movement off the grid reaches the nearest ordinary control.
+inline int model_grid_move(const std::vector<CcRow>& rows,int at,int dx,int dy){
+    const int n=int(rows.size());
+    if(at<0||at>=n||!rows[at].modelTile)return -1;
+    int first=at,last=at;
+    while(first>0&&rows[first-1].modelTile)--first;
+    while(last+1<n&&rows[last+1].modelTile)++last;
+    if(dx)return std::clamp(at+dx,first,last);
+    if(!dy)return at;
+    int next=at+3*dy;
+    if(next>=first&&next<=last)return next;
+    if(dy>0&&at-rows[at].gx+3<=last)return last;
+    for(int i=dy>0?last+1:first-1;i>=0&&i<n;i+=dy){
+        auto k=rows[i].kind;
+        if(k!=2&&k!=3&&k!=4)return i;
+    }
+    return at;
+}
 struct CcView {
+    bool modelShelf=false;
+    std::string modelStatus;
+    bool modelWaiting=false;  // F5 Models (12-19): removals wait for a game restart (the badge is drawn gold)
+    int modelBack=-1;
     int fitsList=0; // positive for a list page, negative for its review
     bool inline_load=false;
     bool model_edit=false;
@@ -88,6 +114,10 @@ struct CcView {
     std::string load_how;  // what the copy is made of ("a person of the world", "the look's own body"); may be empty
     // ui1: the top bar (SAVE LOOK, RESET) and a wardrobe page's extras
     bool can_save = false, can_reset = false;
+    bool ui3 = false;   // overhaul 12-19 (ui3): the streamlined chrome (g_cfg.ui3)
+    bool more = false;  // overhaul: the top bar's More fold is open (Reset everything, Surprise me, Body dots)
+    int home = -1;      // overhaul: the tab of the Character page (the end of the Esc / B chain before F5 closes)
+    std::string esc;    // ui3: what Esc / B does next, as its prompt says it ("Close" only at the end of the back chain)
     int npc_session = 0;
     uint64_t view_session = 0;
     uint32_t preset_who = 0;  // body preset list on the People page

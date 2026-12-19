@@ -170,7 +170,7 @@ int main(int argc,char** argv){
     assert(argc==2);
     std::ifstream file(argv[1]);
     for(std::string k,s;file>>k>>s;)layouts[k]=s;
-    for(auto name:{"update077","updateWithR15","updateWithRbx","update","updatePieces"}){
+    for(auto name:{"update081","update077","updateWithR15","updateWithRbx","update","updatePieces"}){
         for(bool relay:{false,true}){
             setup(name,relay);
             for(uint32_t who:{0xd058819fu,0x072b3ff4u}){
@@ -213,6 +213,6 @@ int main(int argc,char** argv){
     assert(sent==4);
     setup("update077",true);badCall=true;assert(!fm_present(h,cpu));
     badCall=false;assert(!fm_present(h,cpu) && !sent && face_display::fault);
-    puts("PASS all 17 mesh sliders, both leads, reset and separate render copy on five layouts, direct and relay");
+    puts("PASS all 17 mesh sliders, both leads, reset and separate render copy on six layouts, direct and relay");
     puts("PASS unknown layout, short reads, foreign module, fault latch, declined API, retry, stale head, visit and load");
 }

@@ -111,6 +111,7 @@ constexpr int WD_N=43;
 #define ferror(f) (fault==WRITE || std::ferror(f))
 #define fclose(f) checked_close(f)
 bool g_npc_loaded=true, g_su_reselect=false, g_npc_browse=false;
+struct { bool ui3=false; } g_cfg;  // ui3 (12-19): cc_ui3_on reads the switch; 0.40 layout here
 void npc_load_all(){assert(false);}
 std::vector<std::pair<std::string,std::string>> g_people;
 std::vector<uint64_t> cc_people_hashes(){return {};}
@@ -318,6 +319,7 @@ namespace material_rgb {
 }
 bool wd_arg_ok(int){return true;}
 std::string wd_arg_label(int){return "hat";}
+bool cc_ui3_on();  // ui3 (12-19): creator.inc's, further down its slice
 ''' + extract('bool su_prev_press(', 'void su_prev_tick(') + r'''
 // This fixture exercises NPC saving and navigation. Clothing click
 // transitions run against the real rack in garment.py.

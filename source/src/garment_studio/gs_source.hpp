@@ -32,6 +32,8 @@ struct Bone {
     V3 at{0, 0, 0};
 };
 struct Source {
+    std::map<std::string,std::string> resources;
+    std::string credit;
     std::string format;  // glb, gltf, vrm, obj
     std::vector<Part> parts;
     std::vector<Bone> bones;
@@ -117,7 +119,10 @@ public:
 
     Source run()
     {
-        const auto file = read_file(path_, MODEL_LIMIT, "model file");
+        return decode(read_file(path_, MODEL_LIMIT, "model file"));
+    }
+    Source decode(const std::vector<uint8_t>& file)
+    {
         std::string ext = lower(u8(path_.extension()));
         out_.format = ext == ".vrm" ? "vrm" : ext == ".gltf" ? "gltf" : "glb";
         const uint8_t* jp = nullptr;
@@ -152,6 +157,37 @@ public:
         doc_ = json::parse(reinterpret_cast<const char*>(jp), jn);
         if (!doc_.is_obj())
             fail("the model's description is not a glTF object");
+        const auto& ext1=doc_["extensions"]["VRMC_vrm"];
+        const auto& ext0=doc_["extensions"]["VRM"];
+        if(ext1.is_obj() || ext0.is_obj()){
+            out_.format="vrm";
+            if(ext1.is_obj()&&ext0.is_obj())fail("Conflicting avatar conditions. Choose a single VRM version.");
+            const auto& m=ext1.is_obj()?ext1["meta"]:ext0["meta"];
+            if(!m.is_obj())fail("Missing avatar conditions. Check the original VRM metadata.");
+            if(!path_.empty()){
+                // VRM 1 defaults are onlyAuthor, no violent use, modification prohibited.
+                const auto mod=m["modification"].str();
+                const auto licence=m["licenseName"].str();
+                const bool permitted=ext1.is_obj()
+                    ? m["avatarPermission"].str()=="everyone"&&m["allowExcessivelyViolentUsage"].b&&
+                      (mod=="allowModification"||mod=="allowModificationRedistribution")
+                    : m["allowedUserName"].str()=="Everyone"&&m["violentUssageName"].str()=="Allow"&&
+                      (licence=="CC0"||licence=="CC_BY"||licence=="CC_BY_SA"||licence=="CC_BY_NC"||licence=="CC_BY_NC_SA");
+                if(!permitted)fail("Avatar conditions need explicit avatar, editing and violent-use rights. Choose an eligible original.");
+            }
+            std::string author=m["author"].str();
+            for(auto& person:m["authors"].items()){
+                if(author.size()>256)break;
+                author+=(author.empty()?"":", ")+person.str();
+            }
+            out_.credit="Local VRM / "+author+" / "+m["name"].str()+m["title"].str()+
+                " / "+m["licenseName"].str()+m["licenseUrl"].str()+" / "+m["otherLicenseUrl"].str()+" / "+m["otherPermissionUrl"].str()+
+                " / "+m["modification"].str()+" "+m["avatarPermission"].str()+m["allowedUserName"].str();
+        }else if(out_.format=="vrm")fail("The selected VRM has no avatar extension.");
+        else if(!doc_["asset"]["copyright"].str().empty())out_.credit=doc_["asset"]["copyright"].str();
+        for(char& c:out_.credit)if((unsigned char)c<32||c=='|'||c==127)c=' ';
+        if(out_.credit.size()>1100)fail("Long attribution. Check the model credits before importing.");
+        out_.credit=trim(out_.credit);
         check_extensions();
         load_buffers();
         load_pictures();
@@ -204,9 +240,13 @@ private:
     std::vector<uint8_t> side_file(const std::string& uri, const char* what)
     {
         fs::path p;
-        if (!beside(dir_, uri, p))
+        if (path_.empty() || !beside(dir_, uri, p))
             fail(std::string("the model refers to a ") + what + " outside its folder or by a web address");
+        for(auto q=p.parent_path();q!=dir_&&!q.empty()&&q!=q.parent_path();q=q.parent_path())
+            if(is_link(q))fail("Move the model and textures into a regular folder.");
         const auto d = read_file(p, SIDE_LIMIT, what);
+        auto key=sha256_hex(uri),hash=sha256_hex(d);
+        if(out_.resources.emplace(key,hash).first->second!=hash)fail("Resource changed during inspection.");
         side_ += d.size();
         if (side_ > SIDE_LIMIT)
             fail("the files beside the model are too large together");
@@ -370,6 +410,17 @@ private:
                 texture_picture_[t] = picture(tx["source"].index());
             else if (tx["extensions"].size())
                 out_.notes.push_back("texture " + std::to_string(t) + " uses a compressed or web format (unsupported); its material colour is used instead");
+        }
+        // The character packer includes every external glTF image, even an unused one.
+        if(lower(u8(path_.extension()))==".gltf"){
+            if(images.size()>256)fail("Too many glTF images.");
+            for(const auto& image:images.items()){
+                const auto uri=image["uri"].str();
+                if(!uri.empty()&&!uri.starts_with("data:")&&!out_.resources.count(sha256_hex(uri))){
+                    try{(void)side_file(uri,"texture file");}
+                    catch(const Error&){out_.notes.push_back("Incomplete image list. Character conversion needs all local textures.");}
+                }
+            }
         }
     }
     void load_materials()

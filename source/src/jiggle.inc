@@ -1600,6 +1600,10 @@ bool hl_slots_current(const HlBody& B, uintptr_t ped)
     return true;
 }
 extern uint32_t g_cc_who;
+// phone_cam.inc (#38) variant B: while the phone is out the lift is asked down to (almost) nothing. Not 0: that
+// would take the lift off at once (hl_set(0)); a lift asked this small goes down at its usual few millimetres a pass.
+std::atomic<bool> g_pc_lift_down{false};
+constexpr float HL_PHONE_DOWN = 1e-4f;
 void hl_tick()
 {
     HlBody& B = g_hlb[0];
@@ -1641,6 +1645,8 @@ void hl_tick()
             want = 0;
     }
     want = std::clamp(want, 0.f, HL_MAX);
+    if (want > 0 && g_pc_lift_down.load(std::memory_order_relaxed))
+        want = HL_PHONE_DOWN;
     if (want == requested && g_now < next && (!g_hl_off.load() || hl_slots_current(B, current)))
         return;
     if (!g_subj.on && (!current || !g_cc_who || g_cc_who != g_who_played || !who_fresh())) {

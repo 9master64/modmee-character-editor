@@ -151,7 +151,15 @@ int wmain(int argc,wchar_t** argv){
             assert(ready&&ready()==0&&leads&&leads()==3&&GetProcAddress(model.lib,"modmee_character_view_step_v1"));
             model.shutdown(&current);
             assert(ready()==-2);
-            printf("PASS library slot %d init, both leads, viewer export, readiness, shutdown\n",i);
+            // Part 2 GUESS (modmee.ini remove_now=1): a live, idle module retires (log closed, every entry inert) and VISE's
+            // later shutdown of the retired copy is a no-op.
+            auto retire=reinterpret_cast<int(*)(uint64_t,int)>(GetProcAddress(model.lib,"modmee_character_retire_v1"));
+            assert(retire&&model.init(&current,&info)==VISE_OK&&ready()==0);
+            assert(retire(0x4d4d434800320001ULL,0)==0&&ready()==0);
+            assert(retire(0x4d4d434800320001ULL,1)==1&&ready()==-2&&retire(0x4d4d434800320001ULL,0)==1);
+            model.shutdown(&current);
+            assert(ready()==-2&&retire(0x4d4d434800320001ULL,1)==1);
+            printf("PASS library slot %d init, both leads, viewer export, readiness, shutdown, retire then shutdown\n",i);
             ++tested;
         }
         assert(tested);
@@ -159,6 +167,15 @@ int wmain(int argc,wchar_t** argv){
     }
     fs::copy_file(build/"character.bin",dir/"modmee_character_2.asi");
     Plugin character(dir/"modmee_character_2.asi");
+    {
+        // Part 2 GUESS (modmee.ini remove_now=1): F5 Remove's retire export. A copy that never started (or VISE shut
+        // down) holds nothing: 1 for ask and retire, without marking it retired. Wrong magic or mode: -2.
+        auto retire=reinterpret_cast<int(*)(uint64_t,int)>(GetProcAddress(character.lib,"modmee_character_retire_v1"));
+        assert(retire);
+        assert(retire(0x4d4d434800320001ULL,0)==1&&retire(0x4d4d434800320001ULL,1)==1);
+        assert(retire(0,0)==-2&&retire(0x4d4d434800320001ULL,2)==-2&&retire(0x4d4d434800320001ULL,-1)==-2);
+        puts("PASS character module retire export: present, 1 before init, -2 on wrong magic or mode");
+    }
     assert(character.init(&old,&info)==VISE_ERR_NOT_SUPPORTED);
     assert(character.init(&current,&info)==VISE_ERR_NOT_SUPPORTED);
     hooks=true;

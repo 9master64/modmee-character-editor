@@ -68,7 +68,8 @@ def preview_files():
     names = ["source/src/wardrobe.inc", "source/src/hairfit.inc"]
     names += ["tools/previews/" + f for f in (
         "previews.py", "generate.py", "inputs.py", "install_cards.py", "bundle.py", "decals.py",
-        "export.py", "wardrobe.py", "npc.py", "npc_style.py", "tints.py", "serve.mjs", "render.mjs")]
+        "export.py", "wardrobe.py", "npc.py", "npc_style.py", "tints.py", "serve.mjs",
+        "browser_lifecycle.mjs", "render.mjs")]
     return {name: (ROOT/name).read_bytes() for name in names}
 
 

@@ -259,7 +259,7 @@ static int clothing_steps() {
     g_cc.open=true;g_cc.page=P_WD-3;g_cc_who=g_who_played=PERSCHAR_LUCIA;
     v.open=true;v.who=1;v.base="Lucia";v.tabs={"Character","Face","Body","Clothes","Hair","Settings"};v.tab_changed.resize(v.tabs.size());v.tab=3;
     unsigned ver=100;
-    auto build=[&]{v.rows.clear();gs_rows(v,3);v.ver=++ver;return su_render(v,w,w.W,w.H);};
+    auto build=[&]{v.rows.clear();v.modelShelf=false;v.fitsList=0;gs_rows(v,3);v.ver=++ver;return su_render(v,w,w.W,w.H);};
     cl_step("the closed Clothes page and its Custom clothing button");
     CL_CHECK(build()&&v.rows.size()==1&&v.rows[0].act==mgs::ui::Open,131,"closed: one Custom clothing button");
     CcEv open{editor_input::Press,0};
@@ -270,6 +270,319 @@ static int clothing_steps() {
     const int browse=find(mgs::ui::Browse,0),refs=find(mgs::ui::Reference);
     CL_CHECK(browse>=0&&refs>=0,134,"Home has Import a garment file and Game files");
     CL_CHECK(su_save_png(L"studio-home.png"),134,"studio-home.png not written");
+    // Render a complete provider card and both tabs. Never start the network child in this replay.
+    {
+        namespace mb=gstudio::browser;
+        const int openModels=find(mgs::ui::Models);
+        CL_CHECK(openModels>=0&&gs_press(v.rows[openModels],-1)&&build(),134,"open Browse Models");
+        CL_CHECK(find(mb::Search)>=0&&find(mb::Source)>=0,134,"search and tabs");
+        auto photo=std::make_shared<gtafits::Photo>();
+        photo->w=photo->h=100;
+        photo->pixels.assign(10000,0);
+        for(int y=10;y<94;++y)for(int x=0;x<100;++x)
+            if((abs(x-50)<24||y<39&&abs(x-50)<39)&&!(y<24&&abs(x-50)<24-y))
+                photo->pixels[y*100+x]=y>52&&y<59?0xff15419c:0xff51e1ce;
+        mgs::models::Card card;
+        card.id="0123456789abcdef0123456789abcdef";card.title="Coastal shirt";card.author="Test creator";card.license="CC Attribution";
+        card.photo=photo;card.conditions="Credit the author";card.source="https://sketchfab.com/models/"+card.id;
+        mb::b.page.cards={card};mb::b.query=g_cc.search="Shirt";mb::b.searched=true;
+        CL_CHECK(build()&&find(mb::Review)>=0,134,"model card");
+        v.sel=find(mb::Review);
+        CL_CHECK(build()&&su_save_png(L"models.png"),134,"models capture");
+        auto stale=v.rows[find(mb::Review)];
+        gs_press(stale,-1);
+        mb::b.configured=false;
+        CL_CHECK(build()&&find(mb::Login)<0&&find(mb::Character)<0&&find(mb::Local)<0&&find(mb::Load)<0,134,"no external or local handoff");
+        mb::b.configured=true;mb::b.expiry=std::time(nullptr)+3600;
+        CL_CHECK(build()&&find(mb::Character)>=0&&find(mb::Load)>=0,134,"both Sketchfab import routes");
+        CL_CHECK(su_save_png(L"model-actions.png"),134,"model actions capture");
+        gs_press(v.rows[find(mb::Back)],-1);
+        CL_CHECK(build()&&find(mb::Source)>=0,134,"back to model tabs");
+        stale=v.rows[find(mb::Review)];
+        gs_press(v.rows[find(mb::Source)],1);
+        gs_press(stale,-1);
+        CL_CHECK(build()&&mb::b.hub&&mb::b.selected<0&&find(mb::Review)<0,134,"Hub resets stale cards");
+        gs_press(v.rows[find(mb::Exit)],-1);
+        v.sel=0;
+        CL_CHECK(build()&&find(mgs::ui::Browse)==browse,134,"return from models");
+        puts("PASS model browser panel tabs, synthetic card, stale click, back");
+        // Model rail page, offscreen only. No network or live game objects.
+        const auto oldTabs=v.tabs;
+        const auto pages=cc_pages();
+        CL_CHECK(cc_tab_of(P_MODELS)>0&&cc_page_of(cc_tab_of(P_MODELS))==P_MODELS,134,"independent Models rail");
+        v.tabs={"Character","Look","Face","Body","Hair","Makeup","Tattoos","Clothes","Models","Accessories","Outfits","Fit & motion","Saved","Settings"};
+        v.tab_changed.assign(v.tabs.size(),0);v.tab=8;
+        g_cc.page=P_MODELS;gstudio::g_open=false;
+        auto models=[&]{
+            v.rows.clear();v.modelShelf=false;v.fitsList=0;
+            gs_models_page(v);v.sel=g_cc.sel;v.top=g_cc.top;v.ver=++ver;
+            return su_render(v,w,w.W,w.H);
+        };
+        CL_CHECK(models()&&mb::b.open&&mb::b.direct&&!gstudio::g_open&&find(mb::Search)>=0&&find(mb::Local)>=0,134,"direct without opening Clothes");
+        // Sketchfab sign-in runs in Modmee's own window: offered at once, nothing to set up.
+        CL_CHECK(mb::b.configured&&find(mb::Login,kAnyArg,"Sign in with Sketchfab")>=0&&find(mb::Account)<0&&find(mb::Retry)<0,134,"Sketchfab sign-in offered without setup");
+        CL_CHECK(su_save_png(L"account-offer.png"),134,"sign-in offer capture");
+        // A build without the window keeps the old explanation and stays searchable.
+        mb::b.configured=false;
+        CL_CHECK(models()&&find(mb::Login)<0&&find(mb::Account)>=0&&find(mb::Retry)<0,134,"unconfigured Sketchfab still searchable");
+        gs_press(v.rows[find(mb::Account)],-1);
+        CL_CHECK(models()&&find(mb::Back)>=0&&find(mb::Login)<0&&su_save_png(L"account-off.png"),134,"registration unavailable");
+        CL_CHECK(gs_models_back()&&models(),134,"back to search");
+        mb::b.configured=true;
+        gs_press(v.rows[find(mb::Category)],1);
+        CL_CHECK(models()&&g_cc.search=="Rigged character"&&g_cc.sel==find(mb::Search)&&su_save_png(L"tab-character.png"),134,"controller quick search");
+        gs_press(v.rows[find(mb::Category)],0);
+        CL_CHECK(models()&&g_cc.search=="Jacket",134,"clothing category");
+        mgs::models::Reader reader;
+        std::ifstream input("../local.txt");
+        for(std::string line;std::getline(input,line);)if(line.starts_with("M "))reader.line(line);
+        const auto preview=reader.complete()&&!reader.page.cards.empty()?reader.page.cards[0].photo:gtafits::Picture{};
+        CL_CHECK(!input.is_open()||preview,134,"helper preview packet");
+        const char* names[]={"Zip jacket","Jersey","Canvas vest","Rain shell","Pullover","Windbreaker"};
+        // Eight imported characters as on the owner's PC (8/8: Miku-Modmee x3, Trevor x3, Firefighter x2), in this test's
+        // temporary plugins folder only. Each has the converter's files, a picture made from the card fixture (slot 6 none).
+        const auto lib=g_dir/L"modmee_characters";
+        const char* owned[]={"Miku-Modmee","Trevor","Miku-Modmee","Trevor","Miku-Modmee","Firefighter","Trevor","Firefighter"};
+        const uint32_t tints[]={0xff48d2bf,0xffc0779c,0xff899fd9,0xffe79949,0xff71af96,0xffac84cb,0xffd9c25a,0xff5a8fd9};
+        auto asiOf=[&](int n){return g_dir/(L"modmee_character_"+std::to_wstring(n)+L".asi");};
+        auto makeSlot=[&](int n){
+            const auto dir=lib/std::to_wstring(n);
+            std::filesystem::create_directories(dir/L"pack");
+            std::ofstream(dir/L"custom.txt",std::ios::binary)<<owned[n];
+            std::ofstream(dir/L"modmee_people.txt",std::ios::binary)<<"fixture\n";
+            std::ofstream(dir/L"pack"/L"verified.txt",std::ios::binary)<<"fixture\n";
+            std::ofstream(dir/L"modmee.log",std::ios::binary)<<"fixture\n";
+            if(n==5)std::ofstream(dir/L"CREDIT.txt",std::ios::binary)<<"Fixture creator / CC Attribution";
+            if(n==2||n==3)std::ofstream(dir/L"retry-for.txt",std::ios::binary)<<(n-2)<<" 1\n";
+            if(n!=6){
+                std::vector<uint8_t> rgba(size_t(photo->w)*photo->h*4);
+                for(size_t i=0;i<photo->pixels.size();++i){
+                    const uint32_t p=photo->pixels[i]==0xff51e1ce?tints[n]:photo->pixels[i];  // opaque or empty: no premultiply
+                    rgba[i*4]=uint8_t(p>>16);rgba[i*4+1]=uint8_t(p>>8);rgba[i*4+2]=uint8_t(p);rgba[i*4+3]=uint8_t(p>>24);
+                }
+                const auto png=mgs::image::png_write(photo->w,photo->h,rgba.data());
+                std::ofstream(dir/L"diffuse.png",std::ios::binary).write(reinterpret_cast<const char*>(png.data()),std::streamsize(png.size()));
+            }
+            std::ofstream(asiOf(n),std::ios::binary)<<"MZ fixture";
+        };
+        auto clearSlots=[&]{
+            std::error_code ec;
+            for(int n=0;n<8;++n){std::filesystem::remove_all(lib/std::to_wstring(n),ec);std::filesystem::remove(asiOf(n),ec);}
+            mb::refreshSlots(true);
+        };
+        auto slotRows=[&]{return int(std::count_if(v.rows.begin(),v.rows.end(),[](const CcRow& r){return r.act==mb::Slot;}));};
+        auto heading=[&](const char* text){
+            return std::any_of(v.rows.begin(),v.rows.end(),[&](const CcRow& r){return r.kind==2&&r.text==text;});
+        };
+        auto helpWith=[&](const char* text){
+            return std::any_of(v.rows.begin(),v.rows.end(),[&](const CcRow& r){return r.kind==4&&r.text.find(text)!=std::string::npos;});
+        };
+        // The slot pictures are decoded off the UI thread: render until every tile that has one shows it (bounded).
+        auto withPictures=[&]{
+            for(int k=0;k<200;++k){
+                if(!models())return false;
+                bool all=true;
+                for(auto& r:v.rows)if(r.act==mb::Slot&&r.arg!=6&&!r.outfitPhoto)all=false;
+                if(all)return models();
+                Sleep(25);
+            }
+            return false;
+        };
+        for(int n=0;n<8;++n)makeSlot(n);
+        mb::refreshSlots(true);
+        CL_CHECK(mb::full()&&mb::b.slots.listed==8&&mb::b.slots.summary()=="Miku-Modmee x3, Trevor x3, Firefighter x2",134,"eight imported characters");
+        mb::b.query=g_cc.search;mb::b.searched=true;mb::b.page.next="6";mb::b.page.slotsUsed=8;
+        for(int k=0;k<6;++k){
+            auto item=card;
+            item.title=names[k];item.author="Fixture "+std::to_string(k+1);
+            auto pic=std::make_shared<gtafits::Photo>(*photo);
+            const uint32_t colors[]={0xff48d2bf,0xffc0779c,0xff899fd9,0xffe79949,0xff71af96,0xffac84cb};
+            for(int y=0;y<100;++y)for(int x=0;x<100;++x){
+                auto& pixel=pic->pixels[y*100+x];
+                if(pixel==0xff51e1ce)pixel=colors[k];
+                if(pixel&&(k%2==0)&&x>48&&x<52)pixel=0xff182832;
+            }
+            item.photo=k==5?gtafits::Picture{}:k==1&&preview?preview:pic;
+            if(k==4)item.block="Licence does not allow editing.";
+            mb::b.page.cards.push_back(item);
+        }
+        CL_CHECK(models(),134,"model list");
+        int first=find(mb::Review);g_cc.sel=first;
+        CL_CHECK(first>0&&model_grid_move(v.rows,first,1,0)==first+1&&model_grid_move(v.rows,first+2,0,1)==first+5,134,"dpad card geometry");
+        for(int height:{720,1080}){
+            w.W=height*16/9;w.H=height;w.s=std::clamp(height/1080.f,.75f,2.5f);
+            g_sua={};++g_cc.top;
+            CL_CHECK(models()&&models(),134,"render provider shelf");
+            int tiles=0,rail=0;
+            for(auto& box:g_suh.boxes){
+                if(box.kind==1&&box.i==8)++rail;
+                if(box.kind!=10||box.i<first||box.i>=first+6)continue;
+                int ix=-1;
+                CL_CHECK(su_hit_box(int((box.x0+box.x1)/2),int((box.y0+box.y1)/2),&ix)==10&&ix==box.i,134,"pointer card targeting");
+                ++tiles;
+            }
+            CL_CHECK(tiles==6&&rail,134,"six visible cards and Models rail");
+            CL_CHECK(su_save_png(height==720?L"tab-720.png":L"tab-1080.png"),134,"tab screenshot");
+        }
+        // Your imported characters, under the search (the catalog keeps its place): names with #slot for duplicates,
+        // credit or copy, pictures, what fills 8/8, and the D-pad stays inside the slot tiles.
+        const int slot0=find(mb::Slot,0);
+        CL_CHECK(heading("Your imported characters   8/8")&&helpWith("Miku-Modmee x3, Trevor x3, Firefighter x2")&&slotRows()==8&&
+            slot0>first+5&&find(mb::Slot,7)<find(mb::Exit)&&v.modelStatus=="8/8 SLOTS USED"&&v.rows[slot0].text=="Miku-Modmee  #0"&&
+            v.rows[find(mb::Slot,5)].var=="Fixture creator / CC Attribution"&&v.rows[find(mb::Slot,2)].var=="Copy of #0"&&
+            model_grid_move(v.rows,slot0,0,1)==slot0+3,134,"imported characters listed under the search");
+        g_sua={};++g_cc.top;g_cc.sel=slot0;
+        CL_CHECK(withPictures()&&!v.rows[find(mb::Slot,6)].outfitPhoto&&su_save_png(L"tab-imported.png"),134,"imported characters with pictures");
+        gs_press(v.rows[find(mb::Slot,5)],-1);
+        CL_CHECK(models()&&mb::b.slot==5&&v.modelStatus=="IMPORTED CHARACTERS"&&find(mb::Remove,5,"Remove from game")>=0&&find(mb::Replace)<0&&
+            find(mb::Keep)<0&&v.modelBack==find(mb::Back)&&helpWith("Fixture creator / CC Attribution"),134,"imported character view");
+        g_cc.sel=find(mb::Remove,5);
+        CL_CHECK(models()&&models()&&su_save_png(L"tab-slot.png"),134,"imported character capture");
+        // Esc / B closes the view (the same Back), on its tile.
+        CL_CHECK(gs_models_back()&&models()&&mb::b.slot<0&&g_cc.sel==find(mb::Slot,5)&&!gs_models_back(),134,"Back from an imported character");
+        // Remove: twice; folder 7 and its module move to modmee_characters\removed\<stamp>-slot7 on this NTFS volume.
+        gs_press(v.rows[find(mb::Slot,7)],-1);
+        CL_CHECK(models()&&mb::b.slot==7,134,"open slot 7");
+        gs_press(v.rows[find(mb::Remove,7)],-1);
+        CL_CHECK(models()&&find(mb::Remove,7,"Press again to remove Firefighter  #7")>=0&&std::filesystem::is_directory(lib/L"7"),134,"Remove asks twice");
+        gs_press(v.rows[find(mb::Remove,7)],-1);
+        CL_CHECK(models()&&mb::b.slot<0&&helpWith("Firefighter removed. Slot 7 is free.")&&heading("Your imported characters   7/8")&&slotRows()==7&&
+            !std::filesystem::exists(lib/L"7")&&!std::filesystem::exists(asiOf(7))&&g_cc.sel==find(mb::Slot,6),134,"Remove moved slot 7");
+        {
+            int backups=0;
+            for(auto& e:std::filesystem::directory_iterator(lib/L"removed")){
+                const auto d=e.path();
+                backups+=std::filesystem::is_regular_file(d/L"7"/L"custom.txt")&&std::filesystem::is_regular_file(d/L"modmee_character_7.asi")&&
+                    std::filesystem::is_regular_file(d/L"REMOVED.txt")&&d.filename().wstring().ends_with(L"-slot7");
+            }
+            CL_CHECK(backups==1&&!std::filesystem::exists(lib/L".install-7")&&std::filesystem::is_directory(lib/L"5"),134,"slot 7 backup, no lock left, others kept");
+        }
+        // Back to the owner's 8/8 for the account captures.
+        mb::b.message.clear();makeSlot(7);mb::refreshSlots(true);
+        g_cc.sel=first;
+        CL_CHECK(models()&&find(mb::Review)==first&&heading("Your imported characters   8/8"),134,"eight again");
+        gs_press(v.rows[first],-1);
+        CL_CHECK(models()&&find(mb::Local)<0&&find(mb::Load)<0&&find(mb::Login,kAnyArg,"Sign in with Sketchfab")>=0&&mb::b.page.slotsUsed==8&&su_save_png(L"tab-details.png"),134,"8/8 credit, sign-in offered, no file fallback");
+        // Offline visual fixtures only. No auth action is dispatched here.
+        auto captureAccount=[&](const wchar_t* name,int action){
+            g_sua={};mb::jump();
+            if(!models()||find(action)<0)return false;
+            g_cc.sel=find(action);
+            return models()&&models()&&su_save_png(name);
+        };
+        const auto baseName=v.base;
+        v.base="OFFLINE MOCK";
+        mb::b.configured=mb::b.checked=true;
+        CL_CHECK(captureAccount(L"account-start.png",mb::Login)&&find(mb::Load)<0,134,"sign in on selected result");
+        mb::b.busy=true;mb::b.mode="login";
+        CL_CHECK(captureAccount(L"account-wait.png",mb::Stop)&&find(mb::Login)<0,134,"cancel sign in");
+        mb::b.busy=false;mb::b.mode.clear();
+        mb::b.message="Cancelled.";
+        CL_CHECK(captureAccount(L"account-cancel.png",mb::Login),134,"cancelled");
+        mb::b.message="Sign-in declined. Try again.";
+        CL_CHECK(captureAccount(L"account-error.png",mb::Login),134,"declined");
+        mb::b.message="Signed in to Sketchfab on this PC.";mb::b.expiry=std::time(nullptr)+3600;
+        CL_CHECK(captureAccount(L"account-success.png",mb::Logout)&&find(mb::Load)>=0&&find(mb::Character)>=0&&
+            v.rows[find(mb::Character)].value=="Choose a slot to free"&&mb::full(),134,"signed in at full slots: both routes, the character one via a slot");
+        // 8/8: Import as character opens the chooser. Nothing moves and no download starts until a slot is freed.
+        gs_press(v.rows[find(mb::Character)],-1);
+        CL_CHECK(models()&&mb::b.choose&&!mb::b.busy&&heading("Choose a character to replace")&&slotRows()==8&&find(mb::PreviewOnly)<0&&
+            helpWith("for Zip jacket")&&helpWith("Miku-Modmee x3, Trevor x3, Firefighter x2")&&v.modelStatus=="IMPORTED CHARACTERS"&&
+            v.modelBack==find(mb::Back),134,"slot chooser");
+        g_sua={};++g_cc.top;g_cc.sel=find(mb::Slot,0);
+        CL_CHECK(withPictures()&&su_save_png(L"tab-choose.png"),134,"slot chooser capture");
+        gs_press(v.rows[find(mb::Slot,7)],-1);
+        CL_CHECK(models()&&mb::b.slot==7&&find(mb::Replace,7,"Replace with Zip jacket")>=0&&find(mb::Remove)<0,134,"slot to replace");
+        g_cc.sel=find(mb::Replace,7);
+        gs_press(v.rows[g_cc.sel],-1);
+        CL_CHECK(models()&&find(mb::Replace,7,"Press again to replace Firefighter  #7")>=0&&models()&&su_save_png(L"tab-replace.png")&&
+            std::filesystem::is_directory(lib/L"7")&&!mb::b.busy,134,"Replace asks twice");
+        // Esc / B: the view, then the chooser, then the same card's buttons again. Nothing moved.
+        CL_CHECK(gs_models_back()&&models()&&mb::b.choose&&mb::b.slot<0&&g_cc.sel==find(mb::Slot,7),134,"Back to the chooser");
+        CL_CHECK(gs_models_back()&&models()&&!mb::b.choose&&!mb::b.busy&&g_cc.sel==find(mb::Character)&&slotRows()==0&&
+            mb::b.slots.used==8&&std::filesystem::is_directory(lib/L"7"),134,"Back to the card");
+        std::filesystem::remove_all(lib/L"7");std::filesystem::remove(asiOf(7));mb::refreshSlots(true);
+        CL_CHECK(captureAccount(L"account-free.png",mb::Character)&&find(mb::Load)>=0&&v.rows[find(mb::Character)].value=="Preview full model",134,"free slot and clothing");
+        makeSlot(7);mb::refreshSlots(true);
+        CL_CHECK(mb::full(),134,"8/8 again");
+        mb::b.busy=true;mb::b.mode="load";mb::b.step="Downloading a self-contained GLB";mb::b.pct=35;
+        CL_CHECK(captureAccount(L"account-load.png",mb::Stop),134,"direct download mock");
+        mb::b.busy=false;mb::b.mode.clear();mb::b.pct=0;
+        mb::b.expiry=0;mb::b.message="Signed out on this PC.";
+        CL_CHECK(captureAccount(L"account-out.png",mb::Login)&&find(mb::Load)<0,134,"signed out");
+        mb::b.message="Sign-in expired. Try again.";
+        CL_CHECK(captureAccount(L"account-expired.png",mb::Login)&&mb::b.selected==0&&g_cc.search=="Jacket",134,"expired on same result");
+        mb::b.configured=false;mb::b.message.clear();mb::jump();
+        v.base=baseName;
+        CL_CHECK(gs_models_back()&&models()&&g_cc.sel==first,134,"Back returns focus");
+        gs_press(v.rows[find(mb::Local)],-1);
+        CL_CHECK(models()&&find(mb::LocalCharacter,kAnyArg,"Import as character")>=0&&v.rows[find(mb::LocalCharacter)].value=="Choose a slot to free"&&
+                 find(mb::ConfirmLocal)>=0&&helpWith("Miku-Modmee x3")&&su_save_png(L"tab-local.png"),134,"independent local character and clothing");
+        // A local file at 8/8: the same chooser, plus Preview only (no slot needed).
+        gs_press(v.rows[find(mb::LocalCharacter)],-1);
+        CL_CHECK(models()&&mb::b.choose&&mb::b.fromLocal&&find(mb::PreviewOnly,kAnyArg,"Preview only")>=0&&slotRows()==8&&helpWith("for your file"),134,"local slot chooser");
+        CL_CHECK(gs_models_back()&&models()&&!mb::b.choose&&mb::b.local&&g_cc.sel==find(mb::LocalCharacter),134,"Back to the local choices");
+        CL_CHECK(gs_models_back()&&models(),134,"Back from independent local files");
+        gs_press(v.rows[find(mb::Source)],1);
+        CL_CHECK(models()&&find(mb::Login)<0&&find(mb::Retry)<0&&find(mb::Search)<0&&find(mb::Local)>=0&&su_save_png(L"tab-hub.png"),134,"Hub unavailable and local fallback");
+        mb::b.configured=mb::b.checked=true;
+        v.base="OFFLINE MOCK";
+        CL_CHECK(captureAccount(L"account-hub.png",mb::Login)&&find(mb::Search)<0,134,"Hub sign-in");
+        mb::b.busy=true;mb::b.mode="login";
+        CL_CHECK(captureAccount(L"account-hub-wait.png",mb::Stop),134,"Hub wait");
+        mb::b.busy=false;mb::b.mode.clear();mb::b.expiry=std::time(nullptr)+3600;
+        auto demo=card;
+        demo.title="Demo avatar";demo.source="Synthetic fixture";demo.license="Preview only";
+        demo.conditions="Preview permitted;Credit required;No alterations";
+        mb::b.page.cards={demo};mb::b.searched=true;mb::b.query=g_cc.search="Casual";
+        CL_CHECK(captureAccount(L"account-hub-search.png",mb::Review),134,"Hub results");
+        mb::b.selected=0;
+        CL_CHECK(captureAccount(L"account-hub-terms.png",mb::Load)&&find(mb::Local)<0,134,"Hub terms");
+        mb::b.preview=preview?preview:photo;
+        CL_CHECK(captureAccount(L"account-hub-preview.png",mb::Logout)&&find(mb::Load)<0&&
+            find(mb::Character)<0&&find(mb::Local)<0,134,"Hub preview only");
+        mb::clearSession();v.base=baseName;
+        CL_CHECK(models()&&find(mb::Login)>=0&&find(mb::Review)<0,134,"Hub clear");
+        puts("PASS offline Sketchfab + Hub account captures, guarded, signed out, waiting, cancelled, declined, success and expiry");
+        gs_press(v.rows[find(mb::Exit)],-1);
+        CL_CHECK(g_cc.page==P_WD-3&&gstudio::g_open,134,"return to collection");
+        if(preview){
+            g_cc.page=P_MODELS;gstudio::g_local_avatar=preview;
+            s.page=mgs::ui::Page::Avatar;s.plan.label="Preview fixture";s.plan.credit="Original test model";
+            s.inspected=mgs::pipe::parse_inspect(mgs::read_text("../local-preview/inspect.txt",1<<20));
+            CL_CHECK(!s.inspected.parts.empty(),134,"real helper mesh counts");
+            s.plan.source="avatar.vrm";s.plan.sex=2;s.plan.parts={0};
+            s.inspected.notes.push_back("Character slots 8/8 in use or reserved.");
+            CL_CHECK(models()&&find(mgs::ui::AvatarNew)<0&&su_save_png(L"tab-slots.png"),134,"local preview and capacity");
+            CL_CHECK(gs_models_back()&&models()&&s.page==mgs::ui::Page::Meshes&&v.modelBack>=0&&
+                std::any_of(v.rows.begin(),v.rows.end(),[](const auto& row){return row.pic==98&&row.outfitPhoto;})&&
+                su_save_png(L"tab-meshes.png"),134,"mesh preview and pad Back");
+            CL_CHECK(gs_models_back()&&models()&&mb::b.direct&&find(mb::Local)>=0,134,"back to direct Models");
+            // 8/8: Preview only opens the same file picker and leaves every slot as it is.
+            gs_press(v.rows[find(mb::Local)],-1);
+            CL_CHECK(models()&&find(mb::LocalCharacter)>=0,134,"local import at 8/8");
+            gs_press(v.rows[find(mb::LocalCharacter)],-1);
+            CL_CHECK(models()&&mb::b.choose&&find(mb::PreviewOnly)>=0,134,"local chooser at 8/8");
+            gs_press(v.rows[find(mb::PreviewOnly)],-1);
+            CL_CHECK(models()&&s.page==mgs::ui::Page::Browse&&std::filesystem::is_directory(lib/L"7")&&std::filesystem::exists(asiOf(0))&&
+                gs_models_back()&&models()&&find(mb::Search)>=0,134,"Preview only picker and Back");
+            // With a free slot the file goes straight to the picker.
+            clearSlots();
+            gs_press(v.rows[find(mb::Local)],-1);
+            CL_CHECK(models()&&find(mb::LocalCharacter,kAnyArg,"Import as character")>=0&&
+                v.rows[find(mb::LocalCharacter)].value=="Full VRM, GLB or glTF",134,"local import");
+            gs_press(v.rows[find(mb::LocalCharacter)],-1);
+            CL_CHECK(models()&&s.page==mgs::ui::Page::Browse&&gs_models_back()&&models()&&find(mb::Search)>=0&&slotRows()==0,134,"picker and Back");
+            gs_press(v.rows[find(mb::Exit)],-1);
+            s.inspected={};s.plan={};s.page=mgs::ui::Page::Home;gstudio::g_local_avatar.reset();
+        }
+        clearSlots();
+        mb::shutdown();  // (joins the slot-picture worker, as gs_shutdown does before unload)
+        v.tabs=oldTabs;v.tab_changed.assign(oldTabs.size(),0);v.tab=3;g_cc.page=P_WD-3;g_cc.sel=v.sel=0;
+        CL_CHECK(build()&&find(mgs::ui::Browse)==browse,134,"original clothing route");
+        puts("PASS independent Models rail, two grid sizes, six mouse targets, D-pad, local choices, same-card back, Hub guard and full slots");
+        puts("PASS imported characters on Windows: listed with pictures under the search, 8/8 summary, slot view, Esc/B, Remove twice moved on NTFS, chooser, Replace twice, local chooser with Preview only");
+    }
     // the in-F5 file picker lists the (mock) Documents folder: model files and folders only; a press from an older list
     // is refused; into a folder and up again
     cl_step("the file picker on the mock Documents");
@@ -476,7 +789,9 @@ static int clothing_test() {
 }
 
 #include "gtafits_windows.inc"
+#include "pages_windows.inc"
 int main(int argc,char** argv) {
+    if(argc==3 && !strcmp(argv[1],"--pages"))return pages_test(argv[2]);
     if(argc==2 && !strcmp(argv[1],"--gtafits"))return fits_test();
     if(argc==2 && !strcmp(argv[1],"--finder"))return finder_test();
     if(argc==2 && !strcmp(argv[1],"--clothing"))return clothing_test();
@@ -787,7 +1102,7 @@ int main(int argc,char** argv) {
         puts("PASS preview pose wheel, larger cards and expanded variants");
         if(height==1080){
             v.ver=++ver;v.rows.clear();v.tab=0;v.sel=2;
-            cc_row(v,0,"Custom characters",985,0,"Hide list",true);v.rows.back().pic=80;
+            cc_row(v,0,"Imported characters",985,0,"Hide list",true);v.rows.back().pic=80;
             cc_row(v,8,"Miku",986,4,"Ready");v.rows.back().pic=81;
             cc_row(v,8,"Trevor",986,6,"Selected",true);v.rows.back().pic=81;
             cc_row(v,8,"Firefighter",986,5,"Played");v.rows.back().pic=81;

@@ -83,6 +83,9 @@ uintptr_t g_base=0;
 struct {uintptr_t rva=0;} S_LOCK_ENTER,S_LOCK_LEAVE;
 bool cvl_game_thread(){return true;}
 bool cvl_draw(...){++lights;return true;}
+// phone_cam.inc (#38) gets the picture whenever the editor's own view is off; it is tested in tests/phone_cam.py.
+unsigned pc_calls=0;
+void pc_frame(uintptr_t){++pc_calls;}
 """
 
 scenario = r"""
@@ -107,7 +110,9 @@ void replay(bool imported, bool trainer, uint32_t gesture, bool stuck) {
     requests.clear();
     lights=0;
     cc_menu_controls();
+    const unsigned pc_before=pc_calls;
     cv_frame_cb(uintptr_t(frame.data()));
+    assert(pc_calls==pc_before);  // the editor's view: the phone's code is not asked
     // Positive controls: a permanently inactive editor must fail too.
     assert(blocked(cc_input_hash("input_look_lr"))&&blocked(cc_input_hash("input_look_ud")));
     assert(page.menu_open==trainer && g_cpad.held==trainer);
@@ -133,6 +138,7 @@ void replay(bool imported, bool trainer, uint32_t gesture, bool stuck) {
         const auto expected=frame;
         cv_frame_cb(uintptr_t(frame.data()));
         assert(!std::memcmp(frame.data(),expected.data(),sizeof(frame)));
+        assert(pc_calls==pc_before+i+1);  // closed: every picture goes to the phone's code (which leaves it alone here)
         assert(g_cv.frames==start+1 && lights==2);
         clock_ms+=9;
     }

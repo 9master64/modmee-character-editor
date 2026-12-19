@@ -649,6 +649,12 @@ struct CompanionActor {
     }
 };
 std::unordered_map<uintptr_t,CompanionActor> g_companion_actors;
+// hollow_fix (b): the world copy's anatomy fill (creator.inc wself_hollow) waits while this path dresses the actor
+bool companion_busy(uintptr_t p)
+{
+    const auto it = g_companion_actors.find(p);
+    return it != g_companion_actors.end() && (it->second.pending() || it->second.verifying());
+}
 #include "wheel.inc"
 wheel::Snapshot g_wheel;
 // an outfit of ours that is on someone now or waiting for its files: never given back
@@ -984,7 +990,7 @@ void gt_note_game(uint32_t who, std::vector<Item> pieces, bool from_game)
     if (story_body::inspect(pieces).mixed(who)) return;
     if (from_game && !g_gt_test && !g_cc.open && !g_subj.on && !g_bs_on && !g_pe.on &&
         who==g_who_played && gt_who_of(real_player_ptr())==who && !un_manual_on() &&
-        !story_body::stripped(who,pieces) && (story_body::own(who,story_body::inspect(pieces)) || story_ok(who,pieces))) {
+        !story_body::bodyless(who,pieces,story_look(who)) && (story_body::own(who,story_body::inspect(pieces)) || story_ok(who,pieces))) {
         g_game_layers.observe(who,real_player_ptr(),g_load_over_gen,true);
         g_cancel_old_layers=true;
     }
@@ -995,7 +1001,8 @@ void gt_note_game(uint32_t who, std::vector<Item> pieces, bool from_game)
     g.actor=real_player_ptr();
     g.load=g_load_over_gen;
     g.pieces = std::move(pieces);
-    g.stripped_on = story_body::stripped(who, g.pieces) ? real_player_ptr() : 0;
+    // hollow_fix (c): a hollow story/mission outfit (no head, torso or eyes, no stock remnant needed) counts as stripped
+    g.stripped_on = story_body::bodyless(who, g.pieces, story_look(who)) ? real_player_ptr() : 0;
     g.from_game = from_game;
     g.at = g_now;
     g.gen = ++g_gt_game_gen;
@@ -1175,7 +1182,8 @@ std::vector<Item> gt_compose(uint32_t who, const std::vector<Item>& game)
 std::vector<Item> gt_want(uint32_t who, const std::vector<Item>& game)
 {
     if (story_body::inspect(game).mixed(who)) return {};
-    if (!story_body::stripped(who, game)) {
+    // hollow_fix (c): also a hollow story/mission outfit whose stock remnants were replaced (#54 stripped=0)
+    if (!story_body::bodyless(who, game, story_look(who))) {
         auto out=gt_compose(who, game);
         if ((who==PERSCHAR_LUCIA || who==PERSCHAR_JASON) && who==g_who_played && who==g_cc_who && !g_game_cut &&
             !g_load_now && !g_subj.on && !g_cc.open && !g_pe.on && !g_bs_on && !g_wear_cross &&

@@ -33,6 +33,15 @@ bool story_ok_plain(uint32_t who, const std::vector<Item>& items)
         return story_body::selected(s, items, g_ol.items, g_cfg.body_meshes, who);
     return false;
 }
+// hollow_fix (c): the selected look of the played one that story_ok_plain judges against (Lucia's active source, Jason's
+// look while it is on or going on); null: none. story_body::hollow() never calls that look worn as chosen hollow.
+const std::vector<Item>* story_look(uint32_t who)
+{
+    if (who == PERSCHAR_LUCIA && g_cfg.enabled && g_stage == Stage::Ready && !g_src_items.empty()) return &g_src_items;
+    if (who == PERSCHAR_JASON && g_ol.who == who && (ol_on() || g_ol.st == OlState::Apply) && !g_ol.items.empty())
+        return &g_ol.items;
+    return nullptr;
+}
 bool fc_story_ok(uint32_t who, const std::vector<Item>& items);  // face_copy_ui.inc: judged as the body under a copied face
 bool story_ok(uint32_t who, const std::vector<Item>& items) { return story_ok_plain(who, items) || fc_story_ok(who, items); }
 bool story_model(uint32_t who, uintptr_t p)
@@ -326,7 +335,8 @@ void story_repair_tick()
     const auto app = story_appearance(me);
     // A separate appearance record can legitimately supply a missing head.
     // It cannot prove the live actor wears a body when all three meshes are gone.
-    const bool hollow = story_body::stripped(who, cur);
+    // hollow_fix (c): also a hollow story/mission outfit whose stock remnants a whole look replaced (#54 stripped=0)
+    const bool hollow = story_body::bodyless(who, cur, story_look(who));
     // A complete equipped look takes precedence over a stale appearance
     // record. Never let the latter replace the donor's anatomy in this check.
     const bool equippedLook = !manual && !hollow && (cc_look_now()!=-1 || body_preset::active.worn(who,cur)) &&

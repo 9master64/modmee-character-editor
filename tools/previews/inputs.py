@@ -15,7 +15,7 @@ from export import FLAGS, HERE
 VERSION='1.0.2.1'
 ZIP_SHA='36a96062dab211be48014c49b712222072d278d3fbecabab1d8099e87ab1b74e'
 SLOTS=set('top full bottom feet hat helmet mask glasses ears neck watch bracelet ring gloves bag outer hair beard other'.split())
-SCRIPTS='install_cards.py previews.py inputs.py generate.py bundle.py export.py wardrobe.py npc.py npc_style.py decals.py tints.py serve.mjs render.mjs'.split()
+SCRIPTS='install_cards.py previews.py inputs.py generate.py bundle.py export.py wardrobe.py npc.py npc_style.py decals.py tints.py serve.mjs browser_lifecycle.mjs render.mjs'.split()
 
 
 def local(path):

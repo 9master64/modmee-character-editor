@@ -28,6 +28,7 @@ uint32_t place(uint32_t h){return h;}
 Seen inspect(const Row& row){return {contains(row,head.h)};}
 bool own(uint32_t,Seen s){return s.native;}
 bool stripped(uint32_t,const Row&){return false;}
+bool bodyless(uint32_t w,const Row& r,const Row* =nullptr){return stripped(w,r);}  // hollow_fix: no story body here
 }
 constexpr uint32_t PERSCHAR_JASON=12;
 struct {bool in;} owner;
@@ -57,6 +58,7 @@ bool full_pending(uint32_t){return loading;}
 bool shower_active(uint32_t){return false;}
 bool story_ok(uint32_t,const Row& row){return contains(row,donor.h);}
 Row story_restore(uint32_t,Row,Row){return {};}
+const Row* story_look(uint32_t){return nullptr;}  // story_repair.inc (hollow_fix)
 Row baseOut{donor,clothes,saved};
 Row gt_compose(uint32_t,const Row&){return baseOut;}
 """ + section('dressgate.inc','std::vector<Item> gt_want(', 'std::string gt_diff(') + r"""

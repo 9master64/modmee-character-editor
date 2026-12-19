@@ -11,11 +11,11 @@ import package_universal as u
 
 from _pe_fixture import image
 
-version = "0.40.1"
+version = "0.41.0"
 for path in ("installer/START.txt", "installer/Window.cs", "installer/Pictures.cs", "source/src/plugin.cpp",
              "EDITOR-GUIDE.md", "README.md", "REBUILD.md", "NPC-VARIANTS.md", "CHARACTER-SHARING.md"):
     assert version in (root/path).read_text(encoding="utf-8"), path
-assert 'AssemblyVersion("0.40.1.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
+assert 'AssemblyVersion("0.41.0.0")' in (root/"installer/Window.cs").read_text(encoding="utf-8")
 for path in ("EDITOR-GUIDE.md", "README.md", "installer/START.txt", "source/src/creator.inc"):
     assert b"worldsmith by worldsmithh" in (root/path).read_bytes(), path
 
@@ -80,10 +80,11 @@ with tempfile.TemporaryDirectory() as tmp:
     print("PASS export, module substitution, dependency, section truncation, architecture and short header rejection")
 
     # Garment Studio's converter: only a console program without exports or graphics imports passes
+    # (user32.dll is allowed for the Sketchfab sign-in window; gdi32.dll stands for a graphics import)
     (build/"modmee_core.dll").write_bytes(image("modmee_core.dll"))
     program = image("modmee_garment.exe")
     for broken in (image("modmee_core.dll"), image("modmee_garment.exe", exports={"core_init"}),
-                   program.replace(b"kernel32.dll", b"user32.dll\0\0"), bytearray(program[:156]) + b"\2\0" + program[158:]):
+                   program.replace(b"kernel32.dll", b"gdi32.dll\0\0\0"), bytearray(program[:156]) + b"\2\0" + program[158:]):
         (build/"modmee_garment.exe").write_bytes(bytes(broken))
         try:
             u.payload(build, host)

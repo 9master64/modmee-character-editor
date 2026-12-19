@@ -53,7 +53,7 @@ def atlas_tile(dest, js, buf, material, uv, vertex_tint=None,region=None):
     m=js['materials'][material]
     p=m['pbrMetallicRoughness']
     factor=np.array(p.get('baseColorFactor',[1,1,1,1]))
-    if factor[3]!=1 or m.get('alphaMode','OPAQUE')!='OPAQUE':
+    if m.get('alphaMode','OPAQUE')!='OPAQUE':
         raise ValueError('atlas requires opaque materials')
     x,y,side=region or (material%4*TILE,material//4*TILE,TILE)
     if side not in (SIZE,TILE*2,TILE,TILE//2) or min(x,y)<0 or max(x,y)+side>SIZE or x%side or y%side:

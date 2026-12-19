@@ -5,7 +5,9 @@ namespace editor_input {
 enum Action {
     Tab=1, Slider, Reset, Press, Close, Select, ToggleDrag, X, Y, ResetDot, AltX, AltY,
     Text, Undo, Redo, Compare, Release, Character, Camera, Rotate, Tilt, Zoom, Remove,
-    Category, Surprise, Chip, ResetAll, Save, Colour=29, ClearColour, OpenDye, Dye, Favorite, ExpandStyles
+    Category, Surprise, Chip, ResetAll, Save, Colour=29, ClearColour, OpenDye, Dye, Favorite, ExpandStyles,
+    MoreFold,  // ui3 (overhaul 12-19): the top bar's MORE (a 0: open / close, 1: close)
+    Back  // ui3: the Esc / B prompt clicked - one step of the back chain, as Esc / B (the editor closes only at its end)
 };
 inline bool row_event(int action) {
     switch (action) {

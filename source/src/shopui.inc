@@ -29,6 +29,8 @@ struct CcLay {
     int pw;         // the panel's width
     int tab_y, sub_y, list_x0, list_x1, cnt_y, note_y, prompt_y;
     bool subs;      // the chosen category has parts (Body): a second, smaller strip
+    int kind_y;     // ui3: the page's kinds strip (Clothes: Tops...) - under the group's strip when a page has both
+    bool both;      // ui3: the group's pages strip and the page's kinds strip, one above the other
     int chip_y;     // ui1: the "wearing now" chips stand here (when there are any), the list under them
     bool chips;
 };
@@ -49,7 +51,7 @@ bool su_group_has_subs(const CcView& v, int g)
 // subs: the chosen category has parts (a second strip). The game thread's camera calls cc_lay() (no parts: it only
 // wants hx0 / hx1, which do not depend on them) and must never read the panel's view; the panel thread uses su_lay().
 int su_rail_w() { return cc_px(96); }  // ui1 snap 2b: the categories' rail (the panel's left edge)
-CcLay su_lay_of(bool subs, bool chips = false)
+CcLay su_lay_of(bool subs, bool chips = false, bool both = false)
 {
     CcLay L{};
     const int W = std::max(1, g_ccw.W), H = std::max(1, g_ccw.H);
@@ -60,7 +62,9 @@ CcLay su_lay_of(bool subs, bool chips = false)
     L.tab_y = cc_px(124);
     L.subs = subs;
     L.sub_y = L.tab_y;
-    L.top = (L.subs ? L.sub_y + cc_px(44) : L.tab_y + cc_px(4));
+    L.both = subs && both;  // ui3: Hair and beard (kinds) is also the first page of HAIR (Makeup, Tattoos): both strips
+    L.kind_y = L.both ? L.sub_y + cc_px(36) : L.sub_y;
+    L.top = (L.subs ? L.kind_y + cc_px(44) : L.tab_y + cc_px(4));
     L.chips = chips;  // ui1: a line of "wearing now" chips over the list
     L.chip_y = L.top;
     if (chips)
@@ -81,7 +85,12 @@ CcLay su_lay_of(bool subs, bool chips = false)
     return L;
 }
 CcLay cc_lay() { return su_lay_of(false); }
-CcLay su_lay() { return su_lay_of(!g_ccw.v.kinds.empty() || su_group_has_subs(g_ccw.v, su_group_of(g_ccw.v, g_ccw.v.tab)), !g_ccw.v.worn.empty()); }  // panel thread only
+CcLay su_lay()  // panel thread only
+{
+    const CcView& v = g_ccw.v;
+    const bool grp = su_group_has_subs(v, su_group_of(v, v.tab));
+    return su_lay_of(!v.kinds.empty() || grp, !v.worn.empty(), v.ui3 && !v.kinds.empty() && grp);
+}
 int su_help_h(const std::string& t);  // a line of help: as many lines as its words need (below)
 bool su_help_ready();                 // its font is there (before that every help line counts as one line)
 // ui1 snap 2b: the piece cards' grid - SU_GRID_COLS a line, each a square picture with its name and styles under it
@@ -107,6 +116,8 @@ int su_card_line_h()
     return static_cast<int>(g.h + g.gap);
 }
 inline bool su_is_card(const CcRow& r) { return r.kind == 6 && (r.pic == 50 || r.pic == 51 || r.pic == 52); }
+// ui3 (12-19): a place of the Character page's strip of saved characters (kind 8, gx its column: 4 to a line; pic 3 used, 6 empty)
+inline bool su_is_tile(const CcRow& r) { return r.kind == 8 && r.gx >= 0; }
 int cc_row_h(const CcRow& r)
 {
     static const float HGT[10] = {52, 66, 44, 56, 30, 50, 50, 54, 84, 56};  // ui1: 8 a card (Character page), 9 a row of filter chips
@@ -114,6 +125,10 @@ int cc_row_h(const CcRow& r)
         return su_card_line_h();
     if (r.kind == 6 && (r.pic == 51 || r.pic == 52))  // one more style of it (a swatch on the card); a card further along the line
         return 0;
+    if (su_is_tile(r))  // ui3: a place of the strip - the first of its line of 4 carries the line's height
+        return r.gx == 0 ? cc_px(128) : 0;
+    if (r.kind==4 && r.pic==98) return cc_px(334);
+    if (r.kind==0 && r.pic==99) return cc_px(50);
     if (r.kind==0 && r.pic==96) return cc_px(142);
     if (r.kind==0 && r.pic==97) return cc_px(67);
     if (r.kind==5 && r.pic==22) return cc_px(72);  // hair controls and the four strand ramps
@@ -818,12 +833,16 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
                 add("Del|Right click", "A_HOLD", "Reset", 3, v.sel);
         } else if (r->kind == 5 || r->kind == 7 || r->kind == 9)
             add(LR + "|Click", "DPAD_LR", "Change");
+        else if (r->modelTile)
+            add("Enter|Click","A","Review",4,v.sel,-1.f);
         else if (r->kind == 6 && r->value == "trying on")  // a shop's try-on: the button keeps it
             add("Enter|Click", "A", "Keep", 4, v.sel, -1.f);
         else if (r->kind == 0 && r->value == "press again")  // a reset: the second press does it
             add("Enter|Click", "A", "Confirm", 4, v.sel, -1.f);
         else if (r->pic==81||r->pic==82||r->pic==83)
             add("Enter|Click", "A", r->pic==81?"Select":r->pic==82?"Play":v.busy?"Cancel":"Back",4,v.sel,-1.f);
+        else if (su_is_tile(*r))  // ui3: a place of the strip of saved characters
+            add("Enter|Click", "A", r->value == "trying on" ? "Keep" : r->pic == 3 || r->pic == 7 ? "Try on" : "Save here", 4, v.sel, -1.f);
         else if (r->kind == 8)  // ui1: a card of the Character page
             add("Enter|Click", "A", r->on ? "Editing" : r->pic == 2 ? "Choose" : r->pic == 3 ? "Put on" : "Switch", 4, v.sel, -1.f);
         else if (r->kind == 0 || r->kind == 6)
@@ -833,6 +852,8 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
             add(LR, "DPAD_LR", r->wk==38?"Area":"Category", 24, (std::max(v.kind, 0) + 1) % nk);
         }
         if (r->copyFace) add("Ctrl+F","X","Copy face",4,v.sel,104.f);  // Copy face (face_copy_ui.inc)
+        if (su_is_tile(*r) && (r->pic == 3 || r->pic == 7) && !r->naming)
+            add("Menu", "X", r->on ? "Close more" : "More", 35, (r->pic == 7 ? 1000000 : 100) + r->arg);  // ui3: its MORE (35: editor_input::MoreFold)
         if (r->copyClothes) add("Ctrl+C","","Copy clothes",4,v.sel,103.f);
         if (r->shareable && !r->naming) {
             add("F2", "", "Rename", 4, v.sel, 101.f);
@@ -848,7 +869,11 @@ std::vector<SuPrompt> su_prompts(const CcView& v)
     else add("PgUp|PgDn", "LBRB", "Page");
     add("Drag", "RS", "Rotate");
     // (another key set with editor_key= in the .ini closes the editor too: named here, since no other line on screen does)
-    add(g_cfg.editor_vk != 0x74 ? "Esc|" + g_cfg.editor_key : std::string("Esc"), "B", "Close", 5);
+    if(v.modelBack>=0&&v.modelBack<int(v.rows.size()))
+        add("Esc","B",v.rows[v.modelBack].text=="Cancel"?"Cancel":"Back",4,v.modelBack,-1.f);
+    else if (v.ui3 && !v.esc.empty() && v.esc != "Close")  // ui3: Back / Clear / Cancel / Stop - one step of the back chain
+        add("Esc", "B", v.esc, editor_input::Back);
+    else add(g_cfg.editor_vk != 0x74 ? "Esc|" + g_cfg.editor_key : std::string("Esc"), "B", "Close", 5);
     return p;
 }
 
@@ -1439,7 +1464,12 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
     d.frame(rx, y + 46 * s, rw, 64 * s, 10 * s, su_a(SU_WHITE, 0.25f), 1 * s);
     char b[48];
     snprintf(b, sizeof b, "%d\xC2\xB0  %d%%  %d%%", static_cast<int>(std::lround(h)), static_cast<int>(std::lround(sv * 100)), static_cast<int>(std::lround(vv * 100)));
-    d.text(SF_VALUE, on ? std::string(b) : std::string("pick on the wheel"), rx, y + 114 * s, rw, 22 * s, SU_DIM);
+    {  // (12-19 ui3: at 1280 the words ran under the Default pill; where the wheel draws no RECENT block they go under it)
+        const std::string info = on ? std::string(b) : std::string("pick on the wheel");
+        const bool below = v.ui3 && !compact && !material && (r.arg == 0 || r.arg == 1) && r.value.empty() &&
+                           su_width(SF_VALUE, info) > rw - 100 * s;
+        d.text(SF_VALUE, info, rx, y + (below ? 142 : 114) * s, rw, 22 * s, SU_DIM);
+    }
     {  // B2: Default - any colour off, the game's own colour (Home on the keys)
         const float dw = 92 * s, dh = 24 * s, dx = rx + rw - dw, dy = y + 113 * s;
         d.round(dx, dy, dw, dh, 12 * s, on ? su_a(SU_WHITE, 0.10f) : su_a(SU_GOLD, 0.22f));
@@ -1448,6 +1478,8 @@ void su_draw_wheel(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcRo
         box(dx, dy, dx + dw, dy + dh, 14, r.arg);
     }
     if (material) return;
+    if (v.ui3 && !compact && (r.arg == 0 || r.arg == 1) && r.value.empty())
+        return;  // ui3: the hair's and beard's colours used last are a row of their own above the wheel (hc_rows)
     const auto rec = su_wheel_recent(r.value);
     d.text(SF_HEAD, "RECENT", rx, y + 144 * s, rw, 20 * s, su_a(SU_WHITE, 0.5f));
     if (rec.empty())
@@ -1530,7 +1562,18 @@ void su_rail(SuDraw& d, const CcView& v, const CcWin& w, int now_tab, float s, f
             d.round(0, y + ch * 0.22f, 4 * s, ch * 0.56f, 2 * s, SU_PINK);
         } else if (hov)
             d.round(9 * s, y + 3 * s, RW - 18 * s, ch - 6 * s, 12 * s, su_a(SU_WHITE, 0.09f));
-        d.wtext(SF_RAIL, su_tab_glyph(v.tabs[t]), 0, y + 5 * s, RW, ch * 0.58f, on ? SU_INK : su_a(SU_WHITE, hov ? 1.f : 0.82f), 1);
+        if(su_tab_name(v.tabs[t],false)=="Models"){
+            const float mx=RW*.5f,my=y+ch*.34f,a=ch*.18f;
+            auto ink=on?SU_INK:SU_WHITE;
+            for(int sign:{-1,1}){
+                float dx=a*sign;
+                d.line(mx,my-a,mx+dx,my-a*.5f,ink,2*s);
+                d.line(mx,my,mx+dx,my-a*.5f,ink,2*s);
+                d.line(mx+dx,my-a*.5f,mx+dx,my+a*.5f,ink,2*s);
+                d.line(mx,my+a,mx+dx,my+a*.5f,ink,2*s);
+            }
+            d.line(mx,my,mx,my+a,ink,2*s);
+        }else d.wtext(SF_RAIL, su_tab_glyph(v.tabs[t]), 0, y + 5 * s, RW, ch * 0.58f, on ? SU_INK : su_a(SU_WHITE, hov ? 1.f : 0.82f), 1);
         d.text(SF_RAILT, su_tab_name(v.tabs[t], true), 4 * s, y + ch * 0.60f, RW - 8 * s, ch * 0.30f, on ? SU_INK : su_a(SU_WHITE, hov ? 0.9f : 0.55f), 1);
         if (chg)
             d.diamond(RW - 22 * s, y + 15 * s, 4 * s, on ? SU_GOLD_INK : SU_GOLD);
@@ -1609,6 +1652,7 @@ int su_title_h(const CcRow& r, float width)
 }
 int su_measure_line(const std::vector<CcRow>& rows, size_t first)
 {
+    if(rows[first].modelTile)return cc_px(161);
     const SuGrid g = su_grid();
     const float s = g_ccw.s, width = g.cw - 20*s;
     float height = g.h;
@@ -1625,6 +1669,59 @@ int su_measure_line(const std::vector<CcRow>& rows, size_t first)
         height = std::max(height, g.pic + (i > start ? 56 : 28)*s + su_title_h(r, width) + sub);
     }
     return int(std::ceil(height + g.gap));
+}
+// ---- ui3 (12-19): a place of the Character page's strip of saved characters - its portrait, its name, TRYING ON; an empty place:
+// a thin frame, a plus and SAVE HERE. A used place's MORE (the ... at its top right) is a box of its own (kind 24, i: the place).
+void su_draw_tile(SuDraw& d, const CcView& v, const CcWin& w, int i, float LX0, float LW, float y, float lh, float s, float lt, float lb)
+{
+    const CcRow& r = v.rows[i];
+    const float gap = 8 * s, tw = (LW - 3 * gap) / 4, x = LX0 + static_cast<float>(r.gx) * (tw + gap);
+    const float y0 = y + 4 * s, th = lh - 8 * s, rr = 10 * s;
+    const bool sel = i == v.sel, hov = !sel && i == w.hover_row, used = r.pic == 3 || r.pic == 7, trying = r.value == "trying on";
+    auto box = [&](float x0, float y0b, float x1, float y1, int kind, int idx) {
+        const float a = std::max(y0b, lt), b = std::min(y1, lb);
+        if (b > a)
+            g_suh.boxes.push_back({x0, a, x1, b, kind, idx});
+    };
+    const SuCol fg = sel ? SU_INK : SU_WHITE, fgd = sel ? su_a(SU_INK, 0.62f) : SU_DIM;
+    if (sel)
+        d.round(x, y0, tw, th, rr, SU_WHITE);
+    else if (used)
+        d.round(x, y0, tw, th, rr, su_a(SU_WHITE, hov ? 0.14f : 0.06f));
+    else {
+        if (hov)
+            d.round(x, y0, tw, th, rr, su_a(SU_WHITE, 0.08f));
+        d.frame(x, y0, tw, th, rr, su_a(SU_WHITE, 0.22f), 1 * s);
+    }
+    if (trying && !sel)
+        d.frame(x, y0, tw, th, rr, SU_PINK, 2 * s);
+    const float ar = std::min(24 * s, tw * 0.26f), acx = x + tw / 2, acy = y0 + 12 * s + ar;
+    if (r.pic == 7) {  // a saved outfit: its number in a disc
+        d.dot(acx, acy, ar, sel ? su_a(SU_INK, 0.12f) : su_a(SU_TEAL, 0.22f));
+        d.text(SF_SUBTAB, std::to_string(r.arg), acx - ar, acy - 10 * s, 2 * ar, 20 * s, sel ? SU_INK : SU_WHITE, 1);
+    } else if (used)
+        su_avatar(d, 3, r.text, acx, acy, ar, s, sel, r.key);
+    else {
+        d.ring(acx, acy, ar, su_a(sel ? SU_INK : SU_TEAL, 0.55f), 1.5f * s);
+        d.wtext(SF_ICON, L"\xE710", acx - ar, acy - ar, 2 * ar, 2 * ar, sel ? SU_INK : SU_TEAL);
+    }
+    const float ty = acy + ar + 8 * s;
+    d.text(SF_SUBTAB, su_upper(used ? r.text : std::string("Save here")), x + 6 * s, ty, tw - 12 * s, 20 * s, used ? fg : (sel ? SU_INK : SU_TEAL), 1);
+    if (trying) {
+        const std::string t = "TRYING ON";
+        const float pw = std::min(tw - 12 * s, su_width(SF_SUBTAB, t) + 14 * s), px = x + (tw - pw) / 2, py = ty + 22 * s;
+        d.round(px, py, pw, 18 * s, 9 * s, sel ? SU_INK : SU_PINK);
+        d.text(SF_SUBTAB, t, px, py, pw, 18 * s, SU_WHITE, 1);
+    } else
+        d.text(SF_VALUE, used || !r.sub.empty() ? r.sub : std::string("Empty"), x + 6 * s, ty + 20 * s, tw - 12 * s, 20 * s, fgd, 1);
+    if (used) {  // its MORE: before the place's own box (the first box hit wins)
+        const float mb = 22 * s, mx = x + tw - mb - 5 * s, my = y0 + 5 * s;
+        const bool lit = r.on;  // (its fold is open)
+        d.round(mx, my, mb, mb, 6 * s, lit ? (sel ? SU_INK : SU_WHITE) : su_a(fg, 0.10f));
+        d.wtext(SF_ICON, L"\xE712", mx, my, mb, mb, lit ? (sel ? SU_WHITE : SU_INK) : su_a(fg, 0.8f));
+        box(mx, my, mx + mb, my + mb, 24, (r.pic == 7 ? 1000000 : 100) + r.arg);  // (MoreFold's a: an outfit / a place)
+    }
+    box(x, y0, x + tw, y0 + th, 10, i);
 }
 // ---- ui1 snap 2b: a piece card of the grid - its picture, a badge when on, its name, its styles as swatches ----
 void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin& w, int i, float x, float y, const SuGrid& G, float s, float lt, float lb)
@@ -1648,17 +1745,48 @@ void su_draw_card(SuDraw& d, ID2D1RenderTarget* rt, const CcView& v, const CcWin
         if (b > a)
             g_suh.boxes.push_back({x0, a, x1, b, 10, idx});
     };
+#ifdef MODMEE_LOCAL_GARMENTS
+    if(r.modelTile){
+        d.round(x,y,cw,ch,rr,sel?SU_WHITE:su_a(SU_WHITE,hov?.15f:.065f));
+        const float px=x+5*s,py=y+5*s,pw=cw-10*s,ph=ch-61*s;
+        d.round(px,py,pw,ph,8*s,{.105f,.125f,.155f,1});
+        bool shownImage=false;
+        if(auto p=r.outfitPhoto;p&&p->w&&p->h&&p->pixels.size()==size_t(p->w)*p->h){
+            ID2D1Bitmap* bitmap=nullptr;
+            auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+            if(SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(p->w,p->h),p->pixels.data(),p->w*4,&props,&bitmap))){
+                float k=std::min(pw/p->w,ph/p->h),left=px+(pw-p->w*k)*.5f,top=py+(ph-p->h*k)*.5f;
+                rt->DrawBitmap(bitmap,D2D1::RectF(left,top,left+p->w*k,top+p->h*k),r.modelGone?.32f:1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                su_rel(bitmap);shownImage=true;
+            }
+        }
+        if(r.modelGone){  // 12-19: removed, its slot frees after a restart - dimmed, REMOVED across it (Enter opens it: Keep)
+            const float by=py+ph*.5f-15*s;
+            d.rect(px,by,pw,30*s,su_a(SU_INK,.82f));
+            d.text(SF_SUBTAB,"REMOVED",px,by,pw,30*s,SU_GOLD,1);
+        }else if(!shownImage)d.text(SF_HELP,"No image",px,py,pw,ph,SU_DIM,1);
+        d.text(SF_VALUE,r.text,x+8*s,py+ph+1*s,cw-16*s,26*s,sel?SU_INK:r.modelGone?SU_DIM:SU_WHITE);
+        d.text(SF_HELP,r.var,x+8*s,py+ph+26*s,cw-16*s,22*s,sel?su_a(SU_INK,.78f):r.modelGone?SU_GOLD:SU_TEAL);
+        if(r.rest){
+            d.round(px+4*s,py+4*s,80*s,23*s,4*s,SU_INK);
+            d.text(SF_HELP,"Limited",px+4*s,py+4*s,80*s,23*s,SU_GOLD,1);
+        }
+        box(x,y,x+cw,y+ch,i);return;
+    }
+#endif
     d.round(x, y, cw, ch, rr, sel ? su_a(SU_WHITE, 0.13f) : hov ? su_a(SU_WHITE, 0.085f) : su_a(SU_WHITE, 0.04f));
     const float px = x + 7 * s, py = y + 7 * s, ps = G.pic;
     su_card_pic(d, rt, sr, px, py, ps, s);
     if ((sel || hov) && !sr.sub.empty()) {  // what it takes the place of: a band over the picture's foot
         std::string t = sr.sub;
         t[0] = static_cast<char>(toupper(static_cast<unsigned char>(t[0])));
+        // (12-19: a card with a CUSTOM colour pill at its foot gets the band just above the pill; it was drawn under it)
+        const float by = py + ps - 32 * s - (sr.dye_item && ps >= 92 * s ? 35 * s : 0.f);
         ID2D1RoundedRectangleGeometry* g = nullptr;
         ID2D1Layer* ly = su_clip_round(rt, px, py, ps, ps, 8 * s, g);
-        d.rect(px, py + ps - 32 * s, ps, 32 * s, su_a(SU_INK, 0.86f));
-        d.wtext(SF_ICON, L"\xE8AB", px + 6 * s, py + ps - 32 * s, 22 * s, 32 * s, SU_GOLD, 1);
-        d.text(SF_VALUE, t, px + 30 * s, py + ps - 32 * s, ps - 38 * s, 32 * s, SU_GOLD);
+        d.rect(px, by, ps, 32 * s, su_a(SU_INK, 0.86f));
+        d.wtext(SF_ICON, L"\xE8AB", px + 6 * s, by, 22 * s, 32 * s, SU_GOLD, 1);
+        d.text(SF_VALUE, t, px + 30 * s, by, ps - 38 * s, 32 * s, SU_GOLD);
         su_clip_pop(rt, ly, g);
     }
     if (trying >= 0 || worn >= 0) {  // ON NOW (gold, a tick) or TRYING ON (pink)
@@ -1898,7 +2026,27 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     if (!sub.empty())
         sub[0] = static_cast<char>(toupper(static_cast<unsigned char>(sub[0])));
     const float X0 = static_cast<float>(L.list_x0);
-    {  // ui1 snap 2b: the character card - a portrait, whose look it is (big), what is on them
+    if(v.modelShelf){
+        d.text(SF_EYEBROW,"MODMEE   /   LIBRARY",X0,20*s,PW-X0-36*s,24*s,SU_PINK);
+        d.text(SF_TITLE,"MODELS",X0,43*s,PW-X0-36*s,58*s,SU_WHITE);
+        // The badge: as wide as its words (12-19: "8/8 USED  ·  4 FREE AFTER RESTART", gold while removals wait for a
+        // restart), on two lines at its dot when the title needs the room
+        const std::string& st=v.modelStatus;
+        const SuCol bc=v.modelWaiting?SU_GOLD:SU_TEAL;
+        const float room=std::max(188*s,PW-34*s-(X0+su_width(SF_TITLE,"MODELS")+28*s)),one=su_width(SF_SUBTAB,st)+30*s;
+        const size_t dot=st.find("  \xC2\xB7  ");
+        if(one<=room||dot==std::string::npos){
+            const float ww=std::min(room,std::max(188*s,one)),xx=PW-ww-34*s;
+            d.round(xx,46*s,ww,42*s,8*s,su_a(bc,.11f));
+            d.text(SF_SUBTAB,st,xx,46*s,ww,42*s,bc,1);
+        }else{
+            const std::string top=st.substr(0,dot),low=st.substr(dot+6);
+            const float ww=std::min(room,std::max({188*s,su_width(SF_SUBTAB,top)+30*s,su_width(SF_SUBTAB,low)+30*s})),xx=PW-ww-34*s;
+            d.round(xx,38*s,ww,58*s,8*s,su_a(bc,.11f));
+            d.text(SF_SUBTAB,top,xx,40*s,ww,27*s,bc,1);
+            d.text(SF_SUBTAB,low,xx,66*s,ww,27*s,bc,1);
+        }
+    }else{  // ui1 snap 2b: the character card - a portrait, whose look it is (big), what is on them
         const float cy0 = 16 * s, chh = 96 * s;
         d.round(X0 - 10 * s, cy0, PW - X0 - 24 * s, chh, 14 * s, su_a(SU_WHITE, 0.045f));
         const float ar = 34 * s, acx = X0 + 8 * s + ar, acy = cy0 + chh / 2;
@@ -1921,7 +2069,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
     // the page's kinds (Clothes: Tops, Shirts...): a smaller strip that slides to keep the chosen one in the middle,
     // as a shop's racks; arrows at its ends, Left/Right on the list, a click
     if (!v.kinds.empty()) {
-        const float ty = static_cast<float>(L.sub_y), th = 30 * s, aw = 28 * s;
+        const float ty = static_cast<float>(L.kind_y), th = 30 * s, aw = 28 * s;
         const int nk = static_cast<int>(v.kinds.size()), cur = std::clamp(v.kind, 0, nk - 1);
         const float sx0 = X0 + aw + 4 * s, sx1 = PW - 40 * s - aw - 4 * s, room = sx1 - sx0;
         std::vector<float> kw(nk);
@@ -1982,7 +2130,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         d.rect(X0, ty + th, PW - X0 - 40 * s, 1, SU_LINE);
     }
     // the parts of the chosen category (Body: Chest, Belly...): a smaller strip, text only, the chosen one underlined
-    if (L.subs && v.kinds.empty()) {
+    if (L.subs && (v.kinds.empty() || L.both)) {  // ui3: also over a page's kinds, so Makeup / Tattoos / Outfits stay one click away
         const float ty = static_cast<float>(L.sub_y), th = 30 * s;
         float x = X0;
         auto item = [&](int i, const std::string& n) {
@@ -1999,7 +2147,8 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             g_suh.boxes.push_back({x, ty, x + tw, ty + th, 1, i});
             x += tw + 4 * s;
         };
-        item(g_now_tab, "ALL");
+        // ui3: the group's first page is a page of its own (Hair and beard, Clothes...), not "all" of the group: its short name
+        item(g_now_tab, v.ui3 && g_now_tab >= 0 && g_now_tab < static_cast<int>(v.tabs.size()) ? su_tab_name(v.tabs[g_now_tab], true) : std::string("ALL"));
         for (int i = g_now_tab + 1; i < static_cast<int>(v.tabs.size()) && su_is_sub(v.tabs[i]); ++i)
             item(i, su_tab_name(v.tabs[i], true));
         d.rect(X0, ty + th, PW - X0 - 40 * s, 1, SU_LINE);
@@ -2068,7 +2217,8 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 cur += (to - cur) * k, g_sua.busy = true;
         };
         glide(g_sua.scroll, static_cast<float>(w.scroll), to_top || w.sdrag >= 0);
-        const bool barred = v.sel >= 0 && v.sel < n && v.rows[v.sel].kind != 2 && v.rows[v.sel].kind != 3 && v.rows[v.sel].kind != 4 && !su_is_card(v.rows[v.sel]);
+        const bool barred = v.sel >= 0 && v.sel < n && v.rows[v.sel].kind != 2 && v.rows[v.sel].kind != 3 && v.rows[v.sel].kind != 4 && !su_is_card(v.rows[v.sel]) &&
+                            !su_is_tile(v.rows[v.sel]);  // (ui3: a place of the strip draws its own)
         if (!barred)
             g_sua.bar_y = -1;
         else {
@@ -2176,6 +2326,13 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             su_draw_card(d, rt, v, w, i, xx, yy, line, s, static_cast<float>(L.top), static_cast<float>(L.bot));
             continue;
         }
+        if (su_is_tile(r)) {  // ui3: a place of the strip of saved characters, in its column of the line
+            const float yy = static_cast<float>(L.top + layout.top(i)) - dsc, lh = static_cast<float>(layout.extent(i));
+            if (yy + lh < L.top || yy > L.bot)
+                continue;
+            su_draw_tile(d, v, w, i, LX0, LW, yy, lh, s, static_cast<float>(L.top), static_cast<float>(L.bot));
+            continue;
+        }
         const float y = static_cast<float>(L.top + layout.top(i)) - dsc, rh = static_cast<float>(layout.extent(i));
         if (y + rh < L.top || y > L.bot)
             continue;
@@ -2191,7 +2348,26 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 d.rect(LX0, y + rh - 1 * s, LW, 1 * s, SU_LINE);
         };
 #ifdef MODMEE_LOCAL_GARMENTS
-        if(r.kind==0 && r.pic==96){
+        if(r.kind==0 && r.pic==99){
+            if(!sel)d.round(LX0,y+2*s,LW,rh-4*s,7*s,su_a(SU_TEAL,hov?.25f:.13f));
+            d.text(SF_ROW_B,"+   "+r.text,LX0+12*s,y,LW*.54f,rh,sel?SU_INK:SU_TEAL);
+            d.text(SF_VALUE,r.value,LX0+LW*.54f,y,LW*.43f,rh,fg,2);
+        }else if(r.kind==4 && r.pic==98){
+            if(auto p=r.outfitPhoto){
+                ID2D1Bitmap* bm=nullptr;
+                auto props=D2D1::BitmapProperties(D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM,D2D1_ALPHA_MODE_PREMULTIPLIED));
+                if(SUCCEEDED(rt->CreateBitmap(D2D1::SizeU(p->w,p->h),p->pixels.data(),p->w*4,&props,&bm))){
+                    float k=std::min(LW/p->w,(rh-10*s)/p->h),x=LX0+(LW-p->w*k)*.5f,t=y+5*s;
+                    rt->DrawBitmap(bm,D2D1::RectF(x,t,x+p->w*k,t+p->h*k),r.modelGone?.32f:1.f,D2D1_BITMAP_INTERPOLATION_MODE_LINEAR);
+                    su_rel(bm);
+                }
+            }
+            if(r.modelGone){  // 12-19: an open removed character (its slot frees after a restart)
+                const float by=y+rh*.5f-19*s;
+                d.rect(LX0,by,LW,38*s,su_a(SU_INK,.82f));
+                d.text(SF_TAB,"REMOVED  \xC2\xB7  FREES AFTER RESTART",LX0,by,LW,38*s,SU_GOLD,1);
+            }
+        }else if(r.kind==0 && r.pic==96){
             bar();
             float pw=158*s,ph=rh-10*s,tx=LX0+pw+15*s;
             d.round(LX0,y+5*s,pw,ph,6*s,su_a(SU_INK,.45f));
@@ -2205,7 +2381,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                     su_rel(bm);shown=true;
                 }
             }
-            if(!shown)d.text(SF_TAB,"GTAFITS",LX0,y,pw,rh,SU_WHITE,1);
+            if(!shown)d.text(SF_TAB,r.sub.empty()?std::string("GTAFITS"):r.sub,LX0,y,pw,rh,SU_WHITE,1);
             float tw=LX1-tx-14*s;
             d.text(SF_ROW_B,r.text,tx,y+25*s,tw,42*s,fg);
             d.text(SF_VALUE,r.value,tx,y+67*s,tw,35*s,sel?SU_INK:SU_TEAL);
@@ -2249,11 +2425,32 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
                 nx += 14 * s;
             }
             const float vw = 150 * s;
-            d.text(sel ? SF_ROW_B : SF_ROW, su_keep_tail(sel ? SF_ROW_B : SF_ROW, r.text, LX1 - nx - vw - 20 * s), nx, y + 6 * s, LX1 - nx - vw - 20 * s, 32 * s, fg);
-            fits(i == v.sel, r.text, LX1 - nx - vw - 20 * s);
             std::string val = r.value;
             if (sel)  // the chosen slider shows it moves sideways
                 val = "\xE2\x80\xB9  " + val + "  \xE2\x80\xBA";
+            float nw = LX1 - nx - vw - 20 * s;
+            if (sel && v.ui3) {  // ui3: the chosen slider's keys as caps left of its number - F3 types one, Del (pad: A held) back to start
+                std::vector<const char*> caps;
+                if (su_pad(v))
+                    caps.push_back("A HOLD");
+                else {
+                    if (v.keys.rfind("F3", 0) == 0)
+                        caps.push_back("F3");
+                    caps.push_back("DEL");
+                }
+                float cx = LX1 - 18 * s - std::min(su_width(SF_VALUE, val), vw) - 10 * s;
+                for (auto it = caps.rbegin(); it != caps.rend(); ++it) {
+                    const float cw = su_width(SF_SUBTAB, *it) + 14 * s;
+                    cx -= cw;
+                    d.round(cx, y + 10 * s, cw, 24 * s, 5 * s, su_a(fg, .08f));
+                    d.frame(cx, y + 10 * s, cw, 24 * s, 5 * s, su_a(fg, .45f), 1 * s);
+                    d.text(SF_SUBTAB, *it, cx, y + 10 * s, cw, 24 * s, fg, 1);
+                    cx -= 6 * s;
+                }
+                nw = std::max(40 * s, std::min(nw, cx - nx - 6 * s));
+            }
+            d.text(sel ? SF_ROW_B : SF_ROW, su_keep_tail(sel ? SF_ROW_B : SF_ROW, r.text, nw), nx, y + 6 * s, nw, 32 * s, fg);
+            fits(i == v.sel, r.text, nw);
             d.text(SF_VALUE, val, LX1 - vw - 18 * s, y + 6 * s, vw, 32 * s, r.changed ? mark : fgd, 2);
             const float by = y + 48 * s, tw = tx1 - tx0, kx = tx0 + tw * std::clamp(r.frac, 0.f, 1.f);
             if (r.pic >= 61 && r.pic <= 63) {
@@ -2340,12 +2537,29 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             bar();
             const auto chips = cc_chips(r.text);
             const int nc = static_cast<int>(chips.size());
-            const float gap = 5 * s, cw = (LW - 24 * s - gap * (nc - 1)) / std::max(1, nc), ch = rh - (r.pic==22 ? 40 : 18)*s;
+            const float lab = r.pic == 23 ? SU_HC_RECENT_LAB * s : 0.f;  // ui3: the recent row's caption (the click map in creator.inc skips it too)
+            const float gap = 5 * s, cw = (LW - 24 * s - lab - gap * (nc - 1)) / std::max(1, nc), ch = rh - (r.pic==22 ? 40 : 18)*s;
+            if (lab > 0)
+                d.text(SF_SUBTAB, "RECENT", LX0 + 14 * s, y + 8 * s, lab - 10 * s, ch, sel ? su_a(SU_INK, 0.7f) : su_a(SU_WHITE, 0.55f));
             for (int c = 0; c < nc; ++c) {
                 const bool lit = c < static_cast<int>(r.value.size()) && r.value[c] == '1';
-                const float bx = LX0 + 12 * s + c * (cw + gap);
+                const float bx = LX0 + 12 * s + lab + c * (cw + gap);
                 SuCol bg = lit ? (sel ? SU_INK : SU_WHITE) : (sel ? su_a(SU_INK, 0.08f) : su_a(SU_WHITE, 0.08f));
                 SuCol tc = lit ? (sel ? SU_WHITE : SU_INK) : (sel ? su_a(SU_INK, 0.8f) : su_a(SU_WHITE, 0.85f));
+                if (r.pic == 23) {  // ui3: the colours used last - a swatch each (r.var: "h,s,v;h,s,v..." newest first)
+                    int hh = -1, ss = 0, vv = 0;
+                    size_t at = 0;
+                    for (int q = 0; q < c && at != std::string::npos; ++q)
+                        at = r.var.find(';', at), at = at == std::string::npos ? at : at + 1;
+                    if (at == std::string::npos || sscanf(r.var.c_str() + at, "%d,%d,%d", &hh, &ss, &vv) != 3)
+                        continue;
+                    const float cx = bx + cw / 2, cy = y + 8 * s + ch / 2, rr = std::min({cw, ch, 44 * s}) / 2 - 4 * s;
+                    if (lit)
+                        d.ring(cx, cy, rr + 3 * s, sel ? SU_INK : SU_WHITE, 2.5f * s);
+                    d.dot(cx, cy, rr - (lit ? 1.5f * s : 0), su_hsv(static_cast<float>(hh), ss / 100.f, vv / 100.f));
+                    d.ring(cx, cy, rr - (lit ? 1.5f * s : 0), su_a(SU_WHITE, 0.25f), 1 * s);
+                    continue;
+                }
                 if (r.pic == 20 && c < SU_HC_NPRESET) {  // ui1: any colour's presets - a swatch each (its name in the foot line)
                     const SuHcPreset& pr = SU_HC_PRESETS[c];
                     const float cx = bx + cw / 2, cy = y + 8 * s + ch / 2, rr = std::min(cw, ch) / 2 - 4 * s;
@@ -2851,7 +3065,7 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         x -= 12 * s;
         int wear_row = -1;  // the piece being tried on: WEAR keeps it (as Enter / A on it does)
         for (int i = 0; i < static_cast<int>(v.rows.size()); ++i)
-            if (v.rows[i].kind == 6 && v.rows[i].value == "trying on")
+            if ((v.rows[i].kind == 6 || su_is_tile(v.rows[i])) && v.rows[i].value == "trying on")  // (ui3: a saved character tried on)
                 wear_row = i;
         const bool armed = w.reset_arm && GetTickCount64() - w.reset_arm < 4000;
         if (armed)
@@ -2862,11 +3076,27 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             std::string label, key;
             bool can, hero;
         };
-        const Bb bbs[5] = {{7, L"\xE74E", v.model_edit ? "SAVE FIT" : v.npc_session ? "APPLY TO ALL" : "SAVE LOOK", "", v.can_save, true},
-                           {6, L"\xE8FB", "WEAR", "Enter", wear_row >= 0, false},
-                           {5, L"\xE72C", armed ? "PRESS AGAIN" : "RESET", "", v.can_reset, false},
-                           {2, L"\xE7A6", "REDO", "Ctrl+Y", v.can_redo, false},
-                           {3, L"\xE7A7", "UNDO", "Ctrl+Z", v.can_undo, false}};
+        const std::string saveLabel = v.model_edit ? "SAVE FIT" : v.npc_session ? "APPLY TO ALL" : "SAVE LOOK";
+        std::vector<Bb> bbs;
+        if (v.ui3) {
+            // ui3 (overhaul 12-19): right to left - the one primary action (SAVE LOOK: a new slot, never over a saved one), KEEP
+            // only while a piece is tried on (no dead button), MORE (Reset everything, Surprise me, Body dots), COMPARE (hold),
+            // REDO, UNDO. Who is in the editor moved to the Character page; the five view chips to one VIEW button.
+            const bool padk = su_pad(v);
+            bbs.push_back({7, L"\xE74E", saveLabel, "", v.can_save, true});
+            if (wear_row >= 0)
+                bbs.push_back({6, L"\xE8FB", "KEEP", padk ? "A" : "Enter", true, false});
+            bbs.push_back({8, v.more ? L"\xE70E" : L"\xE712", "MORE", "", true, false});
+            bbs.push_back({1, L"\xE890", v.cmp ? "BEFORE" : "COMPARE", padk ? "View" : "hold", v.can_cmp, false});
+            bbs.push_back({2, L"\xE7A6", "REDO", padk ? "L3" : "Ctrl+Y", v.can_redo, false});
+            bbs.push_back({3, L"\xE7A7", "UNDO", padk ? "Y" : "Ctrl+Z", v.can_undo, false});
+        } else
+            bbs = {{7, L"\xE74E", saveLabel, "", v.can_save, true},
+                   {6, L"\xE8FB", "WEAR", "Enter", wear_row >= 0, false},
+                   {5, L"\xE72C", armed ? "PRESS AGAIN" : "RESET", "", v.can_reset, false},
+                   {2, L"\xE7A6", "REDO", "Ctrl+Y", v.can_redo, false},
+                   {3, L"\xE7A7", "UNDO", "Ctrl+Z", v.can_undo, false}};
+        float more_x1 = -1;
         float gx1 = x, gx0 = x;
         std::vector<std::pair<float, float>> spans;
         for (const Bb& b : bbs) {
@@ -2878,13 +3108,16 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         }
         gx0 += 6 * s;
         d.round(gx0 - 6 * s, by, gx1 - gx0 + 12 * s, bh, 8 * s, su_a(SU_INK, 0.62f));
-        for (size_t k = 0; k < 5; ++k) {
+        for (size_t k = 0; k < bbs.size(); ++k) {
             const Bb& b = bbs[k];
             const float bx = spans[k].first, bw = spans[k].second, bty = by + 7 * s, bth = bh - 14 * s;
             const bool hov = w.hover_btn == b.i && b.can;
-            const bool hero = b.hero && b.can, warn = b.i == 5 && armed;
-            const SuCol bg = hero ? (hov ? SU_GOLD : SU_WHITE) : warn ? su_a(SU_PINK, 0.85f) : hov ? su_a(SU_WHITE, 0.2f) : su_a(SU_WHITE, 0.0f);
+            const bool lit = (b.i == 1 && v.cmp && v.ui3) || (b.i == 8 && v.more);  // ui3: COMPARE held, MORE open
+            const bool hero = (b.hero && b.can) || lit, warn = b.i == 5 && armed;
+            const SuCol bg = hero ? (hov && !lit ? SU_GOLD : SU_WHITE) : warn ? su_a(SU_PINK, 0.85f) : hov ? su_a(SU_WHITE, 0.2f) : su_a(SU_WHITE, 0.0f);
             const SuCol c = hero ? SU_INK : warn ? SU_WHITE : b.can ? su_a(SU_WHITE, 0.92f) : su_a(SU_WHITE, 0.3f);
+            if (b.i == 8)
+                more_x1 = bx + bw;
             d.round(bx, bty, bw, bth, 5 * s, bg);
             d.wtext(SF_ICON, b.icon, bx + 10 * s, bty, 22 * s, bth, c);
             const float lw = su_width(SF_SUBTAB, b.label);
@@ -2915,24 +3148,35 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             for (size_t i = 0; i < v.tab_changed.size(); ++i)
                 changed = changed || v.tab_changed[i];
             const float lx0 = PW + 30 * s, room = gx0 - 6 * s - 24 * s - lx0;
-            const float ew = su_width(SF_HEAD, "LOOK") + 18 * s;
-            const std::string tag = unsaved ? "NOT SAVED" : changed ? "CHANGED" : "";
+            // ui3: one header status - whose look it is (pink), its name, and one chip: BEFORE (compare held), TRYING ON (a piece
+            // is only previewed: Enter / A or KEEP keeps it), NOT SAVED / SAVED (a person's draft), EDITED (changed from the base)
+            const std::string eyebrow = v.ui3 && !who_n.empty() ? su_upper(who_n) : "LOOK";
+            const float ew = su_width(SF_HEAD, eyebrow) + 18 * s;
+            std::string tag = unsaved ? "NOT SAVED" : changed ? "CHANGED" : "";
+            SuCol tagc = SU_GOLD;
+            if (v.ui3) {
+                const bool saved = v.base.find(" - saved") != std::string::npos;
+                tag = v.cmp ? "BEFORE" : wear_row >= 0 ? "TRYING ON" : unsaved ? "NOT SAVED" : changed ? "EDITED" : saved ? "SAVED" : "";
+                tagc = v.cmp ? SU_WHITE : wear_row >= 0 ? SU_TEAL : saved && !changed ? su_a(SU_WHITE, 0.75f) : SU_GOLD;
+            }
             const float tgw = tag.empty() ? 0 : su_width(SF_SUBTAB, tag) + 36 * s;
             const float nw = std::min(su_width(SF_TAB, look) + 4 * s, std::max(0.f, room - ew - tgw - 44 * s));
             const float gw = 20 * s + ew + nw + (tgw > 0 ? tgw + 12 * s : 0) + 20 * s;
             if (room > 160 * s) {
                 d.round(lx0, by, gw, bh, 8 * s, su_a(SU_INK, 0.62f));
-                d.text(SF_HEAD, "LOOK", lx0 + 20 * s, by, ew, bh, SU_PINK);
+                d.text(SF_HEAD, eyebrow, lx0 + 20 * s, by, ew, bh, SU_PINK);
                 d.text(SF_TAB, look, lx0 + 20 * s + ew, by, nw, bh, SU_WHITE);
                 if (!tag.empty()) {
                     const float tx = lx0 + 20 * s + ew + nw + 12 * s;
-                    d.round(tx, by + 11 * s, tgw, bh - 22 * s, (bh - 22 * s) / 2, su_a(SU_GOLD, 0.16f));
-                    d.diamond(tx + 14 * s, by + bh / 2, 4.5f * s, SU_GOLD);
-                    d.text(SF_SUBTAB, tag, tx + 24 * s, by + 11 * s, tgw - 28 * s, bh - 22 * s, SU_GOLD);
+                    d.round(tx, by + 11 * s, tgw, bh - 22 * s, (bh - 22 * s) / 2, su_a(tagc, 0.16f));
+                    d.diamond(tx + 14 * s, by + bh / 2, 4.5f * s, tagc);
+                    d.text(SF_SUBTAB, tag, tx + 24 * s, by + 11 * s, tgw - 28 * s, bh - 22 * s, tagc);
                 }
             }
         }
         // under the bar, right: who is in the editor (LUCIA | JASON | ANY PERSON), the one loading with its spinner
+        // (ui3: not here - who is on the Character page; Body dots and Surprise me are in MORE; before is COMPARE)
+        if (!v.ui3) {
         const float hy = by + bh + 14 * s, hh = 38 * s;
         float wx = W - 30 * s;
         const char* names[3] = {"LUCIA", "JASON", nullptr};
@@ -2982,6 +3226,37 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
             d.text(SF_SUBTAB, t.label, tx + 34 * s, ty, bw - 40 * s, th, c);
             g_suh.boxes.push_back({tx, ty, tx + bw, ty + th, 3, t.i});
             tx -= 8 * s;
+        }
+        }  // (!v.ui3)
+        if (v.ui3 && v.more && more_x1 > 0) {  // ui3: the More fold under MORE (Esc / B or a click elsewhere closes it)
+            struct Mi {
+                int i;
+                const wchar_t* icon;
+                std::string label;
+                bool can;
+            };
+            std::vector<Mi> mi;
+            mi.push_back({5, L"\xE72C", armed ? "PRESS AGAIN TO RESET" : "RESET EVERYTHING (PRESS TWICE)", v.can_reset});
+            if (v.can_surprise)
+                mi.push_back({4, L"\xE8B1", "SURPRISE ME: A RANDOM CHARACTER", true});
+            if (v.grab >= 0)
+                mi.push_back({0, L"\xE7C9", v.grab > 0 ? "BODY DOTS: ON" : "BODY DOTS: OFF", true});
+            float fw = 0;
+            for (const Mi& m : mi)
+                fw = std::max(fw, su_width(SF_SUBTAB, m.label) + 76 * s);
+            const float rh = 46 * s, fx = std::max(PW + 20 * s, more_x1 - fw), fy = by + bh + 8 * s;
+            d.round(fx, fy, fw, rh * mi.size() + 12 * s, 8 * s, su_a(SU_INK, 0.94f));
+            d.round(fx, fy, 4 * s, rh * mi.size() + 12 * s, 2 * s, SU_PINK);
+            float yy = fy + 6 * s;
+            for (const Mi& m : mi) {
+                const bool hov = w.hover_btn == m.i && m.can, warn = m.i == 5 && armed, on = m.i == 0 && v.grab > 0;
+                d.round(fx + 8 * s, yy, fw - 14 * s, rh, 5 * s, warn ? su_a(SU_PINK, 0.85f) : on ? SU_WHITE : hov ? su_a(SU_WHITE, 0.16f) : su_a(SU_WHITE, 0.f));
+                const SuCol c = on ? SU_INK : m.can ? SU_WHITE : su_a(SU_WHITE, 0.3f);
+                d.wtext(SF_ICON, m.icon, fx + 18 * s, yy, 24 * s, rh, c);
+                d.text(SF_SUBTAB, m.label, fx + 52 * s, yy, fw - 62 * s, rh, c);
+                g_suh.boxes.push_back({fx, yy, fx + fw, yy + rh, 3, m.i});
+                yy += rh;
+            }
         }
     }
     // bottom right: the views (face, upper body, whole body) and the buttons to press
@@ -3079,13 +3354,31 @@ bool su_paint_into(const CcView& v, CcWin& w, int W, int H)
         float vw[5], tot = 0;
         for (int i = 0; i < 5; ++i)
             vw[i] = su_width(SF_SUBTAB, vn[i]) + 28 * s, tot += vw[i];
-        vx -= tot;
-        d.round(vx - 4 * s, vy - 4 * s, tot + 8 * s, vh + 8 * s, 6 * s, su_a(SU_INK, 0.55f));
-        if (su_pad(v)) {
-            float kw = 0;
-            su_icon_key(d, "R3", vx - 64 * s, vy + vh / 2, s, kw);
+        if (v.ui3) {  // ui3: one VIEW button - a click (or R3) goes on to the next framing
+            int at = 0;
+            while (at < 5 && vid[at] != v.cam)
+                ++at;
+            const int next = vid[at < 5 ? (at + 1) % 5 : 0];
+            const std::string lab = at < 5 ? std::string("VIEW: ") + vn[at] : std::string("VIEW");
+            const float bw = su_width(SF_SUBTAB, lab) + 40 * s, bx = W - 34 * s - bw;
+            d.round(bx - 4 * s, vy - 4 * s, bw + 8 * s, vh + 8 * s, 6 * s, su_a(SU_INK, 0.55f));
+            d.round(bx, vy, bw, vh, 4 * s, w.hover_view == next ? su_a(SU_WHITE, 0.16f) : su_a(SU_WHITE, 0.f));
+            d.text(SF_SUBTAB, lab, bx, vy, bw, vh, su_a(SU_WHITE, 0.92f), 1);
+            g_suh.boxes.push_back({bx, vy, bx + bw, vy + vh, 4, next});
+            if (su_pad(v)) {
+                float kw = 0;
+                su_icon_key(d, "R3", bx - 64 * s, vy + vh / 2, s, kw);
+            }
+            vx = static_cast<float>(W);  // (the five chips below are not drawn)
+        } else {
+            vx -= tot;
+            d.round(vx - 4 * s, vy - 4 * s, tot + 8 * s, vh + 8 * s, 6 * s, su_a(SU_INK, 0.55f));
+            if (su_pad(v)) {
+                float kw = 0;
+                su_icon_key(d, "R3", vx - 64 * s, vy + vh / 2, s, kw);
+            }
         }
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 5 && !v.ui3; ++i) {
             const bool lit = v.cam == vid[i], hov = w.hover_view == vid[i] && !lit;
             d.round(vx, vy, vw[i], vh, 4 * s, lit ? SU_WHITE : hov ? su_a(SU_WHITE, 0.16f) : su_a(SU_WHITE, 0.f));
             d.text(SF_SUBTAB, vn[i], vx, vy, vw[i], vh, lit ? SU_INK : su_a(SU_WHITE, 0.9f), 1);

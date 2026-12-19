@@ -116,12 +116,12 @@ inline Kind suggest(const src::Source& s, const std::vector<char>& man)
     return Kind::Top;
 }
 
-inline std::string inspect(const fs::path& source, const Job& job)
+inline std::string inspect(const fs::path& source, const Job& job, src::Source* preview=nullptr)
 {
     job.step(1, "reading " + label_text(u8(source.filename()), 60));
     uint64_t size = 0;
     const std::string sha = file_sha256(source, size);
-    const src::Source s = src::read(source, job);
+    src::Source s = src::read(source, job);
     job.step(70, "looking at the meshes");
     Box all;
     for (const auto& p : s.parts)
@@ -145,6 +145,7 @@ inline std::string inspect(const fs::path& source, const Job& job)
                        }())
                            .has_value();
     std::string out = std::string(INSPECT_TITLE) + "\n";
+    if(!s.credit.empty())out+="credit "+s.credit+"\n";
     out += "source_sha256 " + sha + "\nsource_size " + std::to_string(size) + "\nformat " + s.format + "\n";
     out += "kind " + std::string(kind_key(suggest(s, man))) + "\n";
     out += "bones " + std::to_string(s.bones.size()) + " " + std::to_string(joints.size()) + " " + (trunk ? "posable" : "boxed") + "\n";
@@ -164,11 +165,12 @@ inline std::string inspect(const fs::path& source, const Job& job)
     if (!textured)
         out += "note no readable texture: the material colours are used\n";
     out += "end\n";
+    if(preview)*preview=std::move(s);
     return out;
 }
 
 struct Inspected {
-    std::string sha256, format;
+    std::string sha256, format, credit;
     uint64_t size = 0;
     Kind kind = Kind::Top;
     int bones = 0, known = 0;
@@ -221,7 +223,8 @@ inline Inspected parse_inspect(const std::string& t)
                 p.name = "mesh " + w[1];
             if (p.index >= 0 && size_t(p.index) == r.parts.size() && r.parts.size() < src::MAX_PARTS)
                 r.parts.push_back(p);
-        } else if (w[0] == "note")
+        } else if (w[0]=="credit" && l.size()<=1110) r.credit=trim(l.substr(7));
+        else if (w[0] == "note")
             r.notes.push_back(trim(l.substr(4)));
     }
     if (!end || r.sha256.size() != 64 || r.parts.empty())

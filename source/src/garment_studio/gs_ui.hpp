@@ -10,9 +10,9 @@ namespace mgs::ui {
 enum Act {
     Open = 2300, Browse, Place, Up, Item, More, Back, Cancel, KindChip, LeadChip, PartToggle, Fit, Slider, Undo, ResetFit, Region,
     RegionReset, Save, Saved, Wear, TakeOff, Edit, Delete, Restore, Reference, ReferenceAuto, Retry, Build, AllParts, ViewTurn, Meshes, Close,
-    UseLayered
+    UseLayered, Models, AvatarReview, AutoRig, AvatarNew
 };
-constexpr int FIRST = Open, LAST = UseLayered;
+constexpr int FIRST = Open, LAST = AvatarNew;
 inline bool ours(int act) { return act >= FIRST && act <= LAST; }
 constexpr int PREVIEW_PIC = 90;  // a help row with this picture draws the preview image (row key: its version)
 constexpr int WHEEL_TRACK = 8;  // region colour wheels: tracks 8..15 (material_colours.inc studioFirst)
@@ -30,6 +30,7 @@ struct Row {
 
 struct Host {
     virtual ~Host() = default;
+    virtual bool characters_ready(){return true;}
     virtual double now() = 0;
     virtual int lead() = 0;           // the regular lead in the editor: 1 Jason, 2 Lucia, 0 none
     virtual uint64_t identity() = 0;  // actor, lead and load together: a change makes waiting work stale
@@ -57,8 +58,8 @@ struct Host {
     }
 };
 
-enum class Page { Home, Browse, Meshes, Adjust, Reference, Working };
-enum class Run { None, Inspect, Fit, Save, Build, Reference, Remove, Restore };
+enum class Page { Home, Browse, Meshes, Adjust, Reference, Working, Avatar };
+enum class Run { None, Inspect, Fit, Save, Build, Reference, Remove, Restore, Avatar };
 enum class For { Garment, ReferenceFolder, Vicerpf };
 
 struct Listing {
@@ -112,6 +113,7 @@ public:
                 row(0, "Back to the wardrobe", Close);
                 return;
             }
+            row(0, "Browse Models", Models, 0, "Sketchfab / VRoid Hub");
             row(0, "Import a garment file", Browse, 0, "GLB, glTF, VRM, OBJ, FBX");
             if (!note.empty())
                 row(4, note);
@@ -137,6 +139,7 @@ public:
                 out(r);
                 if (expanded != int(i))
                     continue;
+                if (!e.credit.empty()) row(4,e.credit);
                 if (e.ok) {
                     if (h_.worn(e))
                         row(0, "Take off", TakeOff, int(i), lead_name(lead));
@@ -152,17 +155,44 @@ public:
             row(0, "Back to the wardrobe", Close);
             return;
         }
+        if (page == Page::Avatar) {
+            row(2,"Full character   /   "+plan.label);
+            row(4,plan.credit);
+            size_t textures=0,bound=0;
+            for(const auto& part:inspected.parts){textures+=part.picture;bound+=part.skinned;}
+            row(4,std::to_string(inspected.parts.size())+" parts   /   "+std::to_string(triangles())+" triangles   /   "+
+                std::to_string(inspected.bones)+" bones");
+            row(4,std::to_string(textures)+" textured parts   /   "+std::to_string(bound)+" skinned parts");
+            row(4,"Source pose and approximate colours. Requires Python character tools and six decoded FR1 files.");
+            for(const auto& msg:inspected.notes)
+                if(msg.find("Static preview")!=std::string::npos||msg.find("not used")!=std::string::npos){
+                    row(4,msg);break;
+                }
+            if(!note.empty())row(4,note);
+            for(const auto& msg:inspected.notes)if(msg.starts_with("Character slots "))row(4,msg);
+            if(noSlot())row(4,"No free character slot. Existing characters stay intact. Remove one under Models > Your imported characters to import this one.");
+            else if(tooLarge())row(4,"Reduce the whole model to 65,535 triangles and 128 MiB or less before converting.");
+            else if(!h_.characters_ready())row(4,"Play as needs VISE ABI 1.6 with hooks, script tick and game natives. Check the host before importing.");
+            else {
+                if(!bound)row(4,"No skinned parts found. Switch to auto-rig only for a full, upright A or T pose.");
+                row(0,"Skeleton",AutoRig,0,autoRig?"Auto-rig unskinned":"Use model rig");
+                row(4,"Confirm you may adapt this whole model for gameplay. Existing slots stay intact.");
+                row(0,"I have permission / Add character",AvatarNew,0,"New slot");
+            }
+            row(0,"Back to meshes",Back);
+            return;
+        }
         if (page == Page::Working) {
             const char* what = run == Run::Inspect ? "Reading the file" : run == Run::Fit ? "Fitting" : run == Run::Save ? "Saving" :
                                run == Run::Build ? "Building the kit" : run == Run::Reference ? "Setting up the game files" : "Working";
-            row(2, what);
+            row(2, run==Run::Avatar?"Fitting a new character":what);
             row(4, std::to_string(pct) + "% - " + (step.empty() ? std::string("starting") : step));
-            row(4, "You can keep playing. Nothing is worn until you choose Wear.");
+            row(4, run==Run::Avatar?"Your current character stays active. Use Play as after a normal restart.":"You can keep playing. Nothing is worn until you choose Wear.");
             row(0, "Cancel", Cancel);
             return;
         }
         if (page == Page::Browse) {
-            row(2, browsing == For::Garment ? "Choose a garment file" : browsing == For::Vicerpf ? "Choose your vicerpf.exe" : "Choose a folder of decoded game files");
+            row(2, browsing == For::Garment ? (characterRoute?"Choose a character file":"Choose a garment file") : browsing == For::Vicerpf ? "Choose your vicerpf.exe" : "Choose a folder of decoded game files");
             row(4, u8(folder).empty() ? std::string("Pick a place.") : label_text(u8(folder), 200));
             if (!note.empty())
                 row(4, note);
@@ -199,6 +229,12 @@ public:
             return;
         }
         if (page == Page::Meshes) {
+            if (!plan.credit.empty()) row(4,plan.credit);
+            if (inspected.format=="vrm") {
+                if (!note.empty())row(4,note);
+                row(4,"Full VRM avatar. Choose a character slot or select only separate clothing meshes you may modify.");
+            }
+            if(characterFile())row(0,"Import as character",AvatarReview,0,"Review full model");
             row(2, "Garment: " + label_text(u8(plan.source.filename()), 60));
             {
                 Row r;
@@ -231,7 +267,7 @@ public:
                 r.key = p.rgb;
                 out(r);
             }
-            row(0, "Choose all but bodies", AllParts, 1);
+            if(inspected.format!="vrm") row(0, "Choose all but bodies", AllParts, 1);
             slider(out, "Colours", 10, float(plan.colours), 1, 8, 8, std::to_string(plan.colours) + " at most");
             if (plan.parts.empty())
                 row(4, "Choose at least one mesh.");
@@ -243,6 +279,7 @@ public:
             return;
         }
         if (page == Page::Adjust) {
+            if (!plan.credit.empty()) row(4,plan.credit);
             row(2, label_text(plan.label.empty() ? u8(plan.source.filename()) : plan.label, 60));
             {
                 Row r;
@@ -309,6 +346,7 @@ public:
         switch (act) {
         case Open: page = Page::Home; break;
         case Browse:
+            pending_credit.clear();expected_hash.clear();characterRoute=false;
             browsing = arg == 2 ? For::Vicerpf : arg == 1 ? For::ReferenceFolder : For::Garment;
             if (folder.empty()) {
                 const auto p = h_.places();
@@ -342,8 +380,22 @@ public:
             }
             picked(items[size_t(arg)].path);
             break;
+        case AvatarReview:
+            if(page==Page::Meshes && characterFile())page=Page::Avatar;
+            break;
+        case AutoRig:
+            if(page==Page::Avatar)autoRig=!autoRig;
+            break;
+        case AvatarNew:
+            if(page==Page::Avatar && run==Run::None && characterFile() && !job_.empty() && !noSlot() && !tooLarge() && h_.characters_ready()){
+                write_text_atomic(job_/"credit.txt",plan.credit);
+                write_text_atomic(job_/"title.txt",plan.label);
+                start(Run::Avatar,{"avatar","--job",u8(job_),"--plugins",u8(h_.plugins()),"--sha",plan.source_sha256,"--rig-mode",autoRig?"static":"skin"});
+            }
+            break;
         case Back:
-            if (page == Page::Adjust && fitted)
+            if (page==Page::Avatar) page=Page::Meshes;
+            else if (page == Page::Adjust && fitted)
                 page = Page::Home;
             else if (page == Page::Browse && browsing != For::Garment)
                 page = Page::Reference;
@@ -354,7 +406,7 @@ public:
         case Cancel:
             if (run != Run::None) {
                 h_.cancel();
-                note = "Cancelled. Nothing was changed.";
+                note = run==Run::Avatar?"Cancelled. Check Imported characters before retrying if the slot was being saved.":"Cancelled. Nothing was changed.";
                 run = Run::None;
                 pending_wear_.clear();  // (a Wear waiting for this kit is not put on by a later build)
                 page = back_;
@@ -582,6 +634,22 @@ public:
         }
     }
 
+    // Browser entry points share the normal inspect, mesh selection and save path.
+    void from_download(const fs::path& path,const std::string& sha,const std::string& credit,const std::string& title,bool character=false)
+    {
+        if(run!=Run::None || !lib::hex64s(sha) || !h_.lead()) return;
+        browsing=For::Garment;
+        expected_hash=sha;characterRoute=character;
+        pending_credit=credit;
+        picked(path);
+        plan.label=label_text(title,40);
+    }
+    void from_local(const std::string& credit,bool character=false)
+    {
+        press(Browse,0);
+        characterRoute=character;
+        pending_credit=credit;
+    }
     const fs::path& job() const { return job_; }
     const std::vector<fit::Adjust>& undo_stack() const { return undo_; }
 
@@ -590,6 +658,23 @@ private:
     fs::path job_;
     std::vector<fit::Adjust> undo_;
     double last_change_ = -100, listed_at_ = -100, refs_at_ = -100;
+    std::string pending_credit,expected_hash;
+    bool characterRoute=false,autoRig=false,reviewSource=false;
+    size_t triangles() const{
+        size_t count=0;
+        for(const auto& part:inspected.parts)count+=size_t(part.triangles);
+        return count;
+    }
+    bool tooLarge() const{return inspected.size>(128ull<<20)||triangles()>65535;}
+    bool noSlot()const{
+        return std::any_of(inspected.notes.begin(),inspected.notes.end(),[](const std::string& s){
+            return s.starts_with("Character slots 8/8")||s.starts_with("Character slots unavailable");
+        });
+    }
+    bool characterFile() const{
+        auto e=lower(u8(plan.source.extension()));
+        return reviewSource && !plan.credit.empty() && (e==".vrm"||e==".glb"||e==".gltf");
+    }
     bool dirty_ = false;
     int lead_ = 0, listed_lead_ = 0;
     Page back_ = Page::Home;
@@ -611,13 +696,15 @@ private:
         if (lead == lead_)
             return false;
         const bool left = lead_ != 0;
-        if (run != Run::None && run != Run::Reference) {
+        // A new playable slot is independent of the editor lead. Keep polling even
+        // across a lead change instead of terminating an in-progress publication.
+        if (run != Run::None && run != Run::Reference && run != Run::Avatar) {
             h_.cancel(), run = Run::None;
             pending_wear_.clear();
             if (page == Page::Working)
                 page = Page::Home;
         }
-        if (left && page != Page::Home && page != Page::Reference) {
+        if (left && run != Run::Avatar && page != Page::Home && page != Page::Reference) {
             page = Page::Home, note = "The editor changed lead: your unsaved fit was closed.";
             note_bad = false;
         }
@@ -761,13 +848,21 @@ private:
         write_text_atomic(job_ / "source.txt", u8(p) + "\n");
         plan = Plan{};
         plan.source = p;
+        plan.credit=pending_credit;
+        reviewSource=!pending_credit.empty();
         plan.sex = h_.lead() ? h_.lead() : 2;
         plan.label = label_text(u8(p.stem()), 40);
         fitted = exact = dirty_ = false;
         undo_.clear();
         region = -1;
         inspected = {};
-        start(Run::Inspect, {"inspect", "--job", u8(job_)});
+        autoRig=false;
+        if(characterRoute&&!characterFile()){
+            note="Choose a permitted GLB, glTF or VRM character.";return;
+        }
+        if(characterFile())
+            start(Run::Inspect,{"inspect","--job",u8(job_),"--avatar-preview","yes","--plugins",u8(h_.plugins())});
+        else start(Run::Inspect, {"inspect", "--job", u8(job_)});
     }
     void write_plan()
     {
@@ -806,17 +901,26 @@ private:
     void finished(Run was, const std::string& answer)
     {
         switch (was) {
+        case Run::Avatar:
+            page=Page::Home;
+            note="New slot saved. After a normal restart open F5 > Character > Imported characters > Play as.";
+            break;
         case Run::Inspect:
             try {
                 inspected = pipe::parse_inspect(read_text(job_ / "inspect.txt", 1 << 20));
+                if (!expected_hash.empty() && expected_hash!=inspected.sha256)
+                    fail("Downloaded file changed. Search again.");
+                expected_hash.clear();
+                if(!inspected.credit.empty() && plan.credit.find(inspected.credit)==std::string::npos)
+                    plan.credit+=(plan.credit.empty()?"":" / ")+inspected.credit;
                 plan.source_sha256 = inspected.sha256;
                 plan.source_size = inspected.size;
                 plan.kind = inspected.kind;
                 plan.parts.clear();
                 for (const auto& p : inspected.parts)
-                    if (!p.mannequin)
+                    if (!p.mannequin && inspected.format!="vrm")
                         plan.parts.push_back(p.index);
-                page = Page::Meshes;
+                page = characterRoute && characterFile()?Page::Avatar:Page::Meshes;
             } catch (const Error& e) {
                 note = e.what(), note_bad = true, page = Page::Home;
             }
@@ -943,6 +1047,7 @@ private:
         }
         if (act == Edit) {
             try {
+                expected_hash.clear();characterRoute=false;reviewSource=false;
                 plan = parse_plan(read_text(e.dir / "plan.txt", 1 << 16));
                 fit = mgf_read(read_file(e.dir / "fit.mgf", 64 << 20, "fitted garment"));
                 shown = fit.pos;

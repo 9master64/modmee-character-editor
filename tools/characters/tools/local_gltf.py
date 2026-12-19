@@ -62,10 +62,20 @@ def resource(root,uri,image,remaining):
     return data,mime
 
 
-def pack(model):
+def pack(model,resources=None,digest=None):
     root=model.parent.resolve(strict=True)
     check(not model.is_symlink() and model.is_file() and 0<model.stat().st_size<=LIMIT,'choose a local glTF up to 128 MB')
-    j=json.loads(model.read_bytes().decode('utf-8-sig'))
+    import hashlib
+    original=model.read_bytes()
+    if digest is not None:check(hashlib.sha256(original).hexdigest()==digest,'glTF changed after review')
+    j=json.loads(original.decode('utf-8-sig'))
+    def read(uri,image,limit):
+        data,mime=resource(root,uri,image,limit)
+        if resources is not None and not uri.startswith('data:'):
+            key=hashlib.sha256(uri.encode('utf-8')).hexdigest()
+            value=hashlib.sha256(data).hexdigest()
+            check(resources.setdefault(key,value)==value,'glTF side file changed while reading')
+        return data,mime
     check(j['asset']['version']=='2.0','use glTF 2.0')
     buffers=j['buffers']
     views=j.get('bufferViews',[])
@@ -78,7 +88,7 @@ def pack(model):
         length=buf['byteLength']
         pad()
         check(type(length) is int and 0<length<=LIMIT-len(raw),'invalid glTF buffer size')
-        data,_=resource(root,buf['uri'],False,length)
+        data,_=read(buf['uri'],False,length)
         check(len(data)==length,'glTF buffer size mismatch')
         start.append(len(raw))
         raw.extend(data)
@@ -95,7 +105,7 @@ def pack(model):
         if 'uri' in image:
             check('bufferView' not in image,'ambiguous texture source')
             pad()
-            data,mime=resource(root,image.pop('uri'),True,LIMIT-len(raw))
+            data,mime=read(image.pop('uri'),True,LIMIT-len(raw))
             check(image.get('mimeType',mime)==mime,'texture type mismatch')
             image.update(mimeType=mime,bufferView=len(views))
             views.append(dict(buffer=0,byteOffset=len(raw),byteLength=len(data)))

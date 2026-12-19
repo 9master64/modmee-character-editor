@@ -5,7 +5,7 @@ import path from 'node:path';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
-import {setTimeout as delay} from 'node:timers/promises';
+import {closeBrowser,exitedBadly,waitForRender} from './browser_lifecycle.mjs';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const [browser,three,dir='cards',variant='both',limit='0',scope='story',mode='default']=process.argv.slice(2);
 const root=path.resolve(dir);
@@ -91,18 +91,20 @@ child.once('error',e=>{launchError=e});
 const running=()=>!launchError&&child.exitCode===null&&child.signalCode===null;
 log('browser',child.pid,mode,'available',todo.length,'total',rows.length);
 try {
-    while(!done && running() && Date.now()-last<(started?120000:30000))await delay(500);
+    // A clean exit of the first browser process can be a hand-off to another one (#81): wait for the renderer.
+    await waitForRender({child,isDone:()=>done,launchFailed:()=>!!launchError,getLastActivity:()=>last,
+        timeoutMs:()=>started?120000:30000});
     if(launchError)throw Error('Browser launch failed: '+launchError.code);
-    if(!done)throw Error(!running()?'Browser exited before completion: '+(child.signalCode??child.exitCode):
+    if(!done)throw Error(exitedBadly(child)?'Browser exited before completion: '+(child.signalCode??child.exitCode):
         started?'No renderer progress for 120 seconds':'Browser did not start the local renderer within 30 seconds');
     if(err||!writes)throw Error('No complete preview batch');
 }finally{
     server.close();
-    if(running()){
-        const [port,dev]=fs.readFileSync(path.join(profile,'DevToolsActivePort'),'utf8').trim().split(/\r?\n/);
-        const ws=new WebSocket('ws://127.0.0.1:'+port+dev);
-        ws.onopen=()=>ws.send(JSON.stringify({id:1,method:'Browser.close'}));
-        setTimeout(()=>{if(child.exitCode===null)process.exit(2)},15000).unref();
-        ws.onerror=()=>log('browser close failed');
+    // Close the browser through its own DevTools endpoint, wherever it runs now, before its profile is left behind.
+    try{
+        if(!await closeBrowser(profile)&&running())child.kill();
+    }catch(e){
+        if(running())child.kill();
+        throw e;
     }
 }

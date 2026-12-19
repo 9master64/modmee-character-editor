@@ -113,6 +113,9 @@ namespace Modmee.Setup
                 try { result.Add(new Installation(path)); }
                 catch (Exception e) { error = e.Message; }
             }
+            // #87: a chosen folder without VISE in any known place left the window unchanged, as if the pick was ignored.
+            if (result.Count == 0 && error == null)
+                error = "No VISE found in the chosen folder. Select the folder that contains vise_core.dll and plugins.";
             return result;
         }
 

@@ -1,10 +1,14 @@
-# Modmee 0.40.1 editor guide
+# Modmee 0.41.0 editor guide
 
 **Thank you to [worldsmith by worldsmithh](https://git.gtahub.st/WorldSmith/WorldSmithTrainerVI) and the WorldSmith contributors.** Their camera and distance targeting, tracking of displaced clothing, multilingual search, numeric entry and step controls, regional shape weighting and checks for module dependencies and exports inspired all six changes. Modmee implements these methods with its own editor, actor checks and packaging tools. No WorldSmith artwork or binaries are included.
 
-Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.40.1/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**.
+Open **F5 → Settings → Credits** to see the credit in the editor. The [full notice](https://github.com/Modmee/modmee-character-editor/blob/v0.41.0/NOTICE-worldsmith.md) is also in `Licenses/NOTICE-worldsmith.md` in the Universal ZIP. Modmee retains the research credits for **KLVS and Z-ROX**.
 
 **LMB performance warning.** Installing or repairing on supported LMB setups disables the bundled lock, job queue and frame heap optimizations for **every launch from the selected folder** until reverted. Setup may also disable conflicting recomp sync. FPS may drop. This release has no FPS fix or live performance results.
+
+## Models
+
+Use **F5 → Models** for a playable character or a wearable mesh. **Import local file** and public Sketchfab search work without an account. Review credits, permissions and capacity on the result. A slot is replaced only when you choose **Replace** at 8 of 8. Sketchfab sign-in and direct downloads are experimental. VRoid Hub sign-in is unavailable in this build. See [the Models guide and the character rig checklist](GARMENT-STUDIO.md#browse-models). The original Clothes route still works.
 
 ## GTAFits
 

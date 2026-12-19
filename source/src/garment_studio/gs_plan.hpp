@@ -10,6 +10,7 @@ constexpr const char* PLAN_TITLE = "Modmee garment plan 1";
 
 struct Plan {
     fs::path source;            // the picked file (read in place, never copied)
+    std::string credit; // retained on edit and refit
     std::string source_sha256;  // as inspected: a changed file is refused
     uint64_t source_size = 0;
     int sex = 2;                // 1 Jason's body (mr1), 2 Lucia's (fr1)
@@ -46,6 +47,7 @@ struct Plan {
             if (region_rgb[size_t(i)] >= 0)
                 s += "region " + std::to_string(i) + " " + rgb_hex(uint32_t(region_rgb[size_t(i)])) + "\n";
         s += "label " + label_text(label) + "\n";
+        if (!credit.empty()) s += "credit " + credit + "\n";
         if (!reference.empty())
             s += "reference " + u8(reference) + "\n";
         s += "end\n";
@@ -155,6 +157,9 @@ inline Plan parse_plan(const std::string& text)
             p.region_rgb[size_t(w[0][0] - '0')] = int(rgb);
         } else if (key == "label") {
             p.label = label_text(rest);
+        } else if (key == "credit") {
+            if (!p.credit.empty() || rest.size()>2400 || rest.find_first_of("\r\n\t|")!=std::string::npos) bad();
+            p.credit=rest;
         } else if (key == "reference") {
             if (rest.empty() || rest.size() > 1024)
                 bad();

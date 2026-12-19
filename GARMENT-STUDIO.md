@@ -1,8 +1,72 @@
-# Custom clothing (Garment Studio 0.40.1)
+# Models and Custom clothing (0.41.0)
 
-**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.40.1/NOTICE-vicecitystudio.md)).
+**F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.41.0/NOTICE-vicecitystudio.md)).
 
 Fitting and saving have been tested offline. Live wear and rendering are unverified.
+
+## Browse Models
+
+Open **F5 → Models** on the regular Lucia or Jason in free roam. **Clothes → Custom clothing → Browse Models** still opens the same browser. A pending conversion or fit keeps its place when switching to Models.
+
+- **Import local file** works without an account. Select **Import as character** for a full model (at 8/8 it first asks which imported character to replace, or offers **Preview only**) or **Import as clothing** to choose wearable meshes. Confirm the file is yours to adapt and use. A generated front view appears for supported files after inspection. For a garment, the source image shows the whole model. The fitted preview follows mesh selection.
+- **Sketchfab** has Clothing and Characters presets. **VRoid Hub** needs a verified app registration that this build does not include, so its tab shows **Sign-in unavailable**. Change the provider or filters with Left/Right or the D-pad. Type a keyword or choose a preset, then choose **Search**. Only submitted words go to the provider. Local files, game data, saves and outfits stay on your computer.
+- Use the arrow keys or D-pad to move around the three-column grid. Enter, A or a click opens the credits, source, licence conditions and permitted actions. A missing image leaves the listing usable. The page controls follow the results. Back returns to the selected card. Esc or B also goes back from account help, the local picker, the character preview and mesh selection.
+- **Cancel** stops the active browser worker. Check the result before retrying a download. Closing F5 or changing the actor while browsing discards that browser session. A conversion already handed to the studio can continue after closing F5. Reopen it to check the outcome.
+- The Models header shows how many of the eight character slots this PC uses, counted from the plugins folder the way the converter counts them. **Your imported characters** lists each one with its name (`#N` when two share a name), credit, picture and status. Open one and press **Remove** twice within 4 s: its folder and module move to `modmee_characters\removed\<stamp>-slotN` with a `REMOVED.txt` note. Nothing is deleted. A character the game has loaded keeps its slot until the next game start: its module moves at once, its folder on the first Models visit after the restart, and **Keep it** undoes the removal until then. The character being played cannot be removed.
+- At 8/8, **Import as character** opens a chooser of the imported characters. **Replace** (twice within 4 s) frees a character the game has not loaded and continues the import. Local files can use **Preview only** instead. Clothing import is independent of character slots.
+
+### Sketchfab
+
+**Public search and independent local import need no account.** Choose a preset and **Search**, or type a query and press Enter. Open a result to see its author, source and licence. Use Back to return to the same card.
+
+**Sketchfab sign-in is experimental.** **Sign in with Sketchfab** opens a Modmee window on the Sketchfab website. Your login stays in that window on this PC and Modmee never sees your password. Signed-in downloads use the download the website offers its signed-in users, not Sketchfab's Download API. They have been checked in the game for clothing: downloaded models were fitted and saved as clothing. Importing a download as a playable character needs the optional setup under [Playable characters](#playable-characters). VRoid Hub sign-in is unavailable in this build. **Import local file** is a separate tool for your own permitted models.
+
+#### Direct downloads (experimental)
+
+The public downloadable catalogue supports relevance, recent uploads and CC0. Sketchfab provides the models. Before importing, check the displayed author, source and terms. The helper takes the GLB download up to 96 MiB. When a model offers only glTF, its archive is packed into one GLB in memory within the same limit. It rejects external file references, restricted or unknown licences and NoDerivs. NonCommercial and ShareAlike conditions still apply. Credit the model author and Sketchfab, include the licence and source link and identify changes. Keep those details with any use or adaptation. Do not distribute downloaded assets through the editor.
+
+**Clothing** and **Characters** switch the quick searches. They are keyword presets. The provider does not guarantee a match has a complete skeleton or separate garments. The available routes depend on the listing, sign-in and character capacity. Choosing a route accepts the displayed terms and rechecks the listing before the download.
+
+* **Import as character** shows the full model in a static pose, using approximate material colours. Review the requirements below and choose a skeleton mode before adding a slot.
+* **Import as clothing** opens the mesh picker. Choose only the wearable parts and fit them as described below.
+
+The checked source remains under `plugins\modmee_garments\sketchfab\<sha256>\` with `CREDIT.txt`. A second listing with identical model bytes gets a separate credit notice. The published model cache is limited to 64 entries and 1 GiB of model data. An interrupted transfer can leave an incoming folder outside this count. With the worker stopped, inspect and move incomplete incoming folders out of the library if needed. It never automatically evicts a file needed for refitting. Moving a cache folder removes that refit source. Each saved browser garment has credits in the plan, library entry and `CREDIT.txt`. Expand the garment in Custom clothing to view them. Independent files retain their own available metadata. Selecting a listing never opens a local file picker.
+
+### VRoid Hub
+
+Hub models are full avatars. The following features require a supported build and sign-in. Filters include relevance, newest and permission to alter. Read **Model Data Conditions of Use**. For eligible, downloadable, preview-enabled models, **Accept terms and preview avatar** requests a version-specific download licence. Only a static front view with approximate material colours comes back from the worker. It attempts to invalidate the licence at the end. A forced cancellation or network failure can leave a licence pending until expiry. The worker does not save, cache, export or equip Hub avatar bytes. Models with unknown, restricted, vendor-protected or unsupported terms may be unavailable, including avatars restricted to their creator. No multiplayer support.
+
+**Import local file** is independent of the Hub API. Only choose an original you own or a separately obtained file whose terms allow adaptation and the intended use, including gameplay. Never point it at an app cache. No meshes start selected in a VRM. Select separate garment meshes for fitting. Both provider tabs offer **Import as character** for independently acquired VRM, GLB and glTF files, plus **Import as clothing** for individual garment meshes. The local path cannot retrieve Hub preview data. Local VRM import is conservative. VRM 1 needs everyone, violent use allowed and modification allowed. VRM 0 needs Everyone, violent use allowed and CC0, BY, BY-SA, BY-NC or BY-NC-SA. The importer cannot verify author-only or case-by-case exceptions. For your own originals, export an eligible source using the authoring tool. It cannot verify ownership or any separate agreement. Check those before continuing.
+
+### Playable characters
+
+Choose an upright humanoid with a conventional skin and inverse bind matrices. The fitter accepts supported Mixamo, Unreal, VRoid and VRM humanoid mappings. For an unskinned model in a neutral A or T pose, switch **Skeleton** to **Auto-rig unskinned**. This is an estimate. The preview shows source geometry, not a test of animations, expressions or live loading. Use at most 65,535 triangles and 196,605 input vertices. Keep the combined model within 128 MiB. Keep local glTF buffers and PNG or JPEG textures beside the file, in regular folders. Embed GLB and VRM resources. Use opaque materials. The diffuse atlas does not reproduce toon shading, transparency, lighting or metallic effects.
+
+**I have permission / Add character** runs the FR1 converter on the whole file. It checks the rig, verifies mesh and texture output, adds a fresh numbered slot, saves the credits in its `CREDIT.json` and `CREDIT.txt`, and selects it. The preview counts occupied and reserved slots. With all eight taken no Add action appears: remove one under **Models → Your imported characters** first. The converter checks again before writing. Existing slots stay intact. After a normal restart in free roam, open **F5 → Character → Imported characters**, select the model and choose **Play as**. The character tools require a compatible VISE host with ABI 1.6 or later in the 1.x series, hooks, script tick and natives. The release package contains no VISE runtime or decoded game files.
+
+Use a dedicated environment with dependencies installed inside it. Isolated Python ignores user-site packages. The optional character path requires the `tools` folder from this release, 64-bit Python 3.12 with NumPy, SciPy and Pillow, the six decoded rig files and the normal editor installation with character support. See [playable character setup](tools/README.md#import-a-playable-character). Set these user environment variables to trusted absolute paths before launch. Without them, **I have permission / Add character** stops with `Could not finish: Set MODMEE_MODEL_PYTHON, MODMEE_CHARACTER_PACK and MODMEE_FR1_RIG. See GARMENT-STUDIO.md.` Clothing import and fitting do not need this setup.
+
+| Variable | Value |
+| --- | --- |
+| `MODMEE_MODEL_PYTHON` | Python executable containing the character dependencies |
+| `MODMEE_CHARACTER_PACK` | This build's `tools\characters\pack.py` |
+| `MODMEE_FR1_RIG` | Directory of the six decoded FR1 reference files |
+
+Use the six files listed in [character setup](tools/README.md#set-up) for game 1.0.2.1. They are version checked. Run `py -3.12 -IB tools/characters/pack.py hero.glb --rig "$rig" --check` for a detailed offline diagnostic. Set `$rig` to the decoded folder and substitute your own model. Add `--static` only for an unskinned model. The command also supports explicit joint mappings such as `--joint root=Hips`. Local garment fitting uses the bundled converter without Python.
+
+A confirmed character conversion continues across a lead change. Cancel explicitly from the progress page. If interrupted near the end, check **Imported characters** before trying again. If a matching verified import already exists, use that slot. If the folder, module or reservation exists without its counterpart, the importer skips that number. With the game closed, back up the entire affected slot and its matching module before recovery. Keep any `.install-N` reservation until all conversions have stopped and the folder has been inspected. If the module predates dual-lead support, see the [module refresh procedure](tools/README.md#fit-and-play). A missing slot log after restart warrants checking VISE and the module. A failed safety check can leave a slot unavailable for the session. Keep working slots intact.
+
+Before downgrading, preserve any newly created numbered slots, their modules and the garment library together. The older 0.40 plan parser rejects the added credit field. It cannot edit or rebuild those new garments. Restoring program files alone does not revert new user content.
+
+### Accounts
+
+**Sketchfab.** Choose **Sign in with Sketchfab** from the shelf or a model. A Modmee window opens on the Sketchfab website. Sign in there as you would in a browser. The window closes by itself when you are signed in. Your login stays in that Modmee window on this PC. Modmee never sees your password and does not read other browsers' cookies. Signing in alone does not download anything. Review the author, source and terms before choosing a direct import.
+
+**Sign out on this PC** clears the Sketchfab login of the Modmee window on this PC. It does not sign you out in your browsers.
+
+**VRoid Hub.** The Hub tab shows **Sign-in unavailable**. Hub search and previews need a verified app registration, which this build does not include.
+
+[Sketchfab download guidelines](https://sketchfab.com/developers/download-api/guidelines) · [Sketchfab developer terms](https://sketchfab.com/developers/terms) · [Hub access limits](https://developer.vroid.com/en/api/recognize.html) · [VRoid SDK guidelines](https://vroid.pixiv.help/hc/en-us/articles/900000213643-VRoid-SDK-Guidelines)
 
 ## Use it
 
@@ -36,7 +100,7 @@ The carrier and Lucia's body are checked against the SHA-256 values the characte
 
 Custom clothing adds no setting. With an existing `modmee.ini`:
 
-| Key | 0.40.1 |
+| Key | 0.41.0 |
 | --- | --- |
 | `enabled=0` | The look switch: Lucia keeps her own look. Custom clothing does not use it. |
 | `layered_clothing=0` | Classic. Custom clothing fits and saves. **Wear** asks for Layered, see step 1. `1` is Layered, `2` is Solo. |

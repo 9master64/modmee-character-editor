@@ -29,6 +29,7 @@ std::filesystem::path g_dir;
 constexpr uint32_t PERSCHAR_LUCIA=1;
 uint32_t g_cc_who=0;
 struct { bool on; } g_pe;
+struct { bool ui3=false; } g_cfg;  // overhaul 12-19: the grouped rail (both layouts are replayed)
 bool g_npc_browse=false;
 int FS_N=1, WD_NPAGES=5;
 void logf(const char*,...){}
@@ -52,7 +53,21 @@ int check(bool npc) {
         else {
 ''' + part('            const std::string& g = g_cc_groups[pg];\n            name =', '            for (const auto& c') + r'''
         }
+        if (cc_ui3_sub(pg) && (name.empty() || name[0] != ' ')) name = " " + name;  // as cc_build
         v.tabs.push_back(name);
+    }
+    const bool ui3=cc_ui3_on();
+    if (ui3) {  // seven groups at most: Character, Face, Body, Hair, Clothes, (Models), Settings; every 0.40 page still there
+        int tops=0;
+        for (auto& t:v.tabs) tops+=!su_is_sub(t);
+        assert(tops<=7);
+        for (int pg:std::vector<int>{P_WHO,P_PEOPLE,P_SAVED,P_BODY,P_EXTRA,P_OUTFITS,P_SETTINGS,P_WD,P_WD-1,P_WD-2,P_WD-3,P_WD-4})
+            assert(cc_tab_of(pg)>=0 && cc_page_of(cc_tab_of(pg))==pg);
+        assert(su_group_of(v,cc_tab_of(P_PEOPLE))==cc_tab_of(P_WHO) && su_group_of(v,cc_tab_of(P_SAVED))==cc_tab_of(P_WHO));
+        assert(su_group_of(v,cc_tab_of(P_EXTRA))==cc_tab_of(P_BODY));
+        assert(su_group_of(v,cc_tab_of(P_WD-2))==cc_tab_of(P_WD) && su_group_of(v,cc_tab_of(P_OUTFITS))==cc_tab_of(P_WD-3));
+        assert(!su_is_sub(v.tabs[cc_tab_of(P_SETTINGS)]) && !su_is_sub(v.tabs[cc_tab_of(P_WD-3)]));
+        printf("ui3: %d groups for %zu pages\n",tops,v.tabs.size());
     }
     int named=0, attached=0;
     for (int i=0;i<int(v.tabs.size());++i) {
@@ -60,7 +75,7 @@ int check(bool npc) {
         assert(cc_tab_of(pg)==i);
         if (pg<0) continue;
         if (g_cc_groups[pg]==CC_UNNAMED) {
-            assert(su_group_of(v,i)==i && su_tab_name(v.tabs[i],true)=="MORE");
+            assert(su_group_of(v,i)==(ui3?cc_tab_of(P_BODY):i) && su_tab_name(v.tabs[i],true)=="MORE");
             continue;
         }
         ++named;
@@ -75,7 +90,7 @@ int check(bool npc) {
     }
     if (attached!=named) return 1;
     assert(su_group_has_subs(v,cc_tab_of(P_BODY)));
-    assert(!su_group_has_subs(v,cc_tab_of(P_OUTFITS)));
+    assert(ui3 || !su_group_has_subs(v,cc_tab_of(P_OUTFITS)));
     assert(su_tab_name(v.tabs[cc_tab_of(P_BODY)+1],true)=="CHEST");
     return 0;
 }
@@ -86,8 +101,12 @@ int main(int argc,char** argv) {
         g_cc_who=who;
         cc_ctl_load();
         assert(g_cc_groups.size()>2 && g_cc_groups.front()=="Chest");
-        failures+=check(false);
-        failures+=check(true);
+        for (bool ui3:{false,true}) {
+            g_cfg.ui3=ui3;
+            failures+=check(false);
+            failures+=check(true);
+        }
+        g_cfg.ui3=false;
     }
     g_dir=argv[2]; // missing lists still allow the basic page
     cc_ctl_load();

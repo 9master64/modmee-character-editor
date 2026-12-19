@@ -49,7 +49,9 @@ def check_geo(dr, i, report, nfaces):
     rep = np.zeros(idx.max()+1, int)
     rep[idx] = np.arange(n)
     assert np.array_equal(q, q[rep[idx]]) and np.array_equal(j, j[rep[idx]])
-    assert W.count_flipped(dict(g, tris=T)) == 0
+    flipped = W.count_flipped(dict(g, tris=T))
+    assert flipped == 0, (f'{flipped} faces point against their normals. Recalculate normals outside '
+                          '(Blender: Mesh > Normals > Recalculate Outside) and export again')
     for slot in (11, 19):
         if slot in g['raw']:
             t = D.tangent_decode_raw(np.frombuffer(g['raw'][slot][1], '<u4')[:n])[0]

@@ -32,16 +32,37 @@ foreach(t modmee modmee_core character)
   set_property(TARGET ${t} PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 endforeach()
 
-# Garment Studio's hidden converter (F5 -> Clothes -> Custom clothing). Game independent, no SDK, no third-party code.
+# Garment Studio's hidden converter (F5 -> Clothes -> Custom clothing). Game independent, no game SDK.
+# Its Sketchfab sign-in window uses Microsoft Edge WebView2 (third_party/webview2, BSD-3-Clause loader, linked statically).
+set(WEBVIEW2_SDK "${CMAKE_CURRENT_SOURCE_DIR}/third_party/webview2" CACHE PATH "Microsoft.Web.WebView2 native SDK (include, x64)")
 # Installed beside the core as plugins/modmee_core/modmee_garment.exe; F5 starts it without a window.
-add_executable(modmee_garment src/garment_studio/helper_main.cpp)
-target_include_directories(modmee_garment PRIVATE src)
+add_executable(modmee_garment src/garment_studio/helper_main.cpp src/models/windows.cpp src/models/websession.cpp)
+target_include_directories(modmee_garment PRIVATE src ${WEBVIEW2_SDK}/include)
+target_link_libraries(modmee_garment PRIVATE ${WEBVIEW2_SDK}/x64/WebView2LoaderStatic.lib)
 target_compile_options(modmee_garment PRIVATE /W3 /EHsc /utf-8 /bigobj)
 target_compile_definitions(modmee_garment PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
 set_property(TARGET modmee_garment PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
 
 option(MODMEE_PANEL_TEST "Build the standalone offscreen panel smoke test" OFF)
 if(MODMEE_PANEL_TEST)
+  add_executable(model_browser_test ../tests/model_browser.cpp src/models/websession.cpp)
+  target_include_directories(model_browser_test PRIVATE src ${WEBVIEW2_SDK}/include)
+  target_link_libraries(model_browser_test PRIVATE ${WEBVIEW2_SDK}/x64/WebView2LoaderStatic.lib)
+  target_compile_options(model_browser_test PRIVATE /W3 /EHsc /utf-8 /bigobj)
+  target_compile_definitions(model_browser_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  # Modmee's Sketchfab window against a local test site: hidden window, its own temporary profile.
+  add_executable(web_session_test ../tests/web_session.cpp src/models/websession.cpp)
+  target_include_directories(web_session_test PRIVATE src ${WEBVIEW2_SDK}/include)
+  target_compile_options(web_session_test PRIVATE /W3 /EHsc /utf-8 /bigobj)
+  target_compile_definitions(web_session_test PRIVATE _CRT_SECURE_NO_WARNINGS NOMINMAX WIN32_LEAN_AND_MEAN UNICODE _UNICODE)
+  set_property(TARGET web_session_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
+  target_link_libraries(web_session_test PRIVATE ${WEBVIEW2_SDK}/x64/WebView2LoaderStatic.lib ws2_32)
+  # Sketchfab download answers and glTF archives: synthetic fixtures from tests/model_delivery.py --export.
+  add_executable(model_delivery_test ../tests/model_delivery.cpp)
+  target_include_directories(model_delivery_test PRIVATE src)
+  target_compile_options(model_delivery_test PRIVATE /W3 /EHsc /utf-8 /bigobj)
+  target_compile_definitions(model_delivery_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN _CRT_SECURE_NO_WARNINGS)
+  set_property(TARGET model_delivery_test PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded")
   add_executable(gtafits_test ../tests/gtafits_net.cpp src/gtafits_net.cpp)
   target_include_directories(gtafits_test PRIVATE src)
   add_executable(panel_test src/gtafits_net.cpp ../tests/panel_windows.cpp src/thumbcap.cpp)

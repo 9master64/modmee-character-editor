@@ -6,7 +6,7 @@ EXPORTS = {
     "modmee.asi": HOST | {"shvi_plugin_load", "shvi_plugin_unload"},
     "modmee_core.dll": {"core_init", "core_tick", "core_shutdown"},
     "character.bin": HOST | {"modmee_character_" + n for n in
-        ("leads_v1", "prepare_v1", "ready_v1", "status_v1", "step", "view_step_v1")},
+        ("leads_v1", "prepare_v1", "ready_v1", "retire_v1", "status_v1", "step", "view_step_v1")},
 }
 # VS 2022 static CRT, rc.4 Release import tables. Review toolchain changes explicitly.
 COMMON = set("""kernel32.dll user32.dll gdi32.dll ole32.dll oleaut32.dll
@@ -22,10 +22,12 @@ IMPORTS = {
     "character.bin": COMMON | {"bcrypt.dll", "api-ms-win-core-sysinfo-l1-1-0.dll",
                                 "api-ms-win-core-rtlsupport-l1-1-0.dll"},
 }
-# Garment Studio's hidden converter: a console program with no exports and no GUI, shell or graphics imports.
+# Garment Studio's hidden converter: the models command uses Windows HTTPS, loopback OAuth, system browser and WIC.
+# user32.dll: the Sketchfab sign-in window (WebView2) that the helper opens on request.
 PROGRAMS = {"modmee_garment.exe"}
 EXPORTS["modmee_garment.exe"] = set()
 IMPORTS["modmee_garment.exe"] = {"kernel32.dll", "bcrypt.dll", "advapi32.dll",
+    "winhttp.dll", "ws2_32.dll", "shell32.dll", "ole32.dll", "windowscodecs.dll", "user32.dll",
     "api-ms-win-core-sysinfo-l1-1-0.dll", "api-ms-win-core-rtlsupport-l1-1-0.dll"} | {
     n for n in COMMON if n.startswith("api-ms-win-core-")}
 

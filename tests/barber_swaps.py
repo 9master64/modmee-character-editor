@@ -58,6 +58,13 @@ bool story_ok(uint32_t w,const Row& row){
     return story_body::own(w,s)||story_body::selected(s,row,w==PERSCHAR_LUCIA?g_src_items:g_ol.items,g_cfg.body_meshes,w);
 }
 Row story_restore(uint32_t,Row,Row){return {};}
+const Row* story_look(uint32_t w){  // story_repair.inc (hollow_fix): the played one's chosen look, as story_ok above
+    // (production also returns Jason's look while it is being applied, OlState::Apply: this harness's OlState has only
+    //  Hold and On, so for every state it can reach this is the production answer - review 12-19, finding 9)
+    if(w==PERSCHAR_LUCIA && g_cfg.enabled && g_stage==Stage::Ready && !g_src_items.empty()) return &g_src_items;
+    if(w==PERSCHAR_JASON && g_ol.who==w && ol_on() && !g_ol.items.empty()) return &g_ol.items;
+    return nullptr;
+}
 struct {Row outfit;}g_activity;
 bool keep_whole_layers(unsigned,const Row&,const Row&){return false;}
 const Row& person_cloth(uint64_t){static const Row v;return v;}

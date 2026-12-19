@@ -764,6 +764,31 @@ void hc_rows(CcView& v, int k)
     const int t = hc_kind_target(k);
     if (t < 0 || g_pe.on)
         return;
+    // ui3 (12-19, Main's brief: "presets row first, a recent-colours row, the wheel as one focus stop"): the quick picks
+    // as rows of swatches - the presets, then the colours used last (newest first) - ahead of the modes and the wheel; the
+    // wheel stays one row (its own recent swatches move to that row)
+    const bool quick3 = cc_ui3_on();
+    auto quick = [&](CcView& to, const HcCol& cc) {
+        cc_row(to, 5, su_hc_preset_text(), A_HC_PRESET, t, cc_flags(SU_HC_NPRESET, cc.on ? su_hc_preset_now(cc) : -1));
+        to.rows.back().pic = 20;
+        const std::string rec = su_hc_recent_text(t);
+        std::string names, flags;
+        for (size_t at = 0; at < rec.size();) {
+            const size_t e = std::min(rec.find(';', at), rec.size());
+            int h = 0, s = 0, vv = 0;
+            if (sscanf(rec.substr(at, e - at).c_str(), "%d,%d,%d", &h, &s, &vv) == 3) {
+                names += (names.empty() ? "" : "|") + hc_words(h, s, vv);
+                flags += cc.on && cc.h == h && cc.s == s && cc.v == vv ? '1' : '0';
+            }
+            at = e + 1;
+        }
+        if (!names.empty()) {
+            cc_row(to, 5, names, A_HC_RECENT, t, flags);
+            to.rows.back().pic = 23;
+            to.rows.back().var = rec;
+        }
+    };
+    size_t quickAt = 0;  // hair: where the quick rows go (made where the colour of the mode is known)
     if (!t) {
         cc_row(v, 5, "Custom|Game presets", A_HC_VIEW, 0, cc_flags(2, g_hc_game_list ? 1 : 0));
         if (g_hc_game_list)
@@ -780,6 +805,7 @@ void hc_rows(CcView& v, int k)
         if (!c.on && !hc_begin(c)) c=HcCol{};
         HcMapColours m;
         if (c.on) hc_palette(c,m);
+        quickAt = v.rows.size();
         cc_row(v,5,"Base|Tips|Advanced",A_HC_MODE,0,cc_flags(3,int(g_hc_mode)));
         if (c.on) {
             v.rows.back().pic=22;
@@ -806,14 +832,22 @@ void hc_rows(CcView& v, int k)
             }
         }
         cc_row_slider(v,"Streaks",std::to_string(c.streak)+"%",float(c.streak),0.f,100.f,0.f,c.streak!=0,A_HC,6);
+        if (quick3) {  // first on the page (the colour of the mode chosen now lights its preset)
+            CcView q;
+            quick(q, c);
+            v.rows.insert(v.rows.begin() + static_cast<std::ptrdiff_t>(quickAt), q.rows.begin(), q.rows.end());
+        } else {
         cc_row(v, 5, su_hc_preset_text(), A_HC_PRESET, 0, cc_flags(SU_HC_NPRESET, c.on ? su_hc_preset_now(c) : -1));
         v.rows.back().pic = 20;
+        }
         if (!c.on && g_hc_mode!=HcMode::Base)
             cc_row(v,4,"Choose a base colour or wait for the hair to load.");
     }
+    else if (quick3)
+        quick(v, c);  // the beard and eyebrows: their presets and last colours too, right above their wheel
     const char* title=t ? "Beard and eyebrow colour" : g_hc_mode==HcMode::Tips ? "Tip colour" :
         g_hc_mode==HcMode::Base ? "Base colour" : "Strand colour";
-    cc_row(v,4,std::string(title)+" - drag on the ring and the square",A_NONE,t,su_hc_recent_text(t));
+    cc_row(v,4,std::string(title)+" - drag on the ring and the square",A_NONE,t,quick3 ? std::string() : su_hc_recent_text(t));
     CcRow& r = v.rows.back();
     r.pic = 30;
     char b[48];
@@ -929,12 +963,19 @@ bool press(const CcRow&,int);
 void close();
 }
 bool gs_rows(CcView&,int);
+bool gs_models_open();
+void gs_models_page(CcView&);
+bool gs_models_back();
+bool gs_model_search(int action);
 bool gs_press(const CcRow&,int);
 bool gs_slide(const CcRow&,bool,float,int,bool);
 #endif
 void wd_build(CcView& v, int page)
 {
 #ifdef MODMEE_LOCAL_GARMENTS
+    if(page==3 && !g_pe.on && !g_cc.cmp && !g_wear_cross && gs_models_open() && gs_rows(v,page)){
+        g_wd_strip_kinds.clear();return;
+    }
     if(page==3 && !g_pe.on && !g_cc.cmp && !g_wear_cross && gf::rows(v)){
         g_wd_strip_kinds.clear();return;
     }
@@ -1282,9 +1323,12 @@ bool cr_default_list(int k, std::vector<Item>& out);
 bool wd_split_one_piece(WearSet& w, int k, Item pick)
 {
     if (!wd_top_bottom(k)) return false;
-    const bool split = w.any_on(wd_full_body) || std::any_of(g_wd_seen.begin(),g_wd_seen.end(),[&](Item i) {
+    const bool split = std::any_of(w.kinds.begin(),w.kinds.end(),[&](const auto& entry) {
+        const auto& [kind,row]=entry;
+        return wd_full_body(kind) && !row.empty() && !(row.size()==1 && wd_separate_layers(k,pick,kind,row.front()));
+    }) || std::any_of(g_wd_seen.begin(),g_wd_seen.end(),[&](Item i) {
         const int kind = wd_kind_of(i.h);
-        return wd_full_body(kind) && !w.has(kind);
+        return wd_full_body(kind) && !w.has(kind) && !wd_separate_layers(k,pick,kind,i);
     });
     if (!split) return false;
     const bool wantBottom = k < 7;
@@ -1325,6 +1369,7 @@ bool wd_replace_conflicts(WearSet& w, int k, Item pick)
     bool changed = wd_split_one_piece(w,k,pick);
     for (auto& [other, row] : w.kinds) {
         if (other == k || row.empty() || !wd_garment(other)) continue;
+        if (row.size()==1 && wd_separate_layers(k,pick,other,row.front())) continue;
         // In Classic a newly chosen shirt owns the actual native slot.
         // A shared secondary kit slot still need not replace a top.
         if (wd_layers(k,other) && (g_stack_clothes || !wd_slot(pick.h) ||

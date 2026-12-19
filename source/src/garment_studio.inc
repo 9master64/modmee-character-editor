@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.40.1).
+// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.41.0).
 // Inspired by Vice City Studio's outfit editor (DVS-code, GPL-3.0): pick a garment file, choose its meshes, fit it to
 // Lucia or Jason, adjust it, see a private preview, save it by name and wear it - all inside F5.
 //  - The heavy work runs in modmee_core\modmee_garment.exe: no window, below normal priority, in a job object that
@@ -12,11 +12,18 @@
 // ------------------------------------------------------------------------------------------------
 #include "garment_studio/gs_ui.hpp"
 
+static bool browserCharacterHost(){
+    return modmee::compat::models(g_host.get()) && g_host.has_natives() && g_host.has_capability("script_tick");
+}
 namespace gstudio {
 
 // ---------------------------------------------------------------- the hidden converter
 struct Runner {
+    mgs::models::Reader models;
     HANDLE proc = nullptr, job = nullptr, rd = nullptr;
+    HANDLE commit = nullptr;
+    bool signingIn = false;
+    ULONGLONG deadline = 0;
     std::thread th;
     std::mutex mu;
     int pct = 0;
@@ -25,6 +32,7 @@ struct Runner {
     double t0 = 0, eof_at = 0;
 };
 std::unique_ptr<Runner> g_run;
+gtafits::Picture g_local_avatar;
 
 std::filesystem::path exe_path() { return g_dir / L"modmee_core" / L"modmee_garment.exe"; }
 
@@ -38,6 +46,11 @@ void reader(Runner* r)
             l.pop_back();
         if (l.empty())
             return;
+        // This packet belongs to the pipe thread until EOF publishes it under mu.
+        if(l.starts_with("M ")){
+            try {r->models.line(l);} catch(...) {r->models.bad=true;}
+            return;
+        }
         std::lock_guard<std::mutex> lk(r->mu);
         if (l.rfind("PROGRESS ", 0) == 0) {
             const char* s = l.c_str() + 9;
@@ -99,6 +112,7 @@ void stop(bool kill)
         CancelSynchronousIo(r.th.native_handle());
     if (r.th.joinable())
         r.th.join();
+    if (r.commit) CloseHandle(r.commit);
     if (r.rd)
         CloseHandle(r.rd);
     if (r.proc)
@@ -131,6 +145,7 @@ bool start(const std::vector<std::string>& args, std::string& why)
         why = "the converter is still busy";
         return false;
     }
+    if(!args.empty() && args[0]=="inspect")g_local_avatar.reset();
     const auto exe = exe_path();
     std::error_code ec;
     if (!std::filesystem::is_regular_file(exe, ec)) {
@@ -147,7 +162,16 @@ bool start(const std::vector<std::string>& args, std::string& why)
         return false;
     }
     SetHandleInformation(rd, HANDLE_FLAG_INHERIT, 0);
-    HANDLE nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
+    const bool login=args.size()==5 && args[0]=="models" && args[3]=="--mode" && args[4]=="login";
+    HANDLE nul = nullptr, commit = nullptr;
+    if(login){
+        if(!CreatePipe(&nul,&commit,&sa,0)||!SetHandleInformation(commit,HANDLE_FLAG_INHERIT,0)){
+            if(nul)CloseHandle(nul);
+            if(commit)CloseHandle(commit);
+            CloseHandle(rd);CloseHandle(wr);
+            why="Could not start sign-in.";return false;
+        }
+    }else nul = CreateFileW(L"NUL", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, nullptr);
     HANDLE list[2] = {wr, nul};
     SIZE_T asz = 0;
     InitializeProcThreadAttributeList(nullptr, 1, 0, &asz);
@@ -165,7 +189,7 @@ bool start(const std::vector<std::string>& args, std::string& why)
     PROCESS_INFORMATION pi{};
     std::wstring cl = cmd;
     const std::wstring cwd = exe.parent_path().wstring();
-    const BOOL ok = CreateProcessW(exe.c_str(), cl.data(), nullptr, nullptr, TRUE,
+    const BOOL ok = (!login||al_ok) && CreateProcessW(exe.c_str(), cl.data(), nullptr, nullptr, TRUE,
                                    CREATE_NO_WINDOW | CREATE_SUSPENDED | BELOW_NORMAL_PRIORITY_CLASS | (al_ok ? EXTENDED_STARTUPINFO_PRESENT : 0), nullptr,
                                    cwd.c_str(), &si.StartupInfo, &pi);
     const DWORD err = GetLastError();
@@ -175,6 +199,7 @@ bool start(const std::vector<std::string>& args, std::string& why)
     if (nul != INVALID_HANDLE_VALUE)
         CloseHandle(nul);
     if (!ok) {
+        if(commit)CloseHandle(commit);
         CloseHandle(rd);
         why = "it did not start (error " + std::to_string(err) + ")";
         return false;
@@ -186,10 +211,14 @@ bool start(const std::vector<std::string>& args, std::string& why)
         JOBOBJECT_EXTENDED_LIMIT_INFORMATION li{};
         li.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_JOB_MEMORY | JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION;
         li.JobMemoryLimit = SIZE_T(2) << 30;
-        SetInformationJobObject(r->job, JobObjectExtendedLimitInformation, &li, sizeof li);
-        contained = AssignProcessToJobObject(r->job, pi.hProcess) != 0;
+        // Only the consent worker needs to start the default browser. Keep
+        // the worker contained without terminating a new browser on job close.
+        if(login)li.BasicLimitInformation.LimitFlags |= JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        contained = SetInformationJobObject(r->job, JobObjectExtendedLimitInformation, &li, sizeof li) &&
+                    AssignProcessToJobObject(r->job, pi.hProcess) != 0;
     }
     if (!contained) {
+        if(commit)CloseHandle(commit);
         // never run it outside a job that ends with the game
         TerminateProcess(pi.hProcess, 2);
         CloseHandle(pi.hThread);
@@ -200,8 +229,12 @@ bool start(const std::vector<std::string>& args, std::string& why)
         why = "it could not be contained (error " + std::to_string(GetLastError()) + ")";
         return false;
     }
+    // The sign-in window may come to the front over the game (the game is the foreground app now).
+    if(login)AllowSetForegroundWindow(pi.dwProcessId);
     ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
+    // The window gives the player ten minutes (account creation, two-step codes); stop a little after.
+    r->commit=commit;r->signingIn=login;r->deadline=GetTickCount64()+615000;
     r->proc = pi.hProcess, r->rd = rd, r->t0 = g_now;
     Runner* rp = r.get();
     r->th = std::thread(reader, rp);
@@ -218,7 +251,7 @@ void cancel()
     logf("garment studio: converter cancelled");
 }
 // 0 running, 1 OK, 2 failed, 3 none
-int poll(int& pct, std::string& step, std::string& answer)
+int poll(int& pct, std::string& step, std::string& answer, mgs::models::Page* models=nullptr)
 {
     if (!g_run)
         return 3;
@@ -229,6 +262,17 @@ int poll(int& pct, std::string& step, std::string& answer)
         pct = r.pct, step = r.step, eof = r.eof;
     }
     if (!eof) {
+        if(r.signingIn && GetTickCount64()>=r.deadline){
+            stop(true);answer="Sign-in expired. Try again.";return 2;
+        }
+        if(r.commit && !r.cancelled && pct==95 && step=="Finishing sign-in"){
+            // Only the active, uncancelled editor can acknowledge a grant.
+            DWORD written=0;
+            if(!WriteFile(r.commit,"1",1,&written,nullptr)||written!=1){
+                stop(true);answer="Could not finish sign-in.";return 2;
+            }
+            CloseHandle(r.commit);r.commit=nullptr;
+        }
         if (g_now - r.t0 > 1800) {  // (half an hour: stopped)
             stop(true);
             answer = "it took too long";
@@ -246,6 +290,12 @@ int poll(int& pct, std::string& step, std::string& answer)
     {
         std::lock_guard<std::mutex> lk(r.mu);
         ok = r.ok, fail = r.fail, tail = r.tail;
+    }
+    if(!models && code==0 && r.models.complete() && r.models.page.cards.size()==1)
+        g_local_avatar=r.models.page.cards.front().photo;
+    if(models && code==0){
+        if(!r.models.complete()){ fail="Incomplete browser response.";code=2; }
+        else *models=std::move(r.models.page);
     }
     stop(code == STILL_ACTIVE);
     if (code == 0 && !ok.empty()) {
@@ -300,6 +350,12 @@ HRESULT known_folder(const KNOWNFOLDERID& id, PWSTR* p)
 }
 
 struct GameHost : mgs::ui::Host {
+    bool app_configured(bool hub) const {
+        // Sketchfab: the player signs in on the site in Modmee's own window (models/websession.hpp).
+        // VRoid Hub still needs a verified app registration.
+        return hub ? mgs::models::registration(true).enabled() : true;
+    }
+    bool characters_ready() override {return browserCharacterHost();}
     double now() override { return g_now; }
     int lead() override
     {
@@ -446,6 +502,7 @@ struct GameHost : mgs::ui::Host {
 GameHost g_host;
 mgs::ui::Studio g_studio(g_host);
 bool g_open = false;
+#include "models/browser.inc"
 material_rgb::Colour g_wheel[8];
 uint32_t g_drawn = 0;
 std::string g_world_note;  // what happened while F5 was closed (shown at the next open)
@@ -622,6 +679,7 @@ void gs_tick()
         return;
     try {
         gstudio::world_tick();
+        if(gstudio::browser::b.open){gstudio::browser::tick();return;}
         if (g_cc.open && !gstudio::g_world_note.empty()) {
             gstudio::g_studio.note = gstudio::g_world_note;
             gstudio::g_world_note.clear();
@@ -642,7 +700,62 @@ void gs_tick()
         gstudio::contain("tick", "unknown");
     }
 }
-void gs_shutdown() { gstudio::stop(true); }
+bool gs_models_back(){
+    namespace mb=gstudio::browser;
+    auto& b=mb::b;
+    if(!b.open){
+        // Preserve unfinished fits and conversions. Esc and B go up one
+        // level on the import pages that already expose a Back action.
+        namespace ui=mgs::ui;
+        auto& s=gstudio::g_studio;
+        if(g_cc.page!=P_MODELS||!gstudio::g_open||s.run!=ui::Run::None||
+           (s.page!=ui::Page::Avatar&&s.page!=ui::Page::Meshes&&s.page!=ui::Page::Browse))return false;
+        CcRow back;back.act=ui::Back;
+        return gs_press(back,-1);
+    }
+    if(b.busy){mb::stopJob();return true;}
+    // (an imported character opened from the Models home list is a sub-view too: Esc / B closes it)
+    if(!b.local&&!b.account&&b.selected<0&&b.slot<0&&!b.choose)return false;
+    CcRow r;r.act=mb::Back;r.transaction=mb::rev;
+    return mb::press(r,-1);
+}
+void gs_models_page(CcView& v){
+    namespace mb=gstudio::browser;
+    namespace ui=mgs::ui;
+    auto& s=gstudio::g_studio;
+    v.modelShelf=true;v.modelBack=-1;
+    const auto unavailable=[&](const char* why){v.modelStatus="UNAVAILABLE";cc_row(v,4,why);};
+    if(!g_cfg.additem){unavailable("This build has local model import disabled.");return;}
+    if(g_pe.on||g_cc.cmp||g_wear_cross||!gstudio::g_host.lead()){
+        unavailable("Open Models on the regular Lucia or Jason in free roam.");return;
+    }
+    // A pending fit or character conversion owns the only helper. Never replace
+    // a draft or cancel a worker merely because the user selected a rail tab.
+    if(s.run!=ui::Run::None||s.page!=ui::Page::Home){
+        gstudio::g_open=true;
+        v.modelStatus=s.run!=ui::Run::None?"WORKING":s.page==ui::Page::Avatar?"FULL CHARACTER":
+            s.page==ui::Page::Meshes?"CHOOSE MESHES":s.page==ui::Page::Browse?"LOCAL FILES":"GARMENT STUDIO";
+        gs_rows(v,3);
+        if(s.page==ui::Page::Avatar||s.page==ui::Page::Meshes||s.page==ui::Page::Browse)
+            for(size_t i=0;i<v.rows.size();++i)if(v.rows[i].act==ui::Back)v.modelBack=int(i);
+        return;
+    }
+    auto& state=mb::b;
+    if(state.open&&!state.direct){
+        if(state.busy){mb::stopJob();unavailable("Returning to Models...");return;}
+        mb::reset();
+    }
+    if(!state.open){
+        mb::reset();state.open=state.direct=true;
+        state.actor=gstudio::g_host.identity();
+        state.configured=gstudio::g_host.app_configured(false);
+        if(!s.note.empty()){state.message=s.note;s.note.clear();}
+    }
+    mb::rows(v);
+}
+bool gs_model_search(int action){return action==gstudio::browser::Search;}
+bool gs_models_open(){return gstudio::browser::b.open;}
+void gs_shutdown() { gstudio::stop(true); gstudio::browser::shutdown(); }  // joins the F5 slot-picture worker before unload
 
 // wear_ui.inc: the Clothes page. Closed: one button above the wardrobe. Open: its pages instead of the wardrobe.
 bool gs_rows(CcView& v, int page)
@@ -655,9 +768,18 @@ bool gs_rows(CcView& v, int page)
     }
     const size_t first = v.rows.size();
     try {
+        if(gstudio::browser::b.open && (g_cc.page==P_MODELS)==gstudio::browser::b.direct){
+            gstudio::browser::rows(v);return true;
+        }
         gstudio::refresh_wearing();
         const int lead = gstudio::g_host.lead();
-        cc_row(v, 2, "CUSTOM CLOTHING - " + std::string(lead == 1 ? "JASON" : lead == 2 ? "LUCIA" : "NOT AVAILABLE"));
+        cc_row(v, 2, std::string(g_cc.page==P_MODELS?"MODELS   /   ":"CUSTOM CLOTHING - ") + std::string(lead == 1 ? "JASON" : lead == 2 ? "LUCIA" : "NOT AVAILABLE"));
+        if((gstudio::g_studio.page==mgs::ui::Page::Avatar || gstudio::g_studio.page==mgs::ui::Page::Meshes) &&
+           gstudio::g_local_avatar && !gstudio::g_studio.inspected.parts.empty()){
+            cc_row(v,4,"Source model preview");
+            v.rows.back().pic=98;
+            v.rows.back().outfitPhoto=gstudio::g_local_avatar;
+        }
         gstudio::g_studio.rows([&](const mgs::ui::Row& r) {
             if (r.region_wheel >= 0 && r.region_wheel < 8) {
                 auto& c = gstudio::g_wheel[r.region_wheel];
@@ -685,6 +807,10 @@ bool gs_rows(CcView& v, int page)
 // creator.inc: a press on one of our rows (true: done)
 bool gs_press(const CcRow& r, int chip)
 {
+    if(g_cfg.additem){
+        try { if(gstudio::browser::press(r,chip))return true; }
+        catch(const std::exception& e){gstudio::contain("models",e.what());return true;}
+    }
     if (!g_cfg.additem || !mgs::ui::ours(r.act))
         return false;
     auto& s = gstudio::g_studio;
@@ -700,8 +826,10 @@ bool gs_press(const CcRow& r, int chip)
                 return true;
             }
             gstudio::g_open = false;
-        } else
+        } else {
+            if(r.act==mgs::ui::Edit)gstudio::g_local_avatar.reset();
             s.press(r.act, r.arg, chip);
+        }
     } catch (const std::exception& e) {
         gstudio::contain("press", e.what());
     }

@@ -215,6 +215,161 @@ bool stripped(uint32_t who, const std::vector<Item>& items)
         return contains(items, 0x9a20772d) && contains(items, 0x343c3d48) && contains(items, 0x9d40f390);
     return who == 0x072b3ff4 && contains(items, 0x9bb292b4) && contains(items, 0xbf43d9dd) && contains(items, 0x8595c4c1);
 }
+// hollow_fix (12-19, worker uo5s, ROOT-CAUSE.md in hollow-mission-1219): modmee.ini hollow_fix, set by plugin.cpp.
+// 0 = live/main 9f6e152 behaviour, 1 = hollow() detection + completion (also in a cut: GUESS H-CUT) + the played one's
+// record rebuild (default), 2 = also the GUESS variants H-OFF (the record check with dress_gate=0) and H-REC2 (the
+// unplayed one's stored record); 2 exists in the private build only (the public parser caps it at 1).
+inline int g_hollow_fix = 1;
+// modmee.ini hollow_cut (GUESS H-CUT, T-H3; private build only, OFF by default): true = the world copy's fill also during a
+// cut; false = at the cut's end (an edge). The public build never sets it.
+inline bool g_hollow_cut = false;
+// The story character's own pieces that are neither anatomy nor salon choices (teeth, join, brows, shape and so on).
+template<size_t N> int own_marks(const Part (&parts)[N], const std::vector<Item>& items)
+{
+    int n = 0;
+    for (const auto& p : parts)
+        if (!essential(p.place) && p.place != hair && p.place != colour && contains(items, p.h)) ++n;
+    return n;
+}
+// hollow_fix (c): a story outfit the game left without its anatomy - no head, no torso, no legs, and no eyes (or the
+// character's own): the same empty places as stripped(). Unlike stripped() it needs no stock remnant: #54 (0.31.19, 09:33:26 actor 4,
+// 09:38:41 actor 10, 09:50:31 actor 30) logged stripped=0 on a hollow Lucia because a whole look had replaced her shape
+// piece 9d40f390 (that 35-piece row: stripped=0, hollow=1, 14 own pieces). Evidence that this is the story outfit itself:
+// at least two of the character's own non-anatomy pieces and nothing of the other lead (a switch read). Still refused: a
+// list under 8 pieces (streaming), an empty or child item, a bare head (it keeps its torso and legs), any torso or legs
+// (also the character's own: a row that keeps its legs stays with WorldGap and the played repair, which first ask the
+// appearance record whether it supplies the missing places), a piece the baked people catalogue knows as a head, torso
+// or legs (a head the live catalogue misses).
+// look: the selected look, if any. A row that still holds every non-garment piece of that look is the look worn as
+// chosen, never hollow; a look with no head either catalogue can see cannot be judged at all (refused).
+bool hollow(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
+{
+    if ((who != PERSCHAR_LUCIA && who != 0x072b3ff4) || items.size() < 8 || items.size() > 255) return false;
+    for (const auto& i : items) {
+        if (!i.h || in(zt::CHILD_ITEMS, i.h)) return false;
+        const auto baked = appearance_slots::baked_slot(i.h);
+        if (baked == head || baked == upper || baked == lower) return false;
+    }
+    const auto s = inspect(items);
+    if (s.mixed(who) || s.h.h || s.u.h || s.l.h) return false;
+    const bool lucia_ = who == PERSCHAR_LUCIA;
+    if (s.f.h && (lucia_ ? !(s.f == Item{0x9b098d4e, base})
+                         : s.f.h != 0x90355d25 || (s.f.v != base && s.f.v != 0x6fa34840 && s.f.v != 0xb8ccc339)))
+        return false;
+    if ((lucia_ ? own_marks(lucia, items) : own_marks(jason, items)) < 2) return false;
+    if (look && !look->empty()) {
+        if (std::none_of(look->begin(), look->end(), [](const Item& i) { return model_slot(i.h) == head; })) return false;
+        if (std::all_of(look->begin(), look->end(), [&](const Item& i) {
+                return is_wearable(i.h) || std::find(items.begin(), items.end(), i) != items.end();
+            })) return false;
+    }
+    return true;
+}
+// The stock (1.0.2.1 fresh) piece of a place, {} if the table has none.
+Item stock_item(uint32_t who, uint32_t sl)
+{
+    const auto find = [&](const auto& parts) {
+        for (const Part& p : parts)
+            if (p.place == sl) return Item{p.h, p.variant};
+        return Item{};
+    };
+    return who == PERSCHAR_LUCIA ? find(lucia) : who == 0x072b3ff4 ? find(jason) : Item{};
+}
+// The body checks of the repair paths: the old strict test, or (hollow_fix >= 1) hollow().
+bool bodyless(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
+{
+    return stripped(who, items) || (g_hollow_fix > 0 && hollow(who, items, look));
+}
+// hollow_fix (b): the row with only its missing anatomy added at the end - every garment, variant and order kept, nothing
+// removed. look (the selected look, or null): used only when no anatomy at all is left, so a partial own body is never
+// mixed with a donor's. Its eyes and head go in, its torso and legs too when the look carries body meshes (else the
+// character's own), plus its other non-garment pieces the row lacks whose place is free (lashes, make-up). Without a
+// look, or when the look has no catalogued head (or torso/legs with meshes), the stock pieces of the missing places, in
+// the order of the stock table (as WorldGap adds them). clothing: the caller's garment test (gt_preview_piece).
+// {} when the row is not hollow or the result is not a whole body.
+template<class Clothing>
+std::vector<Item> fill(uint32_t who, const std::vector<Item>& row, const std::vector<Item>* look, bool meshes, Clothing clothing)
+{
+    if (!hollow(who, row, look)) return {};
+    const bool lucia_ = who == PERSCHAR_LUCIA;
+    const auto s = inspect(row);
+    const auto has_place = [](const std::vector<Item>& v, uint32_t sl) {
+        return std::any_of(v.begin(), v.end(), [&](const Item& i) { return place(i.h) == sl; });
+    };
+    // The stock pieces of the places in `want` that `v` lacks, in stock-table order.
+    const auto add_stock = [&](std::vector<Item>& v, std::initializer_list<uint32_t> want) {
+        const auto add = [&](const auto& parts) {
+            for (const Part& p : parts)
+                if (std::find(want.begin(), want.end(), p.place) != want.end() && !has_place(v, p.place))
+                    v.push_back({p.h, p.variant});
+        };
+        if (lucia_) add(lucia); else add(jason);
+    };
+    if (look && !look->empty() && !s.f.h && !s.h.h && !s.u.h && !s.l.h) {
+        const auto ref = inspect(*look);
+        if (ref.h.h && (!meshes || (ref.u.h && ref.l.h)) && !ref.mixed(who)) {
+            auto with = row;
+            bool ok = true;
+            for (const auto& i : *look) {
+                if (!i.h || in(zt::CHILD_ITEMS, i.h) || (lucia_ ? identity_piece(jason, i.h) : identity_piece(lucia, i.h))) {
+                    ok = false;
+                    break;
+                }
+                if (is_wearable(i.h) || clothing(i) || contains(with, i.h)) continue;
+                const auto sl = place(i.h);
+                if (essential(sl)) {
+                    if (!meshes && (sl == upper || sl == lower)) continue;
+                } else if (sl && has_place(with, sl))
+                    continue;
+                with.push_back(i);
+            }
+            if (ok && !meshes) add_stock(with, {upper, lower});
+            const auto got = inspect(with);
+            if (ok && with.size() <= 255 && got.h == ref.h && (!ref.f.h || got.f == ref.f) && !got.mixed(who) &&
+                (meshes ? got.u == ref.u && got.l == ref.l : got.u == stock_item(who, upper) && got.l == stock_item(who, lower)))
+                return with;
+        }
+    }
+    auto out = row;
+    add_stock(out, {face, head, upper, lower});
+    if (out.size() > 255 || !own(who, inspect(out))) return {};
+    return out;
+}
+// hollow_fix (a): a stored appearance record with the character's own anatomy - its face (eyes), head, torso and legs
+// (also one only the baked people catalogue knows as such) give way to the stock pieces, appended in stock-table order;
+// every other piece stays in order and variant (lashes, make-up, shape, salon hair, teeth). look (the chosen whole look
+// the record holds): the look's own non-garment pieces go too (its hair, lashes, make-up, a head private to its model),
+// and the character's stock piece of each place they held comes in after the anatomy, so the record does not keep the
+// look's person's hair or make-up when the look is turned off or Modmee is removed (review 12-19, finding 4). {} for a
+// list with the other lead's identity pieces (a switch read), an empty or child item, over 255 pieces, or no whole own
+// body after it.
+std::vector<Item> own_anatomy(uint32_t who, const std::vector<Item>& items, const std::vector<Item>* look = nullptr)
+{
+    if ((who != PERSCHAR_LUCIA && who != 0x072b3ff4) || items.empty() || items.size() > 255) return {};
+    std::vector<Item> out;
+    std::vector<uint32_t> vacated;  // places a look piece held
+    for (const auto& i : items) {
+        if (!i.h || in(zt::CHILD_ITEMS, i.h)) return {};
+        if (who == PERSCHAR_LUCIA ? identity_piece(jason, i.h) : identity_piece(lucia, i.h)) return {};
+        const auto baked = appearance_slots::baked_slot(i.h);
+        if (essential(place(i.h)) || essential(baked)) continue;
+        if (look && !is_wearable(i.h) && std::any_of(look->begin(), look->end(), [&](const Item& x) { return x.h == i.h; })) {
+            if (const auto sl = place(i.h)) vacated.push_back(sl);
+            continue;
+        }
+        out.push_back(i);
+    }
+    const auto add = [&](const auto& parts) {
+        for (const Part& p : parts)
+            if (essential(p.place) ||
+                (std::find(vacated.begin(), vacated.end(), p.place) != vacated.end() &&
+                 std::none_of(out.begin(), out.end(), [&](const Item& x) { return place(x.h) == p.place; })))
+                out.push_back({p.h, p.variant});
+    };
+    if (who == PERSCHAR_LUCIA) add(lucia); else add(jason);
+    if (out.size() > 255 || !own(who, inspect(out))) return {};
+    return out;
+}
 // An intentional look can have a head private to its model (not in the catalog). In that case
 // insist on the same private pieces as the selected source, never accept just a handful of clothes.
 bool selected_parts(const Seen& s, const std::vector<Item>& items, const std::vector<Item>& source, bool meshes, uint32_t who, bool omitted_head)

@@ -38,6 +38,8 @@ struct Slot {
     std::string name,reason;
     bool installed=false,ready=false,worked=false,retry=false;
     int meshes=-1;
+    std::string credit;
+    bool needsRestart=false;
     // A stream marked loaded with no drawable is different from an
     // unsubmitted request. Never suppress an initial load or a partial one.
     bool emptyRequest(int names,int loaded,int usable,int own){
@@ -48,14 +50,14 @@ struct Slot {
     }
     int priority()const{
         if(!ready)return 0;
-        if(meshes==3)return 5;
+        if(meshes==3)return worked?6:5;
         if(meshes>=0)return meshes?2:1;
         return worked?4:3;
     }
     std::string status(bool current)const{
         if(ready && retry && meshes==0)return "0 / 3";
         if(!reason.empty())return retry?"Retry":"Unavailable";
-        if(!ready)return "Check files";
+        if(!ready)return needsRestart?"Restart needed":"Check files";
         if(current)return "Selected";
         return worked?"Played":"Ready";
     }

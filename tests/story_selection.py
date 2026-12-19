@@ -84,6 +84,7 @@ void cc_pick_hold(){}
 const std::vector<uint64_t>& cc_people_hashes(){static std::vector<uint64_t> ids;return ids;}
 std::vector<std::pair<std::string,std::string>> g_people;
 namespace vise::game { uint64_t model_hash64(const char*){return 0;} }
+void hollow_fix_set(int level,bool cut){story_body::g_hollow_fix=level;story_body::g_hollow_cut=cut;}  // plugin.cpp (after story_body.inc)
 """ + section(plugin, 'std::string trim(std::string s)', '// editor_key=') + \
     function(plugin, 'void load_cfg(bool force)') + \
     function(plugin, 'void ini_set(const char* key, const std::string& value)\n{') + \

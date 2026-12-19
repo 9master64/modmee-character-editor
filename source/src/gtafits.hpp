@@ -12,6 +12,8 @@
 namespace gtafits {
 using View=std::string_view;
 constexpr size_t pageSize=6, maxHtml=512*1024, maxImage=2*1024*1024;
+// Pieces read from one look. Some community looks list more than 32.
+constexpr size_t maxTags=64;
 constexpr View prefix="https://gtafits.com/outfit/";
 struct Photo { unsigned w=0,h=0; std::vector<uint32_t> pixels; };
 using Picture=std::shared_ptr<const Photo>;
@@ -28,7 +30,7 @@ inline std::vector<size_t> matches(const std::vector<Card>& cards,View query) {
     }
     return hits;
 }
-struct Tag { std::string label; uint32_t hash=0; };
+struct Tag { std::string label; uint32_t hash=0; int who=0; }; // who: the page tags the item for 1 Jason, 2 Lucia, 3 both, 0 not said
 struct Outfit { std::string id,title; int lead=0; std::vector<Tag> tags; };
 struct Result {
     std::string error;
@@ -101,6 +103,53 @@ inline std::vector<Card> listing(View html,int filter) {
     }
     return cards;
 }
+// The page's item data (JSON) tags every piece with the characters it is
+// made for. On a couple look that says whose piece a cut both bodies can
+// wear is. Read only the tags array of the one item whose internal_id is
+// this hash, and only each tag's own fields (a tag can carry a nested note).
+// The rest of the item up to its internal_id must stay balanced, so a tags
+// array nested deeper is never taken for the item's own.
+// Returns 1 Jason, 2 Lucia, 3 both, 0 when the data does not say.
+inline int characters(View data,uint32_t hash) {
+    std::string key="\"internal_id\":\"";
+    for(int s=28;s>=0;s-=4)key+="0123456789abcdef"[(hash>>s)&15];
+    key+='"';
+    const auto end=data.find(key);
+    if(end==View::npos || data.find(key,end+1)!=View::npos)return 0;
+    const auto start=data.rfind("\"tags\":[",end);
+    if(start==View::npos || data.substr(start,end-start).find("\"internal_id\":")!=View::npos)return 0;
+    int who=0,depth=0;
+    bool str=false,done=false;
+    std::string tag;
+    for(auto i=start+7;i<end;++i){
+        const char c=data[i];
+        if(str){
+            if(!done&&depth==2)tag+=c;
+            if(c=='\\'){
+                if(++i>=end)return 0;
+                if(!done&&depth==2)tag+=data[i];
+            }else if(c=='"')str=false;
+            continue;
+        }
+        if(c=='{'||c=='['){++depth;continue;}
+        if(c=='}'||c==']'){
+            if(--depth<0)return 0;
+            if(!done && depth==1){
+                auto has=[&](View f){return tag.find(f)!=std::string::npos;};
+                if(has("\"category\":\"Character\"")){
+                    if(has("\"tag\":\"Jason\"")&&has("\"slug\":\"jason\""))who|=1;
+                    if(has("\"tag\":\"Lucia\"")&&has("\"slug\":\"lucia\""))who|=2;
+                }
+                tag.clear();
+            }
+            if(depth==0)done=true;
+            continue;
+        }
+        if(c=='"')str=true;
+        if(!done&&depth==2)tag+=c;
+    }
+    return done && depth==0 && !str ? who : 0;
+}
 inline Outfit parse(View html,const std::string& id) {
     if(!digits(id)||html.size()>maxHtml||
         html.find("rel=\"canonical\" href=\"https://gtafits.com/outfit/"+id+"\"")==View::npos)return {};
@@ -119,7 +168,7 @@ inline Outfit parse(View html,const std::string& id) {
     if(out.title.empty())out.title="Outfit "+id;
     while(!rows.empty()) {
         auto end=rows.find("</tr>");
-        if(!rows.starts_with("<tr><td>")||end==View::npos||out.tags.size()>=32)return {};
+        if(!rows.starts_with("<tr><td>")||end==View::npos||out.tags.size()>=maxTags)return {};
         auto cell=between(rows.substr(0,end),"<td>","</td>");
         rows.remove_prefix(end+5);
         auto a=between(cell,"<a href=\"/items/","</a>");
@@ -136,7 +185,10 @@ inline Outfit parse(View html,const std::string& id) {
         }
         out.tags.push_back({name,hash});
     }
-    return !out.tags.empty() && std::to_string(out.tags.size())==expected ? out : Outfit{};
+    if(out.tags.empty() || std::to_string(out.tags.size())!=expected)return {};
+    const auto data=between(html,"<script id=\"__GTAFITS_DATA__\" type=\"application/json\">","</script>");
+    for(auto& t:out.tags)if(t.hash)t.who=characters(data,t.hash);
+    return out;
 }
 struct Job { int filter=-1; std::string id; std::vector<Card> photos; };
 bool start(Job);

@@ -3,20 +3,35 @@ vise_handle_t handle{};
 bool installed=false;
 unsigned reported=0;
 // The local argument copy is safe only for this reviewed synchronous consumer.
+// A runner that maps the game as a DLL turns each "mov r64, gs:[0x58]" into "call <thunk>; nop4"
+// (larp-loader tls.rs). The rdx thunk is "mov rdx, gs:[0x58]; lea rdx, [rdx + index*8]; ret" in a
+// page the runner allocates near the image, so the call's displacement and the TLS index differ
+// between runners, runs and machines (#95: Vodka 0.7.7 / 0.8.1 put it above the image).
+bool tlsAccessor(uintptr_t at){
+    constexpr uint8_t load[]={0x65,0x48,0x8b,0x14,0x25,0x58,0,0,0,0x48,0x8d,0x92};
+    uint8_t t[17]{};int32_t slot=0;
+    if(!safe_read(at,t,sizeof t)||memcmp(t,load,sizeof load)||t[16]!=0xc3)return false;
+    memcpy(&slot,t+12,4);
+    return slot>0 && slot%8==0 && slot<=8*1088;
+}
 bool knownSetup(){
     uint8_t code[0x208];
     if(!safe_read(g_base+0x293c10,code,sizeof code))return false;
     // KL PID 12792. Compare only the local read buffer. At these five sites
     // the runner translated the same GS load to the same TLS accessor.
     constexpr uint8_t stock[]={0x65,0x48,0x8b,0x14,0x25,0x58,0,0,0};
-    constexpr uint8_t mapped[]={0xe8,0x18,0xc4,0xd5,0xff,0x0f,0x1f,0x40,0};
-    if(memcmp(code+0x13,mapped,sizeof mapped)==0){
-        int32_t disp=0;memcpy(&disp,mapped+1,4);
+    constexpr uint8_t nop4[]={0x0f,0x1f,0x40,0};
+    if(code[0x13]==0xe8&&memcmp(code+0x13+5,nop4,sizeof nop4)==0){
+        // The layout reviewed first (its thunk page right below the image) is kept as it was.
+        constexpr uint8_t first[]={0xe8,0x18,0xc4,0xd5,0xff};
+        int32_t disp=0;memcpy(&disp,code+0x13+1,4);
+        const uintptr_t thunk=g_base+0x293c28+static_cast<int64_t>(disp);
+        if(memcmp(code+0x13,first,sizeof first)&&!tlsAccessor(thunk))return false;
         for(int rva:{0x297e18,0x298218,0x298240,0x28bc03}){
             uint8_t ref[9]{};int32_t delta=0;
-            if(!safe_read(g_base+rva,ref,9)||ref[0]!=0xe8||memcmp(ref+5,mapped+5,4))return false;
+            if(!safe_read(g_base+rva,ref,9)||ref[0]!=0xe8||memcmp(ref+5,nop4,sizeof nop4))return false;
             memcpy(&delta,ref+1,4);
-            if(int64_t(rva)+5+delta!=int64_t(0x293c28)+disp)return false;
+            if(g_base+rva+5+static_cast<int64_t>(delta)!=thunk)return false;
         }
         memcpy(code+0x13,stock,sizeof stock);
     }
