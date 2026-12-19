@@ -660,26 +660,70 @@ def fake_game(folder, files):
 
 
 MOCK_VICERPF = r'''#!/usr/bin/env python3
-# A mock of vicerpf for tests: ls --json ARCHIVE, extract ARCHIVE -p NAME -o DIR, over a fake game folder.
-import json, shutil, sys
+# A mock of vicerpf for tests, over a fake game folder, in vicerpf's own CLI shape (0x000NULL/vicerpf 0.2.1-0.7.0):
+# global options (--json, --exe EXE) before the command; --version; ls ARCHIVE; extract ARCHIVE/ENTRY -o DIR.
+# MOCK_VICERPF_VERSION (default 0.3.0); MOCK_VICERPF_NONAMES=1: no name list (rows and files by their hash);
+# MOCK_VICERPF_FAIL=ls|all|lock: vicerpf's own error on stderr, exit 1; MOCK_VICERPF_LOG=FILE: each call's arguments.
+import json, os, shutil, sys
 from pathlib import Path
+M = (1 << 64) - 1
+def rotl(x, r): return ((x << r) | (x >> (64 - r))) & M
+def fmix(k):
+    k ^= k >> 33; k = (k * 0xff51afd7ed558ccd) & M; k ^= k >> 33; k = (k * 0xc4ceb9fe1a85ec53) & M
+    return k ^ (k >> 33)
+def name64(s):
+    d = s.lower().encode(); c1, c2 = 0x87c37b91114253d5, 0x4cf5ad432745937f; h1 = h2 = 0; n = len(d) // 16
+    for i in range(n):
+        k1 = int.from_bytes(d[i * 16:i * 16 + 8], 'little'); k2 = int.from_bytes(d[i * 16 + 8:i * 16 + 16], 'little')
+        h1 ^= (rotl((k1 * c1) & M, 31) * c2) & M; h1 = (rotl(h1, 27) + h2) & M; h1 = (h1 * 5 + 0x52dce729) & M
+        h2 ^= (rotl((k2 * c2) & M, 33) * c1) & M; h2 = (rotl(h2, 31) + h1) & M; h2 = (h2 * 5 + 0x38495ab5) & M
+    t = d[n * 16:]
+    if len(t) > 8: h2 ^= (rotl((int.from_bytes(t[8:], 'little') * c2) & M, 33) * c1) & M
+    if t: h1 ^= (rotl((int.from_bytes(t[:8], 'little') * c1) & M, 31) * c2) & M
+    h1 ^= len(d); h2 ^= len(d); h1 = (h1 + h2) & M; h2 = (h2 + h1) & M; h1 = fmix(h1); h2 = fmix(h2)
+    return (h1 + h2) & M
+assert name64('data/version.txt') == 0xb25191f9e85dfda4
 a = sys.argv[1:]
+if os.environ.get('MOCK_VICERPF_LOG'):
+    with open(os.environ['MOCK_VICERPF_LOG'], 'a') as f:
+        f.write(json.dumps(a) + '\n')
+if a == ['--version']:
+    print('vicerpf ' + os.environ.get('MOCK_VICERPF_VERSION', '0.3.0'))
+    sys.exit(0)
+rest, i = [], 0
+while i < len(a):
+    if a[i] == '--exe': i += 1
+    elif a[i] != '--json': rest.append(a[i])
+    i += 1
+fail, nonames = os.environ.get('MOCK_VICERPF_FAIL', ''), bool(os.environ.get('MOCK_VICERPF_NONAMES'))
+def error(text):
+    sys.stderr.write('error: ' + text + '\n')
+    sys.exit(1)
 def game_of(arch):
     p = Path(arch)
     while p.parent != p and not (p / 'mock-index.json').exists():
         p = p.parent
     return p
-if a[:2] == ['ls', '--json']:
-    g = game_of(a[2]); index = json.loads((g / 'mock-index.json').read_text())
-    rel = a[2][len(str(g)) + 1:].replace('\\', '/')
+if fail == 'lock':
+    error('opening packs.rpf: The process cannot access the file because it is being used by another process. (os error 32)')
+if rest[:1] == ['ls'] and len(rest) == 2:
+    if fail in ('ls', 'all'):
+        error('mock: this archive cannot be listed')
+    g = game_of(rest[1]); index = json.loads((g / 'mock-index.json').read_text())
+    rel = rest[1].replace('\\', '/')[len(str(g).replace('\\', '/')) + 1:]
     for name, virt in sorted(index.get(rel, {}).items()):
-        print(json.dumps({'name': name, 'type': 'zdd', 'virtual': virt}))
+        print(json.dumps({'path': rel + '/' + name, 'name': None if nonames else name, 'hash': '%016x' % name64(name), 'type': 'zdd', 'virtual': virt}))
     sys.exit(0)
-if a[:1] == ['extract'] and a[2] == '-p' and a[4] == '-o':
-    g = game_of(a[1]); out = Path(a[5]) / 'nested'; out.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(g / 'mock-store' / a[3], out / a[3])
+if rest[:1] == ['extract'] and len(rest) == 4 and rest[2] == '-o':
+    if fail == 'all':
+        error('mock: nothing can be extracted')
+    arch, file = rest[1].replace('\\', '/').rsplit('/', 1)
+    g = game_of(arch); out = Path(rest[3]); out.mkdir(parents=True, exist_ok=True)
+    stem = file[:-4] if file.lower().endswith('.zdd') else file
+    shutil.copyfile(g / 'mock-store' / file, out / (('%016x.zdd' % name64(stem)) if nonames else file))
+    print('1 extracted, 0 failed')
     sys.exit(0)
-sys.exit(2)
+error('mock: unexpected arguments ' + ' '.join(a))
 '''
 
 

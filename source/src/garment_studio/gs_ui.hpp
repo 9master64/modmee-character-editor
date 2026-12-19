@@ -4,6 +4,7 @@
 // Host: it lists folders, runs the hidden converter, draws rows and equips through the existing additem path.
 #pragma once
 #include "gs_pipeline.hpp"
+#include "gs_gamefiles.hpp"
 
 namespace mgs::ui {
 
@@ -56,11 +57,18 @@ struct Host {
         why = "not available here";
         return false;
     }
+    // The game folder the player chose (it holds packs.rpf): kept as modmee.ini game_dir=, used when no other place has it.
+    virtual bool set_game_dir(const fs::path& dir, std::string& why)
+    {
+        (void)dir;
+        why = "not available here";
+        return false;
+    }
 };
 
 enum class Page { Home, Browse, Meshes, Adjust, Reference, Working, Avatar };
 enum class Run { None, Inspect, Fit, Save, Build, Reference, Remove, Restore, Avatar };
-enum class For { Garment, ReferenceFolder, Vicerpf };
+enum class For { Garment, ReferenceFolder, Vicerpf, GameFolder };
 
 struct Listing {
     std::string name, what;
@@ -148,6 +156,10 @@ public:
                     row(0, "Edit the fit", Edit, int(i), e.source_name);
                     if (!e.has_kit() && refs_ready)
                         row(0, "Build its kit now", Build, int(i));
+                    if (!e.has_kit() && !refs_ready) {
+                        row(4, "To wear it in the game, set up Game files once.");
+                        row(0, "Game files", Reference, 0, "Set up");
+                    }
                 }
                 row(0, "Delete", Delete, int(i), "Can be put back this session");
             }
@@ -163,7 +175,7 @@ public:
             row(4,std::to_string(inspected.parts.size())+" parts   /   "+std::to_string(triangles())+" triangles   /   "+
                 std::to_string(inspected.bones)+" bones");
             row(4,std::to_string(textures)+" textured parts   /   "+std::to_string(bound)+" skinned parts");
-            row(4,"Source pose and approximate colours. Requires Python character tools and six decoded FR1 files.");
+            row(4,"Source pose and approximate colours. Needs the optional character setup (Playable characters in GARMENT-STUDIO.md).");
             for(const auto& msg:inspected.notes)
                 if(msg.find("Static preview")!=std::string::npos||msg.find("not used")!=std::string::npos){
                     row(4,msg);break;
@@ -192,7 +204,10 @@ public:
             return;
         }
         if (page == Page::Browse) {
-            row(2, browsing == For::Garment ? (characterRoute?"Choose a character file":"Choose a garment file") : browsing == For::Vicerpf ? "Choose your vicerpf.exe" : "Choose a folder of decoded game files");
+            row(2, browsing == For::Garment ? (characterRoute?"Choose a character file":"Choose a garment file") : browsing == For::Vicerpf ? "Choose your vicerpf.exe" :
+                   browsing == For::GameFolder ? "Choose the game folder (the one with packs.rpf)" : "Choose a folder of decoded game files");
+            if (browsing == For::GameFolder)
+                row(4, "With Vodka it is the folder Vodka runs the game from: the one with packs.rpf and game_scarlett_master.exe.");
             row(4, u8(folder).empty() ? std::string("Pick a place.") : label_text(u8(folder), 200));
             if (!note.empty())
                 row(4, note);
@@ -203,6 +218,8 @@ public:
                 row(0, "Up one folder", Up);
             if (browsing == For::ReferenceFolder && !folder.empty())
                 row(0, "Use this folder", Item, -1, "Its decoded files are checked");
+            if (browsing == For::GameFolder && !folder.empty())
+                row(0, "Use this folder", Item, -1, gamefiles::is_game_dir(folder) ? "It holds packs.rpf" : "It must hold packs.rpf");
             const size_t last = std::min(items.size(), first_item + 120);
             for (size_t i = first_item; i < last; ++i)
                 row(6, (items[i].folder ? "[ ] " : "") + items[i].name, Item, int(i), items[i].what);
@@ -223,6 +240,8 @@ public:
             row(0, "Look again", ReferenceAuto, 0, hints_.empty() ? "Modmee folder and AutoFit data" : "Including your AutoFit converter's data");
             row(0, "Use a folder of decoded files", Browse, 1, "e.g. the character importer's rig folder");
             row(0, "Read them with my vicerpf.exe", Browse, 2, "Runs hidden, about a minute");
+            row(4, game_.empty() ? std::string("Game folder: not found yet (needed for vicerpf).") : "Game folder: " + label_text(u8(game_), 160));
+            row(0, "Choose the game folder", Browse, 3, "The one with packs.rpf");
             if (!note.empty())
                 row(4, note);
             row(0, "Back", Back);
@@ -330,6 +349,10 @@ public:
             }
             row(0, "Save as \"" + label_text(plan.label.empty() ? "Garment" : plan.label, 40) + "\"", Save, 0,
                 refs_ready ? std::string("For ") + lead_name(plan.sex) : "Saved; its kit needs the game files");
+            if (!refs_ready) {
+                row(4, "To wear it in the game, set up Game files once.");
+                row(0, "Game files", Reference, 0, "Set up");
+            }
             row(0, "Meshes and type", Meshes, 0);
             row(0, "Back", Back);
             return;
@@ -347,7 +370,9 @@ public:
         case Open: page = Page::Home; break;
         case Browse:
             pending_credit.clear();expected_hash.clear();characterRoute=false;
-            browsing = arg == 2 ? For::Vicerpf : arg == 1 ? For::ReferenceFolder : For::Garment;
+            browsing = arg == 3 ? For::GameFolder : arg == 2 ? For::Vicerpf : arg == 1 ? For::ReferenceFolder : For::Garment;
+            if (browsing == For::GameFolder && !game_.empty())
+                folder = game_;
             if (folder.empty()) {
                 const auto p = h_.places();
                 if (!p.empty())
@@ -370,6 +395,10 @@ public:
         case Item:
             if (arg == -1 && browsing == For::ReferenceFolder) {
                 start(Run::Reference, {"reference", "--plugins", u8(h_.plugins()), "--from", u8(folder)});
+                break;
+            }
+            if (arg == -1 && browsing == For::GameFolder) {
+                choose_game(folder);
                 break;
             }
             if (arg < 0 || size_t(arg) >= items.size())
@@ -399,6 +428,8 @@ public:
                 page = Page::Home;
             else if (page == Page::Browse && browsing != For::Garment)
                 page = Page::Reference;
+            else if (page == Page::Reference && ref_from_ == Page::Adjust && fitted)
+                page = Page::Adjust;
             else
                 page = Page::Home;
             region = -1;
@@ -487,6 +518,7 @@ public:
         case Build: entry_action(act, arg, lead); break;
         case Restore: start(Run::Restore, {"restore", "--plugins", u8(h_.plugins()), "--lead", lib::lead_key(lead ? lead : 2)}); break;
         case Reference:
+            ref_from_ = page;
             page = Page::Reference;
             check_refs();
             break;
@@ -678,6 +710,8 @@ private:
     bool dirty_ = false;
     int lead_ = 0, listed_lead_ = 0;
     Page back_ = Page::Home;
+    Page ref_from_ = Page::Home;   // the page Game files was opened from (Back returns to an open fit)
+    fs::path game_;                // the game folder as last found (with the files' check)
     Run last_run_ = Run::None;
     std::vector<std::string> last_args_;
     std::string pending_wear_;
@@ -709,7 +743,7 @@ private:
             note_bad = false;
         }
         if (left)
-            region = -1, dirty_ = false, pending_wear_.clear();
+            region = -1, dirty_ = false, pending_wear_.clear(), ref_from_ = Page::Home;
         lead_ = lead;
         listed_at_ = -100;
         expanded = -1;
@@ -756,6 +790,7 @@ private:
     {
         refs_at_ = h_.now();
         hints_ = h_.reference_hints();
+        game_ = h_.game();
         const int lead = h_.lead() ? h_.lead() : 2;
         const ref::Set s = ref::load(h_.plugins(), fs::path(), lead);
         refs_ready = s.has_carrier();
@@ -794,6 +829,7 @@ private:
             const std::string ext = lower(u8(p.extension()));
             const bool want = browsing == For::Garment ? (ext == ".glb" || ext == ".gltf" || ext == ".vrm" || ext == ".obj" || ext == ".fbx")
                             : browsing == For::Vicerpf ? lower(name) == "vicerpf.exe" || ext == ".exe"
+                            : browsing == For::GameFolder ? lower(name) == "packs.rpf"
                                                        : false;
             if (!want)
                 continue;
@@ -832,14 +868,38 @@ private:
         job_ = jobs / ("j" + lib::stamp());
         fs::create_directories(job_, ec);
     }
+    // The game folder the player chose: checked for packs.rpf, then kept (modmee.ini game_dir=).
+    void choose_game(const fs::path& dir)
+    {
+        const fs::path g = gamefiles::chosen_game_dir(dir);
+        if (g.empty()) {
+            note = "That folder has no packs.rpf. Choose the folder the game runs from (with Vodka, the folder Vodka runs the game from).";
+            note_bad = true;
+            return;
+        }
+        std::string why;
+        if (!h_.set_game_dir(g, why)) {
+            note = "Game folder not saved: " + why, note_bad = true;
+            return;
+        }
+        check_refs();
+        note = "Game folder saved: " + label_text(u8(g), 120) + ". Now choose Read them with my vicerpf.exe.";
+        page = Page::Reference;
+    }
     void picked(const fs::path& p)
     {
         if (browsing == For::Vicerpf) {
-            if (h_.game().empty()) {
-                note = "The game folder with packs.rpf was not found next to the running game.";
+            game_ = h_.game();
+            if (game_.empty()) {
+                note = gamefiles::NOT_FOUND, note_bad = true;
+                page = Page::Reference;
                 return;
             }
-            start(Run::Reference, {"reference", "--plugins", u8(h_.plugins()), "--vicerpf", u8(p), "--game", u8(h_.game())});
+            start(Run::Reference, {"reference", "--plugins", u8(h_.plugins()), "--vicerpf", u8(p), "--game", u8(game_)});
+            return;
+        }
+        if (browsing == For::GameFolder) {
+            choose_game(p.parent_path());
             return;
         }
         if (browsing != For::Garment)

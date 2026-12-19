@@ -130,7 +130,7 @@ def main():
         no_setup={k:v for k,v in ENV.items() if not k.startswith('MODMEE_')}
         argv=['avatar','--job',bridge,'--plugins',tmp/'browser','--sha',sha(source)]
         missing=run(helper,*argv,expect=1,env=no_setup)
-        assert 'MODMEE_MODEL_PYTHON' in missing.stdout
+        assert 'optional setup' in missing.stdout and 'MODMEE_MODEL_PYTHON' not in answer(missing, 'FAIL')
         # A stand-in records the exact child argument list, never creates a slot or runs the game.
         fake=bridge/'pack.py'
         fake.write_text("import sys,pathlib,json; pathlib.Path(__file__).with_suffix('.json').write_text(json.dumps(sys.argv))")
@@ -341,6 +341,63 @@ def main():
         assert listing[0] == 'Modmee garment reference 1' and len(listing) == 10, listing
         assert tree_hashes(game) == before_game
         print('PASS game files read in F5 with the player\'s vicerpf (mock): 9 files checked into the cache; the game folder unchanged')
+
+        # vicerpf as players have it (0.41.1): its own CLI shape, no name list, its own errors shown, old versions named,
+        # a packs.rpf the running game keeps locked, and the carrier problems told apart
+        def vr(case, extra_env=None, expect=0, game_dir=None):
+            pl = tmp / ('vr-' + case) / 'plugins'
+            jb = tmp / ('vr-' + case) / 'job'
+            pl.mkdir(parents=True)
+            jb.mkdir(parents=True)
+            calls = tmp / ('vr-' + case) / 'calls.jsonl'
+            e = dict(env, MOCK_VICERPF_LOG=str(calls), **(extra_env or {}))
+            r = run(helper, 'reference', '--plugins', pl, '--vicerpf', fx / 'tools' / 'vicerpf.exe', '--game', game_dir or game, '--job', jb, expect=expect, env=e)
+            made = [json.loads(l) for l in calls.read_text().splitlines()] if calls.exists() else []
+            return r, pl, made, jb
+        r, pl, calls, _ = vr('shape')
+        ls = [c for c in calls if 'ls' in c]
+        ex = [c for c in calls if 'extract' in c]
+        assert calls[0] == ['--version'] and len(ls) == 4 and len(ex) == 9, calls
+        assert all(c[0] == '--json' and c[-2] == 'ls' and '\\' not in c[-1] and c[-1].startswith(str(game) + '/packs.rpf/') for c in ls), ls
+        assert all(c[0] == 'extract' and c[1].endswith('.zdd') and c[2] == '-o' for c in ex), ex
+        print('PASS vicerpf called in its own form: --version first, then --json ls <game>/packs.rpf/... and extract by the entry path, one separator style')
+        r, pl, calls, _ = vr('nonames', {'MOCK_VICERPF_NONAMES': '1'})
+        assert len((pl / 'modmee_garments' / 'reference' / 'reference.txt').read_text().splitlines()) == 10
+        print('PASS vicerpf without its name list: rows matched by name64, files taken by their hash name; 9 files checked')
+        r, pl, calls, jb = vr('ls-fails', {'MOCK_VICERPF_FAIL': 'ls'})
+        assert len((pl / 'modmee_garments' / 'reference' / 'reference.txt').read_text().splitlines()) == 10
+        assert 'error: mock: this archive cannot be listed' in (jb / 'conv.log').read_text()
+        print('PASS a vicerpf that cannot list still extracts each file by its path; its error is in conv.log')
+        r, pl, calls, jb = vr('all-fail', {'MOCK_VICERPF_FAIL': 'all'}, expect=1)
+        why = answer(r, 'FAIL')
+        assert 'vicerpf could not list packs.rpf/packs/base/models/metapeds_' in why and 'error: mock: this archive cannot be listed' in why, why
+        print('PASS vicerpf failing: its own last error line is in the message (#102):', why[:120])
+        r, pl, calls, jb = vr('old', {'MOCK_VICERPF_VERSION': '0.2.0'}, expect=1)
+        why = answer(r, 'FAIL')
+        assert 'your vicerpf is 0.2.0' in why and '0.2.1 or newer' in why and len(calls) == 1, (why, calls)
+        print('PASS an old vicerpf is named, with the version Modmee needs:', why)
+        r, pl, calls, jb = vr('lock', {'MOCK_VICERPF_FAIL': 'lock'}, expect=1)
+        why = answer(r, 'FAIL')
+        cmd = pl / 'modmee_garments' / 'set-up-game-files.cmd'
+        assert 'os error 32' in why and 'set-up-game-files.cmd' in why and cmd.exists(), why
+        body = cmd.read_text()
+        assert ' reference --plugins "%s" --vicerpf "%s" --game "%s"' % (pl, fx / 'tools' / 'vicerpf.exe', game) in body and 'pause' in body, body
+        r, pl, calls, jb = vr('locked', {'MGS_TEST_LOCKED': '1'}, expect=1)
+        assert 'locked' in answer(r, 'FAIL') and not [c for c in calls if 'ls' in c] and (pl / 'modmee_garments' / 'set-up-game-files.cmd').exists()
+        print('PASS a packs.rpf the running game keeps locked: told so, with a set-up-game-files.cmd to run with the game closed')
+        nogame = tmp / 'vr-nogame'
+        nogame.mkdir()
+        r, pl, calls, jb = vr('nogame', expect=1, game_dir=nogame)
+        assert 'Choose the game folder' in answer(r, 'FAIL') and not calls
+        print('PASS no game folder: the message says which folder to choose')
+        bad = tmp / 'vr-bad'
+        bad.mkdir()
+        carrier = next(n for n in refs if n.endswith('_ws20'))
+        (bad / (carrier + '.zdd')).write_bytes(b'not the game file')
+        rb = run(helper, 'reference', '--plugins', tmp / 'vr-bad-plugins', '--from', bad, expect=1, env=env)
+        assert answer(rb, 'FAIL') == 'found %s.zdd, but it is not from game 1.0.2.1 (a different game version or a changed file)' % carrier, answer(rb, 'FAIL')
+        assert answer(rr, 'FAIL').startswith('the garment carrier file ') and answer(rr, 'FAIL').endswith(' was not found'), answer(rr, 'FAIL')
+        print('PASS carrier problems told apart: not found (file named) and found but not game 1.0.2.1 (file named)')
         before_cache = tree_hashes(cache)
 
         # ---------------------------------------------------------------- the kit

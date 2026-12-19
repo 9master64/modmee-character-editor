@@ -273,6 +273,39 @@ inline Set load(const fs::path& plugins, const fs::path& extra, int sex)
     return s;
 }
 
+// Why the carrier is missing, naming the file: none of the three is there, or one is there but is not the game's own
+// (game 1.0.2.1, checked by its SHA-256).
+inline std::string carrier_problem(const std::vector<fs::path>& from)
+{
+    std::error_code ec;
+    for (const char* lod : LODS) {
+        const std::string file = std::string(CARRIER) + lod + ".zdd";
+        size_t pin_virt = 0;
+        std::string pin_sha;
+        const bool is_pinned = pinned(std::string(CARRIER) + lod, pin_virt, pin_sha);
+        for (const auto& dir : from) {
+            const fs::path p = dir / file;
+            if (dir.empty() || !fs::is_regular_file(p, ec))
+                continue;
+            try {
+                if (is_pinned && sha256_hex(read_file(p, 8 << 20, "reference file")) != pin_sha)
+                    return "found " + file + ", but it is not from game 1.0.2.1 (a different game version or a changed file)";
+            } catch (const Error& e) {
+                return "found " + file + ", but it could not be read: " + e.what();
+            }
+        }
+    }
+    for (const char* lod : LODS) {
+        const std::string file = std::string(CARRIER) + lod + ".zdd";
+        bool there = false;
+        for (const auto& dir : from)
+            there = there || (!dir.empty() && fs::is_regular_file(dir / file, ec));
+        if (!there)
+            return "the garment carrier file " + file + " was not found";
+    }
+    return "the garment carrier files were found but could not be used";
+}
+
 // Copy every usable reference from the folders into Modmee's cache (a new folder, then renamed into place).
 inline std::vector<std::string> copy_to_cache(const fs::path& plugins, const std::vector<fs::path>& from, const Job& job)
 {
@@ -301,7 +334,7 @@ inline std::vector<std::string> copy_to_cache(const fs::path& plugins, const std
         }
         if (std::find(got.begin(), got.end(), std::string(CARRIER) + "+hi") == got.end() ||
             std::find(got.begin(), got.end(), std::string(CARRIER)) == got.end() || std::find(got.begin(), got.end(), std::string(CARRIER) + "+lo") == got.end())
-            fail("the garment carrier files were not found or do not match this game version");
+            fail(carrier_problem(from));
         write_text_atomic(stage / "reference.txt", listing_text);
         // the old cache goes aside, the new one takes its place, the old one is deleted after
         const fs::path old = root / ("reference.old" + unique_tag());

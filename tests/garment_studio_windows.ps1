@@ -37,7 +37,7 @@ if ($save -notmatch 'OK save (\S+) nokit') { throw "save`n$save" }
 $id = $Matches[1]
 'PASS fit and save on a clean install: no AutoFit, no Python, saved without a kit'
 $bad = Run @('reference', '--plugins', $plugins, '--from', (Join-Path $Fixtures 'synthetic-refs')) 1
-if ($bad -notmatch 'not found or do not match') { throw "pins`n$bad" }
+if ($bad -notmatch 'found \S+\.zdd, but it is not from game 1\.0\.2\.1') { throw "pins`n$bad" }
 if (Test-Path (Join-Path $plugins 'modmee_garments\reference')) { throw 'a refused reference was kept' }
 'PASS a release build refuses stand-in game files by their SHA-256 pins'
 foreach ($d in Get-ChildItem (Join-Path $Fixtures 'damaged')) {

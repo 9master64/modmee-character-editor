@@ -273,12 +273,10 @@ bool start(const std::string& sex, std::string& why)
     std::wstring cmd = L"\"" + exe.wstring() + L"\" -I -B -X utf8 \"" + driver_path().wstring() +
                        L"\" \"" + g_file.wstring() + L"\" --sex " + std::wstring(sex.begin(), sex.end()) + L" --out \"" + out.wstring() + L"\"";
     {  // the game's own folder holds packs.rpf: the converter reads its fit files from there (once); else its own default
-        wchar_t b[MAX_PATH * 2]{};
-        if (GetModuleFileNameW(nullptr, b, MAX_PATH * 2)) {
-            const auto gd = std::filesystem::path(b).parent_path();
-            if (std::filesystem::exists(gd / L"packs.rpf", ec))
-                cmd += L" --game \"" + gd.wstring() + L"\"";
-        }
+        // (gs_gamefiles.hpp: also under Vodka, where the running program's folder is Vodka's own)
+        const auto gd = mgs::gamefiles::find(mgs::gamefiles::windows_inputs(g_dir / MM_BASE L".ini")).dir;
+        if (!gd.empty())
+            cmd += L" --game \"" + gd.wstring() + L"\"";
     }
     SECURITY_ATTRIBUTES sa{sizeof sa, nullptr, TRUE};
     HANDLE rd = nullptr, wr = nullptr;

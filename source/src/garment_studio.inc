@@ -1,5 +1,5 @@
 // ------------------------------------------------------------------------------------------------
-// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.41.0).
+// garment_studio.inc - F5 -> Clothes -> Custom clothing (Modmee Garment Studio, 0.41.1).
 // Inspired by Vice City Studio's outfit editor (DVS-code, GPL-3.0): pick a garment file, choose its meshes, fit it to
 // Lucia or Jason, adjust it, see a private preview, save it by name and wear it - all inside F5.
 //  - The heavy work runs in modmee_core\modmee_garment.exe: no window, below normal priority, in a job object that
@@ -387,16 +387,37 @@ struct GameHost : mgs::ui::Host {
         return true;
     }
     std::filesystem::path plugins() override { return g_dir; }
+    // The game folder (the one with packs.rpf): gs_gamefiles.hpp, also under Vodka (vodka.exe runs from its own folder).
+    // Looked up again at most every 5 seconds, and at once after the player chose one.
+    std::filesystem::path game_cache_;
+    ULONGLONG game_at_ = 0;
+    bool game_looked_ = false;
     std::filesystem::path game() override
     {
-        wchar_t b[MAX_PATH * 2]{};
-        std::error_code ec;
-        if (GetModuleFileNameW(nullptr, b, MAX_PATH * 2)) {
-            const auto d = std::filesystem::path(b).parent_path();
-            if (std::filesystem::is_regular_file(d / L"packs.rpf", ec))
-                return d;
+        const ULONGLONG t = GetTickCount64();
+        if (game_looked_ && t - game_at_ < 5000)
+            return game_cache_;
+        const auto found = mgs::gamefiles::find(mgs::gamefiles::windows_inputs(g_dir / MM_BASE L".ini"));
+        if (!game_looked_ || found.dir != game_cache_)
+            logf("garment studio: game folder %s", found.dir.empty() ? "not found (F5 -> Custom clothing -> Game files -> Choose the game folder)"
+                                                                       : ("found (" + found.from + ")").c_str());
+        game_cache_ = found.dir, game_at_ = t, game_looked_ = true;
+        return game_cache_;
+    }
+    bool set_game_dir(const std::filesystem::path& dir, std::string& why) override
+    {
+        if (!mgs::gamefiles::is_game_dir(dir)) {
+            why = "that folder has no packs.rpf";
+            return false;
         }
-        return {};
+        const std::string v = mgs::u8(dir);
+        if (v.empty() || v.find_first_of("\r\n") != std::string::npos) {
+            why = "that folder's name cannot be saved";
+            return false;
+        }
+        ini_set("game_dir", v);
+        game_looked_ = false;
+        return game() == dir || (why = "modmee.ini could not be written", false);
     }
     std::vector<std::pair<std::string, std::filesystem::path>> places() override
     {

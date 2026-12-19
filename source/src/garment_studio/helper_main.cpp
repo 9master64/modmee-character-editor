@@ -12,6 +12,7 @@
 // reference sources it is pointed at. The avatar command creates a fresh numbered character slot and module.
 // Only the Sketchfab download path persists checked provider bytes. Hub previews remain in memory.
 #include "gs_pipeline.hpp"
+#include "gs_gamefiles.hpp"
 #include "../models/service.hpp"
 #include "../models/wire.hpp"
 #include <chrono>
@@ -234,71 +235,153 @@ fs::path fbx_to_glb(const fs::path& fbx, const fs::path& job_dir, const Job& job
 }
 
 // ---------------------------------------------------------------- the game files through the player's vicerpf
+// The player's home folder, for messages (gamefiles::mask_home).
+std::string home_text()
+{
+#ifdef _WIN32
+    wchar_t b[1024];
+    const DWORD n = GetEnvironmentVariableW(L"USERPROFILE", b, 1024);
+    return n > 0 && n < 1024 ? u8(fs::path(std::wstring(b, n))) : std::string();
+#else
+    const char* h = getenv("HOME");
+    return h ? std::string(h) : std::string();
+#endif
+}
+// A file the running game keeps open without sharing it cannot be read by another program (Windows only).
+bool locked_by_game(const fs::path& f)
+{
+#ifdef _WIN32
+    HANDLE h = CreateFileW(f.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) {
+        CloseHandle(h);
+        return false;
+    }
+    const DWORD e = GetLastError();
+    return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;
+#else
+    (void)f;
+    return getenv("MGS_TEST_LOCKED") != nullptr;
+#endif
+}
+// The same setup from outside the game: a .cmd beside the reference cache that the player double-clicks with the game
+// closed (this converter, the same vicerpf and game folder).
+std::string outside_cmd(const fs::path& plugins, const fs::path& vicerpf, const fs::path& game)
+{
+    const fs::path root = plugins / "modmee_garments";
+    std::error_code ec;
+    fs::create_directories(root, ec);
+    if (is_link(root))
+        return {};
+    std::string self;
+#ifdef _WIN32
+    wchar_t b[MAX_PATH * 4]{};
+    if (const DWORD n = GetModuleFileNameW(nullptr, b, MAX_PATH * 4); n > 0 && n < MAX_PATH * 4)
+        self = u8(fs::path(std::wstring(b, n)));
+#else
+    self = "modmee_garment";
+#endif
+    if (self.empty())
+        return {};
+    const fs::path cmd = root / "set-up-game-files.cmd";
+    write_text_atomic(cmd, "@echo off\r\nrem Modmee: reads the garment carrier files with your vicerpf while the game is closed.\r\n"
+                           "chcp 65001 >nul\r\n\"" + self + "\" reference --plugins \"" + u8(plugins) + "\" --vicerpf \"" + u8(vicerpf) +
+                           "\" --game \"" + u8(game) + "\"\r\necho.\r\npause\r\n");
+    return u8(cmd);
+}
 std::vector<std::string> reference_by_vicerpf(const fs::path& plugins, const fs::path& exe, const fs::path& game, const fs::path& job_dir, const Job& job)
 {
+    namespace gf = gamefiles;
     std::error_code ec;
     if (exe.empty() || !fs::is_regular_file(exe, ec) || is_link(exe))
         fail("choose your vicerpf.exe");
     if (game.empty() || !fs::is_regular_file(game / "packs.rpf", ec))
-        fail("the game folder with packs.rpf was not found");
+        fail(std::string("the game folder with packs.rpf was not found. ") + gf::NOT_FOUND);
+    const std::string home = home_text();
+    {  // its version: old ones lack what this needs
+        std::string v;
+        const int rc = run_capture(exe, {"--version"}, v, 60);
+        log_line("vicerpf --version: exit " + std::to_string(rc) + ": " + gf::mask_home(gf::said(v), home));
+        int ver[3];
+        if (gf::parse_version(v, ver) && !gf::version_ok(ver))
+            fail("your vicerpf is " + gf::version_text(ver) + ": Modmee needs vicerpf " + gf::version_text(gf::VICERPF_MIN) + " or newer (" + gf::VICERPF_URL + ")");
+    }
+    if (locked_by_game(game / "packs.rpf")) {
+        const std::string cmd = outside_cmd(plugins, exe, game);
+        log_line("vicerpf: packs.rpf is locked by the running game; outside-the-game file: " + gf::mask_home(cmd, home));
+        fail("the running game keeps packs.rpf locked, so vicerpf cannot read it now. Close the game and double-click "
+             "set-up-game-files.cmd in plugins\\modmee_garments once; F5 then finds the files");
+    }
+    const fs::path keys = fs::is_regular_file(game / gf::GAME_EXE, ec) ? game / gf::GAME_EXE : fs::path();
     const fs::path tmp = job_dir / "extract";
     fs::create_directories(tmp, ec);
     std::map<std::string, std::vector<std::string>> by_archive;
     for (const auto& k : ref::known())
         by_archive[k.archive].push_back(k.name);
-    std::string toc = "";
+    std::string toc, first_error;
     int done = 0;
     const int total = int(ref::known().size());
     for (const auto& [archive, names] : by_archive) {
         job.check();
         std::string out;
-        const fs::path arch = game / from_u8(archive);
-        const int rc = run_capture(exe, {"ls", "--json", u8(arch)}, out, 300);
-        if (rc != 0)
-            fail("vicerpf could not list " + archive + " (exit " + std::to_string(rc) + ")");
-        std::map<std::string, std::string> rows;
-        for (const auto& line : split(out, '\n')) {
-            const std::string l = trim(line);
-            if (l.empty() || l[0] != '{')
-                continue;
-            try {
-                const auto j = json::parse(l);
-                const std::string n = j["name"].str();
-                if (!n.empty())
-                    rows[n + "." + (j["type"].str().empty() ? std::string("zdd") : j["type"].str())] = l;
-            } catch (const Error&) {
+        const std::string arch = gf::archive_arg(game, archive);
+        const int rc = run_capture(exe, gf::ls_args(keys, arch), out, 300);
+        std::map<std::string, gf::Row> rows;
+        if (rc != 0) {
+            // listed or not, each file is tried by its own path below (vicerpf finds it by its hash)
+            const std::string why = gf::mask_home(gf::said(out), home);
+            log_line("vicerpf: ls " + archive + " exit " + std::to_string(rc) + ": " + gf::mask_home(out.substr(out.size() > 4000 ? out.size() - 4000 : 0), home));
+            if (first_error.empty())
+                first_error = "vicerpf could not list " + archive + " (exit " + std::to_string(rc) + ")" + (why.empty() ? "" : ": " + why);
+            if (gf::locked(why)) {
+                const std::string cmd = outside_cmd(plugins, exe, game);
+                log_line("vicerpf: outside-the-game file: " + gf::mask_home(cmd, home));
+                fail(first_error + ". Close the game and double-click set-up-game-files.cmd in plugins\\modmee_garments once; F5 then finds the files");
             }
-        }
+        } else
+            rows = gf::match_rows(out, names);
         for (const auto& n : names) {
             job.step(5 + 80 * done / total, "reading " + n + " from the game");
-            const std::string file = n + ".zdd";
-            auto it = rows.find(file);
-            if (it == rows.end()) {
-                log_line("vicerpf: " + file + " not listed in " + archive);
-                ++done;
+            ++done;
+            const auto it = rows.find(n);
+            if (rc == 0 && it == rows.end()) {
+                log_line("vicerpf: " + n + ".zdd not listed in " + archive);
                 continue;
             }
             const fs::path x = tmp / ("x" + std::to_string(done));
             fs::remove_all(x, ec);
             std::string o;
-            const int rc2 = run_capture(exe, {"extract", u8(arch), "-p", file, "-o", u8(x)}, o, 300);
-            fs::path got;
-            for (auto i = fs::recursive_directory_iterator(x, ec); !ec && i != fs::recursive_directory_iterator(); i.increment(ec))
-                if (i->is_regular_file(ec) && lower(u8(i->path().filename())) == lower(file))
-                    got = i->path();
-            if (rc2 != 0 || got.empty()) {
-                log_line("vicerpf: extract " + file + " exit " + std::to_string(rc2) + ": " + o.substr(0, 300));
-                ++done;
+            const int rc2 = run_capture(exe, gf::extract_args(keys, arch, n + ".zdd", x), o, 300);
+            const fs::path got = rc2 == 0 ? gf::extracted(x, n) : fs::path();
+            if (got.empty()) {
+                const std::string why = gf::mask_home(gf::said(o), home);
+                log_line("vicerpf: extract " + n + ".zdd exit " + std::to_string(rc2) + ": " + why);
+                if (first_error.empty())
+                    first_error = "vicerpf could not extract " + n + ".zdd (exit " + std::to_string(rc2) + ")" + (why.empty() ? "" : ": " + why);
                 continue;
             }
-            fs::rename(got, tmp / file, ec);
-            toc += it->second + "\n";
-            ++done;
+            fs::rename(got, tmp / (n + ".zdd"), ec);
+            if (ec) {
+                fs::copy_file(got, tmp / (n + ".zdd"), fs::copy_options::overwrite_existing, ec);
+                if (ec)
+                    continue;
+            }
+            if (it != rows.end() && it->second.virt > 0)
+                toc += "{\"name\":\"" + n + "\",\"type\":\"zdd\",\"virtual\":" + std::to_string(it->second.virt) + "}\n";
         }
     }
     write_text_atomic(tmp / "toc.jsonl", toc);
-    auto notes = ref::copy_to_cache(plugins, {tmp}, job);
+    std::vector<std::string> notes;
+    try {
+        notes = ref::copy_to_cache(plugins, {tmp}, job);
+    } catch (const Error&) {
+        fs::remove_all(tmp, ec);
+        if (!first_error.empty())
+            fail(first_error);  // vicerpf's own words: the reason the files are missing
+        throw;
+    }
     fs::remove_all(tmp, ec);
+    if (!first_error.empty())
+        notes.push_back(first_error);
     return notes;
 }
 
@@ -340,8 +423,10 @@ int run(const Args& a)
             };
             auto python=option("MODMEE_MODEL_PYTHON"),pack=option("MODMEE_CHARACTER_PACK"),rig=option("MODMEE_FR1_RIG");
             if(!python.is_absolute()||!pack.is_absolute()||!rig.is_absolute()||pack.filename()!="pack.py"||
-               !fs::is_regular_file(python)||!fs::is_regular_file(pack)||!fs::is_directory(rig)||is_link(pack)||is_link(rig))
-                fail("Set MODMEE_MODEL_PYTHON, MODMEE_CHARACTER_PACK and MODMEE_FR1_RIG. See GARMENT-STUDIO.md.");
+               !fs::is_regular_file(python)||!fs::is_regular_file(pack)||!fs::is_directory(rig)||is_link(pack)||is_link(rig)) {
+                log_line("avatar: the character tools are not set up (GARMENT-STUDIO.md, Character import)");
+                fail("Character import needs its optional setup (Python with the character tools and six decoded rig files): see Playable characters in GARMENT-STUDIO.md. Garments work without it.");
+            }
             const auto src=from_u8(trim(read_text(jobdir/"source.txt",4096)));
             auto info=pipe::parse_inspect(read_text(jobdir/"inspect.txt",1<<20));
             uint64_t n=0;
@@ -573,7 +658,7 @@ int main(int argc, char** argv)
     std::vector<std::string> v(argv + 1, argv + argc);
 #endif
     if (v.size() == 1 && v[0] == "--version") {
-        puts("Modmee Garment Studio 1 (0.41.0)");
+        puts("Modmee Garment Studio 1 (0.41.1)");
         return 0;
     }
 #ifdef MGS_TEST_PINS

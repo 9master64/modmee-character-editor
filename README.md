@@ -9,9 +9,16 @@
   <a href="LICENSE"><img alt="Licence" src="https://img.shields.io/badge/licence-GPL--3.0-8df3d6?style=for-the-badge&labelColor=0b0c0e"></a>
 </p>
 
-## 0.41.0 · Find a look or make your own
+## 0.41.1 · Find a look or make your own
 
-**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.41.0/ModmeeCharacterEditor-0.41.0-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.41.0) · [Install or upgrade](#install)
+**[Download the Universal ZIP for Windows x64](https://github.com/Modmee/modmee-character-editor/releases/download/v0.41.1/ModmeeCharacterEditor-0.41.1-Universal.zip)** · [Release notes and checksum](https://github.com/Modmee/modmee-character-editor/releases/tag/v0.41.1) · [Install or upgrade](#install)
+
+**Fixed in 0.41.1**
+
+- **Custom clothing → Game files** finds the game folder when Vodka runs the game. **Choose the game folder** picks the folder with `packs.rpf` yourself; Modmee keeps it as `game_dir=` in `modmee.ini`.
+- **Read them with my vicerpf.exe** calls vicerpf the way vicerpf expects and works without vicerpf's name list. When vicerpf fails, the message ends with vicerpf's own error. If your vicerpf is older than 0.2.1, the message says so. If the running game keeps `packs.rpf` locked, Modmee says so and writes `set-up-game-files.cmd` in `plugins\modmee_garments` to run once with the game closed.
+- A missing garment carrier file, or one from another game version, is named in the message.
+- Character import without its optional setup says what is missing in plain words. A saved garment that cannot be worn yet says to set up **Game files** once.
 
 **New in 0.41.0**
 
@@ -23,7 +30,7 @@
 - **Phone on taller bodies** ([#38](https://github.com/Modmee/modmee-character-editor/issues/38)). With `phone_cam=1` in `modmee.ini`, the camera keeps the phone in view on a body taller than the character's own. It is off by default.
 - **Saved characters.** Includes the 0.40.1 fix: a full character loaded under **F5 → Saved characters** keeps its saved clothes when F5 closes.
 
-**Character import needs an optional setup.** **I have permission / Add character** runs the character tools from this release's `tools` folder. They need 64-bit Python 3.12 with NumPy, SciPy and Pillow, the six decoded rig files and three user environment variables: `MODMEE_MODEL_PYTHON`, `MODMEE_CHARACTER_PACK` and `MODMEE_FR1_RIG`. Without them the import stops with `Could not finish: Set MODMEE_MODEL_PYTHON, MODMEE_CHARACTER_PACK and MODMEE_FR1_RIG. See GARMENT-STUDIO.md.` The character preview, clothing import and fitting work without this setup. [Playable character setup](GARMENT-STUDIO.md#playable-characters)
+**Character import needs an optional setup.** **I have permission / Add character** runs the character tools from this release's `tools` folder. They need 64-bit Python 3.12 with NumPy, SciPy and Pillow, the six decoded rig files and three user environment variables: `MODMEE_MODEL_PYTHON`, `MODMEE_CHARACTER_PACK` and `MODMEE_FR1_RIG`. Without them the import stops with `Could not finish: Character import needs its optional setup (Python with the character tools and six decoded rig files): see Playable characters in GARMENT-STUDIO.md. Garments work without it.` The character preview, clothing import and fitting work without this setup. [Playable character setup](GARMENT-STUDIO.md#playable-characters)
 
 **Experimental.** Sketchfab sign-in opens in Modmee's own window. Signed-in downloads use the download the Sketchfab website offers, not Sketchfab's Download API. They have been checked in the game for clothing: downloaded models were fitted and saved as clothing. `remove_now=1` in `modmee.ini` frees a loaded imported character's slot at once. It is off by default, works only for characters imported with 0.41.0 and is untested in the game.
 

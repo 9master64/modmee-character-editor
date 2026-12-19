@@ -21,6 +21,11 @@ using namespace mgs;
         }                                                                       \
     } while (0)
 
+static void put_text(const fs::path& p, const std::string& t)
+{
+    write_file_atomic(p, reinterpret_cast<const uint8_t*>(t.data()), t.size());
+}
+
 static int unit()
 {
     CHECK(joaat("SKEL_Pelvis") == 0x8133de19u);
@@ -202,6 +207,74 @@ static int unit()
             CHECK(std::fabs(w[0] + w[1] + w[2] + w[3] - 1) < 1e-4f);
     }
     puts("PASS built-in bodies of both leads: inside negative, outside positive, weights sum to one");
+    // the game folder (0.41.1): where F5 looks, in order, and what vicerpf is asked
+    {
+        namespace gf = gamefiles;
+        CHECK(gf::vodka_launcher_game_dir("\xEF\xBB\xBF{\"paths\":{\"gameDir\":\"D:\\\\G\"}}") == "D:\\G");
+        CHECK(gf::vodka_launcher_game_dir("{\"paths\":{}}").empty() && gf::vodka_launcher_game_dir("not json").empty());
+        const fs::path root = fs::temp_directory_path() / ("mgs-gamefiles-" + std::to_string(getpid()));
+        fs::remove_all(root);
+        const fs::path vodka = root / "vodka", game = root / "game", other = root / "other";
+        fs::create_directories(vodka / "mods");
+        fs::create_directories(game / "mods");
+        fs::create_directories(other);
+        put_text(game / "packs.rpf", std::string("x"));
+        put_text(vodka / "launcher-config.json", "{\"paths\":{\"gameDir\":\"" + u8(game) + "\"}}");
+        gf::Inputs in;
+        in.exe_dir = vodka;
+        in.modules = {vodka / "mods"};
+        in.cwd = vodka / "mods" / "";
+        in.launcher_configs = {vodka / "launcher-config.json"};
+        auto ps = gf::places(in);
+        CHECK(ps.size() == 4 && ps[0].dir == vodka && ps[1].dir == vodka / "mods" && ps[2].dir == root && ps[3].dir == game);
+        CHECK(ps[3].from == "Vodka's launcher settings");
+        auto f = gf::find(in);
+        CHECK(f.dir == game && f.from == "Vodka's launcher settings");
+        in.vodka_env = {game};  // LARP_GAME_DIR comes before the launcher's settings
+        f = gf::find(in);
+        CHECK(f.dir == game && f.from == "Vodka's game folder");
+        in.vodka_env.clear(), in.launcher_configs.clear();
+        CHECK(gf::find(in).dir.empty());
+        in.ini_game_dir = game;
+        f = gf::find(in);
+        CHECK(f.dir == game && f.from == "modmee.ini game_dir");
+        in.exe_dir = game;  // (the plain game: its own folder first)
+        CHECK(gf::find(in).from == "the program's folder");
+        CHECK(gf::chosen_game_dir(game) == game && gf::chosen_game_dir(game / "mods") == game && gf::chosen_game_dir(other).empty());
+        CHECK(gf::chosen_game_dir(fs::path("relative")).empty());
+        fs::remove_all(root);
+        CHECK(gf::archive_arg(fs::path("/g/"), "packs.rpf\\packs/base") == "/g/packs.rpf/packs/base");
+        const auto ls = gf::ls_args(fs::path("/g/game_scarlett_master.exe"), "/g/packs.rpf/a.rpf");
+        CHECK((ls == std::vector<std::string>{"--json", "--exe", "/g/game_scarlett_master.exe", "ls", "/g/packs.rpf/a.rpf"}));
+        CHECK((gf::ls_args({}, "/a") == std::vector<std::string>{"--json", "ls", "/a"}));
+        CHECK((gf::extract_args({}, "/a.rpf", "b.zdd", fs::path("/o")) == std::vector<std::string>{"extract", "/a.rpf/b.zdd", "-o", "/o"}));
+        int v[3];
+        CHECK(gf::parse_version("vicerpf 0.3.12\n", v) && v[0] == 0 && v[1] == 3 && v[2] == 12 && gf::version_ok(v) && gf::version_text(v) == "0.3.12");
+        CHECK(gf::parse_version("vicerpf 0.2.1", v) && gf::version_ok(v));
+        CHECK(gf::parse_version("vicerpf 0.2.0", v) && !gf::version_ok(v));
+        CHECK(gf::parse_version("vicerpf 1.0.0-beta", v) == false && !gf::parse_version("error: unknown flag", v));
+        CHECK(gf::said("{\"a\":1}\nreading\nerror: opening packs.rpf: denied (os error 5)\nCaused by: x\n") == "error: opening packs.rpf: denied (os error 5)");
+        CHECK(gf::said("one\ntwo\nthree\n") == "two / three" && gf::said(std::string(400, 'x')).size() == 300);
+        CHECK(gf::locked("error: ... (os error 32)") && gf::locked("being used by another process") && !gf::locked("error: no keys"));
+        CHECK(gf::mask_home("C:\\Users\\Pat\\vicerpf.exe failed", "c:\\users\\pat") == "%USERPROFILE%\\vicerpf.exe failed");
+        CHECK(gf::mask_home("short", "C:\\") == "short");
+        const std::string w1 = "giletlifevest_mr1_000_regular_c_full_ws20+hi", w2 = "hand_000_r";
+        const std::string rows = "{\"path\":\"x/a.zdd\",\"name\":\"GILETLIFEVEST_MR1_000_REGULAR_C_FULL_WS20+HI\",\"hash\":\"0\",\"type\":\"zdd\",\"virtual\":77}\n"
+                                 "{\"path\":\"x/b\",\"name\":null,\"hash\":\"" + hex64(name64(w2)) + "\",\"type\":\"zdd\",\"virtual\":null}\n"
+                                 "{\"path\":\"x/c\",\"name\":\"hand_000_r\",\"hash\":\"1\",\"type\":\"ytd\"}\nnot json\n";
+        const auto m = gf::match_rows(rows, {w1, w2});
+        CHECK(m.size() == 2 && m.at(w1).virt == 77 && m.at(w2).virt == 0 && m.at(w2).hash == hex64(name64(w2)));
+        const fs::path x = fs::temp_directory_path() / ("mgs-extracted-" + std::to_string(getpid()));
+        fs::remove_all(x);
+        fs::create_directories(x / "sub");
+        put_text(x / "sub" / (hex64(name64(w2)) + ".zdd"), std::string("h"));
+        CHECK(gf::extracted(x, w2).filename() == hex64(name64(w2)) + ".zdd");
+        CHECK(gf::extracted(x, w1) == x / "sub" / (hex64(name64(w2)) + ".zdd"));  // (the only file there)
+        put_text(x / (w1 + ".zdd"), std::string("n"));
+        CHECK(gf::extracted(x, w1) == x / (w1 + ".zdd") && gf::extracted(x, "other").empty());
+        fs::remove_all(x);
+    }
+    puts("PASS game folder: Vodka's places in order without repeats, the chooser (and <game>\\mods), vicerpf's argument form, version, errors, rows by name or hash");
     return 0;
 }
 

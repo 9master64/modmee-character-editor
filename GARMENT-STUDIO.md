@@ -1,4 +1,4 @@
-# Models and Custom clothing (0.41.0)
+# Models and Custom clothing (0.41.1)
 
 **F5 → Clothes → Custom clothing** imports your own garment, fits it to Lucia or Jason, lets you adjust and recolour it with a private preview, saves it by name and puts it on — all inside F5. Inspired by [Vice City Studio](https://github.com/DVS-code/Vice-City-Studio) by DVS-code ([notice](https://github.com/Modmee/modmee-character-editor/blob/v0.41.0/NOTICE-vicecitystudio.md)).
 
@@ -44,7 +44,7 @@ Choose an upright humanoid with a conventional skin and inverse bind matrices. T
 
 **I have permission / Add character** runs the FR1 converter on the whole file. It checks the rig, verifies mesh and texture output, adds a fresh numbered slot, saves the credits in its `CREDIT.json` and `CREDIT.txt`, and selects it. The preview counts occupied and reserved slots. With all eight taken no Add action appears: remove one under **Models → Your imported characters** first. The converter checks again before writing. Existing slots stay intact. After a normal restart in free roam, open **F5 → Character → Imported characters**, select the model and choose **Play as**. The character tools require a compatible VISE host with ABI 1.6 or later in the 1.x series, hooks, script tick and natives. The release package contains no VISE runtime or decoded game files.
 
-Use a dedicated environment with dependencies installed inside it. Isolated Python ignores user-site packages. The optional character path requires the `tools` folder from this release, 64-bit Python 3.12 with NumPy, SciPy and Pillow, the six decoded rig files and the normal editor installation with character support. See [playable character setup](tools/README.md#import-a-playable-character). Set these user environment variables to trusted absolute paths before launch. Without them, **I have permission / Add character** stops with `Could not finish: Set MODMEE_MODEL_PYTHON, MODMEE_CHARACTER_PACK and MODMEE_FR1_RIG. See GARMENT-STUDIO.md.` Clothing import and fitting do not need this setup.
+Use a dedicated environment with dependencies installed inside it. Isolated Python ignores user-site packages. The optional character path requires the `tools` folder from this release, 64-bit Python 3.12 with NumPy, SciPy and Pillow, the six decoded rig files and the normal editor installation with character support. See [playable character setup](tools/README.md#import-a-playable-character). Set these user environment variables to trusted absolute paths before launch. Without them, **I have permission / Add character** stops with `Could not finish: Character import needs its optional setup (Python with the character tools and six decoded rig files): see Playable characters in GARMENT-STUDIO.md. Garments work without it.` Clothing import and fitting do not need this setup.
 
 | Variable | Value |
 | --- | --- |
@@ -90,7 +90,10 @@ Otherwise **Custom clothing → Game files** finds them in any of these places:
 
 - **Look again** uses Modmee's cache, the AutoFit data beside `import_conv`, or an AutoFit folder at `plugins\modmee_conv\fitsrc`. All are read only.
 - **Use a folder of decoded files** accepts a folder such as the character importer's rig folder.
-- **Read them with my vicerpf.exe** runs your own `vicerpf.exe` hidden against the running game's `packs.rpf` and takes about a minute.
+- **Read them with my vicerpf.exe** runs your own `vicerpf.exe` hidden against the game's `packs.rpf` and takes about a minute.
+- **Choose the game folder** picks the folder with `packs.rpf` when Modmee does not find it. With Vodka it is the folder Vodka runs the game from. Modmee keeps it as `game_dir=` in `modmee.ini`.
+
+Modmee needs vicerpf 0.2.1 or newer from [github.com/0x000NULL/vicerpf](https://github.com/0x000NULL/vicerpf). When vicerpf fails, the message ends with vicerpf's own error; `modmee.log` has the same line. If the running game keeps `packs.rpf` locked, close the game and double-click `set-up-game-files.cmd` in `plugins\modmee_garments` once. It runs the same step and only reads `packs.rpf`.
 
 The carrier and Lucia's body are checked against the SHA-256 values the character importer already pins. Copies go to `plugins\modmee_garments\reference`. Without game files you can still fit, preview, recolour and save. The fit then uses Modmee's approximate body, which the preview indicates, and the kit is built when you first choose **Wear** after setup.
 
@@ -100,7 +103,7 @@ The carrier and Lucia's body are checked against the SHA-256 values the characte
 
 Custom clothing adds no setting. With an existing `modmee.ini`:
 
-| Key | 0.41.0 |
+| Key | 0.41.1 |
 | --- | --- |
 | `enabled=0` | The look switch: Lucia keeps her own look. Custom clothing does not use it. |
 | `layered_clothing=0` | Classic. Custom clothing fits and saves. **Wear** asks for Layered, see step 1. `1` is Layered, `2` is Solo. |
