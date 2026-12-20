@@ -15,7 +15,7 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -S source -B build -A x64 -DVISE_SDK="${{ github.workspace }}/vise_repo/sdk"
+          cmake -S source -B build -A x64 -DVISE_SDK="${{ github.workspace }}/vise_repo/sdk/include"
 
       - name: Build Release
         run: |
