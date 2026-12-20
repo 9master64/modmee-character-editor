@@ -7,8 +7,81 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout fork
+      - name: Checkout clean v0.31.11
         uses: actions/checkout@v4
+        with:
+          repository: Modmee/modmee-character-editor
+          ref: v0.31.11
+
+      - name: Patch max height/scale to 30.0
+        shell: python
+        run: |
+          from pathlib import Path
+
+          src = Path("source/src")
+
+          def patch_file(name, repls):
+              p = src / name
+              text = p.read_text(encoding="utf-8")
+              for old, new in repls:
+                  assert text.count(old) == 1, f"{name} mismatch: {old}"
+                  text = text.replace(old, new, 1)
+              p.write_text(text, encoding="utf-8")
+
+          patch_file("plugin.cpp", [
+              (
+                  "constexpr float CC_MIN_SIZE = 0.942f, CC_MAX_SIZE = 1.25f, CC_MIN_CTL = -0.5f, CC_MAX_CTL = 1.5f;",
+                  "constexpr float CC_MIN_SIZE = 0.942f, CC_MAX_SIZE = 30.f, CC_MIN_CTL = -0.5f, CC_MAX_CTL = 1.5f;\n"
+                  "constexpr float CC_MAX_W = CC_MAX_SIZE - 1.f;"
+              ),
+              (
+                  "if (std::isfinite(pm[7]) && std::isfinite(pm[11]) && std::fabs(pm[7]) <= 0.3f && std::fabs(pm[11]) <= 0.3f && std::fabs(pm[7] - pm[11]) <= 1e-5f)",
+                  "if (std::isfinite(pm[7]) && std::isfinite(pm[11]) && pm[7] >= -0.3f && pm[7] <= CC_MAX_W && pm[11] >= -0.3f && pm[11] <= CC_MAX_W && std::fabs(pm[7] - pm[11]) <= 1e-5f)"
+              ),
+              (
+                  "if (!std::isfinite(w1) || !std::isfinite(w2) || std::fabs(w1) > 0.3f || std::fabs(w2) > 0.3f || std::fabs(w1 - w2) > 1e-5f)",
+                  "if (!std::isfinite(w1) || !std::isfinite(w2) || w1 < -0.3f || w1 > CC_MAX_W || w2 < -0.3f || w2 > CC_MAX_W || std::fabs(w1 - w2) > 1e-5f)"
+              ),
+              (
+                  "const bool off = g_cc_size <= 0 && safe_read(op + 0x40, pm0, sizeof pm0) && std::isfinite(pm0[7]) && std::fabs(pm0[7]) < 0.3f &&",
+                  "const bool off = g_cc_size <= 0 && safe_read(op + 0x40, pm0, sizeof pm0) && std::isfinite(pm0[7]) && pm0[7] >= -0.3f && pm0[7] <= CC_MAX_W &&"
+              ),
+          ])
+
+          patch_file("creator.inc", [
+              (
+                  "if (held_size(doll, held, 1.5) && std::isfinite(held) && std::fabs(held) < 0.3f)",
+                  "if (held_size(doll, held, 1.5) && std::isfinite(held) && held >= -0.3f && held <= CC_MAX_W)"
+              ),
+              (
+                  "w.size = safe_read(doll + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && std::fabs(pm[7]) < 0.3f ? 1.f + pm[7] : 0;",
+                  "w.size = safe_read(doll + 0x40, pm, sizeof pm) && std::isfinite(pm[7]) && pm[7] >= -0.3f && pm[7] <= CC_MAX_W ? 1.f + pm[7] : 0;"
+              ),
+              (
+                  "std::fabs(m[7])>0.3f || std::fabs(m[7]-m[11])>1e-5f) return;",
+                  "m[7]<-0.3f || m[7]>CC_MAX_W || std::fabs(m[7]-m[11])>1e-5f) return;"
+              ),
+          ])
+
+          patch_file("jiggle.inc", [
+              (
+                  "constexpr float HL_MAX = 0.45f;  // above the largest size the sliders give over the smallest own size (1.25 / 0.942)",
+                  "constexpr float HL_MAX = CC_MAX_SIZE / CC_MIN_SIZE - 1.f;  // scaled for CC_MAX_SIZE"
+              ),
+              (
+                  "return std::isfinite(w) && std::fabs(w) < 0.3f;",
+                  "return std::isfinite(w) && w >= -0.3f && w <= CC_MAX_W;"
+              ),
+              (
+                  "if (!ped || !safe_read(ped + 0x40, m, sizeof m) || !std::isfinite(m[7]) || std::fabs(m[7]) >= 0.3f)",
+                  "if (!ped || !safe_read(ped + 0x40, m, sizeof m) || !std::isfinite(m[7]) || m[7] < -0.3f || m[7] > CC_MAX_W)"
+              ),
+              (
+                  "size > 0.5f && size < 2.f && own > 0.5f && std::fabs(size - own) > 0.004f;",
+                  "size > 0.5f && size <= CC_MAX_SIZE && own > 0.5f && std::fabs(size - own) > 0.004f;"
+              ),
+          ])
+          print("Patched successfully!")
 
       - name: Clone VISE SDK
         run: git clone --depth 1 https://github.com/letilav0/VISE.git vise_repo
