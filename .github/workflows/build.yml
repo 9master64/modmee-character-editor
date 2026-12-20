@@ -1,0 +1,30 @@
+name: Build Windows x64
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout fork
+        uses: actions/checkout@v4
+
+      - name: Clone VISE SDK
+        run: git clone --depth 1 https://github.com/letilav0/VISE.git vise_repo
+
+      - name: Configure CMake
+        run: |
+          cmake -S source -B build -A x64 -DVISE_SDK="${{ github.workspace }}/vise_repo/sdk"
+
+      - name: Build Release
+        run: |
+          cmake --build build --config Release
+
+      - name: Upload built files
+        uses: actions/upload-artifact@v4
+        with:
+          name: modmee-windows-x64
+          path: |
+            build/Release/modmee.asi
+            build/Release/modmee_core.dll
